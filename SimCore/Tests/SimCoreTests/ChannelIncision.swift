@@ -56,15 +56,6 @@ enum ChannelIncision {
         let d = Double(max(count, 1))
         return Sample(cells: count, incision: sum / d, channelH: chSum / d, neighbourH: nbSum / d)
     }
-
-    /// Produktions-Config aus `SimConfig.production` (Single Source of Truth,
-    /// synchron mit der Brücke).
-    static func productionConfig() -> SimConfig {
-        SimConfig.production
-    }
-
-    /// Einlauf der Generierung aus `SimConfig.productionSettleYears` (PR #106).
-    static let settleYears = SimConfig.productionSettleYears
 }
 
 final class ChannelIncisionTests: XCTestCase {
@@ -125,8 +116,8 @@ final class ChannelIncisionTests: XCTestCase {
     /// Gemessen wird über die Zeit gemittelt und nicht als Schnappschuss: die
     /// Läufe wandern, und ein Einzelbild rauscht (dieselbe Bauform wie
     /// `testChannelBedSurvivesDroplets`). Kleines Grid, damit der Wächter in die
-    /// Pflichtsuite passt; die Produktions-Messreihe steht im Diagnostic darunter
-    /// und in `docs/channel-incision-measurements.md`.
+    /// Pflichtsuite passt; die Produktions-Messreihe steht in
+    /// `docs/channel-incision-measurements.md`.
     func testLeversKeepTheChannelIncised() {
         var sumOn = 0.0, sumOff = 0.0
         for seed in [UInt32(1337), 7, 99] {
@@ -175,70 +166,8 @@ final class ChannelIncisionTests: XCTestCase {
         //    zusammen gemessen ×1.33 (einzeln 1.57 / 1.27 / 1.00 — Seed 99 hat auf
         //    diesem Ausschnitt keine große Rinne, deshalb wird die SUMME geprüft
         //    und nicht jeder Seed). Auf dem Produktionsgrid über 100k Jahre steht
-        //    der Faktor bei 1.5…3.0 (Diagnostic darunter). Die Schranke soll
+        //    der Faktor bei 1.5…3.0 (Messreihe §C). Die Schranke soll
         //    „Hebel wirkt nicht mehr" fangen, nicht den Arbeitspunkt festnageln.
         XCTAssertGreaterThan(sumOn, sumOff * 1.20, "die Kanal-Hebel wirken nicht")
-    }
-
-    /// MESSLAUF (Issue #108): Quereinschnitt über 100k Jahre, Produktions-Config,
-    /// Seed 1337 — die Vorher/Nachher-Tabelle des Issues und des PRs.
-    /// Laufzeit ~6 min (n = 720, 100 Schritte à 1000 Jahre plus Einlauf).
-    func testCrossIncisionOverTimeDiagnostic() throws {
-        try skipUnlessMeasuring()
-        let seed = UInt32(ProcessInfo.processInfo.environment["RS_SEED"].flatMap { UInt32($0) } ?? 1337)
-        let years = Double(ProcessInfo.processInfo.environment["RS_YEARS"].flatMap { Double($0) } ?? 100_000)
-        let t = Terrain(config: ChannelIncision.productionConfig(), seed: seed,
-                        settleYears: ChannelIncision.settleYears)
-        let scale = RenderContract.heightScale
-        func line(_ label: String) {
-            let s = ChannelIncision.measure(t)
-            print(String(format: "[INCISION] seed=%d %@ zellen=%d quereinschnitt=%.5f welt_y=%.3f kanal_h=%.4f nachbar_h=%.4f",
-                         seed, label, s.cells, s.incision, s.incision * scale, s.channelH, s.neighbourH))
-        }
-        line("jahr0")
-        var stepped = 0.0
-        while stepped < years - 1e-6 {
-            t.step(dtYears: 1000)
-            stepped += 1000
-            if Int(stepped) % 25_000 == 0 { line(String(format: "jahr%dk", Int(stepped) / 1000)) }
-        }
-    }
-
-    /// MESSLAUF (Issue #108): der A/B-Sweep über die drei Hebel gegen das
-    /// zugeschüttete Bett. Jede Zeile ist ein Arm über 100k Jahre; „aus" heißt
-    /// jeweils der Stand vor #108 (bit-identische Arithmetik). Das ist die
-    /// Tabelle im PR und die Quelle der Kalibrier-Kommentare in `Config.swift`.
-    /// Laufzeit ~3 min.
-    func testIncisionLeverSweepDiagnostic() throws {
-        try skipUnlessMeasuring()
-        // (Label, Kanal-Schutz der Diffusion, Depositions-Dämpfer, Pfützen-Ausschluss)
-        let arms: [(String, Double, Double, Bool)] = [
-            ("beide aus (= vor #108) ", 1.0, 1.0, false),
-            ("nur Diffusions-Schutz  ", 0.15, 1.0, false),
-            ("nur Depositions-Dämpfer", 1.0, 0.15, false),
-            ("beide an (= Produktion)", 0.15, 0.15, false),
-            ("+ Pfützen (geparkt)    ", 0.15, 0.15, true),
-        ]
-        for (label, diff, dep, puddle) in arms {
-            var c = ChannelIncision.productionConfig()
-            c.channelDiffusionDamp = diff
-            c.flowDepositDamp = dep
-            c.puddleFillSkipsFlowCells = puddle
-            let t = Terrain(config: c, seed: 1337, settleYears: ChannelIncision.settleYears)
-            var out: [String] = []
-            func take(_ y: Int) {
-                let s = ChannelIncision.measure(t)
-                out.append(String(format: "%dk:%.3f", y / 1000, s.incision * RenderContract.heightScale))
-            }
-            take(0)
-            var stepped = 0
-            while stepped < 100_000 {
-                t.step(dtYears: 1000); stepped += 1000
-                if stepped % 25_000 == 0 { take(stepped) }
-            }
-            print(String(format: "[SWEEP] %@ welt_y %@ | grat=%.4f relief=%.3f maxH=%.3f",
-                         label, out.joined(separator: " "), t.ridgeCurvature(),
-                         t.landRelief(), t.maxHeight()))
-        }
     }
 }

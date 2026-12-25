@@ -97,7 +97,7 @@ swift test -c release --package-path SimCore                                   #
   `RS_MEASURE=1`; weitere `RS_*`-Regler stehen beim jeweiligen Test:
 
   ```sh
-  RS_MEASURE=1 swift test -c release --package-path SimCore --filter testDtSpreadDiagnostic
+  RS_MEASURE=1 swift test -c release --package-path SimCore --filter testSplittingScalesWithDropRateDiagnostic
   ```
 
 ### Laufzeit messen

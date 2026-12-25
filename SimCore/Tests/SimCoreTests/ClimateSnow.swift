@@ -47,31 +47,6 @@ final class ClimateSnow: XCTestCase {
 
     // MARK: - Messreihe (Diagnose, keine Zusicherung)
 
-    /// **Sweep über `snowMeltPerKYear`** — der Regler, der die BREITE des
-    /// Übergangs setzt. Druckt die Landanteile bei der Generierung und nach
-    /// 20.000 Jahren. Rohdaten für `docs/climate-snow-measurements.md`.
-    func testMeltRateSweepDiagnostic() throws {
-        try skipUnlessMeasuring()
-        for c in [0.02, 0.06, 0.20] {
-            var conf = cfg()
-            conf.snowMeltPerKYear = c
-            let t = Terrain(config: conf, seed: 1337)
-            let f0 = fractions(t)
-            let b0 = t.heightBands
-            run(t, to: 20_000)
-            let f1 = fractions(t)
-            let b1 = t.heightBands
-            // Saumbreite: Höhenspanne, über die der Vorrat von der Rampen- auf die
-            // Sichtbarkeits-Schwelle fällt (Faktor 19), s. SimConfig.snowMeltPerKYear.
-            print(String(format: "[#33] c=%.2f Saumbreite %.4f Einheiten | "
-                         + "J0 sichtbar %.4f Rampe %.4f voll %.4f snowStart %.4f | "
-                         + "J20k sichtbar %.4f Rampe %.4f voll %.4f snowStart %.4f maxH %.4f",
-                         c, 18 / (c * conf.snowTurnoverYears * conf.climateLapseRate),
-                         f0.visible, f0.ramp, f0.full, b0.snowStart,
-                         f1.visible, f1.ramp, f1.full, b1.snowStart, t.maxHeight()))
-        }
-    }
-
     /// Produktions-Kalibrierung in Produktionsauflösung: was die Verteilung
     /// wirklich macht, inklusive Temperatur-Spanne und dem Vergleich zum alten
     /// Perzentil-Schnee (1.5 % des Landes).

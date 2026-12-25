@@ -46,7 +46,8 @@ n=192, Seed 1337. „Saumbreite" = Höhenspanne, über die der Gleichgewichts-Vo
 `S* = a/μ` von der Rampen- auf die Sichtbarkeitsschwelle fällt (Faktor 19),
 gerechnet als `18/(c·τ₀·Γ)`. Landanteile: sichtbar = Deckung > 0.05, Rampe =
 > `snowBandCoverStart` (0.5), voll = ≥ `snowBandCoverFull`.
-Wächter/Quelle: `ClimateSnow.testMeltRateSweepDiagnostic`.
+Quelle: `testMeltRateSweepDiagnostic`, zuletzt
+`git show 9b200936:SimCore/Tests/SimCoreTests/ClimateSnow.swift`.
 
 | c = `snowMeltPerKYear` | Saumbreite [Höheneinheiten] | J0 sichtbar / Rampe / voll | J20k sichtbar / Rampe / voll | J20k `snowStart` |
 | --- | --- | --- | --- | --- |

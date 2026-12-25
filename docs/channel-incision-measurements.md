@@ -17,14 +17,9 @@ Implementierung: `SimCoreTests/ChannelIncision.swift`
 Godot-Skript stand. Sie liegt in SimCore, weil Agenten die GDExtension nicht
 bauen (AGENTS.md § Verifikation über CI) und die Aussage eine Sim-Aussage ist.
 
-Messläufe (alle gegatet, `RS_MEASURE=1`):
-
-```sh
-RS_MEASURE=1 swift test -c release --package-path SimCore \
-    --filter testCrossIncisionOverTimeDiagnostic
-RS_MEASURE=1 swift test -c release --package-path SimCore \
-    --filter testIncisionLeverSweepDiagnostic
-```
+Die Messläufe `testCrossIncisionOverTimeDiagnostic` und `testIncisionLeverSweepDiagnostic`
+sind beantwortet und stehen in
+`git show 9b200936:SimCore/Tests/SimCoreTests/ChannelIncision.swift`.
 
 Alle Zahlen: n = 720, Produktions-Config (`hydraulicSkipWaterSpawns`,
 `meanderSpatialCutoffIndex`), Seed 1337, 3000 Jahre Einlauf (PR #106),

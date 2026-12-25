@@ -24,16 +24,11 @@ also später. Genau das behebt §E.
 
 ## Methode
 
-Alle Zahlen aus `SimCoreTests/RainWeightedFlow.swift` (Release-Lauf), Seed 1337,
+Alle Zahlen aus den Messläufen `testRainWeightMeasurementDiagnostic` und
+`testRainWeightLuvLeeIsSeedRobustDiagnostic`, zuletzt in
+`git show 9b200936:SimCore/Tests/SimCoreTests/RainWeightedFlow.swift`; Seed 1337,
 sonst Default-`SimConfig` (§A–§D: Stand Issue #9, dort war der Schalter der
 einzige Unterschied zwischen den Armen und das Gewicht das ROHE `rain`).
-
-```sh
-RS_MEAS_N=640 RS_MEAS_YEARS=50000 swift test -c release --package-path SimCore \
-    --filter testRainWeightMeasurementDiagnostic
-swift test -c release --package-path SimCore \
-    --filter testRainWeightLuvLeeIsSeedRobustDiagnostic
-```
 
 Kennzahlen (Definitionen wie in `docs/river-baseline-metrics.md`, ergänzt):
 
@@ -116,8 +111,8 @@ Dichte je Hälfte. Nötig, weil kleine trockene Inseln Hälften ganz ohne
 Kanalzellen haben (Seed 555 hat inselweit 47 bzw. 11 Kanalzellen) — deren
 Einzel-Verhältnis ist 0 bzw. undefiniert und würde ein Mittel der Verhältnisse
 dominieren. 4 von 5 auswertbaren Seeds verschieben sich Richtung Luv, Seed 2024
-minimal dagegen (0.596 → 0.567); gepoolt ×1.30. Wächter:
-`testRainWeightLuvLeeIsSeedRobustDiagnostic` (fordert ≥ ×1.05).
+minimal dagegen (0.596 → 0.567); gepoolt ×1.30. Die Richtung
+halten `testRainWeightedFlowFavorsLuv` und `testRainWeightedMFDFavorsLuv` fest.
 
 ## C) Nachweis der Richtung ohne Gate-Effekt (Abnahmekriterium 4)
 
@@ -256,7 +251,7 @@ Produktionspfad = `hydraulicSkipWaterSpawns` + `meanderSpatialCutoffIndex` wie i
 der Produktions-Config (damals `SimNode.productionConfig()`, seit Issue #97
 `SimConfig.production`); „an" ist der normierte Stand aus §E. Erzeugt mit
 der temporären Messbank aus Issue #10 (`RecalMeasure.swift`, nach der Kalibrierung
-entfernt — dieselben Kennzahlen liefert `testRainWeightMeasurementDiagnostic`).
+entfernt; dieselben Kennzahlen lieferte `testRainWeightMeasurementDiagnostic`).
 
 ### Seed 1337
 

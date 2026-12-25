@@ -21,8 +21,7 @@ import XCTest
 ///    `testWeightedSpawnsKeepTheLandBudget` — sie sind der Grund, warum kein
 ///    Zell-Gate und keine Erosionsrate nachgezogen werden musste.
 ///
-/// Messreihe an/aus: `docs/rain-weighted-flow-measurements.md`
-/// (erzeugt von `testRainWeightMeasurementDiagnostic`).
+/// Messreihe an/aus: `docs/rain-weighted-flow-measurements.md`.
 final class RainWeightedFlowTests: XCTestCase {
 
     private func cfg(n: Int, rainWeighted: Bool) -> SimConfig {
@@ -35,8 +34,7 @@ final class RainWeightedFlowTests: XCTestCase {
         // es hoch UND nass ist — also bevorzugt im LUV —, und unter dem Eis
         // liegt der fluviale Abtrag still. Die Gletscher dünnen damit
         // ausgerechnet die Luv-Kanäle aus, an denen die Kennzahl hängt.
-        // GEMESSEN (n=192, 6 Seeds, 20k Jahre, gepoolte Drainagedichte Luv/Lee,
-        // s. `testRainWeightLuvLeeIsSeedRobustDiagnostic`):
+        // GEMESSEN (n=192, 6 Seeds, 20k Jahre, gepoolte Drainagedichte Luv/Lee):
         //   ohne Eis: aus 1.164 → an 1.315  (×1.130)
         //   mit Eis:  aus 1.197 → an 1.230  (×1.027)
         // Die RICHTUNG stimmt in der Produktion weiterhin (an > aus), aber der
@@ -272,135 +270,5 @@ final class RainWeightedFlowTests: XCTestCase {
         }
         XCTAssertEqual(Double(uw) / Double(ue), 1.0, accuracy: 0.06,
                        "ohne Gewicht müssen die Starts gleichverteilt bleiben")
-    }
-
-    // MARK: - Messung (print-only, Quelle von docs/rain-weighted-flow-measurements.md)
-
-    /// Vergleichsmessung an/aus im Stil von `docs/river-baseline-metrics.md`:
-    /// Kanalzellen, Drainagedichte Luv gegen Lee, Relief, See-Anteil.
-    /// Kein Assert außer Grund-Gesundheit — die Zahlen stehen im Dokument.
-    ///
-    /// Läuft im Alltag klein (n = 192, 20k Jahre, ~1 s). Die Tabelle in
-    /// `docs/rain-weighted-flow-measurements.md` stammt aus demselben Test mit
-    /// größerem Gitter/Horizont:
-    ///
-    ///     RS_MEAS_N=640 RS_MEAS_YEARS=50000 swift test -c release \
-    ///       --package-path SimCore \
-    ///       --filter testRainWeightMeasurementDiagnostic
-    func testRainWeightMeasurementDiagnostic() throws {
-        try skipUnlessMeasuring()
-        let env = ProcessInfo.processInfo.environment
-        let n = Int(env["RS_MEAS_N"] ?? "") ?? 192
-        let years = Int(env["RS_MEAS_YEARS"] ?? "") ?? 20_000
-        let marks = [0, 5_000, 20_000, 50_000, 100_000].filter { $0 <= years }
-        for on in [false, true] {
-            let t = Terrain(config: cfg(n: n, rainWeighted: on), seed: 1337)
-            for mark in marks {
-                while t.years < Double(mark) - 1e-6 { t.step(dtYears: 1000) }
-                let m = measure(t)
-                print(String(format: """
-                    [RAINMEAS] gewichtet=%@ Jahr=%d | Kanalzellen=%d \
-                    Dichte Luv=%.4f Lee=%.4f (Luv/Lee=%.2f) | Relief=%.4f \
-                    reliefRobust=%.4f | Seeanteil=%.4f größterSee=%d | \
-                    Regen Land=%.3f Meer=%.3f
-                    """,
-                    on ? "an " : "aus", mark, m.channels, m.dLuv, m.dLee,
-                    m.dLee > 0 ? m.dLuv / m.dLee : 0, m.relief, m.reliefRobust,
-                    m.lakeFrac, m.largestLake, m.rainLand, m.rainSea)
-                    + String(format: " | Landanteil Zellen=%.4f gewichtete Starts=%.4f",
-                             m.landShare, m.spawnLandShare))
-            }
-            XCTAssertGreaterThan(t.landRelief(), 0.10, "Terrain eingeebnet (gewichtet=\(on))")
-        }
-    }
-
-    /// Mehr-Seed-Gegenprobe zur Einzel-Seed-Messung oben: die Drainagedichte-
-    /// Richtung (Luv/Lee) muss über verschiedene Inselformen dieselbe sein, sonst
-    /// misst man nur die Zufallslage der Gebirge. Print-only bis auf den Vergleich
-    /// der MITTLEREN Verhältnisse.
-    func testRainWeightLuvLeeIsSeedRobustDiagnostic() throws {
-        try skipUnlessMeasuring()
-        // GEPOOLT statt „Mittel der Verhältnisse": kleine, trockene Seeds haben
-        // Hälften ganz ohne Kanalzellen (Seed 555: 47 bzw. 11 Kanalzellen auf der
-        // ganzen Insel) — deren Einzel-Verhältnis ist 0 bzw. undefiniert und würde
-        // ein Mittel dominieren. Gepoolt zählt jede Insel mit ihrem Gewicht.
-        var chLuv = [false: 0, true: 0], chLee = [false: 0, true: 0]
-        var lLuv = [false: 0, true: 0], lLee = [false: 0, true: 0]
-        for seed in [UInt32(1337), 7, 99, 2024, 555, 42] {
-            for on in [false, true] {
-                let t = Terrain(config: cfg(n: 192, rainWeighted: on), seed: seed)
-                while t.years < 20_000 - 1e-6 { t.step(dtYears: 1000) }
-                let m = measure(t)
-                chLuv[on]! += m.chLuv; chLee[on]! += m.chLee
-                lLuv[on]! += m.landLuv; lLee[on]! += m.landLee
-                print(String(format: "[RAINSEED] Seed=%d gewichtet=%@ | Kanalzellen=%d " +
-                                     "Dichte Luv=%.4f Lee=%.4f Luv/Lee=%.3f",
-                             seed, on ? "an " : "aus", m.channels, m.dLuv, m.dLee,
-                             m.dLee > 0 ? m.dLuv / m.dLee : 0))
-            }
-        }
-        func pooled(_ on: Bool) -> Double {
-            (Double(chLuv[on]!) / Double(lLuv[on]!)) / (Double(chLee[on]!) / Double(lLee[on]!))
-        }
-        let rOff = pooled(false), rOn = pooled(true)
-        print(String(format: "[RAINSEED] gepoolte Drainagedichte Luv/Lee: aus=%.3f an=%.3f (×%.2f)",
-                     rOff, rOn, rOn / rOff))
-        XCTAssertGreaterThan(rOn, rOff * 1.05,
-                             "gewichteter Abfluss muss die Drainagedichte Richtung Luv verschieben")
-    }
-
-    private struct Metrics {
-        var channels = 0
-        var chLuv = 0, chLee = 0, landLuv = 0, landLee = 0
-        var dLuv = 0.0, dLee = 0.0
-        var relief = 0.0, reliefRobust = 0.0
-        var lakeFrac = 0.0, largestLake = 0
-        var rainLand = 0.0, rainSea = 0.0
-        /// Anteil der Landzellen an allen Zellen …
-        var landShare = 0.0
-        /// … gegen den Anteil der Tropfen-STARTS, die auf Land fallen
-        /// (= Σrain über Land / Σrain gesamt). Beide sind gleich, solange die
-        /// Starts gleichverteilt sind; gewichtet sinkt der Land-Anteil, weil es
-        /// über dem Meer am meisten regnet (relevant für
-        /// `hydraulicSkipWaterSpawns` — s. Doku).
-        var spawnLandShare = 0.0
-    }
-
-    /// Kanalzelle = Landzelle mit `areaMFD / cellArea ≥ renderMinCells` (die
-    /// Render-Definition aus `SimRender.WaterFieldRenderer`). Drainagedichte =
-    /// Anteil der Kanalzellen an den Landzellen der jeweiligen Hälfte
-    /// (Luv = West = Wind-Seite).
-    private func measure(_ t: Terrain) -> Metrics {
-        let cellArea = t.cfg.cellSize * t.cfg.cellSize
-        let creek = t.cfg.renderMinCells
-        let n = t.cfg.n
-        var m = Metrics()
-        var landLuv = 0, landLee = 0, chLuv = 0, chLee = 0
-        var rainLandSum = 0.0, rainSeaSum = 0.0, seaCells = 0
-        for k in 0..<t.cfg.count {
-            let west = (k % n) < n / 2
-            if t.hf[k] > t.cfg.sea && t.h[k] > t.cfg.sea {
-                if west { landLuv += 1 } else { landLee += 1 }
-                rainLandSum += t.rain[k]
-                if t.areaMFD[k] / cellArea >= creek {
-                    m.channels += 1
-                    if west { chLuv += 1 } else { chLee += 1 }
-                }
-            } else {
-                rainSeaSum += t.rain[k]; seaCells += 1
-            }
-        }
-        m.chLuv = chLuv; m.chLee = chLee; m.landLuv = landLuv; m.landLee = landLee
-        m.dLuv = landLuv == 0 ? 0 : Double(chLuv) / Double(landLuv)
-        m.dLee = landLee == 0 ? 0 : Double(chLee) / Double(landLee)
-        m.relief = t.landRelief()
-        m.reliefRobust = t.landReliefRobust()
-        let lake = t.lakeStats(depth: 0.03)
-        m.lakeFrac = lake.fraction; m.largestLake = lake.largest
-        m.rainLand = rainLandSum / Double(max(1, landLuv + landLee))
-        m.rainSea = rainSeaSum / Double(max(1, seaCells))
-        m.landShare = Double(landLuv + landLee) / Double(t.cfg.count)
-        m.spawnLandShare = rainLandSum / max(1e-9, rainLandSum + rainSeaSum)
-        return m
     }
 }

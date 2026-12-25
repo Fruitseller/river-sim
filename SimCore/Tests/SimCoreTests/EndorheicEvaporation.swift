@@ -1,7 +1,7 @@
 import XCTest
 @testable import SimCore
 
-/// Wächter + Messreihe zum Becken-Wasserhaushalt (Issue #11): ein geschlossenes
+/// Wächter zum Becken-Wasserhaushalt (Issue #11): ein geschlossenes
 /// Becken füllt sich nur so weit, wie sein ZUFLUSS die VERDUNSTUNG über der
 /// Seefläche trägt (`Terrain.capEndorheicBasins`, Kalibrier-Logbuch bei
 /// `SimConfig.endorheicEvapRatio`).
@@ -676,111 +676,5 @@ final class EndorheicEvaporation: XCTestCase {
                      crustWet, crustDry))
         XCTAssertLessThan(crustWet, 0.6 * crustDry,
                           "Salzkruste unter Wasser so stark wie auf der Pfanne")
-    }
-
-    // MARK: - Messreihe (Kalibrierung)
-
-    /// MESSREIHE: See-Anteil und Zahl/Fläche der verdunstungs-limitierten Becken
-    /// über κ. Kein Assert — die Zahlen stehen im Config-Logbuch und in
-    /// docs/endorheic-evaporation-measurements.md.
-    func testEvapRatioMeasurementDiagnostic() throws {
-        try skipUnlessMeasuring()
-        for kappa: Double in [0, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0] {
-            for seed: UInt32 in [1337, 42, 2024] {
-                var c = cfg(kappa: kappa)
-                if kappa == 0 { c.endorheicEvaporation = false }
-                let t = Terrain(config: c, seed: seed)
-                func line(_ tag: String) -> String {
-                    let any = t.lakeStats(), vis = t.lakeStats(depth: 0.03)
-                    let e = t.endorheicStats()
-                    let salt = t.saltCrust.reduce(0) { $0 + ($1 > 0.5 ? 1 : 0) }
-                    return String(format: "%@ See %.2f%%/%d sichtbar %.2f%% | Becken %d (W %d, T %d) Salz %d",
-                                  tag, any.fraction * 100, any.largest, vis.fraction * 100,
-                                  e.basins, e.water, e.dryBed, salt)
-                }
-                let gen = line("gen")
-                while t.years < 10_000 - 1e-6 { t.step(dtYears: 1000) }
-                print(String(format: "[EVAP] κ=%.2f seed %u: %@ → %@ relief %.4f",
-                             kappa, seed, gen, line("10k"), t.landReliefRobust()))
-            }
-        }
-    }
-
-    /// MESSREIHE: das natürliche κ der Landschaft — je gefülltem Becken das
-    /// Verhältnis ZUFLUSS zu SEEFLÄCHE (in Zellen; weil der Abfluss auf sein
-    /// Landmittel normiert ist, IST das das Einzugsgebiet-zu-Seefläche-
-    /// Verhältnis). Ein Becken wird gedeckelt, sobald κ über diesem Wert liegt.
-    /// Gemessen mit ausgeschalteter Verdunstung, damit die Becken auf ihrem
-    /// Vollstand stehen.
-    func testBasinRatioMeasurementDiagnostic() throws {
-        try skipUnlessMeasuring()
-        let big = ProcessInfo.processInfo.environment["RS_EVAP_N"].flatMap { Int($0) }
-        for seed: UInt32 in [1337, 42, 2024] {
-            var c = cfg(n: big ?? 256); c.endorheicEvaporation = false
-            if big != nil { c.enableProductionPerformance() }
-            let t = Terrain(config: c, seed: seed)
-            for target in (big != nil ? [0.0, 5000.0] : [0.0, 10_000.0]) {
-                while t.years < target - 1e-6 { t.step(dtYears: 1000) }
-                let cellArea = t.cfg.cellSize * t.cfg.cellSize
-                var seen = [Bool](repeating: false, count: t.cfg.count)
-                var basins: [(cells: Int, ratio: Double, depth: Double)] = []
-                for s in 0..<t.cfg.count where !seen[s] && t.hf[s] > t.cfg.sea && t.hf[s] > t.h[s] {
-                    let sill = t.hf[s]
-                    var stack = [s]; seen[s] = true
-                    var cells = 0, inflow = 0.0, maxDepth = 0.0
-                    while let k = stack.popLast() {
-                        cells += 1
-                        inflow = max(inflow, t.area[k])
-                        maxDepth = max(maxDepth, t.hf[k] - t.h[k])
-                        let i = k % t.cfg.n, j = k / t.cfg.n
-                        for dj in -1...1 {
-                            for di in -1...1 {
-                                let ni = i + di, nj = j + dj
-                                if ni < 0 || ni >= t.cfg.n || nj < 0 || nj >= t.cfg.n { continue }
-                                let nb = nj * t.cfg.n + ni
-                                if !seen[nb] && t.hf[nb] == sill && t.hf[nb] > t.h[nb] {
-                                    seen[nb] = true; stack.append(nb)
-                                }
-                            }
-                        }
-                    }
-                    basins.append((cells, inflow / cellArea / Double(cells), maxDepth))
-                }
-                basins.sort { $0.cells > $1.cells }
-                let top = basins.prefix(10).map {
-                    String(format: "%d Z ratio %.2f tief %.3f", $0.cells, $0.ratio, $0.depth)
-                }.joined(separator: " · ")
-                // Anteil der Ponding-FLÄCHE, die bei gegebenem κ gedeckelt würde.
-                let total = basins.reduce(0) { $0 + $1.cells }
-                let hit = [0.75, 1.0, 1.25, 1.5, 2.0, 3.0].map { k -> String in
-                    let c = basins.filter { $0.ratio < k }.reduce(0) { $0 + $1.cells }
-                    return String(format: "κ%.2f→%.0f%%", k, 100 * Double(c) / Double(max(1, total)))
-                }.joined(separator: " ")
-                print("[RATIO] seed \(seed) J\(Int(target)) n=\(t.cfg.n): \(basins.count) Becken, "
-                      + "\(total) Ponding-Zellen — \(top) | gedeckelte Fläche: \(hit)")
-            }
-        }
-    }
-
-    /// MESSREIHE: dasselbe in Produktionsauflösung (n=832) für einen Seed —
-    /// die Becken-Größenverteilung hängt an der Auflösung.
-    func testProductionResolutionMeasurementDiagnostic() throws {
-        try skipUnlessMeasuring()
-        for kappa: Double in [0, 1.0, 1.25, 1.5, 2.0, 3.0] {
-            var c = cfg(n: 832, kappa: kappa)
-            c.enableProductionPerformance()
-            if kappa == 0 { c.endorheicEvaporation = false }
-            let t = Terrain(config: c, seed: 1337)
-            var log = ""
-            for target in [0.0, 5000.0, 20000.0] {
-                while t.years < target - 1e-6 { t.step(dtYears: 1000) }
-                let s = t.lakeStats(), vis = t.lakeStats(depth: 0.03), e = t.endorheicStats()
-                let salt = t.saltCrust.reduce(0) { $0 + ($1 > 0.5 ? 1 : 0) }
-                log += String(format: " | J%.0fk See %.2f%%/%d sichtbar %.2f%% Becken %d (W %d, T %d) Salz %d",
-                              target / 1000, s.fraction * 100, s.largest, vis.fraction * 100,
-                              e.basins, e.water, e.dryBed, salt)
-            }
-            print("[EVAP832] κ=\(kappa)\(log) relief \(t.landReliefRobust())")
-        }
     }
 }

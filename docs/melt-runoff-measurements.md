@@ -36,7 +36,6 @@ swift test -c release --package-path SimCore \
     --filter testMeltRunoffMeasurementDiagnostic       # §B (Arme über die Zeit)
     --filter testMeltRunoffIsSeedRobustDiagnostic      # §C/§D/§E (gepoolt)
     --filter testSnowyIslandScanDiagnostic             # §A (Reichweite)
-    --filter testRunoffWeightCostDiagnostic            # §J (Kosten)
 RS_MEAS_N=640 RS_MEAS_YEARS=50000 swift test … --filter testMeltRunoffMeasurementDiagnostic  # §G
 ```
 
@@ -374,7 +373,8 @@ Grün geblieben sind insbesondere: `LongRunCollapse` (100k Jahre),
 
 ## J) Kosten
 
-`testRunoffWeightCostDiagnostic`, n = 832, Seed 1337 (dieser Linux-Host, 4 Kerne):
+`testRunoffWeightCostDiagnostic` (zuletzt `git show 9b200936:SimCore/Tests/SimCoreTests/MeltRunoff.swift`),
+n = 832, Seed 1337 (dieser Linux-Host, 4 Kerne):
 
 ```
 computeRain je Schritt: mit Schmelze 4.60 ms · ohne 1.73 ms (Aufschlag 2.87 ms)

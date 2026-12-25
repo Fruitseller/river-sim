@@ -4,10 +4,9 @@ Belegt den Becken-Wasserhaushalt aus `Terrain.capEndorheicBasins`: ein
 geschlossenes Becken füllt sich nur so weit, wie sein **Zufluss** die
 **Verdunstung über der Seefläche** trägt. Kalibrier-Logbuch mit den gewählten
 Werten: `SimConfig.endorheicEvaporation` … `endorheicSaltMinDepth`.
-Reproduzieren: `RS_MEASURE=1 swift test -c release --package-path SimCore
---filter <Diagnose>` (die Messreihen sind
-`XCTSkip`-geschützte Tests in `Tests/SimCoreTests/EndorheicEvaporation.swift`,
-`RS_EVAP_N=832` schaltet die Ratio-Messung auf Produktionsauflösung).
+Die Messläufe sind beantwortet und stehen in
+`git show 9b200936:SimCore/Tests/SimCoreTests/EndorheicEvaporation.swift`
+(`RS_EVAP_N=832` schaltete die Ratio-Messung auf Produktionsauflösung).
 
 ## Bilanz in einer Zeile
 
@@ -28,7 +27,7 @@ selbst fällt, steckt schon in `A_zu` → der Bedarf ist die BRUTTO-Verdunstung.
 
 ## §A Welche Verhältnisse hat die Landschaft überhaupt?
 
-`testBasinRatioMeasurementDiagnostic` misst je gefülltem Becken (Verdunstung
+`testBasinRatioMeasurementDiagnostic` maß je gefülltem Becken (Verdunstung
 aus, Becken also auf Vollstand) `Zufluss / Seefläche` in Zellen — genau die
 Größe, gegen die κ antritt. Die zehn größten Becken:
 

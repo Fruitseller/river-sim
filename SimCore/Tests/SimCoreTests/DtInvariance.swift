@@ -372,76 +372,7 @@ final class DtInvariance: XCTestCase {
         }
     }
 
-
-    /// Hängt die Rest-Abhängigkeit der Pfützen-Verlandung an der
-    /// Relaxationsform oder an ihren SCHWELLEN (Tiefen-Gate, See-Kern-Gate)?
-    /// Antwort (s. docs §5): am See-Kern-Gate.
-    func testPuddleGateProbeDiagnostic() throws {
-        try skipUnlessMeasuring()
-        let variants: [(String, (inout SimConfig) -> Void)] = [
-            ("Pfütze aus     ", { $0.puddleFillYears = 0 }),
-            ("Pfütze an      ", { _ in }),
-            ("ohne Gates     ", { $0.puddleFillDepth = 10; $0.puddleLakeCoreCells = 1 << 28 }),
-            ("ohne Tiefen-Gate", { $0.puddleFillDepth = 10 }),
-            ("ohne Kern-Gate ", { $0.puddleLakeCoreCells = 1 << 28 }),
-        ]
-        for (name, apply) in variants {
-            var line = name + "|"
-            for dt in [10.0, 240.0, 2000.0] {
-                let m = DtInvariance.run(seed: 1337, dt: dt) { c in
-                    c.hydraulicPerYear = 0
-                    c.meanderEnabled = false; c.braidingEnabled = false
-                    c.hillDiffusion = 0; c.waveRelax = 0
-                    c.upliftPer100y = 0; c.upliftDecayStartPer100y = 0
-                    c.upliftDecayFloorPer100y = 0; c.reliefServoPer100y = 0
-                    apply(&c)
-                }
-                line += String(format: "  dt %5.0f: lake %.4f", dt, m.lakeFraction)
-            }
-            print(line)
-        }
-    }
-
     // MARK: - Messreihen (nur mit RS_MEASURE=1, s. docs/dt-invariance-measurements.md)
-
-    /// Die Tabelle für `docs/`: momentan gemessen (Laufende) gegen zeitgemittelt.
-    func testDtSpreadDiagnostic() throws {
-        try skipUnlessMeasuring()
-        for seed in [UInt32(1337), 4242] {
-            for dt in [10.0, 240.0, 2000.0] {
-                var c = SimConfig(); c.n = 192; c.world = calibrationWorld
-                let t = Terrain(config: c, seed: seed)
-                while t.years < 20_000 - 1e-9 { t.step(dtYears: min(dt, 20_000 - t.years)) }
-                let stale = t.lakeStats(depth: 0.01).fraction
-                let now = DtInvariance.metrics(t)
-                let avg = DtInvariance.run(seed: seed, dt: dt)
-                print(String(format: "seed %4d dt %6.0f | Ende: ", Int(seed), dt) + now.line
-                      + String(format: " (hf veraltet: %.4f)", stale)
-                      + " | Mittel: " + avg.line)
-            }
-        }
-    }
-
-    /// Zeitreihe des Ponding-Aufbaus — der Beleg, dass der momentane Seeanteil
-    /// innerhalb EINES Laufs um mehr als den Faktor 2 schwankt.
-    func testLakeTrajectoryDiagnostic() throws {
-        try skipUnlessMeasuring()
-        for dt in [250.0, 2000.0] {
-            var c = SimConfig(); c.n = 192; c.world = calibrationWorld
-            let t = Terrain(config: c, seed: 1337)
-            print(String(format: "== dt %.0f ==", dt))
-            var next = 1000.0
-            while t.years < 20_000 - 1e-9 {
-                t.step(dtYears: min(dt, 20_000 - t.years))
-                guard t.years >= next - 1e-9 else { continue }
-                next += 1000
-                t.computeFlow()
-                let s = t.lakeStats(depth: 0.01)
-                print(String(format: "  %6.0f J. | lake %.4f | größter See %5d Zellen",
-                             t.years, s.fraction, s.largest))
-            }
-        }
-    }
 
     /// Der Rest-Unterschied skaliert mit den TROPFEN JE ABFLUSS-UPDATE — die
     /// Signatur der Operator-Splitting-Drift (bewusst nicht Teil von #2).
@@ -459,30 +390,6 @@ final class DtInvariance: XCTestCase {
                 print(String(format: "Tropfen/Jahr %.1f dt %6.0f | lake %.4f",
                              rate, dt, m.lakeFraction))
             }
-        }
-    }
-
-    /// Welcher Pass hält das Ponding in Schach? (Ablation, Seed 1337.)
-    func testLakeAblationDiagnostic() throws {
-        try skipUnlessMeasuring()
-        let variants: [(String, (inout SimConfig) -> Void)] = [
-            ("default         ", { _ in }),
-            ("ohne Braiding   ", { $0.braidingEnabled = false }),
-            ("ohne Mäander    ", { $0.meanderEnabled = false }),
-            ("ohne Pfützenfüll", { $0.puddleFillYears = 0 }),
-            ("ohne Droplets   ", { $0.hydraulicPerYear = 0 }),
-        ]
-        for (name, apply) in variants {
-            var line = name + "|"
-            for dt in [240.0, 2000.0] {
-                var c = SimConfig(); c.n = 192; c.world = calibrationWorld; apply(&c)
-                let t = Terrain(config: c, seed: 1337)
-                while t.years < 20_000 - 1e-9 { t.step(dtYears: min(dt, 20_000 - t.years)) }
-                t.computeFlow()
-                let s = t.lakeStats(depth: 0.01)
-                line += String(format: "  dt %4.0f: lake %.4f max %5d", dt, s.fraction, s.largest)
-            }
-            print(line)
         }
     }
 }

@@ -17,8 +17,11 @@ Schrittweiten `dt ∈ {10, 240, 2000}`.
 swift test -c release --package-path SimCore \
     --filter DtInvariance                                  # Wächter
 RS_MEASURE=1 swift test -c release --package-path SimCore \
-    --filter Diagnostic # Messreihen
+    --filter testSplittingScalesWithDropRateDiagnostic     # Messreihe zu §5
 ```
+
+Die übrigen Messläufe (§1, §4, Ablation und Gates in §5) sind beantwortet und stehen in
+`git show 9b200936:SimCore/Tests/SimCoreTests/DtInvariance.swift`.
 
 Kennzahlen:
 

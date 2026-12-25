@@ -27,8 +27,7 @@ import XCTest
 /// Inseln haben überhaupt Schmelze), der Deckel des Beitrags
 /// (`testMeltContributionIsCappedAtTheLocalRain` und, für die Kombination aus
 /// Einlagerung und Renormierung,
-/// `testMeltContributionStaysCappedWithSolidWithholding`) und die Kosten
-/// (`testRunoffWeightCostDiagnostic`).
+/// `testMeltContributionStaysCappedWithSolidWithholding`). Kosten: Messreihe §J.
 final class MeltRunoff: XCTestCase {
 
     // MARK: - Konfigurationen der vier Arme
@@ -579,7 +578,7 @@ final class MeltRunoff: XCTestCase {
             "Schmelzwasser kostet Salzpfannen-Seeds (an \(playaOn) gegen aus \(playaOff))")
     }
 
-    // MARK: - Invarianten: Determinismus, dt, Kosten
+    // MARK: - Invarianten: Determinismus, dt
 
     func testMeltRunoffIsDeterministic() {
         let a = Terrain(config: cfg(n: 96, arm: .renorm), seed: 4242)
@@ -607,31 +606,5 @@ final class MeltRunoff: XCTestCase {
         XCTAssertEqual(t.runoffWeight, ref, "das Gewicht darf nicht an dt hängen")
         t.computeFlow(dtYears: 1)
         XCTAssertEqual(t.runoffWeight, ref, "das Gewicht darf nicht an dt hängen")
-    }
-
-    /// Kosten des neuen Passes je `step()` in Produktionsauflösung — gemessen
-    /// statt geschätzt (dieselbe Doktrin wie bei `updateHeightBands` und
-    /// `updateClimate`). Er hängt an `computeRain`, läuft also einmal je Schritt.
-    func testRunoffWeightCostDiagnostic() throws {
-        try skipUnlessMeasuring()
-        var c = SimConfig(); c.n = 832; c.world = calibrationWorld
-        let t = Terrain(config: c, seed: 1337)
-        t.step(dtYears: 1000)
-        let rounds = 100
-        var clock = Date()
-        for _ in 0..<rounds { t.computeRain() }
-        let withMelt = -clock.timeIntervalSinceNow * 1000 / Double(rounds)
-        var c2 = c; c2.meltRunoffEnabled = false
-        let t2 = Terrain(config: c2, seed: 1337)
-        t2.step(dtYears: 1000)
-        clock = Date()
-        for _ in 0..<rounds { t2.computeRain() }
-        let rainOnly = -clock.timeIntervalSinceNow * 1000 / Double(rounds)
-        clock = Date()
-        for _ in 0..<10 { t.step(dtYears: 100) }
-        let stepMs = -clock.timeIntervalSinceNow * 1000 / 10
-        print(String(format: "[#36] n=832 computeRain je Schritt: mit Schmelze %.2f ms · "
-                             + "ohne %.2f ms (Aufschlag %.2f ms) — ganzer step() %.1f ms",
-                     withMelt, rainOnly, withMelt - rainOnly, stepMs))
     }
 }

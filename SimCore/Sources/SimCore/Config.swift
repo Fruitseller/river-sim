@@ -521,7 +521,7 @@ public struct SimConfig: Sendable, Codable, Equatable {
     // fährt genau das (dasselbe Becken, κ feucht/trocken).
     public var endorheicEvaporation = true
     // κ. ZUERST GEMESSEN, was die Landschaft überhaupt für Verhältnisse hat
-    // (`EndorheicEvaporation.testBasinRatioMeasurementDiagnostic`, n=256, Zufluss
+    // (`docs/endorheic-evaporation-measurements.md` §A, n=256, Zufluss
     // in Zellen je Seezelle = genau das Verhältnis, gegen das κ antritt):
     // die GROSSEN Becken liegen bei 1.7 … 5.1 (Seed 1337: 2194 Z → 3.02 bei der
     // Generierung, 5172 Z → 1.74 bei 10k; Seed 42: 743 Z → 4.79; Seed 2024:
@@ -1066,8 +1066,7 @@ public struct SimConfig: Sendable, Codable, Equatable {
     ///
     /// Sweep (n=192, Seed 1337, Produktionspfad; Saumbreite / Landanteil bei
     /// Jahr 0: sichtbar (Deckung > 0.05) / Rampe (> `snowBandCoverStart`) / voll
-    /// (≥ `snowBandCoverFull`); Rohdaten `docs/climate-snow-measurements.md` §2,
-    /// Wächter `ClimateSnow.testMeltRateSweepDiagnostic`):
+    /// (≥ `snowBandCoverFull`); Rohdaten `docs/climate-snow-measurements.md` §2):
     ///   c = 0.02 → 0.0692 Einheiten · 9.08 % / 1.65 % / 0.74 %
     ///   c = 0.06 → 0.0231 Einheiten · 4.98 % / 1.38 % / 0.73 %   ← gewählt
     ///   c = 0.20 → 0.0069 Einheiten · 2.35 % / 1.30 % / 0.73 %
