@@ -2,7 +2,7 @@
 
 use std::ffi::OsString;
 use std::fs::{File, TryLockError};
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -11,12 +11,13 @@ pub fn file() -> PathBuf {
     folder(|v| std::env::var_os(v).filter(|v| !v.is_empty())).join("welt.rsworld")
 }
 
-/// Plätze für Sicherungen: zwei, zu denen es zurückgeht, einer für die Welt im Bild und einer für eine, die wartet.
-pub const SLOTS: usize = 4;
+/// Plätze für Sicherungen, je rund 108 MB: vier geformte Inseln, die Welt im Bild und ihr Stand vor dem letzten Sprung.
+/// Ohne Sprung passt noch eine fünfte. Danach fragt das Spiel, welche weicht (`Tasks::crowded`).
+pub const SLOTS: usize = 6;
 
 /// Eine Sicherung neben dem Spielstand und im selben Format. Was auf welchem Platz liegt, weiß `Tasks`.
 pub fn back(file: &Path, slot: usize) -> PathBuf {
-    file.with_file_name(["zurueck-a.rsworld", "zurueck-b.rsworld", "zurueck-c.rsworld", "zurueck-d.rsworld"][slot])
+    file.with_file_name(format!("zurueck-{}.rsworld", ["a", "b", "c", "d", "e", "f"][slot]))
 }
 
 /// Der Spielstand, den das letzte F5 über einen fremden ersetzte.
@@ -69,6 +70,24 @@ pub fn left(file: &Path) -> Vec<(usize, bool)> {
     let mut all: Vec<_> = (0..SLOTS).filter_map(written).filter(|(at, _)| *at > year(21)).collect();
     all.sort_by(|a, b| b.cmp(a));
     all.into_iter().map(|(at, slot)| (slot, at > year(25))).collect()
+}
+
+/// Insel, Jahr und Alter der Sicherung auf diesem Platz, ohne die 100 MB zu lesen. `None`: Der Anfang ist nicht der einer
+/// Welt. Das Datum der Datei sagt nur ihren Rang ([`rank`]), wann sie entstand, sagt das System extra. macOS zieht das nach,
+/// wenn ein älterer Rang kommt: Was vor 2000 liegt, ist keine Auskunft.
+pub fn describe(file: &Path, slot: usize) -> Option<(u32, f64, Option<SystemTime>)> {
+    let mut f = File::open(back(file, slot)).ok()?;
+    let mut read = |skip: u64| {
+        let mut bytes = [0; 12];
+        f.seek(SeekFrom::Current(skip as i64)).and_then(|_| f.read_exact(&mut bytes)).ok().map(|()| bytes)
+    };
+    // Hinter dem Kopf die Einstellungen, davor ihre Länge, dann Seed und Jahr (`WorldSnapshot.encode`).
+    let long = u32::from_le_bytes(read(HEAD)?[..4].try_into().ok()?);
+    let world = read(u64::from(long).checked_sub(8)?)?;
+    let (seed, year) = world.split_at(4);
+    let year = f64::from_le_bytes(year.try_into().ok()?);
+    let at = f.metadata().and_then(|m| m.created()).ok().filter(|at| *at > self::year(30));
+    (year.is_finite() && year >= 0.0).then_some((u32::from_le_bytes(seed.try_into().ok()?), year, at))
 }
 
 /// Der 1. Januar so viele Jahre nach 1970, auf einen Tag genau.

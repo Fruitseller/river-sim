@@ -17,7 +17,7 @@ use egui::{Context, Event, Id, Modifiers, PointerButton, Pos2, RawInput, Rect, T
 use glam::Vec2;
 use renderer::Gpu;
 
-use crate::game::{Action, Hud};
+use crate::game::{Action, Hud, Yield};
 
 pub use paint::Paint;
 #[cfg(any(test, target_os = "macos"))]
@@ -51,11 +51,14 @@ enum Held {
 }
 
 /// Fenster und offene Teile, wie sie die Panels sehen und ändern.
+#[derive(Default)]
 struct State {
     menu: Option<Menu>,
     help: bool,
     /// „Beenden?" ist offen.
     leaving: bool,
+    /// Eine andere Frage ist offen ([`Hud::choice`]).
+    choosing: bool,
     /// Der Regler für den Radius ist gefasst.
     sizing: bool,
     /// Hat der Mensch schon etwas getan? Bis dahin steht unten ein Hinweis.
@@ -64,8 +67,8 @@ struct State {
     frame_ms: f32,
 }
 
-/// Menü, Hilfe, „Beenden?", ausgeblendet.
-type Open = (Option<Menu>, bool, bool, bool);
+/// Menü, Hilfe, „Beenden?", eine andere Frage, ausgeblendet.
+type Open = (Option<Menu>, bool, bool, bool, bool);
 
 /// Die Panels eines Aufbaus, die Klicks nehmen (logische Pixel).
 #[derive(Clone, Default)]
@@ -118,7 +121,7 @@ impl Ui {
             held: Held::Nobody,
             shift: false,
             hidden: false,
-            state: State { menu: None, help: false, leaving: false, sizing: false, used: false, frame_ms: 0.0 },
+            state: State::default(),
             scale: 1.0,
             parts: Vec::new(),
             textures: TexturesDelta::default(),
@@ -143,7 +146,7 @@ impl Ui {
         };
         input.viewports.entry(ViewportId::ROOT).or_default().native_pixels_per_point = Some(scale);
         let (mut wanted, hidden, state) = (Vec::new(), self.hidden, &mut self.state);
-        state.sizing = false;
+        (state.sizing, state.choosing) = (false, hud.choice.is_some());
         let output = self.ctx.run_ui(input, |ui| {
             panels::show(ui.ctx(), hud, state, hidden, &mut wanted);
         });
@@ -158,7 +161,7 @@ impl Ui {
     }
 
     fn open(&self) -> Open {
-        (self.state.menu, self.state.help, self.state.leaving, self.hidden)
+        (self.state.menu, self.state.help, self.state.leaving, self.state.choosing, self.hidden)
     }
 
     /// Steht alles, was offen ist, an seinem Platz?
@@ -199,14 +202,14 @@ impl Ui {
 
     /// Liegt dieser Ort (Bildschirm-Pixel) auf der Oberfläche?
     pub fn over(&self, at: Vec2) -> bool {
-        // „Beenden?" liegt über allem.
-        self.state.leaving || self.on(&self.panels.places, at)
+        // Eine Frage liegt über allem.
+        self.asking() || self.on(&self.panels.places, at)
     }
 
     /// Liegt zwischen diesen Ecken (Bildschirm-Pixel, links oben und rechts unten) Oberfläche?
     pub fn touches(&self, low: Vec2, high: Vec2) -> bool {
         let area = Rect::from_min_max(self.logical(low), self.logical(high));
-        self.state.leaving || self.panels.places.iter().any(|r| r.intersects(area))
+        self.asking() || self.panels.places.iter().any(|r| r.intersects(area))
     }
 
     fn on(&self, places: &[Rect], at: Vec2) -> bool {
@@ -292,7 +295,7 @@ impl Ui {
         (self.state.menu, self.state.used) = (None, true);
     }
 
-    /// Esc schließt, was offen ist, dann bricht es den Zeitsprung ab, erst dann fragt es, ob
+    /// Esc schließt, was offen ist, und sagt ab, wonach gefragt ist, dann bricht es den Zeitsprung ab, erst dann fragt es, ob
     /// das Spiel enden soll. Ohne Welt endet es sofort.
     pub fn escape(&mut self, hud: &Hud) -> Option<Request> {
         let s = &mut self.state;
@@ -301,6 +304,8 @@ impl Ui {
         }
         if s.leaving || s.help || s.menu.is_some() {
             (s.leaving, s.help, s.menu) = (false, false, None);
+        } else if hud.choice.is_some() {
+            return Some(Request::Act(Action::Yield(Yield::Nothing)));
         } else if hud.jump.is_some() {
             return Some(Request::Act(Action::CancelJump));
         } else {
@@ -320,9 +325,9 @@ impl Ui {
         None
     }
 
-    /// Fragt „Beenden?" gerade? Dann gelten keine anderen Tasten.
+    /// Steht gerade eine Frage da? Dann gelten keine anderen Tasten.
     pub fn asking(&self) -> bool {
-        self.state.leaving
+        self.state.leaving || self.state.choosing
     }
 }
 

@@ -9,12 +9,11 @@ use egui::{
 
 use sim::Tool;
 
-use super::format::{decimal, radius, years};
+use super::format::{decimal, radius, worlds, years};
 use super::icons::{self, Icon};
 use super::{Menu, NOWHERE, Request, State, id};
-use crate::game::{Action, Hud, JUMPS, RADIUS, SPEEDS, STRENGTH};
+use crate::game::{Action, Choice, Hud, JUMPS, RADIUS, SPEEDS, STRENGTH, Yield};
 use crate::outlook;
-use crate::tasks::Way;
 use crate::tools::TOOLS;
 
 /// Abstand der Panels zum Fensterrand und voneinander.
@@ -29,6 +28,7 @@ const TOOL: Vec2 = vec2(38.0, 44.0);
 const TOOL_GAP: f32 = 6.0;
 const BAR_HEIGHT: f32 = 28.0;
 const MENU_WIDTH: f32 = 226.0;
+const WORLDS_WIDTH: f32 = 400.0;
 const ROW: f32 = 32.0;
 
 const TEXT: Color32 = Color32::from_rgb(236, 242, 247);
@@ -119,6 +119,8 @@ pub fn show(ctx: &Context, hud: &Hud, state: &mut State, hidden: bool, out: &mut
     messages(ctx, hud, state, hidden, out);
     if state.leaving {
         leave(ctx, hud, state, out);
+    } else if let Some(choice) = &hud.choice {
+        choose(ctx, choice, out);
     }
 }
 
@@ -177,7 +179,22 @@ fn press(ui: &Ui, rect: Rect, name: &str, enabled: bool) -> Response {
 
 /// Zeile eines Menüs: links der Name, rechts die Taste.
 fn row(ui: &Ui, rect: Rect, name: &str, key: &str, enabled: bool, chosen: bool) -> bool {
-    let r = press(ui, rect, name, enabled);
+    line(ui, rect, name, [name, key], enabled, chosen)
+}
+
+/// Zeile für eine Welt, rechts steht ihr Alter. Zwei können gleich heißen: `what` sagt, wohin ein Klick führt, sonst ginge der
+/// auf die eine in die andere.
+fn world_row(ui: &Ui, rect: Rect, what: &impl std::fmt::Debug, [name, age]: &[String; 2], enabled: bool) -> bool {
+    line(ui, rect, &key(what), [name, age], enabled, false)
+}
+
+/// Kennung dieser Zeile.
+pub fn key(what: &impl std::fmt::Debug) -> String {
+    format!("{what:?}")
+}
+
+fn line(ui: &Ui, rect: Rect, id: &str, [name, key]: [&str; 2], enabled: bool, chosen: bool) -> bool {
+    let r = press(ui, rect, id, enabled);
     if enabled {
         plate(ui, rect, &r, chosen);
     }
@@ -381,18 +398,19 @@ fn bar(ctx: &Context, state: &mut State) {
 fn menu(
     ctx: &Context,
     name: &str,
+    width: f32,
     head: &str,
     foot: &str,
     rows: usize,
     content: impl FnOnce(&Ui, &dyn Fn(usize) -> Rect),
 ) {
-    let note = ctx.fonts_mut(|f| f.layout(foot.into(), plain(11.5), DIM, MENU_WIDTH - 20.0));
+    let note = ctx.fonts_mut(|f| f.layout(foot.into(), plain(11.5), DIM, width - 20.0));
     let below = if foot.is_empty() { 0.0 } else { note.size().y + 12.0 };
-    let size = vec2(MENU_WIDTH, 26.0 + rows as f32 * ROW + below);
+    let size = vec2(width, 26.0 + rows as f32 * ROW + below);
     let offset = vec2(-EDGE, EDGE + BAR_HEIGHT + 10.0 + GAP);
     card(ctx, name, Align2::RIGHT_TOP, offset, size, |ui, rect| {
         text(ui.painter(), rect.min + vec2(10.0, 2.0), Align2::LEFT_TOP, head, plain(11.5), DIM);
-        content(ui, &|k| Rect::from_min_size(rect.min + vec2(0.0, 24.0 + k as f32 * ROW), vec2(MENU_WIDTH, ROW - 2.0)));
+        content(ui, &|k| Rect::from_min_size(rect.min + vec2(0.0, 24.0 + k as f32 * ROW), vec2(width, ROW - 2.0)));
         ui.painter().galley(rect.left_bottom() + vec2(10.0, -note.size().y - 1.0), note, DIM);
     });
 }
@@ -410,17 +428,25 @@ fn open(hud: &Hud) -> bool {
 fn jump_menu(ctx: &Context, hud: &Hud, state: &mut State, out: &mut Vec<Request>) {
     let free = free(hud);
     let mut foot = String::from("So schnell der Rechner kann. Esc bricht ab, was bis dahin geschah, bleibt.");
-    if let Some((_, entry)) = hud.rewind.iter().find(|(way, _)| *way == Way::Last) {
-        foot += &format!(" „{entry}“ gilt bis zum nächsten Sprung oder Wechsel.");
+    // Während eines Sprungs führt keine Zeile irgendwohin, und im kleinen Fenster steht unten schon sein Fortschritt.
+    let ways = if hud.jump.is_none() { &hud.rewind[..] } else { &[] };
+    let names = worlds(&ways.iter().map(|entry| (entry.name.as_str(), entry.at)).collect::<Vec<_>>());
+    if let Some(k) = ways.iter().position(|entry| entry.ends) {
+        let [name, age] = &names[k];
+        let twin = names.iter().filter(|[other, _]| other == name).count() > 1;
+        let age = if twin && !age.is_empty() { format!(" ({age})") } else { String::new() };
+        foot += &format!(" „{name}“{age} gilt bis zum nächsten Sprung oder Wechsel.");
     }
-    let rows = JUMPS.len() + hud.rewind.len().max(1);
-    menu(ctx, "menü sprung", "Die Insel altern lassen", &foot, rows, |ui, place| {
-        if hud.rewind.is_empty() {
+    let rows = JUMPS.len() + ways.len().max(1);
+    // Mit Welten darin steht rechts noch, wie alt sie sind.
+    let width = if ways.is_empty() { MENU_WIDTH } else { WORLDS_WIDTH };
+    menu(ctx, "menü sprung", width, "Die Insel altern lassen", &foot, rows, |ui, place| {
+        if ways.is_empty() {
             row(ui, place(JUMPS.len()), "Zurück vor den Sprung", "", false, false);
         }
-        for (k, (way, entry)) in hud.rewind.iter().enumerate() {
-            if row(ui, place(JUMPS.len() + k), entry, "", free, false) {
-                out.push(Request::Act(Action::Rewind(*way)));
+        for (k, entry) in ways.iter().enumerate() {
+            if world_row(ui, place(JUMPS.len() + k), entry, &names[k], free) {
+                out.push(Request::Act(Action::Rewind(entry.way)));
                 state.menu = None;
             }
         }
@@ -437,7 +463,7 @@ fn world_menu(ctx: &Context, hud: &Hud, state: &mut State, out: &mut Vec<Request
     let head = hud.seed.map_or("Geladener Spielstand".into(), |s| format!("Insel {s}"));
     let free = free(hud);
     let foot = "Es gibt einen Spielstand; Speichern ersetzt ihn.";
-    menu(ctx, "menü welt", &head, foot, 4, |ui, place| {
+    menu(ctx, "menü welt", MENU_WIDTH, &head, foot, 4, |ui, place| {
         let entries =
             [("Speichern", "F5", Action::Save), ("Laden", "F9", Action::Load), ("Neue Insel", "", Action::NewIsland)];
         for (k, (name, key, action)) in entries.into_iter().enumerate() {
@@ -454,7 +480,7 @@ fn world_menu(ctx: &Context, hud: &Hud, state: &mut State, out: &mut Vec<Request
 
 fn camera_menu(ctx: &Context, hud: &Hud, state: &mut State, out: &mut Vec<Request>) {
     let foot = if hud.flying { "W A S D fliegen, Q E tiefer und höher, Shift schnell." } else { "" };
-    menu(ctx, "menü kamera", "Ansichten", foot, 4, |ui, place| {
+    menu(ctx, "menü kamera", MENU_WIDTH, "Ansichten", foot, 4, |ui, place| {
         for (k, name) in ["Diorama", "Tal", "Nah"].into_iter().enumerate() {
             if row(ui, place(k), name, &format!("F{}", k + 1), true, false) {
                 out.push(Request::Act(Action::View(k)));
@@ -635,6 +661,39 @@ fn leave(ctx: &Context, hud: &Hud, state: &mut State, out: &mut Vec<Request>) {
             }
         }
     });
-    // Die Frage verdunkelt alles und nimmt jeden Klick, auch noch in dem Bild, das sie schließt.
+    take_all(ctx);
+}
+
+/// Eine Frage verdunkelt alles und nimmt jeden Klick, auch noch in dem Bild, das sie schließt.
+fn take_all(ctx: &Context) {
     ctx.data_mut(|d| d.get_temp_mut_or_default::<super::Panels>(shown()).places.push(Rect::EVERYTHING));
+}
+
+/// Eine Welt ginge verloren: Der Spieler sagt, ob und welche.
+fn choose(ctx: &Context, choice: &Choice, out: &mut Vec<Request>) {
+    let frame = glass().inner_margin(18.0);
+    egui::Modal::new(id("wahl")).frame(frame).backdrop_color(Color32::from_black_alpha(90)).show(ctx, |ui| {
+        let p = ui.painter().clone();
+        let galley = p.layout(choice.text.clone(), plain(13.0), DIM, WORLDS_WIDTH);
+        let top = 28.0 + galley.size().y + 12.0;
+        let size = vec2(WORLDS_WIDTH, top + choice.rows.len() as f32 * ROW + 40.0);
+        let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+        text(&p, rect.min, Align2::LEFT_TOP, choice.title, bold(17.0), TEXT);
+        p.galley(rect.min + vec2(0.0, 28.0), galley, DIM);
+        let names = worlds(&choice.rows.iter().map(|(name, at, _)| (name.as_str(), *at)).collect::<Vec<_>>());
+        for (k, line) in choice.rows.iter().enumerate() {
+            let place = Rect::from_min_size(rect.min + vec2(0.0, top + k as f32 * ROW), vec2(WORLDS_WIDTH, ROW - 2.0));
+            p.rect_filled(place, 7, HOVER);
+            if world_row(ui, place, line, &names[k], true) {
+                out.push(Request::Act(Action::Yield(line.2)));
+            }
+        }
+        let place = Rect::from_min_max(rect.max - vec2(92.0, 32.0), rect.max);
+        p.rect_filled(place, 7, ACCENT);
+        if press(ui, place, "Abbrechen", true).clicked() {
+            out.push(Request::Act(Action::Yield(Yield::Nothing)));
+        }
+        text(&p, place.center(), Align2::CENTER_CENTER, "Abbrechen", plain(13.0), Color32::from_rgb(14, 22, 30));
+    });
+    take_all(ctx);
 }

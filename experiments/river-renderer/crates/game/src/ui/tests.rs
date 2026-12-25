@@ -1,9 +1,9 @@
 //! Die Oberfläche ohne Fenster und GPU: Sie bekommt dieselben Aufrufe wie im Spiel.
 
 use super::*;
-use crate::game::Leap;
+use crate::game::{Choice, Leap};
 use crate::notice::Notice;
-use crate::tasks::Way;
+use crate::tasks::{Entry, Way};
 use crate::tools::TOOLS;
 
 /// Fenster in logischen Pixeln (das kleinste, ein Notebook, ein großer Schirm) und Skalierung.
@@ -39,6 +39,7 @@ fn hud() -> Hud {
         flying: false,
         jump: None,
         rewind: Vec::new(),
+        choice: None,
         change: None,
         seed: Some(1337),
         notice: None,
@@ -349,17 +350,15 @@ fn menus_open_act_and_close() {
         ("Zeitsprung", "Insel 42, Jahr 500", Action::Rewind(Way::Other)),
         ("Zeitsprung", "Zum aufgehobenen Spielstand", Action::Rewind(Way::Former)),
     ];
-    let ways = cases.iter().filter_map(|(_, entry, action)| match action {
-        Action::Rewind(way) => Some((*way, entry.to_string())),
-        _ => None,
-    });
-    let ways: Vec<_> = ways.collect();
+    let way = |name: &str, action| if let Action::Rewind(way) = action { Some(entry(way, name)) } else { None };
+    let ways: Vec<_> = cases.iter().filter_map(|&(_, name, action)| way(name, action)).collect();
     for (menu, entry, action) in cases {
+        let entry = way(entry, action).map_or(entry.into(), |way| panels::key(&way));
         let mut b = Bench::usual();
         b.hud.rewind = ways.clone();
         assert_eq!(b.click(menu), []);
         b.settle();
-        assert_eq!(b.click(entry), act(action), "{entry}");
+        assert_eq!(b.click(&entry), act(action), "{entry}");
         assert!(b.ui.state.menu.is_none(), "{menu} bleibt offen");
     }
     // Der freie Flug lässt sein Menü offen: Darin steht, wie er geht.
@@ -368,6 +367,41 @@ fn menus_open_act_and_close() {
     b.settle();
     assert_eq!(b.click("Freier Flug"), act(Action::Fly));
     assert_eq!(b.ui.state.menu, Some(Menu::Camera));
+}
+
+/// Zwei Welten heißen gleich, im Menü wie in der Frage: Jeder Klick führt in die, auf die er zeigt.
+#[test]
+fn rows_of_one_name_lead_to_their_own_worlds() {
+    let now = std::time::SystemTime::now();
+    for at in [[Some(now), Some(now - std::time::Duration::from_secs(20))], [None, None]] {
+        let mut b = Bench::usual();
+        let ways = [Way::Last, Way::Other, Way::Waiting(3), Way::Waiting(4)];
+        let name = "Insel 1337, Jahr 0";
+        b.hud.rewind = ways.iter().zip(at.iter().cycle()).map(|(&way, &at)| Entry { at, ..entry(way, name) }).collect();
+        let choices = [Yield::World(3), Yield::World(4), Yield::Shown];
+        let rows: Vec<_> = choices.iter().zip(at.iter().cycle()).map(|(&to, &at)| (name.into(), at, to)).collect();
+        let choice = Choice { title: "Welche?", text: "Eine davon.".into(), rows };
+        // Nach den Orten auf dem Schirm, nicht nach der Kennung: Die Zeilen stehen in ihrer Reihenfolge.
+        let rows = |b: &mut Bench| -> Vec<Pos2> {
+            let all = b.texts().into_iter().filter(|(text, _)| text.starts_with(name));
+            all.map(|(_, r)| r.center()).collect()
+        };
+        for (k, &way) in ways.iter().enumerate() {
+            b.click("Zeitsprung");
+            b.settle();
+            let at = rows(&mut b)[k];
+            assert_eq!(b.click_at(at), Some(act(Action::Rewind(way))), "Zeile {k}");
+            b.settle();
+        }
+        for (k, &answer) in choices.iter().enumerate() {
+            b.hud.choice = Some(Choice { rows: choice.rows.clone(), text: choice.text.clone(), ..choice });
+            b.settle();
+            let at = rows(&mut b)[k];
+            assert_eq!(b.click_at(at), Some(act(Action::Yield(answer))), "Antwort {k}");
+            b.hud.choice = None;
+            b.settle();
+        }
+    }
 }
 
 /// Nach einem langen Bild kommen beide Klicks, bevor das Menü steht. Der zweite trifft seinen
@@ -720,7 +754,7 @@ fn the_time_card_names_only_a_certain_year() {
         [(true, None, "läuft aus"), (true, Some(23_796.0), "läuft bis Jahr 23.796"), (false, None, "angehalten")]
     {
         let hud = Hud { settling, until, ..hud() };
-        let mut state = State { menu: None, help: false, leaving: false, sizing: false, used: true, frame_ms: 16.7 };
+        let mut state = State { used: true, frame_ms: 16.7, ..State::default() };
         let mut seen = String::new();
         for _ in 0..3 {
             let mut output = ctx.run_ui(RawInput::default(), |ui| {
@@ -744,7 +778,7 @@ fn the_font_knows_every_letter() {
     let mut seen = String::new();
     for (k, menu) in [None, Some(Menu::Jump), Some(Menu::World), Some(Menu::Camera)].into_iter().enumerate() {
         let leaving = k == 0;
-        let mut state = State { menu, help: k == 0, leaving, sizing: false, used: k == 1, frame_ms: 16.7 };
+        let mut state = State { menu, help: k == 0, leaving, used: k == 1, frame_ms: 16.7, ..State::default() };
         let mut hud = hud();
         (hud.flying, hud.running, hud.settling) = (true, k == 0, k == 1);
         hud.until = (k == 1).then_some(23_796.0);
@@ -778,6 +812,18 @@ fn the_landscape_keeps_most_of_the_window() {
     assert!(share < 0.08, "{:.1} % verdeckt", share * 100.0);
 }
 
+fn entry(way: Way, name: &str) -> Entry {
+    Entry { way, name: name.into(), at: None, ends: way == Way::Last }
+}
+
+/// So lang wird das Menü Zeitsprung höchstens.
+fn longest_ways() -> Vec<Entry> {
+    let at = std::time::SystemTime::now().checked_sub(std::time::Duration::from_secs(1234 * 86_400));
+    let long = |way| Entry { at, ..entry(way, "Insel 4294967295, Jahr 1.000.000") };
+    let ways = [Way::Last, Way::Other].into_iter().chain((2..crate::saves::SLOTS).map(Way::Waiting));
+    ways.map(long).chain([entry(Way::Former, "Zum aufgehobenen Spielstand")]).collect()
+}
+
 /// Die längsten Meldungen aus `Game::tell`, dazu ein Fehler mit langem Pfad.
 fn longest_messages() -> Vec<Notice> {
     let path = "/Users/ein.langer.name/Library/Application Support/io.github.fruitseller.riversim/zurueck-a.rsworld";
@@ -802,6 +848,34 @@ fn texts(shape: &egui::Shape, out: &mut Vec<(String, Rect)>) {
     }
 }
 
+/// Die Frage mit allen Plätzen und den längsten Namen passt in jedes Fenster, und keine zwei Zeilen lesen sich gleich.
+#[test]
+fn the_longest_question_can_be_read() {
+    for (size, scale) in WINDOWS {
+        let mut b = Bench::new(size, scale);
+        let worlds = longest_ways().into_iter().enumerate().map(|(k, entry)| (entry.name, entry.at, Yield::World(k)));
+        let rows = worlds.chain([("Keine, die im Bild hält nur F5 fest".into(), None, Yield::Shown)]).collect();
+        let text = "Alle 6 Plätze für Sicherungen sind belegt. Für den Weg zurück vor den Sprung fehlt einer. Was hier weicht, \
+                    ist fort.";
+        let title = "Welche Welt darf weichen?";
+        b.hud.choice = Some(Choice { title, text: text.into(), rows });
+        b.settle();
+        let screen = Rect::from_min_size(Pos2::ZERO, egui::vec2(size[0], size[1])).shrink(8.0);
+        // Die Frage liegt über allem anderen, ihre Texte kommen also zuletzt.
+        let all: Vec<_> = b.texts().into_iter().skip_while(|(text, _)| text != title).collect();
+        assert!(all.len() > 2 * crate::saves::SLOTS, "{size:?}: {all:?}");
+        for (k, (text, r)) in all.iter().enumerate() {
+            assert!(screen.contains_rect(*r), "{size:?} mal {scale}: „{text}“ {r} ragt hinaus");
+            for (other, o) in &all[k + 1..] {
+                assert!(!r.shrink(1.5).intersects(*o), "{size:?} mal {scale}: „{text}“ {r} auf „{other}“ {o}");
+            }
+        }
+        let names: Vec<_> = all.iter().filter(|(text, _)| text.starts_with("Insel")).map(|(text, _)| text).collect();
+        assert_eq!(names.len(), crate::saves::SLOTS);
+        assert!(names.iter().enumerate().all(|(k, name)| !names[k + 1..].contains(name)), "{names:?}");
+    }
+}
+
 /// Jeder Text steht ganz im Fenster, und keiner auf einem anderen: Meldungen neben allem, was offen sein kann, und die
 /// Zeilen der Menüs und der Hilfe.
 #[test]
@@ -814,11 +888,7 @@ fn every_text_can_be_read() {
             for (flying, busy) in [(false, 0), (true, 0), (true, 1), (true, 2)] {
                 let mut b = Bench::new(size, scale);
                 b.hud.flying = flying;
-                b.hud.rewind = vec![
-                    (Way::Last, "Insel 2147483647, Jahr 1.000.000".into()),
-                    (Way::Other, "Zur Sicherung vom letzten Mal".into()),
-                    (Way::Former, "Zum aufgehobenen Spielstand".into()),
-                ];
+                b.hud.rewind = longest_ways();
                 (b.hud.year, b.hud.settling, b.hud.until) = (1_000_000.0, true, Some(1_000_000.0));
                 b.hud.jump = (busy == 1).then(|| leap(1.0, 100_000.0));
                 b.hud.change = (busy == 2).then_some("Die andere Welt lädt");

@@ -49,22 +49,25 @@ die Oberfläche weg, zum Zuschauen: Der Pinsel erlischt 2 s nach der letzten Reg
 der Pause, und die Schärfe geht zurück auf die Bildmitte. Ein Klick formt trotzdem. Eine Werkzeugtaste
 holt den Pinsel für 2 s zurück, `Tab` ganz.
 
-**Zurück in die vorige Welt.** Vor jedem Zeitsprung, vor `F9` und vor einer neuen Insel sichert das Spiel die Welt
-neben dem Spielstand. Unten im Menü Zeitsprung stehen die Wege zurück, höchstens drei:
+**Zurück in eine andere Welt.** Vor jedem Zeitsprung, vor `F9` und vor einer neuen Insel sichert das Spiel die Welt
+neben dem Spielstand. Unten im Menü Zeitsprung steht jede Sicherung mit ihrem Alter, höchstens sechs, die jüngste oben:
 
-- „Zurück ins Jahr 1.200“ führt vor den letzten Sprung oder vor ein `F9` auf derselben Insel. Auch dieser Weg sichert
+- „Zurück ins Jahr 1.200“ führt vor den letzten Sprung oder vor ein `F9` in derselben Welt. Auch dieser Weg sichert
   zuerst, deshalb führt er danach wieder her („Vor ins Jahr 2.200“), samt allem, was dort gebaut ist. Er gilt bis zum
   nächsten Sprung oder Wechsel, und das sagen Meldung und Menü.
-- „Insel 1337, Jahr 1.200“ führt auf eine andere Insel, die man geformt hat, und bleibt, bis man ihn geht. Verlässt man
-  inzwischen noch eine Insel, gilt für sie der erste Weg.
+- „Insel 1337, Jahr 1.200“ führt in eine andere Welt, die man geformt hat, und bleibt, bis man ihn geht, auch über das
+  Ende des Spiels hinaus. Die Insel darf dieselbe sein: Jede Sitzung beginnt auf 1337, und jede kann dort etwas anderes
+  bauen. Lesen sich zwei Einträge gleich, steht das Alter genauer da („vor 3 Min. 20 Sek.“), notfalls eine Nummer.
 - „Zum aufgehobenen Spielstand“: Das Spiel beginnt immer mit einer Insel, auch wenn ein Spielstand daliegt. Das erste
   `F5` ersetzt ihn also vielleicht ungesehen, darum hebt das Spiel ihn auf (`welt-davor.rsworld`). Dort liegt immer nur
   der letzte, den ein `F5` so ersetzte, und der kann einige Sitzungen alt sein.
 
-Eine Insel ohne einen einzigen Strich verdrängt keine geformte, auch wenn auf ihr die Zeit lief: Dreimal „Neue Insel“ im
-Zeitraffer, und der Weg zur gebauten steht noch da, auch in der nächsten Sitzung. Ein Klick in den Himmel ist kein
-Strich, eine Welt mit `F5` gilt als geformt. Wer das Fenster ohne `F5` schließt, findet die Welt beim nächsten
-Start dort wieder („Zur Sicherung vom letzten Mal“), und nach einem Absturz ihre letzte Sicherung.
+**Eine geformte Welt weicht nur, wenn der Spieler sie hergibt.** Reichen die sechs Plätze für einen Sprung oder Wechsel
+nicht, fragt das Spiel vorher: „Welche Welt darf weichen?“ Zur Wahl stehen die gesicherten und die im Bild. Nach
+„Abbrechen“ bleibt alles, wie es ist, und auch die gewählte weicht erst, wenn die neue Sicherung ganz geschrieben ist.
+Eine Insel ohne einen einzigen Strich weicht ungefragt, auch wenn auf ihr die Zeit lief. Ein Klick in den Himmel ist kein
+Strich, eine Welt mit `F5` gilt als geformt. Wer das Fenster ohne `F5` schließt, findet die Welt beim nächsten Start im
+Menü wieder, und nach einem Absturz ihre letzte Sicherung.
 
 Das Eis unter dem Pinsel stammt aus dem letzten vollen Weltstand und ist im Zeitraffer etwas älter als
 die Höhen im Bild. Umgekehrt trifft ein Hieb die Simulation, die dem Bild etwas voraus ist.
@@ -140,20 +143,24 @@ Druck auf F5 zurück, nennt die Meldung auch dessen Jahr.
 ## Sicherungen
 
 Vor jedem Tausch der Welt und vor jedem Zeitsprung schreibt das Spiel eine Sicherung, rund 100 MB und eine halbe
-Sekunde. Es gibt vier Plätze (`zurueck-a.rsworld` bis `-d`): zwei, zu denen ein Weg führt, einen für die Welt im Bild und
-einen für eine, die wartet. Die Regeln stehen in `tasks.rs`:
+Sekunde. Es gibt sechs Plätze (`zurueck-a.rsworld` bis `-f`), und zu jedem belegten führt eine Zeile im Menü. Die Regeln
+stehen in `tasks.rs`:
 
 - Ein Tausch geht erst hinaus, wenn die Sicherung und ein F5 davor geschrieben sind (`Tasks::change_due`). Scheitert
   eins davon, etwa an einer vollen Platte, bleibt die Welt. Ein Zeitsprung läuft trotzdem, die Meldung an seinem Ende
   sagt, dass es davor nicht zurückgeht.
-- Geschrieben wird nie auf einen Platz, zu dem ein Weg führt. Ein Weg wird eine Sicherung erst, wenn die andere Welt im
+- Geschrieben wird auf einen freien Platz, sonst auf den einer Insel, auf der nur Zeit verging, oder dorthin, wo ohnehin
+  ein Weg endet, nie aber auf den, aus dem gerade geladen wird. Ein Weg wird eine Sicherung erst, wenn die andere Welt im
   Bild oder die Zeit vergangen ist. Fehlt deren Datei, ist sie beschädigt oder bricht der Sprung vor dem ersten Jahr
   ab, bleibt alles, wie es war.
 - Jede Welt zählt nach dem, was mit ihr verloren ginge (`Worth`): nichts, wenn sie ist, wie ihr Seed sie macht, dann die
-  vergangene Zeit, dann die Striche. Das Geringere überschreibt nie das Größere. Eine geformte Insel, die aus dem Menü
-  weicht, wartet und rückt später nach. Sind alle vier Plätze belegt, verdrängt die nächste geformte die, die am längsten
-  wartet. Das kann schon die vierte sein: Auch der Stand vor dem letzten Sprung hält einen Platz.
-- Mit dem Spielstand und dem davor liegen höchstens sechs Dateien da, rund 650 MB, während des Schreibens eine siebte:
+  vergangene Zeit, dann die Striche. Das Geringere überschreibt nie das Größere.
+- Ein Sprung oder Wechsel braucht zwei Plätze, für die Welt davor und die danach (`Tasks::crowded`). Fehlt einer, wählt
+  der Spieler, und die Wahl gilt nur für diesen Sprung oder Wechsel. Hat eine geformte Welt im Bild gar keinen Platz,
+  fragt das Spiel auch ohne Sprung danach, bis er für diese Welt einmal ablehnt (`Tasks::asks_room`). Keine Frage gibt
+  es, wenn sie auch ohne Platz wiederkommt, weil der Spielstand sie hat (`Tasks::returns`).
+- Welche Einträge dieselbe Welt sind, sagt eine laufende Nummer (`Left::line`), nicht die Insel und das Jahr.
+- Mit dem Spielstand und dem davor liegen höchstens acht Dateien da, rund 870 MB, während des Schreibens eine neunte:
   Die alte Fassung weicht erst, wenn die neue ganz dasteht. Auch der Spielstand davor weicht erst nach dem F5, das ihn
   ersetzt (`saves::settle`).
 - Aufheben heißt nur, dass die Datei einen zweiten Namen bekommt. Wo das nicht geht, etwa auf FAT und exFAT, kopiert das
@@ -171,9 +178,7 @@ einen für eine, die wartet. Die Regeln stehen in `tasks.rs`:
   nach einem Absturz dieselben Wege an wie nach dem Beenden. Eine Insel, auf der nur Zeit verging, trägt ein Datum Ende
   1993, was gar nicht zählt, den 1. Januar 1990. Beides geht auch auf FAT und exFAT, die erst 1980 beginnen. Nimmt ein
   Dateisystem gar kein Datum an, zählt nach einem Absturz die jüngste Datei am meisten.
-- Die nächste Sitzung bietet die ersten beiden an. Die übrigen warten und rücken nach, sobald im Menü ein Weg frei wird.
-  Wer nur zwischen geformten Inseln wechselt, macht keinen frei: Die vierte liegt dann als Datei da, steht aber nicht im
-  Menü. Heran führt `F5`, dann der obere Eintrag und dann der untere.
+- Die nächste Sitzung bietet alle an, mit Insel, Jahr und Alter aus der Datei (`saves::describe`).
 - Den Ordner hält immer nur ein Spiel (`saves::open`). Ein zweites daneben sichert nichts von selbst, sonst überschriebe
   es die Welten des ersten, und sagt das beim Start. Dort hält nur `F5` eine Welt fest: Eine geformte weicht erst, wenn
   sie gespeichert ist, auch vor `F9`, und die Frage beim Beenden verspricht nichts. Ebenso, wenn sich der Ordner nicht
@@ -182,8 +187,8 @@ einen für eine, die wartet. Die Regeln stehen in `tasks.rs`:
   daneben merkt nichts von ihnen.
 
 Gegen Absturz und Stromausfall sichert sich eine veränderte Welt außerdem von selbst, wenn die letzte Datei fünf Minuten
-alt ist (`Tasks::autosave_due`). Sie nimmt den Platz, zu dem kein Weg führt. Stirbt das Spiel beim Schreiben, bleibt ein
-Bruchstück neben der heilen Datei liegen, der nächste Start räumt es weg (`saves::sweep`).
+alt ist (`Tasks::autosave_due`). Sie nimmt den Platz, zu dem kein Weg führt, und behält ihn. Stirbt das Spiel beim
+Schreiben, bleibt ein Bruchstück neben der heilen Datei liegen, der nächste Start räumt es weg (`saves::sweep`).
 
 Gemessen mit der echten Simulation auf der agentbox (Gitter 720, 2026-12-24, Median und Maximum):
 

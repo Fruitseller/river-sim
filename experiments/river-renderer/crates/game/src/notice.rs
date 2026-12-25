@@ -2,7 +2,6 @@
 
 use std::time::{Duration, Instant};
 
-use crate::tasks::Way;
 use crate::ui::format::years;
 
 const LEAST: Duration = Duration::from_secs(4);
@@ -59,12 +58,13 @@ impl Told {
     }
 }
 
-/// Wo der Weg zurück liegt, und wann er endet: Sonst wäre die Welt fort, die das Spiel eben noch versprach.
-pub fn way_back(way: Option<Way>) -> &'static str {
-    match way {
-        Some(Way::Last) => ". Im Menü Zeitsprung geht es zurück, bis zum nächsten Sprung oder Wechsel",
-        Some(Way::Other) => ". Im Menü Zeitsprung geht es zurück",
-        Some(Way::Former) | None => "",
+/// Wo der Weg zurück liegt, wenn es einen gibt, und ob er bald endet (`Tasks::ends`): Sonst wäre die Welt fort, die das
+/// Spiel eben noch versprach.
+pub fn way_back(ends: Option<bool>) -> &'static str {
+    match ends {
+        Some(true) => ". Im Menü Zeitsprung geht es zurück, bis zum nächsten Sprung oder Wechsel",
+        Some(false) => ". Im Menü Zeitsprung geht es zurück",
+        None => "",
     }
 }
 
@@ -72,7 +72,7 @@ pub fn way_back(way: Option<Way>) -> &'static str {
 /// nicht.
 pub fn jump_ended(year: f64, back: bool, unsaved: Option<String>) -> (String, bool) {
     let error = unsaved.is_some();
-    let back = way_back(back.then_some(Way::Last)).into();
+    let back = way_back(back.then_some(true)).into();
     let back = unsaved.map_or(back, |e| format!(". Davor geht es nicht zurück: {e}"));
     (format!("Zeitsprung zu Ende: Jahr {}{back}", years(year)), error)
 }
