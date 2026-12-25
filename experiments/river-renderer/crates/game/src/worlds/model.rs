@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::*;
-use crate::saves::back;
+use crate::saves::{LAID, back, laid};
 
 /// Eine Welt in einem Stand. Kein Stand kommt zweimal vor, spätere haben höhere Nummern.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -19,6 +19,8 @@ pub struct Stand {
     world: u32,
     /// Und in dieser für den Spieler: Aus einer Datei geht es in derselben weiter, nur über das Ende des Spiels nicht.
     line: u32,
+    /// Und diese ist es über jedes Ende hinweg.
+    origin: u32,
     /// Aus diesem ging er hervor.
     parent: Option<u32>,
 }
@@ -28,12 +30,16 @@ pub trait Files: Disk {
     fn write(&mut self, spot: Spot, stand: &Stand);
     fn delete(&mut self, spot: Spot);
     /// Nummern der Welten darin: im Spielstand, auf den Plätzen, daneben.
-    fn holds(&self) -> (Option<u32>, [Option<u32>; PLACES], Vec<u32>);
+    fn holds(&self) -> Holds;
+    /// Und der weggelegten, die jüngste zuerst.
+    fn laid(&self) -> Vec<u32>;
     /// Das Spiel ist zu Ende und beginnt neu.
     fn reopen(&mut self) -> Vec<(usize, bool)>;
     /// Gibt den Ordner her, für ein neues Spiel.
     fn take(&mut self) -> Self;
 }
+
+type Holds = (Option<u32>, [Option<u32>; PLACES], Vec<u32>);
 
 /// Im Speicher, mit den Regeln von `saves.rs`. Dass beide dasselbe tun, prüft [`both_folders_do_the_same`].
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -42,6 +48,7 @@ pub struct Memory {
     /// Mit dem Datum der Datei.
     places: [Option<(Stand, u64)>; PLACES],
     stashes: [Option<Stand>; 9],
+    laid: Vec<Stand>,
     clock: u64,
     /// Ein anderes Spiel hält den Ordner.
     shared: bool,
@@ -111,6 +118,16 @@ impl Disk for Memory {
         Settled::Placed
     }
 
+    fn lay_by(&mut self, spot: Spot) {
+        let on = match spot {
+            Spot::Save => self.save,
+            Spot::Place(slot) => self.places[slot].map(|(stand, _)| stand),
+        };
+        let new = on.filter(|on| self.laid.iter().all(|l| l.id != on.id));
+        self.laid.splice(..0, new);
+        self.laid.truncate(LAID);
+    }
+
     fn describe(&self, slot: usize) -> Option<(u32, f64, Option<SystemTime>)> {
         self.places[slot].map(|(stand, _)| (stand.island, stand.year, None))
     }
@@ -144,9 +161,13 @@ impl Files for Memory {
         }
     }
 
-    fn holds(&self) -> (Option<u32>, [Option<u32>; PLACES], Vec<u32>) {
+    fn holds(&self) -> Holds {
         let places = self.places.map(|on| on.map(|(stand, _)| stand.id));
         (self.save.map(|s| s.id), places, self.stashes.iter().flatten().map(|s| s.id).collect())
+    }
+
+    fn laid(&self) -> Vec<u32> {
+        self.laid.iter().map(|s| s.id).collect()
     }
 
     fn reopen(&mut self) -> Vec<(usize, bool)> {
@@ -154,6 +175,7 @@ impl Files for Memory {
             for k in (0..self.stashes.len()).filter(|k| self.stashes[*k].is_some()).collect::<Vec<_>>() {
                 let counts = self.left();
                 let to = (0..PLACES).find(|slot| counts.iter().all(|(on, _)| on != slot));
+                to.inspect(|slot| self.lay_by(Spot::Place(*slot)));
                 self.settle(Path::new(&k.to_string()), to);
             }
         }
@@ -183,13 +205,18 @@ impl Files for crate::saves::Folder {
         let _ = std::fs::remove_file(self.path(spot));
     }
 
-    fn holds(&self) -> (Option<u32>, [Option<u32>; PLACES], Vec<u32>) {
+    fn holds(&self) -> Holds {
         let id = |path: PathBuf| crate::saves::tests::number(&std::fs::read(path).ok()?);
         let all = self.file.parent().unwrap().read_dir().unwrap().map(|e| e.unwrap());
         let mut beside: Vec<_> = all.filter(|e| e.file_name().to_string_lossy().starts_with("welt-davor")).collect();
         beside.sort_by_key(|e| e.file_name());
         let places = std::array::from_fn(|slot| id(back(&self.file, slot)));
         (id(self.file.clone()), places, beside.into_iter().filter_map(|e| id(e.path())).collect())
+    }
+
+    fn laid(&self) -> Vec<u32> {
+        let id = |k| crate::saves::tests::number(&std::fs::read(laid(&self.file, k)).ok()?);
+        (0..LAID).filter_map(id).collect()
     }
 
     fn reopen(&mut self) -> Vec<(usize, bool)> {
@@ -315,6 +342,8 @@ pub struct Walk<D> {
     /// s. [`Stand::line`], für die Welt im Bild, und die höchste Nummer.
     line: u32,
     lines: u32,
+    /// s. [`Stand::origin`].
+    origin: u32,
     /// Traf ein Strich die Welt, die der Spieler gerade verlässt, und welche Stände lagen vor ihren Sprüngen?
     shaped: bool,
     behind: Vec<u32>,
@@ -369,7 +398,16 @@ impl<D: Files> Walk<D> {
         let mut mine = [false; PLACES];
         let mut new = |built| {
             let id = stands.len() as u32;
-            stands.push(Stand { id, island: 100 + id, year: f64::from(id), built, world: 0, line: 0, parent: None });
+            stands.push(Stand {
+                id,
+                island: 100 + id,
+                year: f64::from(id),
+                built,
+                world: 0,
+                line: 0,
+                origin: id,
+                parent: None,
+            });
             stands[id as usize]
         };
         for &(slot, built) in places {
@@ -406,6 +444,7 @@ impl<D: Files> Walk<D> {
             known: None,
             line: 0,
             lines: 0,
+            origin: 0,
             shaped: false,
             behind: Vec::new(),
             by_f5: BTreeSet::new(),
@@ -460,8 +499,11 @@ impl<D: Files> Walk<D> {
         self.queue.clear();
         self.leads.clear();
         match save {
-            Some(id) => self.at = id,
-            None => self.new_stand(1337, 0.0, false),
+            Some(id) => (self.at, self.origin) = (id, self.stands[id as usize].origin),
+            None => {
+                self.origin = self.stands.len() as u32;
+                self.new_stand(1337, 0.0, false);
+            }
         }
         self.meet_world();
         self.worlds.todo.clear();
@@ -474,7 +516,8 @@ impl<D: Files> Walk<D> {
     fn new_stand(&mut self, island: u32, year: f64, built: bool) {
         let id = self.stands.len() as u32;
         let parent = Some(std::mem::replace(&mut self.at, id)).filter(|parent| *parent < id);
-        self.stands.push(Stand { id, island, year, built, world: self.world, line: self.line, parent });
+        let (world, line, origin) = (self.world, self.line, self.origin);
+        self.stands.push(Stand { id, island, year, built, world, line, origin, parent });
     }
 
     /// Was im Bild steht.
@@ -610,8 +653,10 @@ impl<D: Files> Walk<D> {
                 self.worlds.failed(Failed::Save, "Platte voll".into(), &self.view());
             }
             Command::Save(spot) => {
-                self.save(spot);
+                self.save(spot)?;
+                let before = self.worlds.disk.holds();
                 self.worlds.saved(100 << 20, &self.view());
+                self.caught(before)?;
             }
             Command::Load(_) | Command::Generate(_) if !ok => {
                 self.worlds.failed(Failed::World, "kaputt".into(), &self.view());
@@ -644,13 +689,14 @@ impl<D: Files> Walk<D> {
                     }
                     Command::Generate(seed) => {
                         self.lines += 1;
-                        self.line = self.lines;
+                        (self.line, self.origin) = (self.lines, self.stands.len() as u32);
                         self.world += 1;
                         self.new_stand(seed, 0.0, false);
                         self.world -= 1;
                     }
                     _ => unreachable!(),
                 }
+                self.origin = self.stand().origin;
                 // Aus einem jüngeren Stand derselben Welt ging der im Bild nicht hervor.
                 let (same, at) = (self.line == line, self.at);
                 self.earlier.retain(|id| same && *id < at);
@@ -672,8 +718,27 @@ impl<D: Files> Walk<D> {
         (!self.worlds.all.iter().filter_map(|l| places[l.slot]).any(heir)).then_some(id)
     }
 
+    /// Das Netz unter allen Regeln: Was seit `before` ersetzt oder gelöscht ist, hat noch eine Datei, vielleicht in einer
+    /// späteren Fassung, oder es ist weggelegt.
+    fn caught(&self, before: Holds) -> Check {
+        let ((save, places, beside), laid) = (self.worlds.disk.holds(), self.worlds.disk.laid());
+        let now: Vec<_> = places.into_iter().flatten().chain(save).chain(beside).collect();
+        let has = |id: u32| {
+            let later = |on: &u32| *on > id && self.stands[*on as usize].origin == self.stands[id as usize].origin;
+            now.iter().any(|on| *on == id || later(on)) || laid.contains(&id)
+        };
+        // Machte sie erst ein F5 so wertvoll, hält ihre Sicherung sie noch für weniger wert.
+        let built = |id: &u32| self.stands[*id as usize].built && !self.by_f5.contains(id);
+        let was = before.1.into_iter().flatten().filter(built).chain(before.0).chain(before.2);
+        match was.filter(|_| self.foreign.is_none()).find(|id| !has(*id)) {
+            Some(id) => Err(format!("{id} ist ersetzt oder gelöscht, und keine Datei hat sie")),
+            None => Ok(()),
+        }
+    }
+
     /// Die Datei steht.
-    fn save(&mut self, spot: Spot) {
+    fn save(&mut self, spot: Spot) -> Check {
+        let before = self.worlds.disk.holds();
         if spot == Spot::Save {
             self.owed.extend(self.only(true));
         }
@@ -687,6 +752,7 @@ impl<D: Files> Walk<D> {
         if spot == Spot::Save {
             self.known = self.safe;
         }
+        self.caught(before)
     }
 
     /// Liegt auf dem Platz einer hergegebenen Welt jetzt eine andere, ist sie zu Recht fort.
@@ -736,7 +802,7 @@ impl<D: Files> Walk<D> {
         let (save, places, mut beside) = self.worlds.disk.holds();
         beside.sort();
         let menu: Vec<_> = self.worlds.all.iter().map(|l| Entry { at: None, ..self.worlds.entry(l) }).collect();
-        format!("{save:?} {places:?} {beside:?} {menu:?}")
+        format!("{save:?} {places:?} {beside:?} {:?} {menu:?}", self.worlds.disk.laid())
     }
 
     /// Die Antworten auf die Frage, die offen ist: jede Zeile, und eine Absage. Ihre Folge auf dem Schirm hängt am Alter, und
@@ -836,7 +902,7 @@ impl<D: Files> Walk<D> {
                 }
             }
             Dock => self.dock(pick, false)?,
-            Crash => self.crash(pick),
+            Crash => self.crash(pick)?,
             // Kommt er in der Sekunde, in der die Simulation schon schreibt oder lädt, hilft nichts.
             Foreign | Delete | Swap | Take if self.queue.iter().all(|c| *c == Command::Stroke) => {
                 let (save, places, _) = self.worlds.disk.holds();
@@ -857,7 +923,8 @@ impl<D: Files> Walk<D> {
                     Some(id) => {
                         self.lines += 1;
                         let line = self.lines;
-                        let stand = Stand { id, island: 7, year: 0.5, built: true, world: 0, line, parent: None };
+                        let stand =
+                            Stand { id, island: 7, year: 0.5, built: true, world: 0, line, origin: id, parent: None };
                         self.stands.push(stand);
                         self.worlds.disk.write(spot, &stand);
                         self.owed.extend((step == Foreign).then_some(id));
@@ -944,13 +1011,15 @@ impl<D: Files> Walk<D> {
                     (self.struck, self.jumping) = (self.at, None);
                 }
                 Command::Save(_) if pick.is_multiple_of(4) => ok = false,
-                Command::Save(spot) => self.save(spot),
+                Command::Save(spot) => self.save(spot)?,
                 _ => {}
             }
         }
         // Fiel der Renderer aus, räumt das Spiel nicht auf.
         let sure = ok && !self.blind;
+        let before = self.worlds.disk.holds();
         self.worlds.ended(sure);
+        self.caught(before)?;
         // Mitten im Sprung zählt der Stand davor, wenn es ihn gibt.
         let base = match self.before.filter(|_| self.jumping == Some(false)) {
             Some(before) => before,
@@ -971,10 +1040,10 @@ impl<D: Files> Walk<D> {
     }
 
     /// Das Spiel ist weg, und die Simulation schrieb vorher vielleicht noch etwas, von dem es nichts erfuhr.
-    fn crash(&mut self, pick: usize) {
+    fn crash(&mut self, pick: usize) -> Check {
         for _ in 0..pick % 3 {
             match self.queue.pop_front() {
-                Some(Command::Save(spot)) => self.save(spot),
+                Some(Command::Save(spot)) => self.save(spot)?,
                 Some(Command::Stroke) => {
                     let Stand { island, year, .. } = self.stand();
                     self.new_stand(island, year, true);
@@ -1004,6 +1073,7 @@ impl<D: Files> Walk<D> {
             past.for_each(|id| _ = self.owed.remove(&id));
         }
         self.restart(pick / 3);
+        Ok(())
     }
 
     /// Diesen Stand der Welt im Bild hat eine Datei. Dann zählen die vor ihren Sprüngen nicht mehr.

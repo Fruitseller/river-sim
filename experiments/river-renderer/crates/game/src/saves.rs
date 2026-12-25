@@ -62,6 +62,27 @@ fn set_aside(file: &Path) -> Result<Option<PathBuf>, String> {
     Ok(Some(stash))
 }
 
+/// So viele Welten bleiben liegen, zu denen kein Weg mehr führt, je rund 108 MB. Die jüngste ist die erste.
+pub const LAID: usize = 3;
+
+pub fn laid(file: &Path, k: usize) -> PathBuf {
+    file.with_file_name(format!("weggelegt-{}.rsworld", k + 1))
+}
+
+/// Gleich ersetzt oder löscht das Spiel `old`, und keine andere Datei hat diese Welt: Unter einem zweiten Namen bleibt sie
+/// liegen, dafür weicht die älteste weggelegte. FAT und exFAT kennen keinen zweiten Namen, dort ist sie fort.
+fn lay_by(file: &Path, old: &Path) {
+    // Scheiterte das Schreiben beim letzten Mal, liegt sie schon da.
+    if (0..LAID).any(|k| head(&laid(file, k)) == head(old)) {
+        return;
+    }
+    let free = (0..LAID).find(|k| !lies(&laid(file, *k))).unwrap_or(LAID - 1);
+    for k in (0..free).rev() {
+        let _ = std::fs::rename(laid(file, k), laid(file, k + 1));
+    }
+    let _ = old.canonicalize().and_then(|old| std::fs::hard_link(old, laid(file, 0)));
+}
+
 /// Was aus dem aufgehobenen Spielstand wurde.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Settled {
@@ -242,6 +263,10 @@ impl Disk for Folder {
         settle(&self.file, stash, to)
     }
 
+    fn lay_by(&mut self, spot: Spot) {
+        lay_by(&self.file, &self.path(spot));
+    }
+
     fn describe(&self, slot: usize) -> Option<(u32, f64, Option<SystemTime>)> {
         describe(&back(&self.file, slot))
     }
@@ -273,7 +298,9 @@ pub fn open(file: &Path, scripted: bool) -> (Folder, Vec<(usize, bool)>) {
                 let path = back(file, *slot);
                 !lies(&path) || path.is_file() && counts.iter().all(|(on, _)| on != slot)
             };
-            settle(file, &stash, (0..PLACES).find(free));
+            // Ob zu Recht nichts zählt, was dort liegt, weiß nach einem Absturz niemand.
+            let to = (0..PLACES).find(free).inspect(|slot| lay_by(file, &back(file, *slot)));
+            settle(file, &stash, to);
         }
     }
     (Folder { file: file.into(), hold }, left(file))
@@ -469,6 +496,27 @@ pub mod tests {
         assert!(back(&file, 1).is_dir() && stash.is_file());
     }
 
+    /// Die drei letzten bleiben, die jüngste vorn, und keine zweimal.
+    #[test]
+    fn three_worlds_without_a_way_stay_beside() {
+        let dir = Dir::new();
+        let file = dir.file();
+        prepare(&file).unwrap();
+        let lie = || (0..LAID).filter_map(|k| number(&std::fs::read(laid(&file, k)).ok()?)).collect::<Vec<_>>();
+        lay_by(&file, &file);
+        assert_eq!(lie(), [0; 0], "den Spielstand gibt es noch nicht");
+        for (number, all) in
+            [(1, &[1][..]), (2, &[2, 1]), (2, &[2, 1]), (3, &[3, 2, 1]), (1, &[3, 2, 1]), (4, &[4, 3, 2])]
+        {
+            let place = back(&file, 0);
+            let _ = std::fs::remove_file(&place);
+            std::fs::write(&place, world(number, 1337, 0.0)).unwrap();
+            lay_by(&file, &place);
+            assert_eq!(lie(), all);
+            assert!(place.is_file(), "sie weicht erst, wenn die neue dasteht");
+        }
+    }
+
     /// Das Menü nennt Insel und Jahr nur, wenn die Datei eine Welt dieses Programms ist: Aus einer fremden läse es irgendetwas.
     #[test]
     fn only_a_world_names_its_island() {
@@ -607,7 +655,8 @@ pub mod tests {
         let is = |name: &str| now.iter().find(|(n, _)| n == name).map(|(_, text)| text.as_str());
         assert_eq!([is("zurueck-d.rsworld"), is("zurueck-g.rsworld")], [Some("davor"), Some("noch davor")]);
         assert_eq!([is("welt-davor.rsworld"), is("welt-davor-4.rsworld")], [None, Some("ganz davor")]);
-        assert_eq!(now.len(), PLACES + 2);
+        assert_eq!(is("weggelegt-1.rsworld"), Some("Insel 3"));
+        assert_eq!(now.len(), PLACES + 3);
     }
 
     /// Ein aufgehobener Spielstand ist eine geformte Welt, auch wenn er noch den alten Namen trägt oder die Uhr des Rechners

@@ -102,7 +102,8 @@ Bedienung (im Spiel: H)
   L                 nächste Lichtstimmung             G          Wind: normal, Sturm, still, leicht
   B                 Pinselring zeigen/verbergen       I          Zwischenbilder an/aus (experimentell)
 Spielstand: ein Platz im Datenordner des Systems (RR_SAVES = anderer Ordner), daneben
-            bis zu sieben Sicherungen, die das Spiel selbst schreibt (Menü Zeitsprung)
+            bis zu sieben Sicherungen, die das Spiel selbst schreibt (Menü Zeitsprung),
+            und als weggelegt-1 bis -3 die letzten Welten, die einer anderen wichen
 Protokoll der Bildzeiten: ~/Library/Logs/RiverSim/frames.log, ohne Fenster im Ordner der Bilder (RR_LOG = andere Datei)";
 
 /// Ein Prüfablauf gibt auf, wenn ihn so lange niemand sehen kann: Was macOS dann misst, ist

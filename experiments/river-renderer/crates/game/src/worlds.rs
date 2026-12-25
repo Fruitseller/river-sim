@@ -6,6 +6,7 @@
 //! ([`Entry::ends`]), oder wenn das Spiel davor warnte, dass sie nirgends Platz hat, in ihrem ersten Bild
 //! ([`Worlds::tick`]) und im Dialog zum Beenden ([`Worlds::unguarded`]). Und jede weicht erst, wenn das Neue geschrieben
 //! ist. Auf welchen Platz, entscheidet allein [`Worlds::room`], und was dort liegt, sieht es vorher nach ([`Worlds::look`]).
+//! Hat danach keine Datei mehr, was da stand, bleibt es unter einem anderen Namen liegen ([`Worlds::spare`]).
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -124,8 +125,8 @@ struct Left {
     /// `None`: Die Datei sagt es nicht.
     world: Option<World>,
     /// Welten mit derselben Nummer kamen in dieser Sitzung auseinander hervor. Die Insel sagt das nicht: Jede Sitzung
-    /// beginnt auf derselben, und jede kann dort etwas anderes bauen. `None`: Sie lag schon da.
-    line: Option<u32>,
+    /// beginnt auf derselben, und jede kann dort etwas anderes bauen. Eine, die schon dalag, hat ihre eigene.
+    line: u32,
     /// Ist sie der Stand vor dem letzten Sprung der Welt im Bild?
     past: bool,
     /// Hat der Spielstand genau diesen Stand?
@@ -141,7 +142,7 @@ impl Left {
             None if self.worth < Worth::Built => "Zur Insel vom letzten Mal".into(),
             None => "Zur Sicherung vom letzten Mal".into(),
             // „Zurück“ heißt es nur in derselben Welt. Auf derselben Insel liegen vielleicht mehrere.
-            Some(w) if self.line != Some(line) => format!("Insel {}, Jahr {}", w.island, years(w.year)),
+            Some(w) if self.line != line => format!("Insel {}, Jahr {}", w.island, years(w.year)),
             Some(w) => format!("{} ins Jahr {}", if w.year > year { "Vor" } else { "Zurück" }, years(w.year)),
         }
     }
@@ -149,7 +150,7 @@ impl Left {
     /// Bleibt sie liegen, obwohl ihr Weg endet, wenn der Spieler die Welt `line` verlässt, die er seit der Ankunft geformt hat
     /// oder nicht? Nur wer in derselben Welt weiterbaut, lässt den Versuch davor hinter sich, und wer dort nur schaut, nicht.
     fn survives(&self, line: u32, shaped: bool) -> bool {
-        self.worth == Worth::Built && !self.past && !(self.line == Some(line) && shaped)
+        self.worth == Worth::Built && !self.past && !(self.line == line && shaped)
     }
 
     /// Wäre ohne ihre Datei etwas verloren?
@@ -168,6 +169,14 @@ struct Moment {
 
 /// Diesen Stand gibt es nicht.
 const NEVER: Moment = Moment { state: u64::MAX, dabs: 0 };
+
+/// Eine geformte Welt in einer Datei: ihre Nummer ([`Left::line`]) und die Fassung. Spätere haben höhere, zwei Dateien mit
+/// demselben Stand dieselbe.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Version {
+    line: u32,
+    count: u32,
+}
 
 /// Die jüngste Sicherung der Welt im Bild.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -299,6 +308,8 @@ pub trait Disk {
     fn taken(&self, slot: usize) -> bool;
     fn set_aside(&mut self) -> Result<Option<PathBuf>, String>;
     fn settle(&mut self, stash: &Path, to: Option<usize>) -> Settled;
+    /// Legt weg, was gleich ersetzt oder gelöscht wird ([`crate::saves::laid`]).
+    fn lay_by(&mut self, spot: Spot);
     /// Insel, Jahr und Alter der Welt auf dem Platz.
     fn describe(&self, slot: usize) -> Option<(u32, f64, Option<SystemTime>)>;
     /// Hält den Rang der Plätze `mine` für den nächsten Start fest.
@@ -386,6 +397,10 @@ pub struct Worlds<D> {
     blocked: [bool; PLACES],
     /// Dieser Rang steht in den Dateien.
     ranked: Option<Rank>,
+    /// Die geformten Welten auf den Plätzen, auch die, zu denen kein Weg mehr führt, und zuletzt die im Spielstand. Davon lebt
+    /// nur [`Worlds::spare`], damit das Netz nicht dieselben Lücken hat wie die Regeln.
+    versions: [Option<Version>; PLACES + 1],
+    counted: u32,
 
     /// Der Spielstand, wie ihn diese Sitzung zuletzt schrieb oder lud. `None`: Sie kennt ihn nicht.
     head: Option<Vec<u8>>,
@@ -446,6 +461,8 @@ impl<D: Disk> Worlds<D> {
             mine: [const { None }; PLACES],
             blocked: [false; PLACES],
             ranked: None,
+            versions: [None; PLACES + 1],
+            counted: 0,
             head: None,
             save_line: None,
             heir: false,
@@ -468,6 +485,11 @@ impl<D: Disk> Worlds<D> {
         self.head = self.disk.head(Spot::Save).filter(|_| file == Some(true));
         // Auch eine Datei, die nichts mehr zählt, darf weichen.
         self.mine = std::array::from_fn(|slot| self.disk.head(Spot::Place(slot)));
+        for slot in (0..PLACES).filter(|slot| self.mine[*slot].is_some()).collect::<Vec<_>>() {
+            // Ob sie zu Recht nichts zählt, weiß nach einem Absturz niemand.
+            self.lines += 1;
+            self.versions[slot] = Some(self.new_version(self.lines));
+        }
         for &(slot, built) in found {
             let left = self.lying(slot, if built { Worth::Built } else { Worth::Aged });
             self.all.push(left);
@@ -479,7 +501,15 @@ impl<D: Disk> Worlds<D> {
     fn lying(&mut self, slot: usize, worth: Worth) -> Left {
         let world = self.disk.describe(slot);
         let world = world.map(|(island, year, at)| World { island: island.into(), year, from_file: false, at });
-        Left { way: self.new_way(), slot, worth, world, line: None, past: false, filed: false, heir: false }
+        self.lines += 1;
+        let line = self.lines;
+        self.versions[slot] = (worth == Worth::Built).then(|| self.new_version(line));
+        Left { way: self.new_way(), slot, worth, world, line, past: false, filed: false, heir: false }
+    }
+
+    fn new_version(&mut self, line: u32) -> Version {
+        self.counted += 1;
+        Version { line, count: self.counted }
     }
 
     fn new_way(&mut self) -> Way {
@@ -631,7 +661,7 @@ impl<D: Disk> Worlds<D> {
                 continue;
             }
             if self.mine[slot].is_some() && self.disk.head(Spot::Place(slot)) != self.mine[slot] {
-                self.mine[slot] = None;
+                (self.mine[slot], self.versions[slot]) = (None, None);
                 self.forget(slot);
                 // Vielleicht hatte der Spielstand diese Welt auch. Dann hat sie jetzt nur noch er.
                 (self.doubt, differs) = (true, true);
@@ -659,7 +689,7 @@ impl<D: Disk> Worlds<D> {
             self.filed = None;
         }
         self.going.iter_mut().for_each(|going| going.trusts = false);
-        (self.head, self.save_line, self.doubt) = (None, None, false);
+        (self.head, self.save_line, self.doubt, self.versions[PLACES]) = (None, None, false, None);
         self.unfile();
     }
 
@@ -676,7 +706,7 @@ impl<D: Disk> Worlds<D> {
         let stays = matches!(wish, Wish::Keep | Wish::Save);
         self.all.iter().filter(move |l| {
             let last = self.last == Some(l.way) && l.worth > Worth::Fresh;
-            let saved = wish == Wish::Load && l.filed && l.line == self.save_line;
+            let saved = wish == Wish::Load && l.filed && Some(l.line) == self.save_line;
             let holds =
                 if last && !stays { l.survives(self.line, self.shaped) } else { last || l.worth == Worth::Built };
             holds && !saved && wish.to() != Some(l.way) && self.given != Some(l.way)
@@ -737,6 +767,34 @@ impl<D: Disk> Worlds<D> {
         self.forget(slot);
     }
 
+    /// Und zwar die Welt im Bild.
+    fn wrote_own(&mut self, own: Own) {
+        let version = (own.worth == Worth::Built).then(|| self.version(own.at));
+        self.wrote_to(own.slot);
+        (self.own, self.versions[own.slot]) = (Some(own), version);
+    }
+
+    /// Die Fassung der Welt im Bild, wie sie da steht. Hat sie so schon eine Datei, ist es deren.
+    fn version(&mut self, at: Moment) -> Version {
+        let own = self.own.filter(|own| own.at == at).and_then(|own| self.versions[own.slot]);
+        let saved = self.versions[PLACES].filter(|_| self.filed == Some(at));
+        own.or(saved).filter(|v| v.line == self.line).unwrap_or_else(|| self.new_version(self.line))
+    }
+
+    /// Das Netz unter allen Regeln: Gleich ersetzt oder löscht das Spiel diese Datei. Hat keine andere dieselbe Welt mindestens
+    /// so neu, legt es sie weg. Welche weichen darf, entscheidet es hier nicht. Die Fassung bleibt stehen, bis es geschehen
+    /// ist: Scheitert das Schreiben, liegt die Datei noch da.
+    fn spare(&mut self, spot: Spot) {
+        let of = |k: usize| if k < PLACES { Spot::Place(k) } else { Spot::Save };
+        let Some(old) = (0..=PLACES).find(|k| of(*k) == spot).and_then(|k| self.versions[k]) else { return };
+        // Auf eine, die gerade selbst ersetzt wird, ist kein Verlass.
+        let stays = |k: &usize| of(*k) != spot && !self.writes(of(*k));
+        let has = |other: Version| other.line == old.line && other.count >= old.count;
+        if self.disk.owned().is_ok() && !(0..=PLACES).filter(stays).filter_map(|k| self.versions[k]).any(has) {
+            self.disk.lay_by(spot);
+        }
+    }
+
     /// Was dort lag, ist fort.
     fn forget(&mut self, slot: usize) {
         self.own.take_if(|own| own.slot == slot);
@@ -772,7 +830,7 @@ impl<D: Disk> Worlds<D> {
         }
         // Zweimal derselbe Stand braucht nur einen Platz.
         self.all.retain(|l| !(l.filed && left.filed && l.line == left.line));
-        let ends = left.worth < Worth::Built || left.past || left.line == Some(to);
+        let ends = left.worth < Worth::Built || left.past || left.line == to;
         self.last = ends.then_some(left.way);
         self.all.insert(0, left);
         Some(if left.survives(to, false) { Ends::Never } else { Ends::Leaving })
@@ -939,12 +997,17 @@ impl<D: Disk> Worlds<D> {
         self.todo.push(what);
     }
 
-    /// Der Sprung oder Wechsel fällt aus. Hatte er den Zeitraffer angehalten, läuft der weiter.
+    /// Dieser Sprung oder Wechsel fällt aus. Hatte er den Zeitraffer angehalten, läuft der weiter.
+    fn resume(&mut self, going: &Going) {
+        if going.running && going.stage != Stage::Held && matches!(going.wish, Wish::Load | Wish::Rewind(_)) {
+            self.todo.push(Do::Run(true));
+        }
+    }
+
     fn stay(&mut self, e: String) {
         self.given = None;
-        let stopped = |going: &Going| going.running && going.stage != Stage::Held;
-        if self.going.take().filter(stopped).is_some_and(|going| matches!(going.wish, Wish::Load | Wish::Rewind(_))) {
-            self.todo.push(Do::Run(true));
+        if let Some(going) = self.going.take() {
+            self.resume(&going);
         }
         self.tell(format!("{}. Diese Welt bleibt", e.trim_end_matches('.')), true);
     }
@@ -962,9 +1025,11 @@ impl<D: Disk> Worlds<D> {
     /// Der Sprung oder Wechsel, der noch nicht unterwegs ist, fällt aus. Was der Spieler für ihn hergab, behält er. Was für
     /// die Welt im Bild weicht, gilt weiter.
     fn call_off(&mut self) {
-        if self.going.take_if(|going| going.stage != Stage::Sent).is_some_and(|going| going.stage == Stage::Saving) {
+        let Some(going) = self.going.take_if(|going| going.stage != Stage::Sent) else { return };
+        if going.stage == Stage::Saving {
             self.given = None;
         }
+        self.resume(&going);
     }
 
     /// F5.
@@ -999,6 +1064,13 @@ impl<D: Disk> Worlds<D> {
                 return false;
             }
         }
+        if strange && forgoes && self.disk.owned().is_ok() {
+            self.disk.lay_by(Spot::Save);
+        }
+        // Dieselbe Welt bekommt nur ihre neue Fassung.
+        if !unknown && !self.writes(Spot::Save) && self.save_line != Some(self.line) {
+            self.spare(Spot::Save);
+        }
         // Es ersetzt die Datei, in der sie auch stehen. Gleich wie es ausgeht: Lieber liegt eine Welt doppelt da, und das
         // muss ihr Rang schon vorher sagen.
         self.unfile();
@@ -1013,7 +1085,7 @@ impl<D: Disk> Worlds<D> {
     /// ein anderer Versuch haben nicht, was dort steht, und eine hergegebene ist bald fort.
     fn lone(&self) -> bool {
         let goes = |l: &Left| self.given == Some(l.way) || self.writes(Spot::Place(l.slot));
-        let heir = |l: &Left| l.heir && l.line == self.save_line && !goes(l);
+        let heir = |l: &Left| l.heir && Some(l.line) == self.save_line && !goes(l);
         self.save_line.is_some_and(|line| line != self.line) && !self.all.iter().any(heir)
     }
 
@@ -1174,6 +1246,10 @@ impl<D: Disk> Worlds<D> {
     }
 
     fn write_to(&mut self, slot: usize) {
+        // Auf ihrem eigenen Platz ersetzt sie nur, woraus sie hervorging.
+        if self.own.is_none_or(|own| own.slot != slot) {
+            self.spare(Spot::Place(slot));
+        }
         self.saving.push_back(Saving::Place { slot, worth: self.worth(), at: self.moment() });
         self.todo.push(Do::Save(Spot::Place(slot)));
     }
@@ -1202,7 +1278,7 @@ impl<D: Disk> Worlds<D> {
         let from = wish.and_then(Wish::to).and_then(|way| self.all.iter().position(|l| l.way == way));
         let from = from.map(|k| self.take(k));
         let loads = wish == Some(Wish::Load) || wish.is_none() && self.from_file;
-        let line = if wish == Some(Wish::Load) { self.save_line } else { from.and_then(|l| l.line) };
+        let line = if wish == Some(Wish::Load) { self.save_line } else { from.map(|l| l.line) };
         let line = line.unwrap_or(self.lines + 1);
         let kept = self.going.as_mut().and_then(|going| going.kept.take());
         let back = self.part(kept, line, again);
@@ -1217,8 +1293,11 @@ impl<D: Disk> Worlds<D> {
         let at = self.moment();
         if loads && self.head.is_some() {
             // Ein zweites Mal liegt dieser Stand vielleicht noch auf einem Platz.
-            self.all.retain(|l| !(l.filed && l.line == Some(line)));
+            self.all.retain(|l| !(l.filed && l.line == line));
             (self.save_line, self.heir, self.doubt) = (Some(line), true, false);
+            if self.versions[PLACES].is_none() {
+                self.versions[PLACES] = Some(self.new_version(line));
+            }
         }
         self.own = from.map(|l| Own { slot: l.slot, worth, at });
         self.filed = (loads || from.is_some_and(|l| l.filed)).then_some(at);
@@ -1311,8 +1390,7 @@ impl<D: Disk> Worlds<D> {
                 // Lief die Zeit weiter, bis die Simulation schrieb, ist auch das keine unberührte Insel mehr.
                 let worth = if state == at.state { worth } else { worth.max(Worth::Aged) };
                 let at = Moment { state, ..at };
-                self.wrote_to(slot);
-                self.own = Some(Own { slot, worth, at });
+                self.wrote_own(Own { slot, worth, at });
                 self.since = v.now;
                 let world = World {
                     island: v.island,
@@ -1321,7 +1399,7 @@ impl<D: Disk> Worlds<D> {
                     at: Some(SystemTime::now()),
                 };
                 let (way, filed) = (self.new_way(), self.filed == Some(at));
-                let (line, heir) = (Some(self.line), self.heir);
+                let (line, heir) = (self.line, self.heir);
                 let left = Left { way, slot, worth, world: Some(world), line, past: false, filed, heir };
                 match &mut self.going {
                     Some(going) if going.stage == Stage::Saving => going.kept = Some(left),
@@ -1346,13 +1424,16 @@ impl<D: Disk> Worlds<D> {
     }
 
     fn game_saved(&mut self, at: Moment) {
+        let version = Some(self.version(at));
         (self.head, self.save_line, self.doubt) = (self.disk.head(Spot::Save), Some(self.line), false);
-        self.filed = Some(at);
+        (self.filed, self.versions[PLACES]) = (Some(at), version);
         self.all.iter_mut().for_each(|l| l.heir = false);
         self.heir = true;
         // Eine ältere Fassung braucht niemand mehr. Dieselbe wird wieder wichtig, falls der Spielstand verschwindet.
         self.own.take_if(|own| own.at != at);
-        self.own.iter_mut().for_each(|own| own.worth = Worth::Built);
+        if let Some(own) = &mut self.own {
+            (own.worth, self.versions[own.slot]) = (Worth::Built, version);
+        }
     }
 
     /// Der Spielstand davor kommt auf seinen Platz, sobald er ersetzt ist. Braucht den die Welt im Bild, bleibt er daneben
@@ -1365,6 +1446,9 @@ impl<D: Disk> Worlds<D> {
         self.look();
         let lists = done && !self.pressing() && self.disk.owned().is_ok();
         let to = self.vacant(Worth::Built, When::Stays).filter(|_| lists);
+        if let Some(slot) = to {
+            self.spare(Spot::Place(slot));
+        }
         let settled = self.disk.settle(&stash, to);
         if let (Settled::Placed, Some(slot)) = (settled, to) {
             self.wrote_to(slot);
@@ -1552,10 +1636,7 @@ impl<D: Disk> Worlds<D> {
         for saving in std::mem::take(&mut self.saving).into_iter().filter(|_| done) {
             match saving {
                 Saving::Game { at, .. } => self.game_saved(at),
-                Saving::Place { slot, worth, at } => {
-                    self.wrote_to(slot);
-                    self.own = Some(Own { slot, worth, at });
-                }
+                Saving::Place { slot, worth, at } => self.wrote_own(Own { slot, worth, at }),
             }
         }
         self.settle(done);
@@ -1568,7 +1649,9 @@ impl<D: Disk> Worlds<D> {
         let sure = std::array::from_fn(|slot| self.mine[slot].is_some() && (done || still[slot] && counts(slot)));
         self.disk.rank(&order, &sure);
         for slot in (0..PLACES).filter(|slot| sure[*slot] && !counts(*slot)) {
+            self.spare(Spot::Place(slot));
             self.disk.remove(slot);
+            self.versions[slot] = None;
         }
     }
 }

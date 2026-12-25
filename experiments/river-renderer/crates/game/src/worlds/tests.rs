@@ -216,6 +216,11 @@ fn losses_once_found_stay_fixed() {
         ("das Dock mitten im Wechsel", 3, "Stroke Jump Calm Island Sim Sim Dock:1"),
         ("die Simulation fällt im Sprung aus", 1, "Stroke Calm Jump Sim Sim Dies Quit"),
         ("und während eine Sicherung schreibt", 5, "Stroke Sim Answer Dies Dock:1"),
+        (
+            "eine Sicherung scheitert, jemand ersetzt die andere Kopie, und dann erst wird ihr Platz überschrieben",
+            5,
+            "F5 Dock:5 Stroke Sim Answer F5 Island Calm Island Fails Foreign Jump Calm",
+        ),
         ("das Bild fällt aus, dann Beenden", 1, "Stroke Calm Island Sim Sim Blind Quit"),
         ("eine für das F5 hergegeben, ein Strich, und Beenden", 6, "Stroke F5 Answer Stroke Quit:1"),
         ("eine hergegeben, ein Sprung, ein Strich, und Beenden", 6, "Calm Answer Jump Stroke Quit:1"),
@@ -250,6 +255,39 @@ fn losses_once_found_stay_fixed() {
         lost.extend(played.and_then(|()| walk.rests()).err().map(|e| format!("{what}, {all}\n  {e}")));
     }
     assert!(lost.is_empty(), "\n{}", lost.join("\n"));
+}
+
+/// „Zurück“ hielt den Zeitraffer an, um zu sichern. Kommt „Beenden“ dazwischen und scheitert, läuft er weiter.
+#[test]
+fn time_runs_on_after_a_change_that_never_came() {
+    let walk = play(1, "Stroke Jump Calm Lapse Rewind Quit Fails");
+    assert!(!walk.worlds.leaving() && walk.view().running);
+}
+
+/// Weggelegt wird, was sonst nirgends mehr steht. Was bei jedem Spiel geschieht, verdrängte dort, was jemand noch sucht.
+#[test]
+fn only_what_no_file_has_is_laid_by() {
+    for (what, start, all, laid) in [
+        (
+            "springen, sichern und speichern",
+            0,
+            "Stroke Wait Calm Jump Calm Stroke Jump Calm Stroke Jump Calm F5 Calm Dock:1",
+            0,
+        ),
+        ("F5, F9 und ein neuer Versuch", 1, "Stroke F5 Calm Stroke F9 Calm Stroke F5 Calm Dock:1", 0),
+        ("eine hergegeben", 5, "Stroke Sim Answer Calm", 1),
+        ("und noch eine", 5, "Stroke Sim Answer Calm Island Answer Calm Stroke Calm Wait Calm", 2),
+        (
+            "vier hergegeben",
+            5,
+            "Island Calm Stroke Sim Answer Calm Island Answer:1 Calm Stroke Calm Wait Calm Island Answer:2 Calm Stroke Calm Wait Calm Island Answer:3 Calm Stroke Calm Wait Calm",
+            3,
+        ),
+        ("auf den Spielstand davor verzichtet", 5, "Stroke F5 Answer:6 Calm", 1),
+    ] {
+        let walk = play(start, all);
+        assert_eq!(walk.worlds.disk.laid().len(), laid, "{what}");
+    }
 }
 
 /// Die letzte Meldung nach jeder Folge, und ob sie ein Fehler ist.
