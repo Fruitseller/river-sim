@@ -113,10 +113,17 @@ final class EndorheicEvaporation: XCTestCase {
     /// hält, bleibt `.none`. Die Auswahl EINES Beckens daraus ist Sache des
     /// jeweiligen Wächters; welche Auswahl plattformstabil ist, steht dort.
     private func endorheicBasins(_ t: Terrain) -> [[Int]] {
+        components(t) { k, _ in t.endorheicBasin[k] != .none }
+    }
+
+    /// Zusammenhängende Zellen (8er-Nachbarschaft) als Listen. `belongs(k, start)`
+    /// sagt, ob Zelle `k` zur Komponente um `start` gehört; `start` selbst zählt,
+    /// wenn `belongs(start, start)` gilt.
+    private func components(_ t: Terrain, _ belongs: (_ k: Int, _ start: Int) -> Bool) -> [[Int]] {
         let n = t.cfg.n
         var seen = [Bool](repeating: false, count: t.cfg.count)
         var comps = [[Int]]()
-        for s in 0..<t.cfg.count where t.endorheicBasin[s] != .none && !seen[s] {
+        for s in 0..<t.cfg.count where !seen[s] && belongs(s, s) {
             var stack = [s], comp = [Int]()
             seen[s] = true
             while let k = stack.popLast() {
@@ -127,7 +134,7 @@ final class EndorheicEvaporation: XCTestCase {
                         let ni = i + di, nj = j + dj
                         if ni < 0 || ni >= n || nj < 0 || nj >= n { continue }
                         let nb = nj * n + ni
-                        if t.endorheicBasin[nb] != .none && !seen[nb] { seen[nb] = true; stack.append(nb) }
+                        if !seen[nb] && belongs(nb, s) { seen[nb] = true; stack.append(nb) }
                     }
                 }
             }
@@ -274,29 +281,8 @@ final class EndorheicEvaporation: XCTestCase {
         }
         let wet = arm(0.5), dry = arm(6.0)
         // Referenz-Becken: die größte Wasserfläche des FEUCHTEN Arms.
-        let n = wet.cfg.n
-        var seen = [Bool](repeating: false, count: wet.cfg.count)
-        var ref = [Int]()
-        for s in 0..<wet.cfg.count where !seen[s] && wet.hf[s] > wet.cfg.sea
-                                         && wet.hf[s] - wet.h[s] > 0.03 {
-            var stack = [s], comp = [Int]()
-            seen[s] = true
-            while let k = stack.popLast() {
-                comp.append(k)
-                let i = k % n, j = k / n
-                for dj in -1...1 {
-                    for di in -1...1 {
-                        let ni = i + di, nj = j + dj
-                        if ni < 0 || ni >= n || nj < 0 || nj >= n { continue }
-                        let nb = nj * n + ni
-                        if !seen[nb] && wet.hf[nb] > wet.cfg.sea && wet.hf[nb] - wet.h[nb] > 0.03 {
-                            seen[nb] = true; stack.append(nb)
-                        }
-                    }
-                }
-            }
-            if comp.count > ref.count { ref = comp }
-        }
+        let ref = components(wet) { k, _ in wet.hf[k] > wet.cfg.sea && wet.hf[k] - wet.h[k] > 0.03 }
+            .max { $0.count < $1.count } ?? []
         XCTAssertGreaterThan(ref.count, 200, "kein Referenz-See im feuchten Arm")
         func level(_ t: Terrain) -> Double { ref.map { t.hf[$0] }.max()! }
         func volume(_ t: Terrain) -> Double { ref.reduce(0.0) { $0 + max(0, t.hf[$1] - t.h[$1]) } }
@@ -355,29 +341,11 @@ final class EndorheicEvaporation: XCTestCase {
     func testWellFedBasinIsUnchanged() {
         let t = Terrain(config: cfg(), seed: 2024) // Produktions-κ: hier ist die Aussage relevant
         let cellArea = t.cfg.cellSize * t.cfg.cellSize
-        let n = t.cfg.n
-        var seen = [Bool](repeating: false, count: t.cfg.count)
         var checked = 0
-        for s in 0..<t.cfg.count where !seen[s] && t.hf[s] > t.cfg.sea && t.hf[s] > t.h[s] {
-            let sill = t.hf[s]
-            var stack = [s], comp = [Int]()
-            var inflow = 0.0
-            seen[s] = true
-            while let k = stack.popLast() {
-                comp.append(k)
-                inflow = max(inflow, t.area[k])
-                let i = k % n, j = k / n
-                for dj in -1...1 {
-                    for di in -1...1 {
-                        let ni = i + di, nj = j + dj
-                        if ni < 0 || ni >= n || nj < 0 || nj >= n { continue }
-                        let nb = nj * n + ni
-                        if !seen[nb] && t.hf[nb] == sill && t.hf[nb] > t.h[nb] {
-                            seen[nb] = true; stack.append(nb)
-                        }
-                    }
-                }
-            }
+        for comp in components(t, { k, start in
+            t.hf[k] == t.hf[start] && t.hf[k] > t.cfg.sea && t.hf[k] > t.h[k]
+        }) {
+            let inflow = comp.reduce(0.0) { max($0, t.area[$1]) }
             // Ratio doppelt über κ → das Becken trägt seinen Vollstand mit Marge.
             let ratio = inflow / cellArea / Double(comp.count)
             guard comp.count >= 100, ratio > 2 * t.cfg.endorheicEvapRatio else { continue }
