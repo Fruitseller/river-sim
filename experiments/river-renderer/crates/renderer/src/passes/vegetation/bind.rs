@@ -1,7 +1,7 @@
 //! Kurzschrift für gemischte Bind-Groups (Gruppe 3) aus Texturen und Puffern.
 
 use crate::fields::Field;
-use crate::frame::{ALL, storage_entry};
+use crate::frame::{ALL, buffer_entry, storage_buffer_entry, storage_entry};
 use crate::memory::Tracked;
 use crate::programs::Reused;
 
@@ -17,22 +17,14 @@ pub enum Slot<'a> {
 
 /// Layout und Gruppe, Bindungen laut `slots`.
 pub fn group(device: &wgpu::Device, label: &str, slots: &[(u32, Slot)]) -> (wgpu::BindGroupLayout, wgpu::BindGroup) {
-    let buffer = |binding, visibility, ty| wgpu::BindGroupLayoutEntry {
-        binding,
-        visibility,
-        ty: wgpu::BindingType::Buffer { ty, has_dynamic_offset: false, min_binding_size: None },
-        count: None,
-    };
     let layout: Vec<_> = slots
         .iter()
         .map(|(k, s)| match s {
             Slot::Field(f) => f.layout_entry(*k),
             Slot::Out(v) => storage_entry(*k, v.texture().format()),
-            Slot::Uniform(_) => buffer(*k, ALL, wgpu::BufferBindingType::Uniform),
-            Slot::Read(_) => buffer(*k, ALL, wgpu::BufferBindingType::Storage { read_only: true }),
-            Slot::Write(_) => {
-                buffer(*k, wgpu::ShaderStages::COMPUTE, wgpu::BufferBindingType::Storage { read_only: false })
-            }
+            Slot::Uniform(_) => buffer_entry(*k, ALL, wgpu::BufferBindingType::Uniform),
+            Slot::Read(_) => buffer_entry(*k, ALL, wgpu::BufferBindingType::Storage { read_only: true }),
+            Slot::Write(_) => storage_buffer_entry(*k),
         })
         .collect();
     let layout = device.group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(label), entries: &layout });

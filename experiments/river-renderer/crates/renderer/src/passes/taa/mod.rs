@@ -13,7 +13,7 @@
 use crate::memory::Tracked;
 use std::cell::{Cell, RefCell};
 
-use crate::frame::{FrameCtx, ImageCompute, PassInit, post_texture, storage_entry, tex_entry};
+use crate::frame::{FLOAT, FrameCtx, ImageCompute, PassInit, post_texture, storage_entry, tex_entry};
 use crate::switches::{Switch, Switches};
 use crate::targets::{DEPTH_FORMAT, HDR_FORMAT, Targets};
 
@@ -35,7 +35,7 @@ pub fn active(switches: &Switches, accumulate: bool) -> bool {
 
 /// Bindung von `WaterPass::surface_out` für `motion.wgsl`.
 pub fn water_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
-    tex_entry(binding, wgpu::TextureSampleType::Float { filterable: true })
+    tex_entry(binding, FLOAT)
 }
 
 pub struct TaaPass {
@@ -86,7 +86,7 @@ impl TaaPass {
             "passes/taa/taa.wgsl",
             "cs_main",
             &[
-                tex_entry(0, wgpu::TextureSampleType::Float { filterable: true }),
+                tex_entry(0, FLOAT),
                 tex_entry(1, wgpu::TextureSampleType::Depth),
                 tex_entry(2, wgpu::TextureSampleType::Depth),
                 storage_entry(3, HDR_FORMAT),

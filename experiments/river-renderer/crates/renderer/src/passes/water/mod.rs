@@ -10,7 +10,7 @@ mod spray;
 use std::cell::RefCell;
 
 use crate::fields::{Dirty, Field, halve};
-use crate::frame::{self, FrameCtx, PassInit, tex_entry};
+use crate::frame::{self, FLOAT, FrameCtx, PassInit, array_entry, sampler_entry, tex_entry};
 use crate::fresh::Fresh;
 use crate::memory::Tracked;
 use crate::programs::Reused;
@@ -147,7 +147,6 @@ impl WaterPass {
             anisotropy_clamp: 16,
             ..Default::default()
         });
-        let float = wgpu::TextureSampleType::Float { filterable: true };
         let get = |name| init.fields.get(name);
         let shown = Shown([
             coast.clone(),
@@ -162,13 +161,13 @@ impl WaterPass {
             sampler_entry(1),
             coast.layout_entry(2),
             plume.layout_entry(3),
-            tex_entry(4, float),
+            tex_entry(4, FLOAT),
             storage_buffer_entry(5),
-            tex_entry(6, float),
-            tex_entry(7, float),
-            tex_entry(8, float),
-            tex_entry(9, float),
-            tex_entry(10, float),
+            tex_entry(6, FLOAT),
+            tex_entry(7, FLOAT),
+            tex_entry(8, FLOAT),
+            tex_entry(9, FLOAT),
+            tex_entry(10, FLOAT),
             tex_entry(11, wgpu::TextureSampleType::Uint),
         ];
         entries.extend(shown.0.iter().zip(PAST..).map(|(f, binding)| f.layout_entry(binding)));
@@ -416,14 +415,13 @@ fn bed_pass(
 ) -> anyhow::Result<Bed> {
     let device = init.device;
     let color = init.fields.get("color")?;
-    let float = wgpu::TextureSampleType::Float { filterable: true };
     let layout = device.group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("bed"),
         entries: &[
             tex_entry(0, wgpu::TextureSampleType::Depth),
             tex_entry(1, wgpu::TextureSampleType::Uint),
-            tex_entry(2, float),
-            tex_entry(3, float),
+            tex_entry(2, FLOAT),
+            tex_entry(3, FLOAT),
             sampler_entry(4),
             coast.layout_entry(5),
             color.layout_entry(6),
@@ -499,28 +497,6 @@ impl Bed {
     }
 }
 
-fn sampler_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
-    wgpu::BindGroupLayoutEntry {
-        binding,
-        visibility: frame::ALL,
-        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-        count: None,
-    }
-}
-
-fn array_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
-    wgpu::BindGroupLayoutEntry {
-        binding,
-        visibility: frame::ALL,
-        ty: wgpu::BindingType::Texture {
-            sample_type: wgpu::TextureSampleType::Float { filterable: true },
-            view_dimension: wgpu::TextureViewDimension::D2Array,
-            multisampled: false,
-        },
-        count: None,
-    }
-}
-
 fn texture(device: &wgpu::Device, label: &str, size: [u32; 2], usage: wgpu::TextureUsages) -> wgpu::Texture {
     device.texture(&wgpu::TextureDescriptor {
         label: Some(label),
@@ -536,16 +512,8 @@ fn texture(device: &wgpu::Device, label: &str, size: [u32; 2], usage: wgpu::Text
 }
 
 fn storage_buffer_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
-    wgpu::BindGroupLayoutEntry {
-        binding,
-        visibility: wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
-        ty: wgpu::BindingType::Buffer {
-            ty: wgpu::BufferBindingType::Storage { read_only: true },
-            has_dynamic_offset: false,
-            min_binding_size: None,
-        },
-        count: None,
-    }
+    let visibility = wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE;
+    frame::buffer_entry(binding, visibility, wgpu::BufferBindingType::Storage { read_only: true })
 }
 
 /// Einfacher, plattformgleicher Zufall (0…1).

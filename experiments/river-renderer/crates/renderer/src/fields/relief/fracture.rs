@@ -138,7 +138,7 @@ pub fn layout_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
         binding,
         visibility: crate::frame::ALL,
         ty: wgpu::BindingType::Texture {
-            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+            sample_type: crate::frame::FLOAT,
             view_dimension: wgpu::TextureViewDimension::D3,
             multisampled: false,
         },

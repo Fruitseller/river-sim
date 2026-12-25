@@ -3,7 +3,7 @@
 //! Energie bleibt also erhalten. Den letzten Aufwärtsschritt (halbe Größe) rechnet
 //! `compose.wgsl` beim Einmischen, er braucht keine eigene Textur.
 
-use crate::frame::{FrameCtx, ImageCompute, PassInit, post_texture, storage_entry, tex_entry};
+use crate::frame::{FLOAT, FrameCtx, ImageCompute, PassInit, post_texture, storage_entry, tex_entry};
 use crate::switches::Switch;
 use crate::targets::{HDR_FORMAT, Targets};
 
@@ -42,8 +42,7 @@ impl Chain {
 
 impl BloomPass {
     pub fn new(init: &PassInit) -> anyhow::Result<BloomPass> {
-        let float = wgpu::TextureSampleType::Float { filterable: true };
-        let types = [tex_entry(0, float), tex_entry(1, float), storage_entry(2, HDR_FORMAT)];
+        let types = [tex_entry(0, FLOAT), tex_entry(1, FLOAT), storage_entry(2, HDR_FORMAT)];
         let pass = |entry| ImageCompute::new(init, "post/bloom", "passes/bloom/bloom.wgsl", entry, &types);
         Ok(BloomPass { down: pass("cs_down")?, up: pass("cs_up")?, chain: Chain::new(init.device, init.targets) })
     }

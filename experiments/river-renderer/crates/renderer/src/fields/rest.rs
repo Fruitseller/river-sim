@@ -18,7 +18,7 @@ use std::cell::RefCell;
 use std::sync::{Arc, Weak};
 
 use super::{Field, world_rect};
-use crate::frame::{self, FrameCtx, PassInit, storage_entry};
+use crate::frame::{self, FLOAT, FrameCtx, PassInit, storage_entry};
 use crate::memory::Tracked;
 use crate::programs::Reused;
 
@@ -113,8 +113,7 @@ impl Rest {
         let (height, heights, rest) =
             (init.fields.get("height")?, init.fields.get("heights")?, init.fields.get("rest")?);
         let views = [&old.height, &old.heights, &height.view, &heights.view];
-        let float = wgpu::TextureSampleType::Float { filterable: true };
-        let mut layout: Vec<_> = (0..4).map(|k| frame::tex_entry(k, float)).collect();
+        let mut layout: Vec<_> = (0..4).map(|k| frame::tex_entry(k, FLOAT)).collect();
         layout.push(storage_entry(4, FORMAT));
         let layout = init.device.group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(PASS), entries: &layout });
         let entries: Vec<_> = views

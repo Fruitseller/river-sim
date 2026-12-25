@@ -39,7 +39,7 @@ use glam::{Vec2, Vec3, Vec4};
 use crate::fields::fade::Fade;
 use crate::fields::rest::GroundCarry;
 use crate::fields::{Dirty, Field, world_rect};
-use crate::frame::{self, ALL, FrameCtx, FrameUniforms, PassInit, storage_entry};
+use crate::frame::{self, ALL, FLOAT, FrameCtx, FrameUniforms, PassInit, buffer_entry, storage_entry};
 use crate::switches::{Switch, Switches};
 use indirect::{Indirect, Job};
 
@@ -514,35 +514,23 @@ const STRIPS: u32 = 8;
 const BANK_RES: u32 = 512;
 
 pub fn light_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
-    let buffer = |binding, ty| wgpu::BindGroupLayoutEntry {
-        binding,
-        visibility: ALL,
-        ty: wgpu::BindingType::Buffer { ty, has_dynamic_offset: false, min_binding_size: None },
-        count: None,
-    };
     let mut entries = vec![
-        buffer(0, wgpu::BufferBindingType::Uniform),
-        buffer(1, wgpu::BufferBindingType::Storage { read_only: true }),
+        buffer_entry(0, ALL, wgpu::BufferBindingType::Uniform),
+        buffer_entry(1, ALL, wgpu::BufferBindingType::Storage { read_only: true }),
     ];
-    let float = wgpu::TextureSampleType::Float { filterable: true };
-    entries.extend((0..SLOTS_2D as u32).map(|k| frame::tex_entry(2 + k, float)));
+    entries.extend((0..SLOTS_2D as u32).map(|k| frame::tex_entry(2 + k, FLOAT)));
     let volume = |binding| wgpu::BindGroupLayoutEntry {
         ty: wgpu::BindingType::Texture {
-            sample_type: float,
+            sample_type: FLOAT,
             view_dimension: wgpu::TextureViewDimension::D3,
             multisampled: false,
         },
-        ..frame::tex_entry(binding, float)
+        ..frame::tex_entry(binding, FLOAT)
     };
     entries.extend((SLOTS_2D as u32..(SLOTS_2D + SLOTS_3D) as u32).map(|k| volume(2 + k)));
-    entries.push(wgpu::BindGroupLayoutEntry {
-        binding: 2 + (SLOTS_2D + SLOTS_3D) as u32,
-        visibility: ALL,
-        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-        count: None,
-    });
+    entries.push(frame::sampler_entry(2 + (SLOTS_2D + SLOTS_3D) as u32));
     entries.push(frame::tex_entry(3 + (SLOTS_2D + SLOTS_3D) as u32, wgpu::TextureSampleType::Depth));
-    entries.extend((0..(SET + EXTRAS_2D) as u32).map(|k| frame::tex_entry(PREV_BINDING + k, float)));
+    entries.extend((0..(SET + EXTRAS_2D) as u32).map(|k| frame::tex_entry(PREV_BINDING + k, FLOAT)));
     entries.extend((EXTRAS_2D..EXTRAS).map(|k| volume(EXTRA_BINDING + k as u32)));
     device.group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("light"), entries: &entries })
 }
@@ -837,7 +825,6 @@ impl LightField {
             Chunk(u32, &'a wgpu::Buffer, u64),
         }
         use Own::*;
-        let float = wgpu::TextureSampleType::Float { filterable: true };
         let mut steps = Vec::new();
         let luts = init.shaders.module(device, "fields/light/luts.wgsl")?;
         let sun = init.shaders.module(device, "fields/light/sun.wgsl")?;
@@ -852,6 +839,7 @@ impl LightField {
                     groups: [u32; 3],
                     set: usize| {
             let globals = !own.iter().any(|o| matches!(o, Buf(_, b, false) if **b == bank.globals));
+            let buffer = |binding, ty| buffer_entry(binding, wgpu::ShaderStages::COMPUTE, ty);
             let layout: Vec<_> = own
                 .iter()
                 .map(|o| match o {
@@ -865,26 +853,8 @@ impl LightField {
                         ..storage_entry(*b, HALF)
                     },
                     Read(b, _, t) => frame::tex_entry(*b, *t),
-                    Chunk(b, ..) => wgpu::BindGroupLayoutEntry {
-                        binding: *b,
-                        visibility: wgpu::ShaderStages::COMPUTE,
-                        ty: wgpu::BindingType::Buffer {
-                            ty: wgpu::BufferBindingType::Uniform,
-                            has_dynamic_offset: false,
-                            min_binding_size: None,
-                        },
-                        count: None,
-                    },
-                    Buf(b, _, read_only) => wgpu::BindGroupLayoutEntry {
-                        binding: *b,
-                        visibility: wgpu::ShaderStages::COMPUTE,
-                        ty: wgpu::BindingType::Buffer {
-                            ty: wgpu::BufferBindingType::Storage { read_only: *read_only },
-                            has_dynamic_offset: false,
-                            min_binding_size: None,
-                        },
-                        count: None,
-                    },
+                    Chunk(b, ..) => buffer(*b, wgpu::BufferBindingType::Uniform),
+                    Buf(b, _, read_only) => buffer(*b, wgpu::BufferBindingType::Storage { read_only: *read_only }),
                 })
                 .collect();
             let layout = device.group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(entry), entries: &layout });
@@ -950,11 +920,11 @@ impl LightField {
 
         // Hüllhöhe des Geländes (shaders/fields/light/hull.wgsl, Bindung 10).
         let hull = init.fields.get("surface_top")?;
-        let own = vec![out(&sun_h), Read(10, &hull.view, float)];
+        let own = vec![out(&sun_h), Read(10, &hull.view, FLOAT)];
         step(&mut steps, SUN_PASS, &sun, "cs_scan", own, &[Slot::SunH], [1, sun_res, 1], 0);
         for m in 1..SUN_MIPS {
             let src = level(&sun_h, m - 1);
-            let own = vec![Write(0, level(&sun_h, m), sun_h.format()), Read(1, &src, float)];
+            let own = vec![Write(0, level(&sun_h, m), sun_h.format()), Read(1, &src, FLOAT)];
             step(&mut steps, SUN_PASS, &sun, "cs_mip", own, &[Slot::SunH], square(sun_res >> m), 0);
         }
 
@@ -987,9 +957,9 @@ impl LightField {
 
         let bank_mod = init.shaders.module(device, "fields/light/cloud_bank.wgsl")?;
         let rain = init.fields.get("sim_rain").or_else(|_| init.fields.get("heights"))?;
-        let own = vec![out(&cloud_bank), Read(1, &rain.view, float)];
+        let own = vec![out(&cloud_bank), Read(1, &rain.view, FLOAT)];
         step(&mut steps, "fields/cloud-bank", &bank_mod, "cs_main", own, &[Slot::CloudBank], square(BANK_RES), 0);
-        let own = vec![out(&fades[0].next), Read(1, &rain.view, float)];
+        let own = vec![out(&fades[0].next), Read(1, &rain.view, FLOAT)];
         step(&mut steps, "fields/cloud-bank", &bank_mod, "cs_main", own, &[Slot::CloudBank], square(BANK_RES), 0);
         let mut later_steps = steps.split_off(steps.len() - 1);
 
@@ -1001,9 +971,9 @@ impl LightField {
         for target in [&fog_pool, &fades[1].next] {
             let own = vec![
                 out(target),
-                Read(1, &rain.view, float),
-                Read(2, &temperature.view, float),
-                Read(3, &area.view, float),
+                Read(1, &rain.view, FLOAT),
+                Read(2, &temperature.view, FLOAT),
+                Read(3, &area.view, FLOAT),
             ];
             step(&mut steps, "fields/fog-pool", &pool_mod, "cs_main", own, &[Slot::FogPool], square(BANK_RES), 0);
         }
@@ -1041,7 +1011,7 @@ impl LightField {
         step(&mut steps, SHOWER_PASS, &shower_mod, "cs_main", own, &[Slot::Shower], groups, 0);
         for m in 1..SHOWER_MIPS {
             let src = level(&shower, m - 1);
-            let own = vec![Write(0, level(&shower, m), HALF), Read(1, &src, float)];
+            let own = vec![Write(0, level(&shower, m), HALF), Read(1, &src, FLOAT)];
             let groups = [(SHOWER[0] >> m).div_ceil(8), (SHOWER[1] >> m).div_ceil(8), 1];
             step(&mut steps, SHOWER_PASS, &shower_mod, "cs_mip", own, &[Slot::Shower], groups, 0);
         }
@@ -1065,7 +1035,7 @@ impl LightField {
                 jobs.push(Job { cost, min_bounce, horizon, steps: steps.split_off(from) });
             };
             for k in 0..STRIPS {
-                let own = vec![out(&horizon), row(0, k), Read(10, &hull.view, float)];
+                let own = vec![out(&horizon), row(0, k), Read(10, &hull.view, FLOAT)];
                 let from = steps.len();
                 step(&mut steps, "light/horizon", &horizon_mod, "cs_horizon", own, &[], strip_groups(SKY_RES), set);
                 job(1.2, 0, true, &mut steps, from);
@@ -1084,7 +1054,7 @@ impl LightField {
                 let entry = if b == 0 { "cs_rad_first" } else { "cs_rad" };
                 for k in 0..STRIPS {
                     let mut own = vec![out(rad), row(2, k)];
-                    own.push(Read(5, &albedo.view, float));
+                    own.push(Read(5, &albedo.view, FLOAT));
                     let from = steps.len();
                     step(&mut steps, "light/gi", &bounce, entry, own, &[Slot::Rad], strip_groups(RAD_RES), set);
                     job(0.25, b, false, &mut steps, from);
@@ -1092,13 +1062,13 @@ impl LightField {
                 let from = steps.len();
                 for m in 1..rad.mip_level_count() {
                     let src = level(rad, m - 1);
-                    let own = vec![Write(0, level(rad, m), HALF), Read(1, &src, float)];
+                    let own = vec![Write(0, level(rad, m), HALF), Read(1, &src, FLOAT)];
                     step(&mut steps, "light/gi", &bounce, "cs_rad_mip", own, &[Slot::Rad], square(RAD_RES >> m), set);
                 }
                 job(0.4, b, false, &mut steps, from);
                 for k in 0..if b < MAX_BOUNCES { STRIPS } else { 0 } {
                     let mut own: Vec<_> = (0..3).map(|c| Write(2 + c as u32, level(&t[3 + c], 0), HALF)).collect();
-                    own.extend([row(1, k), Read(10, &hull.view, float)]);
+                    own.extend([row(1, k), Read(10, &hull.view, FLOAT)]);
                     let from = steps.len();
                     step(&mut steps, "light/gi", &bounce, "cs_gather", own, &gi_slots, strip_groups(GI_RES), set);
                     job(1.0, b + 1, false, &mut steps, from);

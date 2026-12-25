@@ -39,15 +39,10 @@ fn storage_group(
     more: Vec<(wgpu::BindGroupLayoutEntry, wgpu::BindingResource)>,
 ) -> (wgpu::BindGroupLayout, wgpu::BindGroup) {
     let mut layout: Vec<_> = (0..buffers.len())
-        .map(|k| wgpu::BindGroupLayoutEntry {
-            binding: k as u32,
-            visibility: if k < writable { frame::ALL } else { wgpu::ShaderStages::COMPUTE },
-            ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Storage { read_only: k < writable },
-                has_dynamic_offset: false,
-                min_binding_size: None,
-            },
-            count: None,
+        .map(|k| {
+            let read_only = k < writable;
+            let visibility = if read_only { frame::ALL } else { wgpu::ShaderStages::COMPUTE };
+            frame::buffer_entry(k as u32, visibility, wgpu::BufferBindingType::Storage { read_only })
         })
         .collect();
     layout.extend(more.iter().map(|m| m.0));

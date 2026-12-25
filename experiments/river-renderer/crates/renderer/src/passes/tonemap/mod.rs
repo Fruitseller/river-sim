@@ -7,7 +7,7 @@
 //! und bleiben dunkel, Himmel und Lichter rührt nichts an. So darf die Kurve
 //! kräftig sein, ohne dass Schattenhänge absaufen.
 
-use crate::frame::{self, FrameCtx, ImageCompute, PassInit, post_texture, storage_entry, tex_entry};
+use crate::frame::{self, FLOAT, FrameCtx, ImageCompute, PassInit, post_texture, storage_entry, tex_entry};
 use crate::memory::Tracked;
 use crate::passes::compose::Inputs;
 use crate::programs::Reused;
@@ -82,12 +82,11 @@ impl Base {
 impl TonemapPass {
     pub fn new(init: &PassInit) -> anyhow::Result<TonemapPass> {
         let device = init.device;
-        let float = wgpu::TextureSampleType::Float { filterable: true };
-        let types = [tex_entry(0, float), storage_entry(1, BASE_FORMAT)];
+        let types = [tex_entry(0, FLOAT), storage_entry(1, BASE_FORMAT)];
         let step = |entry| ImageCompute::new(init, "post/local-exposure", "passes/tonemap/local.wgsl", entry, &types);
         let layout = device.group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("tonemap"),
-            entries: &[0, 1, 2, 3, 4, 5].map(|k| tex_entry(k, float)),
+            entries: &[0, 1, 2, 3, 4, 5].map(|k| tex_entry(k, FLOAT)),
         });
         let module = init.shaders.module(device, "passes/tonemap/tonemap.wgsl")?;
         let full = init.layouts.image(device, Some(&layout));

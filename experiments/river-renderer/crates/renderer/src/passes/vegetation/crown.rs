@@ -11,7 +11,7 @@ use super::bind::{Slot, group, world_texture};
 use super::library::Library;
 use super::plants::Plants;
 use crate::fields::{Field, world_rect};
-use crate::frame::{self, FrameCtx, PassInit};
+use crate::frame::{self, FLOAT, FrameCtx, PassInit};
 use crate::programs::Reused;
 use crate::targets::DEPTH_FORMAT;
 
@@ -77,10 +77,7 @@ impl Crown {
         let module = init.shaders.module(device, "passes/vegetation/crown_mip.wgsl")?;
         let mip_layout = device.group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("crown mip"),
-            entries: &[
-                frame::tex_entry(0, wgpu::TextureSampleType::Float { filterable: true }),
-                frame::storage_entry(1, F::Rgba16Float),
-            ],
+            entries: &[frame::tex_entry(0, FLOAT), frame::storage_entry(1, F::Rgba16Float)],
         });
         let mips = (1..MIPS)
             .map(|m| frame::view_group(device, "crown mip", &mip_layout, &[&level(m - 1), &level(m)]))

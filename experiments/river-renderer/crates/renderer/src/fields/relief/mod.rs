@@ -24,7 +24,7 @@ use std::cell::{Cell, RefCell};
 use wgpu::TextureFormat as F;
 
 use crate::fields::{Dirty, Field, world_rect};
-use crate::frame::{self, FrameCtx, PassInit, storage_entry, tex_entry};
+use crate::frame::{self, FLOAT, FrameCtx, PassInit, array_entry, sampler_entry, storage_entry, tex_entry};
 use crate::switches::Switch;
 pub(crate) use clip::{Rect, gather};
 
@@ -374,21 +374,6 @@ fn view_entry(binding: u32, view: &wgpu::TextureView) -> wgpu::BindGroupEntry<'_
     wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(view) }
 }
 
-const FLOAT: wgpu::TextureSampleType = wgpu::TextureSampleType::Float { filterable: true };
-
-fn array_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
-    wgpu::BindGroupLayoutEntry {
-        binding,
-        visibility: frame::ALL,
-        ty: wgpu::BindingType::Texture {
-            sample_type: FLOAT,
-            view_dimension: wgpu::TextureViewDimension::D2Array,
-            multisampled: false,
-        },
-        count: None,
-    }
-}
-
 fn uniform_entry(binding: u32, dynamic: bool) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
         binding,
@@ -398,15 +383,6 @@ fn uniform_entry(binding: u32, dynamic: bool) -> wgpu::BindGroupLayoutEntry {
             has_dynamic_offset: dynamic,
             min_binding_size: None,
         },
-        count: None,
-    }
-}
-
-fn sampler_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
-    wgpu::BindGroupLayoutEntry {
-        binding,
-        visibility: frame::ALL,
-        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
         count: None,
     }
 }
@@ -545,15 +521,12 @@ impl Relief {
             let candidates: u64 = BOULDER_CELLS.iter().map(|(_, cell)| ((rect[3] / cell).ceil() as u64).pow(2)).sum();
             let slots = buffer("boulder slots", candidates * 4, U::STORAGE | U::COPY_DST);
             let none = buffer("boulder none", 32, U::STORAGE);
-            let storage = |binding, read_only| wgpu::BindGroupLayoutEntry {
-                binding,
-                visibility: wgpu::ShaderStages::COMPUTE,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Storage { read_only },
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
+            let storage = |binding, read_only| {
+                frame::buffer_entry(
+                    binding,
+                    wgpu::ShaderStages::COMPUTE,
+                    wgpu::BufferBindingType::Storage { read_only },
+                )
             };
             let layout = layout(
                 "boulders",

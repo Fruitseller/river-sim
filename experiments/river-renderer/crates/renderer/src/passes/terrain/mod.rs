@@ -7,7 +7,7 @@ mod lod;
 use std::cell::RefCell;
 
 use crate::fields::relief::{Drawn, Relief};
-use crate::frame::{self, FrameCtx, GeometryPipeline, PassInit};
+use crate::frame::{self, FLOAT, FrameCtx, GeometryPipeline, PassInit};
 use crate::memory::Tracked;
 use crate::programs::Reused;
 use crate::switches::Switch;
@@ -141,7 +141,7 @@ impl TerrainPass {
         let module = init.shaders.module(device, "passes/terrain/terrain.wgsl")?;
         let mut entries = relief.read_layout.clone();
         entries.extend(Drawn::layout());
-        entries.push(frame::tex_entry(STEP, wgpu::TextureSampleType::Float { filterable: true }));
+        entries.push(frame::tex_entry(STEP, FLOAT));
         let layout =
             device.group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("terrain"), entries: &entries });
         let settled = group(device, &layout, relief, own, &step_texture(device, init.queue, 1, 1.0, &[0.0]));

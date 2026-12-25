@@ -6,7 +6,7 @@
 
 use std::cell::OnceCell;
 
-use crate::frame::{FrameCtx, ImageCompute, PassInit, post_texture, storage_entry, tex_entry};
+use crate::frame::{FLOAT, FrameCtx, ImageCompute, PassInit, post_texture, storage_entry, tex_entry};
 use crate::switches::Switch;
 use crate::targets::{HDR_FORMAT, Targets};
 
@@ -58,9 +58,8 @@ impl Planes {
 
 impl DofPass {
     pub fn new(init: &PassInit) -> anyhow::Result<DofPass> {
-        let float = wgpu::TextureSampleType::Float { filterable: true };
         let types =
-            [tex_entry(0, float), tex_entry(1, float), storage_entry(2, HDR_FORMAT), storage_entry(3, HDR_FORMAT)];
+            [tex_entry(0, FLOAT), tex_entry(1, FLOAT), storage_entry(2, HDR_FORMAT), storage_entry(3, HDR_FORMAT)];
         let pass = |entry| ImageCompute::new(init, "post/dof", "passes/dof/dof.wgsl", entry, &types);
         Ok(DofPass {
             prepare: pass("cs_prepare")?,

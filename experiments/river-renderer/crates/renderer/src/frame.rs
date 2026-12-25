@@ -157,6 +157,8 @@ pub struct Layouts {
 }
 
 pub const ALL: wgpu::ShaderStages = wgpu::ShaderStages::VERTEX_FRAGMENT.union(wgpu::ShaderStages::COMPUTE);
+/// Textur, die der Shader gefiltert liest.
+pub const FLOAT: wgpu::TextureSampleType = wgpu::TextureSampleType::Float { filterable: true };
 
 pub fn tex_entry(binding: u32, sample_type: wgpu::TextureSampleType) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
@@ -171,26 +173,44 @@ pub fn tex_entry(binding: u32, sample_type: wgpu::TextureSampleType) -> wgpu::Bi
     }
 }
 
-fn uniform_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
+/// Textur-Array, gefiltert gelesen.
+pub fn array_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        ty: wgpu::BindingType::Texture {
+            sample_type: FLOAT,
+            view_dimension: wgpu::TextureViewDimension::D2Array,
+            multisampled: false,
+        },
+        ..tex_entry(binding, FLOAT)
+    }
+}
+
+/// Filternder Sampler.
+pub fn sampler_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
         binding,
         visibility: ALL,
-        ty: wgpu::BindingType::Buffer {
-            ty: wgpu::BufferBindingType::Uniform,
-            has_dynamic_offset: false,
-            min_binding_size: None,
-        },
+        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
         count: None,
     }
 }
 
-fn sampler_entry(binding: u32, ty: wgpu::SamplerBindingType) -> wgpu::BindGroupLayoutEntry {
-    wgpu::BindGroupLayoutEntry { binding, visibility: ALL, ty: wgpu::BindingType::Sampler(ty), count: None }
+/// Ganzer Puffer, sichtbar für `visibility`.
+pub fn buffer_entry(
+    binding: u32,
+    visibility: wgpu::ShaderStages,
+    ty: wgpu::BufferBindingType,
+) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility,
+        ty: wgpu::BindingType::Buffer { ty, has_dynamic_offset: false, min_binding_size: None },
+        count: None,
+    }
 }
 
 impl Layouts {
     pub fn new(device: &wgpu::Device) -> Layouts {
-        let float = wgpu::TextureSampleType::Float { filterable: true };
         let bgl = |label, entries: &[wgpu::BindGroupLayoutEntry]| {
             device.group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(label), entries })
         };
@@ -198,29 +218,32 @@ impl Layouts {
             frame: bgl(
                 "frame",
                 &[
-                    uniform_entry(0),
-                    uniform_entry(1),
-                    sampler_entry(2, wgpu::SamplerBindingType::Filtering),
-                    sampler_entry(3, wgpu::SamplerBindingType::NonFiltering),
+                    buffer_entry(0, ALL, wgpu::BufferBindingType::Uniform),
+                    buffer_entry(1, ALL, wgpu::BufferBindingType::Uniform),
+                    sampler_entry(2),
+                    wgpu::BindGroupLayoutEntry {
+                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::NonFiltering),
+                        ..sampler_entry(3)
+                    },
                 ],
             ),
             // 10 ist dem Strandfeld versprochen (common/strand.wgsl).
             surface: bgl(
                 "surface",
                 &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15, 16, 17, 19]
-                    .map(|b| tex_entry(b, if b == 14 { wgpu::TextureSampleType::Uint } else { float })),
+                    .map(|b| tex_entry(b, if b == 14 { wgpu::TextureSampleType::Uint } else { FLOAT })),
             ),
             // 18 liest nur `delta_relief` (fields/height.wgsl).
-            channel: bgl("channel", &[2, 3, 4, 5, 6, 7, 18].map(|b| tex_entry(b, float))),
+            channel: bgl("channel", &[2, 3, 4, 5, 6, 7, 18].map(|b| tex_entry(b, FLOAT))),
             image: bgl(
                 "image",
                 &[
-                    tex_entry(0, float),
-                    tex_entry(1, float),
+                    tex_entry(0, FLOAT),
+                    tex_entry(1, FLOAT),
                     tex_entry(2, wgpu::TextureSampleType::Uint),
-                    tex_entry(3, float),
+                    tex_entry(3, FLOAT),
                     tex_entry(4, wgpu::TextureSampleType::Depth),
-                    tex_entry(5, float),
+                    tex_entry(5, FLOAT),
                 ],
             ),
             light: crate::fields::light::light_layout(device),
@@ -594,16 +617,7 @@ pub fn compute_pipeline(
 
 /// Schreibbarer Speicher-Puffer (Compute) an `binding`.
 pub fn storage_buffer_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
-    wgpu::BindGroupLayoutEntry {
-        binding,
-        visibility: wgpu::ShaderStages::COMPUTE,
-        ty: wgpu::BindingType::Buffer {
-            ty: wgpu::BufferBindingType::Storage { read_only: false },
-            has_dynamic_offset: false,
-            min_binding_size: None,
-        },
-        count: None,
-    }
+    buffer_entry(binding, wgpu::ShaderStages::COMPUTE, wgpu::BufferBindingType::Storage { read_only: false })
 }
 
 /// Schreibbare Speicher-Textur (Compute) an `binding`.

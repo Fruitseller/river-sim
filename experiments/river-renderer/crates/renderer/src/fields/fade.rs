@@ -7,7 +7,7 @@
 
 use std::cell::Cell;
 
-use crate::frame::{self, FrameCtx, PassInit, storage_entry, tex_entry};
+use crate::frame::{self, FLOAT, FrameCtx, PassInit, storage_entry, tex_entry};
 use crate::memory::Tracked;
 use crate::programs::Reused;
 
@@ -53,7 +53,6 @@ impl Fade {
         };
         let prev = like(&format!("{name} (voriger)"), U::TEXTURE_BINDING | U::COPY_DST);
         let next = next.unwrap_or_else(|| like(&format!("{name} (nächster)"), U::TEXTURE_BINDING | U::STORAGE_BINDING));
-        let float = wgpu::TextureSampleType::Float { filterable: true };
         let (binding, entry) = match shown.format() {
             wgpu::TextureFormat::Rgba8Unorm => (4, "cs_unorm"),
             _ => (3, "cs_half"),
@@ -61,18 +60,9 @@ impl Fade {
         let layout = device.group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("fade"),
             entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-                tex_entry(1, float),
-                tex_entry(2, float),
+                frame::buffer_entry(0, wgpu::ShaderStages::COMPUTE, wgpu::BufferBindingType::Uniform),
+                tex_entry(1, FLOAT),
+                tex_entry(2, FLOAT),
                 storage_entry(binding, shown.format()),
             ],
         });

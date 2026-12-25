@@ -25,7 +25,7 @@ use wgpu::TextureFormat as F;
 
 use super::fade::Fade;
 use super::{Dirty, Field, world_rect};
-use crate::frame::{self, FrameCtx, PassInit, storage_entry, tex_entry};
+use crate::frame::{self, FLOAT, FrameCtx, PassInit, storage_entry, tex_entry};
 use crate::switches::Switch;
 
 pub const SWITCHES: &[Switch] = &[
@@ -263,20 +263,10 @@ impl Shelter {
             wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC;
         let work = shelter_texture(device, "wind_shelter (in Arbeit)", usage);
         let crown = init.fields.get("crown")?;
-        let float = wgpu::TextureSampleType::Float { filterable: true };
-        let strip = wgpu::BindGroupLayoutEntry {
-            binding: 2,
-            visibility: wgpu::ShaderStages::COMPUTE,
-            ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Uniform,
-                has_dynamic_offset: false,
-                min_binding_size: None,
-            },
-            count: None,
-        };
+        let strip = frame::buffer_entry(2, wgpu::ShaderStages::COMPUTE, wgpu::BufferBindingType::Uniform);
         let layout = device.group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("wind shelter"),
-            entries: &[storage_entry(0, F::Rgba8Unorm), tex_entry(1, float), strip, tex_entry(3, float)],
+            entries: &[storage_entry(0, F::Rgba8Unorm), tex_entry(1, FLOAT), strip, tex_entry(3, FLOAT)],
         });
         let view = work.create_view(&Default::default());
         let flow_next = init.fields.get("wind_flow_next")?;

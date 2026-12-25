@@ -9,7 +9,7 @@ use std::cell::{Cell, RefCell};
 
 use wgpu::TextureFormat as F;
 
-use crate::frame::{self, FrameCtx, PassInit, storage_entry, tex_entry, view_group};
+use crate::frame::{self, FLOAT, FrameCtx, PassInit, storage_entry, tex_entry, view_group};
 use crate::switches::Switch;
 use crate::targets::{HDR_FORMAT, Targets};
 
@@ -63,8 +63,7 @@ struct Sized {
 
 /// Gruppe 3 aus gelesenen, dann geschriebenen Texturen.
 fn layout(device: &wgpu::Device, label: &str, read: u32, write: &[F]) -> wgpu::BindGroupLayout {
-    let float = wgpu::TextureSampleType::Float { filterable: true };
-    let mut entries: Vec<_> = (0..read).map(|k| tex_entry(k, float)).collect();
+    let mut entries: Vec<_> = (0..read).map(|k| tex_entry(k, FLOAT)).collect();
     entries.extend(write.iter().zip(read..).map(|(f, k)| storage_entry(k, *f)));
     device.group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(label), entries: &entries })
 }

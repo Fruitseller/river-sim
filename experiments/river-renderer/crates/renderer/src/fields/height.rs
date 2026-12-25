@@ -14,7 +14,7 @@ use std::cell::Cell;
 
 use crate::fields::synth::{Prepared, Synth};
 use crate::fields::{Field, world_rect};
-use crate::frame::{self, FrameCtx, PassInit, storage_entry};
+use crate::frame::{self, FLOAT, FrameCtx, PassInit, storage_entry};
 use crate::switches::Switch;
 
 pub const PASS: &str = "fields/height";
@@ -144,10 +144,9 @@ impl HeightField {
         let step = |entry: &str, src: &wgpu::TextureView, dst: &wgpu::Texture, mip: u32| -> Dispatch {
             // Bindung 1 = R32-Ziel, 2 = Rg32-Ziel (s. height.wgsl).
             let binding = if dst.format() == wgpu::TextureFormat::R32Float { 1 } else { 2 };
-            let float = wgpu::TextureSampleType::Float { filterable: true };
             let layout = device.group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some(entry),
-                entries: &[frame::tex_entry(0, float), storage_entry(binding, dst.format())],
+                entries: &[frame::tex_entry(0, FLOAT), storage_entry(binding, dst.format())],
             });
             let target = level(dst, mip);
             let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -167,10 +166,7 @@ impl HeightField {
         let base = step("cs_base", &sim, &height.texture, 0);
         let layout = device.group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("cs_copy"),
-            entries: &[
-                frame::tex_entry(0, wgpu::TextureSampleType::Float { filterable: true }),
-                storage_entry(1, height.texture.format()),
-            ],
+            entries: &[frame::tex_entry(0, FLOAT), storage_entry(1, height.texture.format())],
         });
         let copy = FromSynth {
             pipeline: frame::compute_pipeline(

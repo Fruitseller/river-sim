@@ -6,7 +6,7 @@ use crate::memory::Tracked;
 use crate::programs::Reused;
 use scene::channel::Emitter;
 
-use crate::frame::{self, FrameCtx, PassInit, tex_entry};
+use crate::frame::{self, FLOAT, FrameCtx, PassInit, sampler_entry, tex_entry};
 use crate::targets::HDR_FORMAT;
 
 /// Partikel je Quelle bei voller Stärke: Fall, Aufschlag, Felsküste.
@@ -62,25 +62,16 @@ impl Spray {
         let emitters = storage("spray emitters", bytemuck::cast_slice(&emitters));
         let count = [particles.iter().filter(|p| p[0] < own as u32).count(), particles.len()].map(|n| n as u32);
         let particles = storage("spray particles", bytemuck::cast_slice(&particles));
-        let buffer = |binding| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: wgpu::ShaderStages::VERTEX,
-            ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Storage { read_only: true },
-                has_dynamic_offset: false,
-                min_binding_size: None,
-            },
-            count: None,
-        };
-        let float = wgpu::TextureSampleType::Float { filterable: true };
+        let read = wgpu::BufferBindingType::Storage { read_only: true };
+        let buffer = |binding| frame::buffer_entry(binding, wgpu::ShaderStages::VERTEX, read);
         let layout = device.group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("spray"),
             entries: &[
                 buffer(0),
                 buffer(1),
-                tex_entry(2, float),
-                tex_entry(3, float),
-                super::sampler_entry(4),
+                tex_entry(2, FLOAT),
+                tex_entry(3, FLOAT),
+                sampler_entry(4),
                 tex_entry(5, wgpu::TextureSampleType::Uint),
             ],
         });

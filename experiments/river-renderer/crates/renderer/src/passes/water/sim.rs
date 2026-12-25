@@ -26,7 +26,7 @@ use glam::{Vec2, Vec3};
 use scene::channel::{SIM_TILE, SimTile};
 
 use crate::fields::Field;
-use crate::frame::{self, FrameCtx, PassInit, storage_entry, tex_entry};
+use crate::frame::{self, FLOAT, FrameCtx, PassInit, buffer_entry, storage_entry, tex_entry};
 use crate::fresh::Fresh;
 use crate::targets::HDR_FORMAT;
 
@@ -194,9 +194,11 @@ impl Sim {
         let coast = init.fields.get("coast")?;
         let silt = init.fields.get("silt")?;
 
+        let storage = |binding, read_only| {
+            buffer_entry(binding, wgpu::ShaderStages::COMPUTE, wgpu::BufferBindingType::Storage { read_only })
+        };
         let rw = |binding| storage(binding, false);
         let ro = |binding| storage(binding, true);
-        let float = wgpu::TextureSampleType::Float { filterable: true };
         let layout = |label, entries: &[wgpu::BindGroupLayoutEntry]| {
             device.group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(label), entries })
         };
@@ -253,8 +255,8 @@ impl Sim {
             &[
                 ro(0),
                 ro(1),
-                tex_entry(2, float),
-                tex_entry(3, float),
+                tex_entry(2, FLOAT),
+                tex_entry(3, FLOAT),
                 quality.layout_entry(4),
                 storage_entry(5, HDR_FORMAT),
                 ro(6),
@@ -289,7 +291,7 @@ impl Sim {
         let carry_groups = [carry_group(0, 1), carry_group(1, 0)];
         let adopt = layout(
             "sim adopt",
-            &[ro(0), ro(1), rw(2), rw(3), storage_entry(4, HDR_FORMAT), ro(5), ro(6), ro(7), tex_entry(8, float)],
+            &[ro(0), ro(1), rw(2), rw(3), storage_entry(4, HDR_FORMAT), ro(5), ro(6), ro(7), tex_entry(8, FLOAT)],
         );
         let module = init.shaders.module(device, "passes/water/sim_adopt.wgsl")?;
         let pipeline = frame::compute_pipeline(device, &module, &init.layouts.world(device, Some(&adopt)), "cs_adopt");
@@ -619,19 +621,6 @@ fn plan(time: f64, now: f64, tiles: u32, budget: u32) -> (f64, u32) {
         _ => (time.max(now - MAX_LAG), (budget / tiles.max(1)).max(1)),
     };
     (start, (((now - start) / DT).round().max(0.0) as u32).min(most))
-}
-
-fn storage(binding: u32, read_only: bool) -> wgpu::BindGroupLayoutEntry {
-    wgpu::BindGroupLayoutEntry {
-        binding,
-        visibility: wgpu::ShaderStages::COMPUTE,
-        ty: wgpu::BindingType::Buffer {
-            ty: wgpu::BufferBindingType::Storage { read_only },
-            has_dynamic_offset: false,
-            min_binding_size: None,
-        },
-        count: None,
-    }
 }
 
 #[cfg(test)]

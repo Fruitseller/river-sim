@@ -11,7 +11,7 @@ use scene::Scene;
 use wgpu::TextureFormat as F;
 
 use crate::fields::{Field, world_rect};
-use crate::frame::{self, PassInit, storage_entry, tex_entry};
+use crate::frame::{self, FLOAT, PassInit, buffer_entry, storage_entry, tex_entry};
 use crate::memory::Tracked;
 use crate::programs::Reused;
 use crate::switches::Switch;
@@ -251,30 +251,12 @@ impl Synth {
         let pipelines = PASSES
             .iter()
             .map(|&(entry, inputs, outputs, cost)| {
-                let float = wgpu::TextureSampleType::Float { filterable: true };
-                let mut entries: Vec<_> = (0..inputs).map(|k| tex_entry(k, float)).collect();
+                let mut entries: Vec<_> = (0..inputs).map(|k| tex_entry(k, FLOAT)).collect();
                 entries.extend(outputs.iter().map(|&f| storage_entry(slot(f), f)));
-                entries.push(wgpu::BindGroupLayoutEntry {
-                    binding: 14,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                });
+                let buffer = |binding, ty| buffer_entry(binding, wgpu::ShaderStages::COMPUTE, ty);
+                entries.push(buffer(14, wgpu::BufferBindingType::Uniform));
                 if entry.ends_with("_some") {
-                    entries.push(wgpu::BindGroupLayoutEntry {
-                        binding: 15,
-                        visibility: wgpu::ShaderStages::COMPUTE,
-                        ty: wgpu::BindingType::Buffer {
-                            ty: wgpu::BufferBindingType::Storage { read_only: true },
-                            has_dynamic_offset: false,
-                            min_binding_size: None,
-                        },
-                        count: None,
-                    });
+                    entries.push(buffer(15, wgpu::BufferBindingType::Storage { read_only: true }));
                 }
                 let layout =
                     device.group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(entry), entries: &entries });
