@@ -458,7 +458,8 @@ die Kennzahl hängt.
 
 Nachgereicht zur PR-Review von #35. `underIce` gatete zunächst nur die zwei
 Pässe, die das Ticket nennt (`outletIncision`, `Hydraulic.erode`) — und der
-Abnahme-Wächter `testNoFluvialErosionUnderIce` lief mit `quietCfg()`, in der
+Abnahme-Wächter `testNoFluvialErosionUnderIce` (inzwischen gelöscht, die
+Fassung `…InProduction` prüft dieselben zwei Pässe mit) lief mit `quietCfg()`, in der
 `meanderEnabled` und `braidingEnabled` AUS sind. In Produktion sind beide an,
 und beide bewegen Bettmaterial: `meanderStamp` carvt sein Bett selbst plus die
 lateralen Ufer, `braidPass` deponiert und scourt die Bedload-Fracht.

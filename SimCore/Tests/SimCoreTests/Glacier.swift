@@ -12,9 +12,9 @@ import XCTest
 ///    Messreihe `testValleyShapeSeriesDiagnostic`
 /// 3. Moränen entstehen, Schichtbuchhaltung bleibt grün →
 ///    `testMoraineBuildsAtTheTongue`, `testLongRunIceStaysBounded`
-/// 4. unter Eis kein fluvialer Abtrag → `testNoFluvialErosionUnderIce`
-///    (isoliert), `testNoFluvialErosionUnderIceInProduction` (mit den
-///    Bett-Pässen Mäander und Braiding) und
+/// 4. unter Eis kein fluvialer Abtrag →
+///    `testNoFluvialErosionUnderIceInProduction` (Auslass-Inzision, Tropfen,
+///    Mäander, Braiding) und
 ///    `testNoFluvialErosionUnderIceOnTheGridPath` (Nicht-Droplet-Zweig);
 ///    die Gegenrichtung — unter der Schwelle rührt das EIS nichts an —
 ///    `testThinIceNeitherFlowsNorGrinds`
@@ -515,17 +515,8 @@ final class Glacier: XCTestCase {
 
     // MARK: - Abnahme 4: unter Eis kein fluvialer Abtrag
 
-    /// Der Wächter ohne die konkurrierenden Bett-Pässe: hier arbeiten NUR
-    /// Auslass-Inzision und Tropfen, die beiden Pfade, die `underIce` seit jeher
-    /// gatet. Der Arm isoliert damit genau diese zwei.
-    func testNoFluvialErosionUnderIce() {
-        assertNoFluvialErosionUnderIce(quietCfg())
-    }
-
-    /// Derselbe Wächter mit den BETT-PÄSSEN DER PRODUKTION: `meanderEnabled`
-    /// und `braidingEnabled` stehen wie in `SimConfig()` auf `true`. Nötig, weil
-    /// `quietCfg()` beide abschaltet und der Wächter oben damit eine
-    /// Konfiguration prüft, die es in Produktion nicht gibt: `meanderStamp`
+    /// Alle fluvialen Bett-Pässe der PRODUKTION: Auslass-Inzision und Tropfen,
+    /// dazu Mäander und Braiding, die `quietCfg()` abschaltet: `meanderStamp`
     /// carvt sein Bett selbst und `braidPass` bewegt Bettmaterial — beide folgen
     /// denselben Tälern, in die die Zungen vorstoßen. Ungegatet bekam dasselbe
     /// Tal unter dem Eis weiter fluviale Kerb-Carves (gemessen 9 Zellen in EINEM
@@ -557,7 +548,7 @@ final class Glacier: XCTestCase {
     /// Grid-Pfad 20k Jahre lang nicht mehr das Bett unter der Zunge abträgt
     /// (`docs/glacier-measurements.md` §I.2).
     ///
-    /// Aufbau anders als bei den zwei Armen oben: der Grid-Pfad läuft in
+    /// Aufbau anders als beim Produktions-Wächter oben: der Grid-Pfad läuft in
     /// `step()` fest mit `diffusionPass` zusammen (kappa ist dort ein Default,
     /// kein Regler), und das Bodenkriechen würde die Änderungen der
     /// Nachbarzellen im SELBEN Schritt auf die Eiszelle tragen — der Vergleich
