@@ -69,6 +69,8 @@ pub struct Left {
     /// Welten mit derselben Nummer kamen in dieser Sitzung auseinander hervor. Die Insel sagt das nicht: Jede Sitzung
     /// beginnt auf derselben, und jede kann dort etwas anderes bauen. `None`: Sie lag beim Start schon da.
     line: Option<u32>,
+    /// s. [`Tasks::shaped`], bei der Abreise.
+    shaped: bool,
 }
 
 impl Left {
@@ -176,6 +178,10 @@ pub struct Tasks {
     line: u32,
     /// Die höchste, die schon vergeben ist.
     lines: u32,
+    /// Und die der Welt im Spielstand, sobald ihn diese Sitzung lud oder schrieb: Nach jedem F9 ist es wieder dieselbe.
+    save_line: Option<u32>,
+    /// Traf seit ihrer Ankunft ein Strich die Welt im Bild? `built` erbt sie vielleicht nur.
+    shaped: bool,
     /// Hat ein Strich sie geformt oder ein F5 sie gespeichert?
     built: bool,
     /// Dass die automatische Sicherung scheitert, hat der Spieler schon gelesen.
@@ -286,9 +292,9 @@ impl Tasks {
     }
 
     /// `old` weicht aus dem Menü, `new` nimmt den Weg. Eine geformte Welt wartet dann ab, statt verloren zu gehen. Nur wer
-    /// in derselben Welt weiterbaut, lässt den Versuch davor hinter sich.
+    /// in derselben Welt weiterbaut, lässt den Versuch davor hinter sich, und wer dort nur schaut, nicht.
     fn shelve(&mut self, old: Left, new: Left) {
-        let same = old.line.is_some() && old.line == new.line && new.worth == Worth::Built;
+        let same = old.line.is_some() && old.line == new.line && new.shaped;
         if old.worth < Worth::Built || old.past || same || !old.counts() {
             return;
         }
@@ -315,8 +321,8 @@ impl Tasks {
     /// Absturz ist sie oft jünger als der Spielstand. `former` = dazu der Spielstand vor dem jetzigen.
     pub fn adopt(&mut self, slots: &[(usize, bool)], former: bool) {
         let worth = |built| if built { Worth::Built } else { Worth::Aged };
-        let mut all =
-            slots.iter().map(|&(slot, built)| Left { slot, worth: worth(built), world: None, past: false, line: None });
+        let left = |slot, worth| Left { slot, worth, world: None, past: false, line: None, shaped: false };
+        let mut all = slots.iter().map(|&(slot, built)| left(slot, worth(built)));
         (self.other, self.last) = (all.next(), all.next());
         (self.rest, self.former) = (all.collect(), former);
     }
@@ -334,7 +340,7 @@ impl Tasks {
 
     /// Ein Strich trifft die Welt im Bild, auch wenn die Simulation ihn noch nicht meldet.
     pub fn touch(&mut self) {
-        self.built = true;
+        (self.built, self.shaped) = (true, true);
     }
 
     /// Was an der Welt im Bild hängt.
@@ -349,7 +355,7 @@ impl Tasks {
     /// Lohnt vor einem Sprung (`leaps`) oder Tausch eine Sicherung? Wer eine Insel verlässt, die weniger zählt als die, zu
     /// der [`Way::Last`] führt, braucht keinen Weg zurück. Vor einen Sprung will er immer zurück, die andere wartet dann.
     pub fn worth_keeping(&self, worth: Worth, leaps: bool) -> bool {
-        self.room(worth) && (leaps || self.last.is_none_or(|l| l.worth <= worth))
+        self.spare(worth).is_some() && (leaps || self.last.is_none_or(|l| l.worth <= worth))
     }
 
     /// Ein Platz, auf dem nichts liegt, was zählt, zuerst der mit der vorigen Fassung der Welt im Bild. Nie einer, zu dem
@@ -359,13 +365,10 @@ impl Tasks {
         self.own.map(|(slot, _)| slot).or_else(|| (0..SLOTS).find(|slot| !taken(*slot)))
     }
 
-    fn room(&self, worth: Worth) -> bool {
-        self.empty().is_some() || self.rest.last().is_some_and(|l| l.worth <= worth)
-    }
-
-    /// Platz für die nächste Sicherung. Von denen, die warten, weicht die unwichtigste, aber keine, die mehr zählt.
-    fn spare(&mut self, worth: Worth) -> Option<usize> {
-        self.empty().or_else(|| Some(self.rest.pop_if(|l| l.worth <= worth)?.slot))
+    /// Platz für die nächste Sicherung. Von denen, die warten, weicht die unwichtigste, aber keine, die mehr zählt, und erst,
+    /// wenn die neue geschrieben ist ([`Tasks::end_save`]).
+    fn spare(&self, worth: Worth) -> Option<usize> {
+        self.empty().or_else(|| self.rest.last().filter(|l| l.worth <= worth).map(|l| l.slot))
     }
 
     /// Der Befehl ist unterwegs; `seen` = das Jahr im Bild.
@@ -388,7 +391,8 @@ impl Tasks {
     /// `world` ist gesichert. Ein Weg zurück wird daraus erst mit der vergangenen Zeit ([`Tasks::end_jump`]) oder der
     /// anderen Welt ([`Tasks::end_change`]). Nach einem abgesagten Tausch gar nicht: Der Spieler ist ja noch in ihr.
     pub fn backed_up(&mut self, slot: usize, worth: Worth, world: World) {
-        let left = Left { slot, worth, world: Some(world), past: false, line: Some(self.line) };
+        let (line, shaped) = (Some(self.line), self.shaped);
+        let left = Left { slot, worth, world: Some(world), past: false, line, shaped };
         self.own = left.counts().then_some((slot, worth));
         if !self.free() {
             self.kept = Some(left);
@@ -418,9 +422,12 @@ impl Tasks {
             None => {}
         }
         match ended.filter(|_| done) {
-            Some(Saving::Game(_)) => (self.own, self.known) = (None, true),
+            Some(Saving::Game(_)) => (self.own, self.known, self.save_line) = (None, true, Some(self.line)),
             Some(Saving::Auto(slot, worth)) => self.own = Some((slot, worth)),
             Some(Saving::Backup(..)) | None => {}
+        }
+        if let Some(Saving::Auto(slot, _) | Saving::Backup(slot, _)) = ended.filter(|_| done) {
+            self.rest.retain(|l| l.slot != slot);
         }
         ended
     }
@@ -467,10 +474,15 @@ impl Tasks {
         };
         let back = match self.change {
             Some(Change::Rewind { way, .. }) => self.left(way).and_then(|l| l.line),
+            Some(Change::Load { .. }) => self.save_line,
             _ => None,
         };
         self.line = back.unwrap_or(self.lines + 1);
         self.lines = self.lines.max(self.line);
+        if loaded || matches!(self.change, Some(Change::Load { .. })) {
+            self.save_line = Some(self.line);
+        }
+        self.shaped = false;
         (self.safe, self.built) = (Some((here, now)), worth == Worth::Built);
         self.seeded = (worth == Worth::Fresh).then_some(here.state);
     }
@@ -529,12 +541,15 @@ impl Tasks {
             Saving::Backup(slot, worth) | Saving::Auto(slot, worth) => (worth > Worth::Fresh).then_some((slot, worth)),
             Saving::Game(_) => None,
         };
-        let own = self.saving.iter().rev().find_map(written).or(self.own);
-        let counts = |l: &Left| l.counts() && !(l.past && own.is_some());
+        // Hatte der Spielstand die Welt vor dem Sprung, und ein F5 mitten daraus ersetzt ihn, zählt ihre Sicherung wieder.
+        let before = self.kept.filter(Left::counts).map(|l| (l.slot, l.worth));
+        let own = self.saving.iter().rev().find_map(written).or(self.own).or(before);
+        // Schreibt eine auf den Platz einer wartenden, zählt schon die neue.
+        let counts = |l: &Left| l.counts() && !(l.past && own.is_some()) && own.is_none_or(|(slot, _)| slot != l.slot);
         // Von denen, die beim Start dalagen, ist die andere die jüngere ([`Tasks::adopt`]).
         let adopted = self.last.is_some_and(|l| l.world.is_none());
         let ways = if adopted { [self.other, self.last] } else { [self.last, self.other] };
-        let ways = ways.into_iter().flatten().filter(counts).chain(self.rest.iter().copied());
+        let ways = ways.into_iter().flatten().chain(self.rest.iter().copied()).filter(counts);
         let all = own.into_iter().chain(ways.map(|l| (l.slot, l.worth)));
         let mut all: Vec<_> = all.map(|(slot, worth)| (slot, worth == Worth::Built)).collect();
         all.sort_by_key(|(_, built)| !built);
@@ -756,6 +771,8 @@ mod tests {
             let (mut here, mut game, mut count, mut number) = ((1337, 10), (9, 3), 10, 1);
             // Die geformten Stände, die unberührten Inseln, und die früheren der Welt im Bild.
             let (mut built, mut untouched, mut past) = (vec![game], vec![here], Vec::new());
+            // Traf seit der Ankunft ein Strich die Welt im Bild?
+            let mut struck = false;
             for &(slot, shaped) in start {
                 let place = (20 + slot as i64, 1);
                 disk[slot] = Some(place);
@@ -773,12 +790,13 @@ mod tests {
                 let stamp = |place: Place, number: u32| stand(number, place.1.into());
                 let all =
                     |t: &Tasks| -> Vec<Left> { t.last.into_iter().chain(t.other).chain(t.rest.clone()).collect() };
-                let was_all = all(&t);
+                let (was_all, was_disk) = (all(&t), disk);
                 if before > 0 {
                     let shaped = !idle[step] || built.contains(&here);
                     here.1 = next();
                     if !idle[step] {
                         t.touch();
+                        struck = true;
                     }
                     built.extend(shaped.then_some(here));
                     assert!(t.unsaved(stamp(here, number)), "{}: ungesichert, und das Spiel weiß es nicht", what(step));
@@ -852,7 +870,7 @@ mod tests {
                 } else if change.is_none() {
                     t.begin_jump(0.0, 100.0);
                 }
-                let left = here;
+                let (left, shaped_on) = (here, struck);
                 let mut goes = false;
                 if change.is_none() {
                     // Ein Sprung ohne ein vergangenes Jahr (1) endet, wo er begann.
@@ -866,7 +884,7 @@ mod tests {
                 } else if !t.free() {
                     assert_eq!(t.change_due(), change, "{}", what(step));
                     if comes {
-                        (goes, number, here) = (true, number + 1, to);
+                        (goes, number, here, struck) = (true, number + 1, to, false);
                         t.meet(stamp(here, number), false, now);
                         // Endet das Spiel jetzt, ist die andere Welt noch nicht im Bild.
                         let rank = t.order().into_iter().find(|&(slot, _)| disk[slot] == Some(left));
@@ -899,12 +917,25 @@ mod tests {
                 // Wer ging, kommt zurück.
                 let found = is.iter().flatten().any(|l| disk[l.slot] == Some(left));
                 assert!(!goes || !kept || !saves || found, "{}: {left:?} ist fort", what(step));
-                // Wer nichts formt, verdrängt keine geformte Welt, weder im Menü noch auf der Platte.
-                if worth < Worth::Built && before != 4 {
-                    let shaped = was_all.iter().filter(|l| l.worth == Worth::Built && !l.past);
-                    let gone = |l: &&Left| !all(&t).iter().any(|o| o.slot == l.slot) && disk[l.slot] != Some(here);
-                    let gone: Vec<_> = shaped.filter(gone).filter(|l| l.counts()).collect();
-                    assert!(gone.is_empty(), "{}: {gone:?} ist fort", what(step));
+                // Eine geformte Welt geht nur auf zwei Arten verloren: Der Spieler kam aus ihr, baute an derselben Insel
+                // weiter und geht wieder. Oder eine andere geformte steht auf ihrem Platz, und keiner war mehr frei. Einen
+                // davon hält vielleicht noch der Stand vor dem letzten Sprung.
+                let listed = all(&t);
+                for l in was_all.iter().filter(|l| l.worth == Worth::Built && !l.past && l.counts()) {
+                    let place = was_disk[l.slot].unwrap();
+                    let there = listed.iter().any(|o| o.slot == l.slot) && disk[l.slot] == Some(place);
+                    let trial = goes && shaped_on && place.0 == left.0 && was_all[0] == *l;
+                    let taken = |slot| {
+                        t.own.is_some_and(|(own, _)| own == slot)
+                            || disk[slot] == Some(left)
+                            || listed
+                                .iter()
+                                .chain(&was_all)
+                                .any(|o| o.slot == slot && (o.past || o.worth == Worth::Built))
+                    };
+                    let full = disk[l.slot] != Some(place) && (0..SLOTS).all(taken);
+                    assert!(there || here == place || trial || full, "{}: {place:?} ist fort", what(step));
+                    assert!(there || here == place || worth == Worth::Built, "{}: weicht einer geringeren", what(step));
                 }
 
                 // Was der nächste Start nach einem Absturz anbietet, und was nach dem Beenden.
@@ -1346,6 +1377,100 @@ mod tests {
         }
     }
 
+    /// F5, weiterbauen und mit F9 verwerfen: Jeder Versuch löst den davor ab, statt auf Kosten der anderen Inseln zu
+    /// bleiben. Auch einen Spielstand, den die Sitzung nicht schrieb.
+    #[test]
+    fn attempts_thrown_away_with_f9_count_as_one() {
+        let (now, load) = (Instant::now(), Change::Load { running: false });
+        for saved in [true, false] {
+            let mut t = Tasks::default();
+            t.adopt(&shaped(&[2, 0]), false);
+            t.meet(stand(1, 1), false, now);
+            if saved {
+                t.begin_save(0.0);
+                t.end_save(true);
+            } else {
+                // Die Startinsel, an der nichts hängt, geht ohne Sicherung.
+                t.begin_change(load);
+                t.meet(stand(2, 2), false, now);
+                t.end_change(1337);
+            }
+            for attempt in 0..4 {
+                t.touch();
+                exchange(&mut t, load, (1337, 10 + attempt), (1337, stand(3 + attempt, 2)), now);
+                assert!([2, 0].iter().all(|slot| kept(&t).contains(slot)), "Versuch {attempt}: {:?}", kept(&t));
+                let own = t.left(Way::Last).unwrap();
+                assert_eq!(own.world.unwrap().year, f64::from(10 + attempt), "der letzte Versuch");
+            }
+            assert!(kept(&t).len() <= 4, "{:?}", kept(&t));
+        }
+    }
+
+    /// Springen, weiterbauen, „Zurück“ und dort nur schauen: Wer danach auf eine andere Insel geht, verliert die Welt nach
+    /// dem Sprung nicht. Erst wer in der Vergangenheit weiterbaut, lässt sie hinter sich.
+    #[test]
+    fn a_look_at_the_past_costs_no_world() {
+        let now = Instant::now();
+        for builds in [false, true] {
+            let mut t = Tasks::default();
+            t.meet(stand(1, 1), false, now);
+            t.touch();
+            let before = t.begin_backup(Worth::Built);
+            t.begin_jump(0.0, 1000.0);
+            t.end_save(true);
+            t.backed_up(before, Worth::Built, world(0));
+            assert!(t.end_jump(1000.0));
+            t.touch();
+            exchange(&mut t, Change::Rewind { way: Way::Last, running: false }, (1337, 1000), (1337, stand(2, 0)), now);
+            let after = t.left(Way::Last).unwrap().slot;
+            if builds {
+                t.touch();
+            }
+            exchange(&mut t, Change::Island(3), (1337, 0), (3, stand(3, 0)), now);
+            assert_eq!(kept(&t).contains(&after), !builds, "{builds}: {:?}", kept(&t));
+        }
+    }
+
+    /// Alle Plätze sind belegt, und das Schreiben scheitert: Auf dem, der weichen sollte, liegt die alte Welt noch heil.
+    #[test]
+    fn a_failed_write_forgets_no_world() {
+        for backup in [false, true] {
+            let mut t = Tasks::default();
+            t.adopt(&shaped(&[2, 0, 1, 3]), false);
+            if backup {
+                t.begin_change(Change::Island(3));
+                assert_eq!(t.begin_backup(Worth::Built), 3);
+                t.lost(Failed::Save);
+            } else {
+                assert_eq!(t.begin_autosave(Worth::Built), Some(3));
+                t.end_save(false);
+            }
+            assert_eq!(kept(&t), [2, 0, 1, 3], "Tausch: {backup}");
+            assert_eq!(t.begin_autosave(Worth::Built), Some(3), "der nächste Versuch");
+            assert_eq!(kept(&t), [3, 2, 0, 1], "sie schreibt noch");
+            t.end_save(true);
+            assert_eq!((kept(&t), t.rest.len()), (vec![3, 2, 0, 1], 1));
+        }
+    }
+
+    /// F5, ein Sprung, „Speichern und beenden“, und noch im Sprung schließt das Dock das Spiel: Das F5 mitten daraus
+    /// ersetzt den Stand davor, also zählt dessen Sicherung.
+    #[test]
+    fn a_save_from_within_a_jump_leaves_the_world_before_it() {
+        let mut t = Tasks::default();
+        let slot = t.begin_backup(Worth::Built);
+        t.begin_jump(0.0, 1000.0);
+        t.end_save(true);
+        t.backed_up(slot, Worth::Built, World { filed: true, ..world(0) });
+        assert!(kept(&t).is_empty(), "der Spielstand hat sie");
+        t.leave();
+        assert!(t.owes_save());
+        t.begin_save(500.0);
+        assert_eq!(kept(&t), [slot]);
+        t.end_save(true);
+        assert_eq!(kept(&t), [slot]);
+    }
+
     /// Bauen, springen, weiterbauen, „Zurück ins Jahr …“, und das Fenster schließt: Die Welt nach dem Sprung ist die
     /// zuletzt veränderte. Sie weicht nur der im Bild, auch vor einer Insel, die länger zurückliegt.
     #[test]
@@ -1444,7 +1569,8 @@ mod tests {
     /// Der Eintrag nennt, wohin es geht, und die Sicherungen der letzten Sitzungen überschreibt niemand.
     #[test]
     fn the_way_back_says_where_it_leads() {
-        let left = Left { slot: 0, worth: Worth::Built, world: Some(world(1200)), past: true, line: None };
+        let left =
+            Left { slot: 0, worth: Worth::Built, world: Some(world(1200)), past: true, line: None, shaped: false };
         for (island, year, label) in [
             (1337, 2200.0, "Zurück ins Jahr 1.200"),
             (1337, 1200.0, "Zurück ins Jahr 1.200"),

@@ -150,7 +150,8 @@ einen für eine, die wartet. Die Regeln stehen in `tasks.rs`:
   ab, bleibt alles, wie es war.
 - Jede Welt zählt nach dem, was mit ihr verloren ginge (`Worth`): nichts, wenn sie ist, wie ihr Seed sie macht, dann die
   vergangene Zeit, dann die Striche. Das Geringere überschreibt nie das Größere. Eine geformte Insel, die aus dem Menü
-  weicht, wartet und rückt später nach. Vier geformte haben Platz, erst die fünfte verdrängt die, die am längsten wartet.
+  weicht, wartet und rückt später nach. Sind alle vier Plätze belegt, verdrängt die nächste geformte die, die am längsten
+  wartet. Das kann schon die vierte sein: Auch der Stand vor dem letzten Sprung hält einen Platz.
 - Mit dem Spielstand und dem davor liegen höchstens sechs Dateien da, rund 650 MB, während des Schreibens eine siebte:
   Die alte Fassung weicht erst, wenn die neue ganz dasteht. Auch der Spielstand davor weicht erst nach dem F5, das ihn
   ersetzt (`saves::settle`).

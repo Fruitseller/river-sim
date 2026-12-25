@@ -31,7 +31,9 @@ pub fn set_aside(file: &Path) -> Result<(), String> {
     if !file.is_file() {
         return Ok(());
     }
-    std::fs::hard_link(file, aside(file)).or_else(|_| std::fs::copy(file, aside(file)).map(drop)).map_err(|e| {
+    // Nie auf eine Datei, die schon daliegt: Ist es der zweite Name von neulich, leerte die Kopie den Spielstand selbst.
+    let copy = || std::io::copy(&mut File::open(file)?, &mut File::create_new(aside(file))?).map(drop);
+    std::fs::hard_link(file, aside(file)).or_else(|_| copy()).map_err(|e| {
         settle(file, false);
         format!("Der vorige Spielstand lässt sich nicht aufheben: {e}. Nichts gespeichert")
     })
@@ -274,6 +276,15 @@ mod tests {
             assert!(!settle(&file, false), "kopiert bis „{part}“");
             assert_eq!(lies(), ["Welt 2", "Welt 3"]);
         }
+        // Der zweite Name von einem Absturz liegt noch da und lässt sich nicht entfernen: Beide sind dieselbe Datei.
+        std::fs::hard_link(&file, aside(&file)).unwrap();
+        let mode =
+            |bits| std::fs::set_permissions(&folder, std::os::unix::fs::PermissionsExt::from_mode(bits)).unwrap();
+        mode(0o500);
+        let kept = set_aside(&file);
+        mode(0o700);
+        assert_eq!((std::fs::read_to_string(&file).unwrap(), kept.is_err()), ("Welt 3".into(), true));
+        assert!(!settle(&file, false));
         // Echte Welten erkennt es am Kopf und liest sie nicht: Der trägt die Prüfsumme.
         let swift = include_str!("../../../../../SimCore/Sources/SimCore/WorldSnapshot.swift");
         assert!(swift.contains(&format!("static let headerLength = {HEAD}\n")));
