@@ -1,4 +1,4 @@
-//! Verhalten der Brücke, headless. Kleine Welten (n = 128) bei der Zellgröße
+//! Verhalten der Brücke, headless. Kleine Welten (n ≤ 128) bei der Zellgröße
 //! der Produktion; nur der Vergleich mit dem Spielstand fährt das volle Gitter.
 
 use simbridge::{ElementType, Tool, World, fields, height_scale};
@@ -181,8 +181,10 @@ fn config(name: &str) -> f64 {
         include_str!("../../../../../SimCore/Sources/SimCore/Config.swift"),
         include_str!("../../../../../SimCore/Sources/SimCore/RenderContract.swift"),
     ];
-    let value = sources.iter().find_map(|s| s.split(&format!("{name} = ")).nth(1)).unwrap();
-    value.split_whitespace().next().unwrap().parse().unwrap()
+    let value = sources.iter().find_map(|s| s.split(&format!("{name} = ")).nth(1)?.split_whitespace().next());
+    let value =
+        value.unwrap_or_else(|| panic!("„{name} = …“ steht weder in Config.swift noch in RenderContract.swift"));
+    value.parse().unwrap_or_else(|_| panic!("„{name} = {value}“ in SimCore ist keine schlichte Zahl"))
 }
 
 /// Jedes `sim_*`-Feld der laufenden Welt gegen ihren Spielstand, vor und nach dem Laden:
