@@ -29,7 +29,7 @@ impl<V: Pod> Mesh<V> {
     }
 
     /// Attribute auf Dreieck `t`, baryzentrisch gemischt.
-    pub fn sample(&self, t: usize, w: [f32; 3]) -> V {
+    pub(crate) fn sample(&self, t: usize, w: [f32; 3]) -> V {
         let mut out = [0.0f32; 13];
         for (k, w) in w.into_iter().enumerate() {
             for (o, v) in out.iter_mut().zip(floats(&self.vertices[self.indices[3 * t + k] as usize])) {
@@ -41,6 +41,8 @@ impl<V: Pod> Mesh<V> {
 }
 
 pub(crate) fn floats<V: Pod>(vertex: &V) -> &[f32; 13] {
+    // Greift je Vertextyp beim Bau der Crates, die `bake` nutzen, nicht bei `cargo check`.
+    const { assert!(size_of::<V>() == size_of::<[f32; 13]>(), "Vertex ohne 13 f32") };
     bytemuck::cast_ref(vertex)
 }
 

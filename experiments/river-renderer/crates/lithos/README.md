@@ -107,7 +107,7 @@ Schichtfugen. Das Netz ist damit von Haus aus eine geschlossene Fläche.
 Tangentialebenen des Feldes, nicht die des Rohnetzes: zwei Punkte links und rechts
 einer Bruchkante verschmelzen so genau auf der Kante. Danach kippt `refine` in drei Runden Kanten und
 setzt Eckpunkte auf das Feld zurück, sobald die Dreiecke ringsum dadurch näher an der
-Form liegen. Das hat die Sägezähne und dunklen Splitter der ersten Fassung beseitigt.
+Form liegen. Ohne diesen Schritt zeigen die Kanten Sägezähne und dunkle Splitter.
 
 **LOD2 und LOD3.** Konvexe Hülle mit 20 bzw. 8 gierig gewählten Ecken.
 

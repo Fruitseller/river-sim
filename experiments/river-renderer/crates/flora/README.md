@@ -118,19 +118,19 @@ sichtbar bleibt. Sie steht auf y = 0; Stumpf und Stämme reichen darunter.
 
 | Art | `GroundKind` | LOD0 | LOD1 | Höhe | Radius |
 | --- | --- | ---: | ---: | ---: | ---: |
-| Segge | `Sedge` | 88 | 24 | 0,050 | 0,055 |
-| Schilf mit Rispen | `Reed` | 109 | 40 | 0,110 | 0,071 |
-| Farn | `Fern` | 96 | 16 | 0,045 | 0,050 |
-| Wiesenblumen: weiß, gelb, violett, rosa | `Flowers` | 87 | 20 | 0,032 | 0,050 |
-| Hochstauden: weiß, purpurn, gelb, violett | `TallHerb` | 138 | 30 | 0,070 | 0,061 |
-| Heide | `Heath` | 134 | 27 | 0,030 | 0,059 |
-| Alpenrose | `Alpenrose` | 100 | 23 | 0,045 | 0,066 |
-| Jungwuchs: 0/1 Nadel-, 2/3 Laubholz | `Saplings` | 174 | 24 | 0,075 | 0,087 |
-| Liegender Stamm, bemoost | `Log` | 138 | 48 | 0,035 | 0,188 |
-| Treibholz mit Wurzelteller | `Driftwood` | 244 | 72 | 0,050 | 0,163 |
-| Baumstumpf | `Stump` | 99 | 25 | 0,040 | 0,075 |
+| Segge | `Sedge` | 88 | 24 | 0,050 | 0,060 |
+| Schilf mit Rispen | `Reed` | 109 | 40 | 0,110 | 0,078 |
+| Farn | `Fern` | 96 | 16 | 0,045 | 0,051 |
+| Wiesenblumen: weiß, gelb, violett, rosa | `Flowers` | 87 | 20 | 0,032 | 0,054 |
+| Hochstauden: weiß, purpurn, gelb, violett | `TallHerb` | 138 | 30 | 0,070 | 0,063 |
+| Heide | `Heath` | 139 | 28 | 0,030 | 0,057 |
+| Alpenrose | `Alpenrose` | 96 | 23 | 0,045 | 0,065 |
+| Jungwuchs: 0/1 Nadel-, 2/3 Laubholz | `Saplings` | 174 | 24 | 0,075 | 0,084 |
+| Liegender Stamm, bemoost | `Log` | 138 | 48 | 0,035 | 0,162 |
+| Treibholz mit Wurzelteller | `Driftwood` | 244 | 72 | 0,050 | 0,149 |
+| Baumstumpf | `Stump` | 99 | 25 | 0,040 | 0,064 |
 
-Dreiecke im Mittel über die vier Varianten, Radius der Hüllkugel aus Variante 0.
+Dreiecke und Radius der Hüllkugel im Mittel über die vier Varianten des Spiels (Seed 344).
 Bei einem 300 Pixel hohen Baum ist Farn rund 14 Pixel hoch; LOD1 trägt bis
 etwa 22 Pixel Fleckbreite, darunter lohnt nur noch die Bodenfarbe (`albedo`).
 

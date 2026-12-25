@@ -167,7 +167,7 @@ fn data() -> &'static Data {
 }
 
 impl Library {
-    /// Meshes entstehen einmal je Prozess (aus dem Platten-Cache, ~20 ms),
+    /// Meshes entstehen einmal je Prozess (aus dem Platten-Cache),
     /// hochgeladen wird je Aufruf.
     pub fn new(device: &wgpu::Device) -> Library {
         let d = data();

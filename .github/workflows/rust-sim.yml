@@ -140,8 +140,8 @@ jobs:
           path: *bau-cache
           key: ${{ steps.cache.outputs.cache-primary-key }}
 
-  # Eigener Runner: Ihre Tests rechnen rund 3 min und verlängerten sonst `rest`. Beide brauchen
-  # weder Swift noch wgpu, der Cache lohnt deshalb nicht.
+  # Eigener Runner, damit ihre Tests `rest` nicht verlängern. Alle drei Crates brauchen weder
+  # Swift noch wgpu, der Cache lohnt deshalb nicht.
   formen:
     runs-on: ubuntu-22.04
     timeout-minutes: 20
