@@ -40,8 +40,6 @@ fn saving_and_stepping_does_not_pile_up() {
         let mut world = World::with_grid(1337, 360, Some(0.0)).unwrap();
         let mut round = || {
             world.step(20.0).unwrap();
-            world.begin_step(20.0).unwrap();
-            world.finish_step().unwrap();
             world.prepare_frame().unwrap();
             world.field::<f32>("sim_flowWeight").unwrap();
             world.save(&path).unwrap() as f64 / 1e6

@@ -4,16 +4,13 @@
 //! ```no_run
 //! # fn main() -> Result<(), simbridge::Error> {
 //! let mut world = simbridge::World::new(1337)?;
-//! world.begin_step(100.0)?;
-//! while !world.step_ready() { /* zeichnen */ }
-//! world.finish_step()?;
+//! world.step(100.0)?;
 //! let heights: Vec<f32> = world.field("sim_h")?;
 //! # Ok(()) }
 //! ```
 //!
-//! [`World::step_ready`] und [`World::step_in_flight`] blockieren nie. Jeder
-//! andere Zugriff, auch jeder lesende, wartet zuerst einen rechnenden
-//! Hintergrund-Schritt ab.
+//! Jeder Aufruf blockiert, bis er fertig ist. Wer daneben zeichnet, rechnet auf einem
+//! eigenen Thread (`crates/sim`).
 
 mod ffi;
 
@@ -197,14 +194,13 @@ pub fn saved_world_size(path: &Path) -> Result<f64> {
     if size.is_nan() { Err(last_error()) } else { Ok(size) }
 }
 
-/// Eine laufende Welt. `Drop` gibt sie frei und wartet dabei einen rechnenden
-/// Schritt ab.
+/// Eine laufende Welt. `Drop` gibt sie frei.
 pub struct World(NonNull<ffi::RsbWorld>);
 
 // SAFETY: die Sitzung verlangt EINEN Besitzer zur Zeit, keinen bestimmten
 // Thread. So lässt sich eine Welt auf einem Neben-Thread erzeugen (der Einlauf
-// dauert) und danach übergeben. Bewusst NICHT `Sync`: auch lesende Zugriffe
-// warten auf den Schritt und schreiben dessen Warte-Zähler.
+// dauert) und danach übergeben. Bewusst NICHT `Sync`: auch Lesen
+// ändert die Welt vorübergehend (`sim_flowWeight`).
 unsafe impl Send for World {}
 
 impl World {
@@ -244,31 +240,9 @@ impl World {
         check(unsafe { ffi::rsb_generate(self.ptr(), seed, settle_arg(settle_years)?) })
     }
 
-    /// Rechnet synchron, höchstens 100.000 Jahre auf einmal.
+    /// Rechnet höchstens 100.000 Jahre auf einmal. Blockiert.
     pub fn step(&mut self, years: f64) -> Result<()> {
         check(unsafe { ffi::rsb_step(self.ptr(), years) })
-    }
-
-    /// Startet einen Schritt im Hintergrund und kehrt sofort zurück. Fehler,
-    /// solange der vorige nicht mit [`Self::finish_step`] abgeholt ist.
-    pub fn begin_step(&mut self, years: f64) -> Result<()> {
-        check(unsafe { ffi::rsb_begin_step(self.ptr(), years) })
-    }
-
-    /// Ist der Hintergrund-Schritt fertig? Blockiert nie.
-    pub fn step_ready(&self) -> bool {
-        unsafe { ffi::rsb_step_ready(self.ptr()) == 1 }
-    }
-
-    /// Ist ein Schritt gestartet und noch nicht abgeholt? Blockiert nie.
-    pub fn step_in_flight(&self) -> bool {
-        unsafe { ffi::rsb_step_in_flight(self.ptr()) == 1 }
-    }
-
-    /// Holt den Hintergrund-Schritt ab (wartet, falls er noch rechnet).
-    /// Fehler, wenn keiner unterwegs ist.
-    pub fn finish_step(&mut self) -> Result<()> {
-        check(unsafe { ffi::rsb_finish_step(self.ptr()) })
     }
 
     /// Ein Pinselhieb; `x`, `z` und `radius` in Welteinheiten (Mitte = 0, 0).

@@ -36,52 +36,26 @@ fn same_seed_same_fingerprint() {
     assert_eq!(first, world.fingerprint().unwrap(), "generate im selben Handle weicht vom frischen ab");
 }
 
+/// Dieselbe Folge aus Schritten und Pinsel ergibt in zwei Handles dieselbe Welt, und
+/// jedes Feld kommt aus ihr, auch die des Frames.
 #[test]
-fn background_step_equals_synchronous_step() {
-    let (mut sync, mut background) = (small(), small());
-    for years in [100.0, 37.5, 400.0] {
-        sync.step(years).unwrap();
-        background.begin_step(years).unwrap();
-        background.finish_step().unwrap();
-        assert_eq!(sync.year(), background.year());
-        assert_eq!(sync.fingerprint().unwrap(), background.fingerprint().unwrap());
+fn same_calls_same_fields() {
+    let mut worlds = [small(), small()];
+    for w in &mut worlds {
+        for years in [100.0, 37.5, 400.0] {
+            let before = w.year();
+            w.step(years).unwrap();
+            assert_eq!(w.year(), before + years);
+            w.brush(Tool::Raise, 0.0, 0.0, 2.0, 1.0).unwrap();
+            w.recompute_flow().unwrap();
+        }
+        w.prepare_frame().unwrap();
     }
-    sync.prepare_frame().unwrap();
-    background.prepare_frame().unwrap();
+    let [a, b] = &worlds;
+    assert_eq!(a.fingerprint().unwrap(), b.fingerprint().unwrap());
     for field in fields() {
-        assert!(sync.field_bytes(field.name).unwrap() == background.field_bytes(field.name).unwrap(), "{}", field.name);
+        assert!(a.field_bytes(field.name).unwrap() == b.field_bytes(field.name).unwrap(), "{}", field.name);
     }
-}
-
-#[test]
-fn step_ready_does_not_block() {
-    let mut world = small();
-    assert!(!world.step_ready() && !world.step_in_flight());
-    let before = world.year();
-    world.begin_step(2000.0).unwrap();
-    // Blockierte die Abfrage, käme sie erst mit `true` zurück.
-    assert!(!world.step_ready(), "step_ready hat den Schritt abgewartet");
-    assert!(world.step_in_flight());
-    while !world.step_ready() {
-        std::thread::yield_now();
-    }
-    let error = world.begin_step(1.0).unwrap_err();
-    assert!(error.to_string().contains("unterwegs"), "{error}");
-    world.finish_step().unwrap();
-    assert!(!world.step_in_flight());
-    assert_eq!(world.year(), before + 2000.0);
-    assert!(world.finish_step().is_err(), "zweimal abgeholt");
-}
-
-#[test]
-fn reading_and_dropping_wait_for_the_running_step() {
-    let mut world = small();
-    let before = world.year();
-    world.begin_step(500.0).unwrap();
-    assert_eq!(world.year(), before + 500.0);
-    world.finish_step().unwrap();
-    world.begin_step(500.0).unwrap();
-    drop(world);
 }
 
 #[test]
@@ -156,7 +130,7 @@ fn invalid_arguments_are_errors_with_a_message() {
     assert!(World::with_grid(1, 64, Some(f64::NAN)).is_err());
     let mut world = World::with_grid(1, 64, Some(0.0)).unwrap();
     for years in [0.0, -1.0, f64::NAN, f64::INFINITY] {
-        assert!(world.step(years).is_err() && world.begin_step(years).is_err(), "{years}");
+        assert!(world.step(years).is_err(), "{years}");
     }
     assert!(world.brush(Tool::Raise, 0.0, 0.0, 0.0, 1.0).is_err());
     assert!(world.brush(Tool::Raise, f64::NAN, 0.0, 1.0, 1.0).is_err());
@@ -170,12 +144,8 @@ fn frame_fields_belong_to_one_state() {
     let mut world = small();
     let read = |world: &World| world.field::<f32>("heights");
     assert!(read(&world).unwrap_err().to_string().contains("prepare_frame"));
-    let changes: [fn(&mut World); 4] = [
+    let changes: [fn(&mut World); 3] = [
         |w| w.step(50.0).unwrap(),
-        |w| {
-            w.begin_step(50.0).unwrap();
-            w.finish_step().unwrap();
-        },
         |w| w.brush(Tool::Raise, 0.0, 0.0, 2.0, 1.0).unwrap(),
         |w| w.recompute_flow().unwrap(),
     ];

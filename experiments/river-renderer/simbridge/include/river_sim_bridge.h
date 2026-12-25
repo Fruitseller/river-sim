@@ -9,9 +9,6 @@
  * wechseln, aber nie von zwei Threads gleichzeitig benutzt werden. Verschiedene
  * Handles sind unabhängig.
  *
- * Hintergrund-Schritt: rsb_step_ready und rsb_step_in_flight blockieren nie.
- * Jede ANDERE Funktion mit Handle wartet zuerst einen rechnenden Schritt ab.
- *
  * Fehler: Funktionen mit int32_t liefern RSB_OK oder einen negativen Code,
  * Funktionen mit int64_t eine Größe oder einen negativen Code. Die deutsche
  * Meldung dazu liefert rsb_last_error auf DEMSELBEN Thread; sie gilt nur, wenn
@@ -36,14 +33,13 @@ typedef struct RSBWorld RSBWorld; /* undurchsichtig */
 enum {
     RSB_OK = 0,
     RSB_ERR_ARGUMENT = -1, /* ungültiges Argument, auch NULL-Handle */
-    RSB_ERR_STEP = -2,     /* Schritt schon unterwegs bzw. keiner unterwegs */
     RSB_ERR_IO = -3,       /* Speichern oder Laden gescheitert */
     RSB_ERR_FRAME = -4     /* Frame-Feld ohne gültiges rsb_prepare_frame */
 };
 
 /* Version dieser ABI. rsb_abi_version nennt die der Bibliothek; ist sie eine
  * andere, passen Programm und Bibliothek nicht zusammen: sonst nichts aufrufen. */
-#define RSB_ABI_VERSION 1
+#define RSB_ABI_VERSION 2
 int32_t rsb_abi_version(void);
 
 /* Größter einzelner Schritt. Weiter kommt man in Stücken. */
@@ -76,23 +72,14 @@ RSBWorld *rsb_create(uint32_t seed, int32_t n, double settle_years);
 /* Beginnt mit einem Spielstand, erzeugt also keine Welt; Gitter und Config aus
  * der Datei, Prüfungen wie rsb_load. NULL bei Fehler. */
 RSBWorld *rsb_open(const char *path);
-/* Gibt das Handle frei, wartet einen rechnenden Schritt ab. NULL ist erlaubt. */
+/* Gibt das Handle frei. NULL ist erlaubt. */
 void rsb_destroy(RSBWorld *world);
 /* Neue Welt im selben Handle, Gitter und Config bleiben. */
 int32_t rsb_generate(RSBWorld *world, uint32_t seed, double settle_years);
 
-/* Rechnet synchron, 0 < years <= RSB_MAX_STEP_YEARS, sonst RSB_ERR_ARGUMENT. */
+/* Blockiert, bis der Schritt gerechnet ist. 0 < years <= RSB_MAX_STEP_YEARS,
+ * sonst RSB_ERR_ARGUMENT. */
 int32_t rsb_step(RSBWorld *world, double years);
-/* Startet denselben Schritt im Hintergrund und kehrt sofort zurück.
- * RSB_ERR_STEP, solange der vorige nicht abgeholt ist. */
-int32_t rsb_begin_step(RSBWorld *world, double years);
-/* 1 = fertig, 0 = rechnet noch oder keiner unterwegs, negativ = Fehler. */
-int32_t rsb_step_ready(const RSBWorld *world);
-/* 1 = gestartet und noch nicht abgeholt, 0 = nein, negativ = Fehler. */
-int32_t rsb_step_in_flight(const RSBWorld *world);
-/* Holt den Schritt ab (wartet, falls er rechnet). RSB_ERR_STEP, wenn keiner
- * unterwegs ist. */
-int32_t rsb_finish_step(RSBWorld *world);
 
 /* --- Pinsel -------------------------------------------------------------- */
 
@@ -139,9 +126,9 @@ int32_t rsb_fingerprint(const RSBWorld *world, uint64_t *out);
 /* Zwei Sorten. Felder mit Vorsatz sim_ liest rsb_read_field jederzeit aus der
  * Welt. Die übrigen (heights, filled, bands, water, color, surface, cover, flow,
  * protect, forest, plume) sind Render-Aufbereitung und kommen aus dem Frame, den
- * rsb_prepare_frame rechnet. Jede Änderung der Welt (generate, step, begin_step,
- * brush, recompute_flow, load) verwirft ihn, ein abgelehnter Aufruf nicht. Wer rsb_prepare_frame ruft und dann
- * beide Sorten liest, hat also immer EINEN Weltstand. Nach Pinselhieben vorher
+ * rsb_prepare_frame rechnet. Jede Änderung der Welt (generate, step, brush,
+ * recompute_flow, load) verwirft ihn, ein abgelehnter Aufruf nicht. Wer
+ * rsb_prepare_frame ruft und dann beide Sorten liest, hat also immer EINEN Weltstand. Nach Pinselhieben vorher
  * rsb_recompute_flow, sonst ist der Abfluss alt. Mehrfach rufen kostet nichts.
  *
  * water, protect und forest hängen auch an früheren Frames DESSELBEN Handles:

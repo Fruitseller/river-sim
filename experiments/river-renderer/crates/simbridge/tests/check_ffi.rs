@@ -18,10 +18,6 @@ unsafe extern "C" {
     fn rsb_destroy(w: *mut Raw);
     fn rsb_generate(w: *mut Raw, seed: u32, settle: f64) -> i32;
     fn rsb_step(w: *mut Raw, years: f64) -> i32;
-    fn rsb_begin_step(w: *mut Raw, years: f64) -> i32;
-    fn rsb_step_ready(w: *const Raw) -> i32;
-    fn rsb_step_in_flight(w: *const Raw) -> i32;
-    fn rsb_finish_step(w: *mut Raw) -> i32;
     fn rsb_brush(w: *mut Raw, tool: i32, x: f64, z: f64, r: f64, s: f64, t: f64) -> i32;
     fn rsb_recompute_flow(w: *mut Raw) -> i32;
     fn rsb_save(w: *mut Raw, path: *const c_char) -> i64;
@@ -67,10 +63,6 @@ fn null_everywhere() {
         let codes = [
             rsb_generate(w, 1, 0.0),
             rsb_step(w, 1.0),
-            rsb_begin_step(w, 1.0),
-            rsb_step_ready(w),
-            rsb_step_in_flight(w),
-            rsb_finish_step(w),
             rsb_brush(w, 0, 0.0, 0.0, 1.0, 1.0, 0.0),
             rsb_recompute_flow(w),
             rsb_save(w, null()) as i32,
@@ -92,7 +84,6 @@ fn null_everywhere() {
         assert_eq!(rsb_fingerprint(real, null_mut()), -1);
         assert_eq!(rsb_read_field(real, null(), null_mut(), 0), -1);
         assert!(error().contains("NULL"));
-        assert_eq!(rsb_finish_step(real), -2);
         for i in [-1, rsb_field_count(), i32::MAX, i32::MIN] {
             assert_eq!(rsb_field_info(i, null_mut(), null_mut(), null_mut(), null_mut()), -1);
         }
@@ -378,8 +369,7 @@ fn parallel_worlds_do_not_influence_each_other() {
     let run = |seed: u32| {
         let mut w = World::with_grid(seed, 64, Some(200.0)).unwrap();
         for k in 0..6 {
-            w.begin_step(40.0).unwrap();
-            w.finish_step().unwrap();
+            w.step(40.0).unwrap();
             w.brush(Tool::Raise, f64::from(k) - 3.0, 0.5, 1.5, 1.0).unwrap();
             w.recompute_flow().unwrap();
             w.prepare_frame().unwrap();

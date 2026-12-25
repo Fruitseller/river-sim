@@ -229,11 +229,10 @@ von `BrushTool` ein Vertrag mit den `Tool`-Typen in `crates/simbridge` und `crat
 
 ### SimRender-Aufbau
 
-- `WorldSession` besitzt `Terrain`, `RenderState` und `BackgroundJob`; die Welt verlässt sie nie.
-  Jeder Zugriff wartet einen laufenden Schritt ab, jede Weltänderung meldet ihre `TerrainChange`
-  (`.advanced`, `.edited`, `.replaced`), höchstens ein Schritt ist unterwegs. Genau ein Thread ruft
-  sie. Nach Pinselhieben zieht `recomputeFlow` Abfluss, Seespiegel, Klima und Höhenbänder nach
-  (`Terrain.recomputeFlowAfterEdit`). Wächter: `WorldSessionTests`, `BackgroundJobTests`.
+- `WorldSession` besitzt `Terrain` und `RenderState`; die Welt verlässt sie nie. Jede Weltänderung
+  meldet ihre `TerrainChange` (`.advanced`, `.edited`, `.replaced`). Alle Aufrufe sind synchron, genau
+  ein Thread ruft sie. Nach Pinselhieben zieht `recomputeFlow` Abfluss, Seespiegel, Klima und
+  Höhenbänder nach (`Terrain.recomputeFlowAfterEdit`). Wächter: `WorldSessionTests`.
 - `RenderState`: `frame` rechnet die Felder, `invalidate` nimmt jede Weltänderung an, einen anderen
   Weg gibt es nicht. Die Reihenfolge im Frame ist fest, weil jeder Schritt den vorigen liest:
   **Bänder → Wasserfeld → Schutzmaske → Waldmaske.** Die Einzelschritte sind deshalb `internal`,
@@ -341,11 +340,11 @@ Ausgelagert ist nur, was eine eigene Datenstruktur hat: `Hydraulic.swift` (Tropf
 die Werkzeuge des Pinsels.
 
 **Nebenläufigkeit:** Alle Swift-Targets kompilieren im Swift-6-Modus. Die unsicheren Stellen stehen
-an den Parallel-Helfern (`Terrain.parallel`, `parallelChunks`, `BackgroundJob`,
-`Terrain.BeltSchedule`, die direkten `concurrentPerform`-Blöcke) als `nonisolated(unsafe)` oder
-`@unchecked Sendable` mit Begründung, nicht an den Aufrufstellen. Die Helfer nehmen bewusst keine
-`@Sendable`-Closure: Dass die Index-Bereiche disjunkt sind, ist Projektregel und wird von den
-Bit-Identitäts-Wächtern geprüft, nicht vom Compiler.
+an den Parallel-Helfern (`Terrain.parallel`, `parallelChunks`, `Terrain.BeltSchedule`,
+die direkten `concurrentPerform`-Blöcke) als `nonisolated(unsafe)` oder `@unchecked Sendable` mit
+Begründung, nicht an den Aufrufstellen. Die Helfer nehmen bewusst keine `@Sendable`-Closure: Dass
+die Index-Bereiche disjunkt sind, ist Projektregel und wird von den Bit-Identitäts-Wächtern geprüft,
+nicht vom Compiler.
 
 ### Konfiguration
 

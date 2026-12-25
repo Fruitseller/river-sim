@@ -1,14 +1,12 @@
 # simbridge
 
-Treibt die Swift-Simulation LIVE aus Rust: erzeugen, im Hintergrund rechnen, pinseln,
-speichern und dieselben `sim_*`-Felder lesen, die `simexport` auf die Platte schreibt
-(Namen, Typen, Einheiten: `docs/EXPORT_FORMAT.md` § Sim-Felder).
+Treibt die Swift-Simulation LIVE aus Rust: erzeugen, rechnen, pinseln, speichern und
+dieselben `sim_*`-Felder lesen, die `simexport` auf die Platte schreibt (Namen, Typen,
+Einheiten: `docs/EXPORT_FORMAT.md` § Sim-Felder).
 
 ```rust
 let mut world = simbridge::World::new(1337)?;   // Produktions-Config samt Einlauf, blockiert
-world.begin_step(100.0)?;
-while !world.step_ready() { /* zeichnen */ }    // blockiert nie
-world.finish_step()?;
+world.step(100.0)?;                             // blockiert
 world.read_field("sim_h", &mut heights)?;       // Vec<f32>, n×n, wiederverwendet
 ```
 
@@ -42,9 +40,8 @@ abgeschaltetem Feature leer mitgebaut würde.
 
 - **Ein Thread zur Zeit.** `World` ist `Send`, nicht `Sync`. Der Einlauf dauert, also die
   Welt auf einem Neben-Thread erzeugen und übergeben.
-- **Lesen wartet.** Während ein Schritt rechnet, blockiert jeder Zugriff außer `step_ready`
-  und `step_in_flight`. Felder zwischen `finish_step` und dem nächsten `begin_step`
-  kopieren, den Pinsel so lange aussetzen.
+- **Jeder Aufruf blockiert.** Wer daneben zeichnet, rechnet auf einem eigenen Thread, wie
+  `crates/sim` es tut.
 - **Zwei Sorten Felder.** `sim_*` ist jederzeit lesbar. Farben, Masken und Seespiegel
   (`heights`, `filled`, `bands`, `water`, `color`, `surface`, `cover`, `flow`, `protect`,
   `forest`, `plume`) rechnet erst `prepare_frame`; jede Änderung der Welt verwirft sie. So

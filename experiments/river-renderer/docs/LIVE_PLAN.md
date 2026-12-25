@@ -135,7 +135,7 @@ Stand auf `t3/sim-bridge`, alle Namen mit Vorsatz `rsb_`:
 | Gruppe | Funktionen |
 | --- | --- |
 | Lebenszyklus | `create(seed, n, settle_years)`, `destroy`, `generate`, `last_error` |
-| Zeit | `step`; `begin_step`, `step_ready`, `step_in_flight`, `finish_step` (der Sim-Thread braucht nur `step`) |
+| Zeit | `step` |
 | Eingriffe | `brush(world, tool, x, z, radius, strength, target)`, `recompute_flow` |
 | Spielstand | `open`, `save`, `load`, `saved_grid_size` |
 | Kennwerte | `seed`, `year`, `grid_size`, `world_size`, `cell_size`, `sea_level`, `height_floor`, `height_ceiling`, `height_scale`, `fingerprint` |

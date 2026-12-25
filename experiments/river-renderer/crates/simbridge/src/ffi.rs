@@ -10,7 +10,7 @@ pub struct RsbWorld {
 }
 
 pub const RSB_OK: i32 = 0;
-pub const RSB_ABI_VERSION: i32 = 1;
+pub const RSB_ABI_VERSION: i32 = 2;
 
 unsafe extern "C" {
     pub fn rsb_abi_version() -> i32;
@@ -20,10 +20,6 @@ unsafe extern "C" {
     pub fn rsb_destroy(world: *mut RsbWorld);
     pub fn rsb_generate(world: *mut RsbWorld, seed: u32, settle_years: f64) -> i32;
     pub fn rsb_step(world: *mut RsbWorld, years: f64) -> i32;
-    pub fn rsb_begin_step(world: *mut RsbWorld, years: f64) -> i32;
-    pub fn rsb_step_ready(world: *const RsbWorld) -> i32;
-    pub fn rsb_step_in_flight(world: *const RsbWorld) -> i32;
-    pub fn rsb_finish_step(world: *mut RsbWorld) -> i32;
     pub fn rsb_brush(world: *mut RsbWorld, tool: i32, x: f64, z: f64, radius: f64, strength: f64, target: f64) -> i32;
     pub fn rsb_recompute_flow(world: *mut RsbWorld) -> i32;
     pub fn rsb_save(world: *mut RsbWorld, path: *const c_char) -> i64;

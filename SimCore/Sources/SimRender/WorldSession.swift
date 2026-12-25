@@ -1,28 +1,24 @@
 import Foundation
 import SimCore
 
-/// Die Welt-Sitzung (Issue #212): besitzt die Welt (`Terrain`), ihren
-/// Render-Zustand (`RenderState`) und den Hintergrund-Job des Zeitraffers
-/// (`BackgroundJob`). Die Brücke `experiments/river-renderer/simbridge` hält
-/// nur diese Sitzung und kopiert ihre Ergebnisse.
+/// Die Welt-Sitzung (Issue #212): besitzt die Welt (`Terrain`) und ihren
+/// Render-Zustand (`RenderState`). Die Brücke
+/// `experiments/river-renderer/simbridge` hält nur diese Sitzung und kopiert
+/// ihre Ergebnisse.
 ///
-/// Die Regel der Brücke steht damit genau EINMAL, hier:
-/// - Jeder Zugriff wartet zuerst einen laufenden Hintergrund-Schritt ab
-///   (`world`/`render` unten).
-/// - Jede Weltänderung meldet die passende `TerrainChange` (`change`). Eine
-///   Änderung ohne Invalidierung lässt sich nicht schreiben: die Welt verlässt
-///   die Sitzung nie, nach außen gibt es nur die benannten Änderungen und
-///   gelesene Werte.
+/// Die Regel der Brücke steht damit genau EINMAL, hier: jede Weltänderung
+/// meldet die passende `TerrainChange` (`change`). Eine Änderung ohne
+/// Invalidierung lässt sich nicht schreiben: die Welt verlässt die Sitzung
+/// nie, nach außen gibt es nur die benannten Änderungen und gelesene Werte.
 ///
 /// Wächter: `SimCoreTests/WorldSessionTests.swift`.
 ///
-/// Vertrag wie `BackgroundJob`: EIN Besitzer-Thread ruft alle Methoden.
+/// Vertrag: EIN Besitzer-Thread ruft alle Methoden.
 public final class WorldSession {
-    /// Angefasst nur über `world` (s. dort); direkt nur in `beginStep`, das
-    /// sie dem Job übergibt, und in `load`, das sie nach dem Abwarten ersetzt.
-    private var storedWorld: Terrain
-    private let storedRender = RenderState()
-    private let job: BackgroundJob<Void>
+    private var world: Terrain
+    private let render = RenderState()
+    /// Zuletzt gemeldete Art der Änderung, für die Wächter.
+    private(set) var lastChange: TerrainChange?
 
     /// Alle Brücken-Wege fahren den Produktions-Einlauf selbst
     /// (`settleYears`), Testwelten nicht; deshalb ist er ein Argument.
@@ -36,52 +32,13 @@ public final class WorldSession {
     }
 
     private init(world: Terrain) {
-        storedWorld = world
-        job = BackgroundJob(label: "river-sim.step")
-    }
-
-    /// Ein laufender Job darf seine Sitzung nicht überleben: sein Code könnte
-    /// danach entladen werden. Das trägt nur, weil der Job die Sitzung NICHT
-    /// hält (s. `beginStep`): gibt der Besitzer sie frei, läuft dieses `deinit`
-    /// sofort und wartet den Job ab
-    /// (Wächter: `WorldSessionTests.testReleasingTheSessionWaitsForTheRunningStep`).
-    deinit {
-        job.wait()
-    }
-
-    /// DER Zugang zur Welt: wartet zuerst einen laufenden Hintergrund-Schritt
-    /// ab. Ohne laufenden Job kostet das eine Sperre.
-    private var world: Terrain {
-        job.wait()
-        return storedWorld
-    }
-
-    /// Wie `world`, für den Render-Zustand.
-    private var render: RenderState {
-        job.wait()
-        return storedRender
-    }
-
-    /// Zuletzt gemeldete Art der Änderung, für die Wächter. Gehört wie die
-    /// Welt dem Job, solange er rechnet.
-    private var storedLastChange: TerrainChange?
-    var lastChange: TerrainChange? {
-        job.wait()
-        return storedLastChange
+        self.world = world
     }
 
     /// DER Abschluss jeder Weltänderung.
     private func change(_ kind: TerrainChange) {
-        Self.invalidate(world, render, kind)
-        storedLastChange = kind
-    }
-
-    /// Die eine Stelle, an der eine Änderung den Render-Zustand erreicht —
-    /// auch für den Hintergrund-Schritt, der am Tor vorbei arbeiten muss.
-    /// Statisch, damit der Job die Sitzung nicht erfassen muss (s. `deinit`).
-    private static func invalidate(_ terrain: Terrain, _ render: RenderState,
-                                   _ kind: TerrainChange) {
-        render.invalidate(terrain, kind)
+        render.invalidate(world, kind)
+        lastChange = kind
     }
 
     // MARK: - Weltänderungen
@@ -115,8 +72,7 @@ public final class WorldSession {
     /// Höhenbänder, Flüsse).
     public func load(from path: String) throws {
         let loaded = try WorldSnapshot.read(from: path)
-        job.wait()
-        storedWorld = loaded
+        world = loaded
         // `.replaced` erledigt alles: die Bänder bauen im nächsten Frame neu,
         // der Wald vergisst sein Gedächtnis. Dieselbe Politik wie beim
         // Generieren — Begründung an `RenderState.invalidate`.
@@ -126,59 +82,6 @@ public final class WorldSession {
     /// Schreibt die Welt nach `path`; Rückgabe: geschriebene Byte.
     public func save(to path: String) throws -> Int {
         try WorldSnapshot.write(world, to: path)
-    }
-
-    // MARK: - Hintergrund-Schritt (Zeitraffer)
-
-    /// Startet `step(years)` auf einem Hintergrund-Thread und kehrt sofort
-    /// zurück. `stepReady` fragt, ohne zu blockieren, `finishStep` schließt ab.
-    ///
-    /// Bis dahin ist der Schritt UNTERWEGS (`stepInFlight`). Ein Start, solange
-    /// einer unterwegs ist, ist ein Fehler und startet nichts (Rückgabe
-    /// `false`).
-    ///
-    /// Determinismus: der Job rechnet genau `step`, nur auf einem anderen
-    /// Thread, und niemand sonst fasst die Welt dabei an.
-    @discardableResult
-    public func beginStep(years: Double) -> Bool { beginStep(years: years) {} }
-
-    /// `finish` läuft nach dem Schritt noch im Job: daran halten die Wächter
-    /// ihn an.
-    func beginStep(years: Double, finish: @escaping () -> Void) -> Bool {
-        guard !job.isPending else { return false }
-        // Ohne Job unterwegs gehören Welt und Render-Zustand ab hier dem Job.
-        // Er erfasst NUR sie, nie die Sitzung: hielte er sie, liefe ihr
-        // `deinit` beim Freigeben erst nach dem Job, und die Freigabe kehrte
-        // zurück, während er noch rechnet (Review #216).
-        // `lastChange` setzt deshalb der Besitzer-Thread; lesen kann es
-        // ohnehin erst, wer den Job abgewartet hat.
-        let terrain = storedWorld, render = storedRender
-        storedLastChange = .advanced
-        return job.start {
-            terrain.step(dtYears: years)
-            Self.invalidate(terrain, render, .advanced)
-            finish()
-        }
-    }
-
-    /// Ist ein Hintergrund-Schritt unterwegs (rechnet oder wartet auf `finishStep`)?
-    public var stepInFlight: Bool { job.isPending }
-
-    /// Ist der Hintergrund-Schritt fertig? Blockiert nie.
-    public var stepReady: Bool { job.isReady }
-
-    /// Schließt den Hintergrund-Schritt ab (wartet, falls er noch rechnet).
-    /// `false` = es war keiner unterwegs.
-    @discardableResult
-    public func finishStep() -> Bool { job.take() != nil }
-
-    /// Wie oft der Besitzer-Thread auf Hintergrund-Schritte gewartet hat, für
-    /// die Wächter.
-    var stepWaits: Int { job.waits }
-    /// Test-Haken von `BackgroundJob.willBlock`, für die Wächter.
-    var stepWillBlock: (() -> Void)? {
-        get { job.willBlock }
-        set { job.willBlock = newValue }
     }
 
     // MARK: - Frame (Issue #94)

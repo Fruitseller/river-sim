@@ -510,7 +510,7 @@ impl<B: Backend> Engine<B> {
     }
 }
 
-/// Wie `SimRender/BackgroundJob.swift`: sonst rechnet macOS den Thread womöglich auf
+/// Sonst rechnet macOS den Thread womöglich auf
 /// den sparsamen Kernen. Auf macOS UNGETESTET.
 fn raise_priority() {
     #[cfg(target_os = "macos")]

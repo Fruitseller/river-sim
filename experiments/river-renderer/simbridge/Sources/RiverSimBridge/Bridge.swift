@@ -2,21 +2,20 @@ import Foundation
 import SimCore
 import SimRender
 
-// C-ABI über einer `WorldSession` für den Rust-Prozess. Bewusst dünn: Argumente prüfen, Aufruf weiterreichen, Werte
-// kopieren. Den Vertrag (Threads, Fehler, Einheiten) hält
-// `include/river_sim_bridge.h`, hier steht er nicht noch einmal. Das Abwarten
-// eines laufenden Schritts erledigt die Sitzung.
+// C-ABI über einer `WorldSession` für den Rust-Prozess. Bewusst dünn:
+// Argumente prüfen, Aufruf weiterreichen, Werte kopieren. Den Vertrag
+// (Threads, Fehler, Einheiten) hält `include/river_sim_bridge.h`, hier steht er
+// nicht noch einmal.
 
 /// Steigt mit jeder Änderung der ABI, die ein älteres Programm falsch benutzte
 /// (`RSB_ABI_VERSION` im Header, `ffi.rs`).
-private let abiVersion: Int32 = 1
+private let abiVersion: Int32 = 2
 
 @_cdecl("rsb_abi_version")
 public func rsbAbiVersion() -> Int32 { abiVersion }
 
 private let ok: Int32 = 0
 private let errArgument: Int32 = -1
-private let errStep: Int32 = -2
 private let errIO: Int32 = -3
 private let errFrame: Int32 = -4
 
@@ -167,43 +166,6 @@ public func rsbStep(_ handle: UnsafeMutableRawPointer?, _ years: Double) -> Int3
     pooled {
         guard let object = object(handle), checkYears(years) else { return errArgument }
         changing(object).step(years: years)
-        return ok
-    }
-}
-
-@_cdecl("rsb_begin_step")
-public func rsbBeginStep(_ handle: UnsafeMutableRawPointer?, _ years: Double) -> Int32 {
-    pooled {
-        guard let object = object(handle), checkYears(years) else { return errArgument }
-        guard object.session.beginStep(years: years) else {
-            return fail(errStep, "Der vorige Schritt ist noch unterwegs, erst rsb_finish_step")
-        }
-        object.frame = nil
-        return ok
-    }
-}
-
-@_cdecl("rsb_step_ready")
-public func rsbStepReady(_ handle: UnsafeRawPointer?) -> Int32 {
-    pooled {
-        guard let session = session(handle) else { return errArgument }
-        return session.stepReady ? 1 : 0
-    }
-}
-
-@_cdecl("rsb_step_in_flight")
-public func rsbStepInFlight(_ handle: UnsafeRawPointer?) -> Int32 {
-    pooled {
-        guard let session = session(handle) else { return errArgument }
-        return session.stepInFlight ? 1 : 0
-    }
-}
-
-@_cdecl("rsb_finish_step")
-public func rsbFinishStep(_ handle: UnsafeMutableRawPointer?) -> Int32 {
-    pooled {
-        guard let session = session(handle) else { return errArgument }
-        guard session.finishStep() else { return fail(errStep, "Es ist kein Schritt unterwegs") }
         return ok
     }
 }

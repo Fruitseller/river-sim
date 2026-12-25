@@ -1,5 +1,5 @@
-//! Treibt eine Welt wie ein Spiel es täte: erzeugen, im Hintergrund rechnen,
-//! pinseln, Felder kopieren. Druckt Größen und Laufzeiten.
+//! Treibt eine Welt wie der Sim-Thread des Spiels: erzeugen, rechnen, pinseln,
+//! Felder kopieren. Druckt Größen und Laufzeiten.
 //!
 //! ```sh
 //! cargo run --release -p simbridge --example live -- --seed 1337 --years 2000
@@ -48,26 +48,14 @@ fn main() -> Result<(), Box<dyn Error>> {
         n = world.grid_size(),
     );
 
-    // Zeitraffer: der „Bildtakt“ fragt nur nach, die Felder kommen danach.
     let end = world.year() + years;
-    let (mut steps, mut longest_poll) = (Vec::new(), Duration::ZERO);
+    let mut steps = Vec::new();
     while world.year() < end {
         let start = Instant::now();
-        world.begin_step(step.min(end - world.year()))?;
-        loop {
-            let poll = Instant::now();
-            let ready = world.step_ready();
-            longest_poll = longest_poll.max(poll.elapsed());
-            if ready {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(1));
-        }
-        world.finish_step()?;
+        world.step(step.min(end - world.year()))?;
         steps.push(ms(start.elapsed()));
     }
-    println!("Hintergrund-Schritt à {step} Jahre: {}", summary(steps));
-    println!("längste step_ready-Abfrage: {:.3} ms", ms(longest_poll));
+    println!("Schritt à {step} Jahre: {}", summary(steps));
 
     // Ein Strich von 30 Hieben über die Weltmitte, danach der Nachzug.
     let mut strokes = Vec::new();

@@ -9,15 +9,8 @@ import XCTest
 ///
 /// - Jede Weltänderung meldet die passende `TerrainChange`, und danach liefert
 ///   der Render-Zustand den frischen Stand.
-/// - Ein laufender Hintergrund-Schritt wird vor jedem Lese- und
-///   Schreibzugriff abgewartet.
-/// - Höchstens ein Hintergrund-Schritt läuft zur Zeit.
-/// - Hintergrund-Schritte sind bit-gleich zu synchronen.
-///
-/// Die Brücke nimmt den Hintergrund-Schritt ohne Frame (`beginStep(years:)`)
-/// und fordert Frames nur als `.settled` an. Die Fassung mit `trigger` und
-/// `pack` rufen nur noch diese Tests: Darüber sehen sie in den Job hinein. Der
-/// Auslöser `.timelapse` ist geparkt (`ROADMAP.md` § Toter/geparkter Code).
+/// - Die Sitzung rechnet bit-gleich, was `Terrain` und `RenderState` von Hand
+///   ergeben.
 final class WorldSessionTests: XCTestCase {
 
     private func session(seed: UInt32 = 1337) -> WorldSession {
@@ -46,10 +39,6 @@ final class WorldSessionTests: XCTestCase {
             ("generate", .replaced, { _ in }, { $0.generate(seed: 4711) }),
             ("load", .replaced, { _ in }, { try $0.load(from: path) }),
             ("step", .advanced, { _ in }, { $0.step(years: 200) }),
-            ("beginStep", .advanced, { _ in }, { session in
-                XCTAssertTrue(session.beginStep(years: 200))
-                XCTAssertTrue(session.finishStep())
-            }),
             ("brush", .edited, { _ in }, {
                 $0.brush(.flatten, gx: 48, gz: 48, radiusWorld: 14, strength: 1, target: 0.6)
             }),
@@ -108,124 +97,42 @@ final class WorldSessionTests: XCTestCase {
         XCTAssertEqual(world.lastChange, .advanced)
     }
 
-    // MARK: - Abwarten
-
-    /// Jeder Zugriff wartet einen RECHNENDEN Schritt ab und sieht danach
-    /// dessen Ergebnis. Der Job hält an einer Schranke, die erst der Zugriff
-    /// selbst öffnet, unmittelbar bevor er blockiert (`stepWillBlock`):
-    /// ohne Abwarten öffnet sie niemand, und `stepWaits` bleibt 0. Kein
-    /// Zeitfenster, also unabhängig von Scheduling und Rechnerlast.
-    func testAccessWaitsForTheRunningStep() {
-        let accesses: [(name: String, access: (WorldSession) -> Void)] = [
-            ("year", { _ = $0.year }),
-            ("values", { _ = $0.values(of: WorldField.all[0]) }),
-            ("renderFrame", { _ = $0.renderFrame() }),
-            ("step", { $0.step(years: 1) }),
-            ("brush", { $0.brush(.raise, gx: 48, gz: 48, radiusWorld: 4, strength: 1, target: 0) }),
-            ("generate", { $0.generate(seed: 7) }),
-        ]
-        for (name, access) in accesses {
-            let world = session()
-            let before = world.year
-            let gate = DispatchSemaphore(value: 0)
-            XCTAssertTrue(world.beginStep(years: 100) { gate.wait() })
-            world.stepWillBlock = { gate.signal() }
-            access(world)
-            XCTAssertEqual(world.stepWaits, 1, "\(name) wartet den Schritt nicht ab")
-            XCTAssertTrue(world.stepReady, "\(name): danach ist der Schritt fertig")
-            XCTAssertTrue(world.finishStep(), "\(name): Abwarten ist kein Abholen")
-            if name != "generate" {
-                XCTAssertGreaterThanOrEqual(world.year, before + 100, "\(name): Schritt gerechnet")
-            }
-        }
-    }
-
-    /// Gibt der Besitzer die Sitzung frei, während ein Schritt rechnet, kehrt
-    /// die Freigabe erst zurück, wenn der Schritt fertig ist: danach darf der
-    /// Prozess enden, ohne dass der Job noch rechnet. Die Schranke trägt nur,
-    /// solange der Job die Sitzung nicht selbst hält (Review #216). Deterministisch: der
-    /// Job hängt an einer Schranke, die der Test erst öffnet, nachdem er
-    /// gesehen hat, dass die Freigabe blockiert.
-    func testReleasingTheSessionWaitsForTheRunningStep() {
-        // Die Semaphoren ordnen alle Zugriffe auf beide Kästen.
-        final class Flag: @unchecked Sendable { var done = false }
-        final class Owner: @unchecked Sendable { var session: WorldSession? }
-        let gate = DispatchSemaphore(value: 0), released = DispatchSemaphore(value: 0)
-        let finished = Flag(), owner = Owner()
-        owner.session = session()
-        weak var watched = owner.session
-        XCTAssertTrue(owner.session!.beginStep(years: 10) {
-            gate.wait()
-            finished.done = true
-        })
-        // Freigabe auf einem anderen Thread: der Test-Thread muss die Schranke
-        // öffnen können, während das `deinit` wartet.
-        DispatchQueue.global().async {
-            owner.session = nil
-            released.signal()
-        }
-        XCTAssertEqual(released.wait(timeout: .now() + 0.3), .timedOut,
-                       "die Freigabe kehrt zurück, während der Schritt noch rechnet")
-        gate.signal()
-        XCTAssertEqual(released.wait(timeout: .now() + 30), .success)
-        XCTAssertTrue(finished.done, "der Schritt ist nach der Freigabe fertig")
-        XCTAssertNil(watched, "die Sitzung ist freigegeben")
-    }
-
-    // MARK: - Ein Schritt zur Zeit
-
-    /// Solange ein Schritt unterwegs ist (auch fertig, aber nicht abgeholt),
-    /// startet `beginStep` nichts.
-    func testOnlyOneStepRunsAtATime() {
-        let world = session()
-        let before = world.year
-        XCTAssertFalse(world.stepInFlight)
-        XCTAssertTrue(world.beginStep(years: 10))
-        XCTAssertTrue(world.stepInFlight)
-        XCTAssertFalse(world.beginStep(years: 1000),
-                       "zweiter Start, während der erste rechnet")
-        _ = world.year   // wartet ab, holt nicht ab
-        XCTAssertTrue(world.stepInFlight, "Abwarten ist kein Abholen")
-        XCTAssertFalse(world.beginStep(years: 1000),
-                       "zweiter Start, während der erste aufs Abholen wartet")
-        XCTAssertTrue(world.finishStep())
-        XCTAssertEqual(world.year, before + 10, "der abgewiesene Start hat nichts gerechnet")
-        XCTAssertFalse(world.stepInFlight)
-        XCTAssertFalse(world.finishStep(), "Abschluss genau einmal")
-    }
-
     // MARK: - Determinismus
 
-    /// Dieselbe Folge von Schritten über `beginStep` ergibt bit-gleich dieselbe
-    /// Welt und dieselben Frames wie `step` — auch mit einem Pinselstrich
-    /// zwischen zwei Schritten.
-    func testBackgroundStepsAreBitIdenticalToSynchronousSteps() throws {
-        let sync = session(), background = session()
-        for world in [sync, background] {
-            for _ in 0..<2 { world.step(years: 1000) }
-            world.recomputeFlow()
+    /// Dieselbe Folge aus Schritten und Pinselstrich ergibt über die Sitzung
+    /// bit-gleich dieselbe Welt und dieselben Frames wie `Terrain` und
+    /// `RenderState` von Hand, mit der von Hand gemeldeten Art der Änderung.
+    func testSessionEqualsWorldAndRenderStateByHand() {
+        let session = session()
+        let terrain = Terrain(config: renderConfig(), seed: 1337), render = RenderState()
+        func step(_ years: Double) {
+            session.step(years: years)
+            terrain.step(dtYears: years)
+            render.invalidate(terrain, .advanced)
         }
-        XCTAssertEqual(sync.fingerprint(), background.fingerprint())
+        func recomputeFlow() {
+            session.recomputeFlow()
+            terrain.recomputeFlowAfterEdit()
+            render.invalidate(terrain, .edited)
+        }
+        for _ in 0..<2 { step(1000) }
+        recomputeFlow()
 
         for (index, years) in [15.0, 15.0, 240.0, 15.0, 60.0, 15.0].enumerated() {
             if index == 3 {
-                // Pinsel zwischen zwei Schritten: erst abgeholt, dann gemalt.
-                for world in [sync, background] {
-                    world.brush(.raise, gx: 48, gz: 48, radiusWorld: 4, strength: 1, target: 0)
-                    world.recomputeFlow()
-                }
+                session.brush(.raise, gx: 48, gz: 48, radiusWorld: 4, strength: 1, target: 0)
+                BrushTool.raise.apply(to: terrain, gx: 48, gz: 48, radiusWorld: 4, strength: 1, target: 0)
+                render.invalidate(terrain, .edited)
+                recomputeFlow()
             }
-            sync.step(years: years)
-            let expected = sync.renderFrame()
-            XCTAssertTrue(background.beginStep(years: years))
-            XCTAssertTrue(background.finishStep())
-            let got = background.renderFrame()
+            step(years)
+            let got = session.renderFrame()
+            let a = got.fields, b = render.frame(terrain)
 
-            XCTAssertEqual(background.fingerprint(), sync.fingerprint(),
+            XCTAssertEqual(session.fingerprint(), terrain.fingerprint(),
                            "Welt nach Schritt \(index) weicht ab")
-            XCTAssertEqual(got.heights, expected.heights)
-            XCTAssertEqual(got.waterLevel, expected.waterLevel)
-            let a = got.fields, b = expected.fields
+            XCTAssertEqual(got.heights, terrain.h)
+            XCTAssertEqual(got.waterLevel, terrain.waterLevel)
             XCTAssertEqual(a.ribbonsRebuilt, b.ribbonsRebuilt)
             XCTAssertEqual(a.water, b.water, "Wasserfeld nach Schritt \(index)")
             XCTAssertEqual(a.colors, b.colors)
@@ -235,20 +142,20 @@ final class WorldSessionTests: XCTestCase {
             XCTAssertEqual(a.protectMask, b.protectMask)
             XCTAssertEqual(a.forestMask, b.forestMask)
             XCTAssertEqual(a.plume, b.plume)
-            XCTAssertEqual(background.riverBands, sync.riverBands)
+            XCTAssertEqual(session.riverBands, render.riverBands)
         }
     }
 
     // MARK: - Quelltext: die Brücke fasst nur die Sitzung an
 
-    /// Die Rust-Brücke hält weder Welt noch Render-Zustand noch Job und
+    /// Die Rust-Brücke hält weder Welt noch Render-Zustand und
     /// rechnet nichts am Frame vorbei. Der Compiler erzwingt das nicht: diese
     /// Typen sind `public`. Was die Sitzung daraus macht, prüfen die
     /// Verhaltenstests oben.
     func testBridgeTouchesOnlyTheSession() throws {
         let bridge = try RepoSource.probe(RepoSource.bridge)
         assertContains(bridge, "WorldSession(config: ", hint: "Die Brücke hält die Sitzung")
-        for owned in ["Terrain", "RenderState", "BackgroundJob", "TerrainChange",
+        for owned in ["Terrain", "RenderState", "TerrainChange",
                       "WaterFieldRenderer", "RiverRibbonRenderer", "TerrainColorRenderer",
                       "WaterRender"] {
             XCTAssertEqual(bridge.count(ofIdentifier: owned), 0,
