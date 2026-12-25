@@ -300,10 +300,10 @@ allein streute von 158,7 bis 170,7 ms, das ist also kein Unterschied. Ohne Pinse
 Pass der Produktion durch die Property-Fassung: Sie dient nur dem Testpfad `transportLimited` und den
 Pinsel-Funktionen `applyDelta` und `applyRegenDelta`.
 
-Aus demselben Grund belegt `simperf --hash` hier nichts. Verglichen ist der Fingerabdruck nach Pinsel und
-`transportLimited`: vorher und nachher gleich, mit einem absichtlich falschen Adapter anders. Wer den
-Funnel wieder umbaut, holt sich den Messcode dafür zurück (`testChangedPathFingerprintDiagnostic` in
-`git show 9b200936:SimCore/Tests/SimCoreTests/BedFunnel.swift`).
+Aus demselben Grund belegt `simperf --hash` hier nichts. Verglichen ist der Fingerabdruck einer Welt, die
+über `transportLimited` läuft: vorher und nachher gleich, mit einem absichtlich falschen Adapter anders.
+Wer den Funnel wieder umbaut, holt sich den Messcode dafür zurück (`testChangedPathFingerprintDiagnostic` in
+`git show 9b200936:SimCore/Tests/SimCoreTests/BedFunnel.swift`). Den Pinsel fährt er nicht.
 
 ---
 

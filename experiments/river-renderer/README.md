@@ -332,7 +332,7 @@ magenta. Was ein LOD-Wechsel ändert, zeigen zwei `rr shot` mit `--set veg_budge
 - **Flags im G-Buffer** (Gelände, Klassen `terrain`/`rock`): 1 nass, 2 Schnee und Eis, 4 Böe (`FLAG_GUST`), 8 locker.
 - **Bindung an die Sim** hat Vorrang vor der Form: Was Halden und Zacken aufschütten, geben die Hänge
   ringsum her (`cs_settle`). Feste Schranken: Mittel über 16×16 Zellen ≤ 0,15 Welt, Gesamtmittel ≤ 0,01
-  (`RR_GPU_TESTS=1 cargo test --release --test gpu synthesis`, mit `RR_TEST_EXPORT=<ordner>` auch gegen
+  (`RR_GPU_TESTS=1 cargo test --release --test gpu synthesis`, mit `RR_TEST_EXPORT=$PWD/<ordner>` auch gegen
   einen Export). Rinnen bleiben im Einzugsgebiet der Sim (`surface_route`, Test `gullies_keep_…`).
 - Scans: `assets/materials/` (CC0, MANIFEST dort), anderer Ordner über `RR_MATERIALS`.
 - Schichtdicke und Provinz-Anteil der Lithologie stehen als Konstanten in `strata.wgsl`

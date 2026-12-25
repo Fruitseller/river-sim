@@ -199,7 +199,7 @@ den Pfadfilter nicht, meldet GitHub den Check nie, und der PR bliebe für immer 
   eine eigene Runde zu starten.
 - **Die Übergabe nennt** Commit, Zahl der abgeschlossenen Reviews, Schwerpunkte, Befunde und Erledigung.
 - **Reichen die Ressourcen nicht, melden** und warten, statt mit weniger Reviewern weiterzugehen.
-- Danach gelten weiter grüne CI, die Messungen und Bildvergleiche zur Änderung und ein Bericht von Hermes
+- Danach gelten weiter grüne CI, die Messungen und Bildvergleiche zur Änderung und der jüngste Bericht von Hermes
   (Kommentar mit „via hermes-pr-review"), dessen `REVIEW_HEAD` der aktuelle Head ist. Schweigen ist kein Urteil.
 - **Nur schwere Befunde sperren den Merge:** verlorene oder beschädigte Spielstände, Absturz oder Hänger,
   sichtbar falsches Bild, deutlich schlechtere Bildrate oder Speicherbedarf ohne sichtbaren Gewinn, kaputter Bau
