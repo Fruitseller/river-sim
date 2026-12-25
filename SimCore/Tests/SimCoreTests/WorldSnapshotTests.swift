@@ -11,23 +11,6 @@ import XCTest
 /// eine zweite Liste hier: ein neu aufgenommenes Feld ist damit automatisch Teil
 /// des Wächters.
 final class WorldSnapshotTests: XCTestCase {
-    /// Zwischen zwei Topologie-Prüfungen speichern, danach über mehrere
-    /// 1000-Jahr-Marken hinweg bit-gleich weiterlaufen.
-    func testSnapshotKeepsThePartialBeltCouplingClock() throws {
-        var c = renderConfig(n: 128)
-        c.meanderBeltMinCells = 100
-        let original = Terrain(config: c, seed: 1337)
-        original.step(dtYears: 375)
-        XCTAssertEqual(original.state.beltCouplingCarry, 375)
-        let loaded = try WorldSnapshot.decode(WorldSnapshot.encode(original))
-        for dt in [15.0, 100, 1000, 15, 100, 1000] {
-            original.step(dtYears: dt)
-            loaded.step(dtYears: dt)
-            XCTAssertEqual(original.fingerprint(), loaded.fingerprint())
-        }
-    }
-
-
     /// Produktionsphysik in Testauflösung. Bewusst ALLE Zustands-tragenden
     /// Systeme an (Mäander, Braiding, Lithologie, Regen-Gewichtung, Becken-
     /// Wasserhaushalt) — jedes davon führt eigenen Zustand, und nur wenn er
@@ -157,6 +140,11 @@ final class WorldSnapshotTests: XCTestCase {
         XCTAssertNotEqual(t.snow.min(), t.snow.max(), "Schneefeld ist konstant")
         XCTAssertNotEqual(t.temperature.min(), t.temperature.max(),
                           "Temperaturfeld ist konstant")
+        // Der Darstellungs-Seespiegel ist ratenbegrenzt: sein Abstand zu `hf` ist
+        // das Gedächtnis, das die Datei tragen muss (Abnahmepunkt 5). Ebenso die
+        // angebrochene Uhr der Gürtel-Kopplung.
+        XCTAssertNotEqual(t.waterLevel, t.hf, "waterLevel liegt nicht hinter hf")
+        XCTAssertGreaterThan(t.state.beltCouplingCarry, 0, "Gürtel-Kopplung ist nicht angebrochen")
 
         print("[SNAPSHOT] Kanäle=\(t.meander.channels.count) "
               + "Altarme=\(t.meander.oxbows.count)")
@@ -254,37 +242,6 @@ final class WorldSnapshotTests: XCTestCase {
         let reloaded = try WorldSnapshot.decode(first)
         let second = try WorldSnapshot.encode(reloaded)
         XCTAssertEqual(first, second, "Speichern → Laden → Speichern muss byte-identisch sein")
-    }
-
-    // MARK: - Abnahmepunkt 5: Seespiegel ist sofort korrekt
-
-    /// Der Darstellungs-Seespiegel `waterLevel` folgt `hf` nur ratenbegrenzt und
-    /// ist damit ECHTER Zustand. Würde er beim Laden fehlen (0) oder auf `hf`
-    /// geschnappt, sprängen die Seeflächen im ersten Frame bzw. schwängen über
-    /// hunderte Jahre ein. Geprüft wird beides: der Pegel selbst UND dass sein
-    /// Abstand zu `hf` (das Gedächtnis) erhalten bleibt.
-    func testWaterLevelIsImmediatelyCorrectAfterLoad() throws {
-        let config = cfg()
-        let t = Terrain(config: config, seed: 1337)
-        // Frisch nach der Generierung ist waterLevel == hf; ein Schritt mit
-        // Auslass-Inzision zieht sie auseinander (genau das ist der Zustand).
-        t.step(dtYears: 500)
-        let gapBefore = zip(t.waterLevel, t.hf).map { abs($0 - $1) }.max() ?? 0
-        XCTAssertGreaterThan(gapBefore, 0, "Testaufbau: waterLevel liegt nicht hinter hf")
-
-        let path = tempPath("waterlevel")
-        defer { try? FileManager.default.removeItem(atPath: path) }
-        try WorldSnapshot.write(t, to: path)
-        let loaded = try WorldSnapshot.read(from: path)
-
-        assertBitEqual(t.waterLevel, loaded.waterLevel, "waterLevel", "nach dem Laden")
-        assertBitEqual(t.hf, loaded.hf, "hf", "nach dem Laden")
-        let gapAfter = zip(loaded.waterLevel, loaded.hf).map { abs($0 - $1) }.max() ?? 0
-        XCTAssertEqual(gapBefore, gapAfter, "Seespiegel-Gedächtnis verändert")
-        // Auch der Bilanz-Spiegel abflussloser Becken (Issue #11) ist ein
-        // ratenbegrenzter Zustand — er darf beim Laden nicht neu einschwingen.
-        assertBitEqual(t.state.lakeBalance, loaded.state.lakeBalance, "lakeBalance",
-                       "nach dem Laden")
     }
 
     // MARK: - Abnahmepunkt 2: Version und Integrität

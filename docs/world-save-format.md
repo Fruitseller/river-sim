@@ -101,9 +101,9 @@ nicht nötig. Zwei Nachträge zur Prognose oben:
 Beide folgen ihrem Ziel nur ratenbegrenzt (`lakeLevelResponseYears`,
 `endorheicResponseYears`). Fehlten sie in der Datei, würden die Seespiegel nach
 dem Laden über hunderte Jahre einschwingen oder im ersten Frame springen — das
-ist Abnahmepunkt 5 und hat seinen eigenen Wächter
-(`testWaterLevelIsImmediatelyCorrectAfterLoad`, prüft auch, dass der ABSTAND
-`waterLevel − hf` erhalten bleibt: das ist das Gedächtnis).
+ist Abnahmepunkt 5. Wächter ist `testRoundTripContinuesBitIdentically`: beide
+Felder kommen bit-gleich zurück, und `waterLevel` steht dort nicht auf `hf` (der
+Abstand ist das Gedächtnis).
 
 ## Kodierung
 
