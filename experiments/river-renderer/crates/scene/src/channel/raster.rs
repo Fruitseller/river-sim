@@ -541,22 +541,15 @@ fn split<T>(out: &mut [T], width: usize, tile: usize) -> Vec<Vec<&mut [T]>> {
     parts
 }
 
-/// Arbeitet `jobs` auf allen Kernen ab; jeder schreibt nur in das, was er mitbringt.
+/// Arbeitet `jobs` auf allen Plätzen ab (`crew::share`); jeder schreibt nur in das, was er mitbringt.
 /// `buffers` legt je Faden an, was er von Auftrag zu Auftrag wiederverwendet.
 fn parallel<J: Send, B>(jobs: Vec<J>, buffers: impl Fn() -> B + Sync, work: impl Fn(&mut B, J) + Sync) {
-    let threads = crate::threads().min(jobs.len());
+    let count = jobs.len();
     let queue = std::sync::Mutex::new(jobs.into_iter());
-    std::thread::scope(|scope| {
-        for _ in 0..threads {
-            scope.spawn(|| {
-                crate::step_back();
-                let mut own = buffers();
-                loop {
-                    let Some(job) = queue.lock().expect("Schlange").next() else { return };
-                    work(&mut own, job);
-                }
-            });
-        }
+    crate::crew::share(count, buffers, |own| {
+        let Some(job) = queue.lock().expect("Schlange").next() else { return false };
+        work(own, job);
+        true
     });
 }
 

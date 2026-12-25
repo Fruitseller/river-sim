@@ -475,32 +475,28 @@ fn median(mut v: Vec<f32>) -> Option<f32> {
     v.get(v.len() / 2).copied()
 }
 
-/// `f(0..count)` auf allen Kernen, Ergebnis in Reihenfolge: hängt nicht von der
+/// `f(0..count)` auf allen Plätzen (`crew::share`), Ergebnis in Reihenfolge: hängt nicht von der
 /// Aufteilung ab. Wer fertig ist, holt sich den nächsten Block: Bänke füllen nur einen
 /// kleinen Teil des Rasters, feste Anteile ließen die meisten Kerne warten.
 fn par_map<T: Send>(count: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
-    let threads = crate::threads();
-    let block = count.div_ceil(16 * threads).max(1);
+    let block = count.div_ceil(16 * crate::crew::seats()).max(1);
     let mut out: Vec<T> = Vec::with_capacity(count);
     // Jeder schreibt gleich an seinen Platz: aus Stücken zusammengesetzt kostete das Kopieren auf
     // einem Kern so viel wie manche Rechnung.
     let blocks = Mutex::new(out.spare_capacity_mut()[..count].chunks_mut(block).enumerate());
-    let work = || {
-        crate::step_back();
-        loop {
-            let Some((b, slots)) = blocks.lock().expect("Blöcke").next() else { return };
+    crate::crew::share(
+        count.div_ceil(block),
+        || (),
+        |_| {
+            let Some((b, slots)) = blocks.lock().expect("Blöcke").next() else { return false };
             slots.iter_mut().enumerate().for_each(|(i, slot)| {
                 slot.write(f(b * block + i));
             });
-        }
-    };
-    std::thread::scope(|scope| {
-        (0..threads.min(count.div_ceil(block))).for_each(|_| {
-            scope.spawn(work);
-        });
-    });
+            true
+        },
+    );
     // SAFETY: Alle Blöcke sind vergeben und ganz beschrieben; bricht ein Faden ab, endet schon
-    // `scope` mit dessen Fehler.
+    // `share` mit einer Panik.
     unsafe { out.set_len(count) };
     out
 }

@@ -104,10 +104,9 @@ Regeln:
   31–37 ms Frame, § L). Sichtbar ist die Wartezeit nicht, weil der Renderer den Strich vorhersagt
   (§ 3.8).
 - Der Sim-Thread setzt auf dem Mac die QoS-Klasse `userInitiated` wie `Rend/BackgroundJob.swift:57`.
-- Die Sim nutzt über `concurrentPerform` alle Kerne, Gerinne und Aue nehmen
-  `available_parallelism` (`S/channel/raster.rs:116`, `S/floodplain/mod.rs:341`). Beide laufen im
-  Zeitraffer gleichzeitig. Wie viel das kostet, misst Versuch d. Der Feld-Worker bekommt eine
-  einstellbare Thread-Obergrenze.
+- Die Sim nutzt über `concurrentPerform` alle Kerne, Gerinne und Aue teilen sich eine Grenze nach
+  `available_parallelism` (`S/crew.rs`). Beide laufen im Zeitraffer gleichzeitig. Wie viel das
+  kostet, misst Versuch d. Wie viele Kerne der Feld-Worker frei lässt, ist einstellbar (`reserve_cores`).
 - Sprünge laufen in 2.000-Jahre-Stücken. Zwischen den Stücken kommt `CancelJump` an die Reihe.
 - Jeder Aufruf der C-ABI läuft auf macOS in einem eigenen `autoreleasepool`. Der Sim-Thread ist ein
   Rust-Thread ohne Run-Loop, `SimCore` legt selbst keinen Pool an. Objekte, die Foundation

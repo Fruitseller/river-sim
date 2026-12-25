@@ -6,6 +6,7 @@
 //! Renderer ohne weitere Prüfung hochladen.
 
 pub mod channel;
+mod crew;
 mod error;
 pub mod floodplain;
 mod manifest;
@@ -15,39 +16,10 @@ pub mod synth;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+pub use crew::{reserve_cores, step_back};
 pub use error::SceneError;
 pub use manifest::{Camera, Light, Manifest, MeshDesc, World};
 pub use memory::Memory;
-
-static RESERVED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
-/// So viele Kerne lassen die Rechnungen dieser Crate ab jetzt frei. Das Spiel baut neue
-/// Stände, während es zeichnet; auf allen Kernen stockte dabei das Bild.
-pub fn reserve_cores(count: usize) {
-    RESERVED.store(count, std::sync::atomic::Ordering::Relaxed);
-}
-
-/// Stuft den eigenen Faden hinter das Bild zurück (macOS: QoS „default"), wenn nebenher
-/// gezeichnet wird. Jeder Faden einer Rechnung ruft das selbst: Die Stufe vererbt sich nicht
-/// verlässlich. „utility" ist zu tief: Das Gerinne schwankte damit zwischen 0,6 und 2,3 s,
-/// so blieb es bei 0,6 s, ohne ein langsames Bild mehr (je zwei Läufe im Wechsel).
-pub fn step_back() {
-    #[cfg(target_os = "macos")]
-    if RESERVED.load(std::sync::atomic::Ordering::Relaxed) > 0 {
-        unsafe extern "C" {
-            fn pthread_set_qos_class_self_np(class: u32, relative: i32) -> i32;
-        }
-        const DEFAULT: u32 = 0x15;
-        // SAFETY: betrifft nur den eigenen Faden; ein Fehler lässt ihn, wie er ist.
-        unsafe { pthread_set_qos_class_self_np(DEFAULT, 0) };
-    }
-}
-
-/// Fäden für eine parallele Rechnung.
-pub(crate) fn threads() -> usize {
-    let all = std::thread::available_parallelism().map_or(4, |n| n.get());
-    all.saturating_sub(RESERVED.load(std::sync::atomic::Ordering::Relaxed)).max(1)
-}
 
 /// Die einzige Formatversion, die dieser Loader kennt.
 pub const FORMAT: &str = "river-sim-scene";
