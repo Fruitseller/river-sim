@@ -8,7 +8,8 @@
 //!
 //! Auf die Platte und nach stderr schreibt ein eigener Faden. Bauen andere Programme nebenher,
 //! hält schon das Anhängen von 300 Byte seinen Rufer manchmal fest (M4 Max, 25.12.2026: bis
-//! 146 ms), und im Bildtakt wäre das ein Hänger.
+//! 146 ms), und im Bildtakt wäre das ein Hänger. Solange Bilder laufen, geht deshalb jede Zeile über
+//! `write` oder `say`, nie über `eprintln!`; so bleibt auch ihre Reihenfolge.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::fs::File;
@@ -128,12 +129,13 @@ impl Sink {
     /// Bis der letzte Absender geht.
     fn run(mut self, notes: Receiver<Note>) {
         if let Err(e) = self.reopen() {
-            eprintln!("Protokoll {} nicht schreibbar: {e}", self.path.display());
+            let _ = writeln!(std::io::stderr(), "Protokoll {} nicht schreibbar: {e}", self.path.display());
         }
         for note in notes {
             match note {
                 Note::File(text) => self.append(&text),
-                Note::Console(line) => eprintln!("{line}"),
+                // `eprintln!` bräche ohne Leser ab, und mit dem Faden endete auch die Logdatei.
+                Note::Console(line) => drop(writeln!(std::io::stderr(), "{line}")),
             }
         }
     }
@@ -618,16 +620,24 @@ mod tests {
             }
             let _ = done.send(j);
         });
-        let j = frame.recv_timeout(Duration::from_secs(10)).expect("das Bild wartet auf die Platte");
-        let closed = std::thread::spawn(move || drop(j));
-        let mut text = String::new();
-        let mut part = [0; 1 << 14];
-        while !text.contains(&format!("Zeile {} ", LINES - 1)) || !text.ends_with('\n') {
-            let n = pipe.read(&mut part).unwrap();
-            text += std::str::from_utf8(&part[..n]).unwrap();
-        }
-        closed.join().unwrap();
+        const PATIENCE: Duration = Duration::from_secs(10);
+        let j = frame.recv_timeout(PATIENCE);
+        // Das Rohr hat nie ein Ende, `read` wartete auf eine fehlende Zeile ewig.
+        let (to, parts) = channel();
+        std::thread::spawn(move || {
+            let mut part = [0; 1 << 14];
+            while let Ok(n) = pipe.read(&mut part)
+                && to.send(part[..n].to_vec()).is_ok()
+            {}
+        });
+        let first = parts.recv_timeout(PATIENCE);
         std::fs::remove_file(path).unwrap();
+        drop(j.expect("das Bild wartet auf die Platte"));
+        let mut bytes = first.expect("niemand schreibt");
+        while bytes.iter().filter(|b| **b == b'\n').count() < LINES {
+            bytes.extend(parts.recv_timeout(PATIENCE).expect("Zeilen fehlen"));
+        }
+        let text = String::from_utf8(bytes).unwrap();
         let order: Vec<_> = text.lines().filter_map(|l| l.split(' ').nth(4)?.parse::<usize>().ok()).collect();
         assert_eq!(order, (0..LINES).collect::<Vec<_>>());
     }

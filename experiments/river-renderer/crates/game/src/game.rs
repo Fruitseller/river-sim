@@ -223,9 +223,9 @@ struct StrokeWater {
 
 impl StrokeWater {
     /// `time`: dieselbe Uhr wie bei `Renderer::render`.
-    fn show(&self, renderer: &mut Renderer, time: f32) {
+    fn show(&self, renderer: &mut Renderer, time: f32, journal: &Journal) {
         if let Err(e) = renderer.set_water(time, &self.heights, &self.filled, &self.fields) {
-            eprintln!("Wasser nach dem Strich: {e:#}");
+            journal.say(format!("Wasser nach dem Strich: {e:#}"));
         }
     }
 }
@@ -953,8 +953,8 @@ impl Game {
     /// Speicher-Aufstellung nach stderr und ins Protokoll.
     pub fn report_memory(&mut self) {
         let report = renderer::memory::report(&self.gpu.device);
-        eprintln!("{report}");
         self.journal.write(&report);
+        self.journal.say(report);
     }
 
     pub fn toggle_fly(&mut self) {
@@ -972,7 +972,7 @@ impl Game {
         let Some(s) = &self.shown else { return };
         let aspect = self.size[0] as f32 / self.size[1] as f32;
         if let Err(e) = self.camera.preset(&PRESETS[index], s.renderer.scene(), &s.ground, aspect, jump) {
-            eprintln!("Ansicht F{}: {e:#}", index + 1);
+            self.journal.say(format!("Ansicht F{}: {e:#}", index + 1));
         }
     }
 
@@ -1037,8 +1037,8 @@ impl Game {
         let done = s.renderer.reload_shaders(&self.gpu);
         s.renderer.switches.set("shower", rain).expect("Schalter des Schauers");
         match done {
-            Ok(()) => eprintln!("Shader neu geladen"),
-            Err(e) => eprintln!("Shader-Fehler (alter Stand bleibt):\n{e:#}"),
+            Ok(()) => self.journal.say("Shader neu geladen"),
+            Err(e) => self.journal.say(format!("Shader-Fehler (alter Stand bleibt):\n{e:#}")),
         }
     }
 
@@ -1359,7 +1359,7 @@ impl Game {
                         // sein Wasser gleitet mit dem Stand herein, der ihn enthält.
                         if let Some(filled) = filled.filter(|_| !s.clock.rolling(self.running)) {
                             let water = StrokeWater { stamp, heights: shape, filled, fields };
-                            water.show(&mut s.renderer, self.time);
+                            water.show(&mut s.renderer, self.time, &self.journal);
                             self.water = Some(water);
                         }
                     } else {
@@ -1400,7 +1400,7 @@ impl Game {
                 }
                 Packet::Halted => self.halting = self.halting.saturating_sub(1),
                 Packet::Saved { path, bytes } => {
-                    eprintln!("gespeichert: {}", path.display());
+                    self.journal.say(format!("gespeichert: {}", path.display()));
                     let year = self.latest.map_or(0.0, |l| l.year);
                     self.ranked = None;
                     let filed = self.latest.is_some_and(|here| self.tasks.filed(here));
@@ -1428,7 +1428,7 @@ impl Game {
                 }
                 // Die Welt läuft weiter; nur ohne jedes Bild ist es das Ende.
                 Packet::Error(what, e) if self.shown.is_some() => {
-                    eprintln!("Fehler: {e}");
+                    self.journal.say(format!("Fehler: {e}"));
                     if what == Failed::Save && self.tasks.backing_up() {
                         // Der Sprung läuft trotzdem, der Spielstand ist nicht betroffen.
                         self.tasks.end_save(false);
@@ -1493,7 +1493,7 @@ impl Game {
                         return;
                     }
                     // Der gezeigte Stand trägt die Welt weiter, der nächste wird gleich bestellt.
-                    eprintln!("Fehler: {e}");
+                    self.journal.say(format!("Fehler: {e}"));
                     self.tell(e, true);
                 }
             }
@@ -1640,7 +1640,7 @@ impl Game {
         self.water =
             self.water.take().filter(|w| w.stamp.world == shown.stamp.world && w.stamp.state > shown.stamp.state);
         if let Some(w) = &self.water {
-            w.show(&mut shown.renderer, self.time);
+            w.show(&mut shown.renderer, self.time, &self.journal);
         }
         self.shown = Some(shown);
         if other && let Some(arrived) = self.tasks.end_change(self.island()) {
@@ -1696,7 +1696,7 @@ impl Game {
             crate::saves::settle(&self.saves, false);
         }
         for e in &failed {
-            eprintln!("Fehler: {e}");
+            self.journal.say(format!("Fehler: {e}"));
             self.journal.write(&format!("FEHLER {e}"));
         }
         // Je rund 100 MB. Scheiterte ein Speichern oder fiel die Simulation aus, liegt dort vielleicht die einzige Fassung.
@@ -1724,7 +1724,7 @@ impl Game {
 
     /// Meldung zeigen; der alte Stand bleibt stehen, neue werden nicht mehr angefordert.
     fn fail(&mut self, e: String) {
-        eprintln!("Fehler: {e}");
+        self.journal.say(format!("Fehler: {e}"));
         self.journal.write(&format!("FEHLER {e}"));
         self.failed.get_or_insert(e);
         self.tasks.end_change(self.island());
