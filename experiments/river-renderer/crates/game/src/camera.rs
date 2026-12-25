@@ -13,12 +13,14 @@ use renderer::Camera;
 use renderer::orbit::{Ground, Orbit};
 use scene::Scene;
 
-pub const DIST_MIN: f32 = 20.0;
+const DIST_MIN: f32 = 20.0;
 /// Dasselbe nach einem Flug, der dichter am Boden endet, bis man wieder weiter weg ist.
 const DIST_LAND: f32 = 5.0;
 /// Größter Abstand in Weltbreiten.
 const DIST_MAX: f32 = 4.0;
 const PITCH: std::ops::RangeInclusive<f32> = 0.15..=1.5;
+/// So steil blickt der Flug höchstens, nach oben wie nach unten.
+const UPRIGHT: f32 = 1.55;
 const TURN: f32 = 0.005;
 /// Schwenk je Sekunde relativ zum Abstand.
 const PAN: f32 = 0.4;
@@ -120,7 +122,9 @@ impl Glide {
     fn at(&self, to: Fly) -> Fly {
         let rest = Self::rest(self.t);
         let up = Vec3::Y * self.lift * (self.t * PI).sin().powi(2);
-        Fly { pos: to.pos + self.eye * rest + up, yaw: to.yaw + self.yaw * rest, pitch: to.pitch + self.pitch * rest }
+        // Wer unterwegs dreht, kippte sonst über die Senkrechte.
+        let pitch = (to.pitch + self.pitch * rest).clamp(-UPRIGHT, UPRIGHT);
+        Fly { pos: to.pos + self.eye * rest + up, yaw: to.yaw + self.yaw * rest, pitch }
     }
 }
 
@@ -130,14 +134,15 @@ enum View {
     Fly(Fly),
 }
 
-/// Ein Blick, den man wiederfindet: die Kamera, der Punkt, den sie zeigt, wie weit er weg ist, und die
-/// Bodenhöhe dort.
+/// Ein Blick, den man wiederfindet: die Kamera, der Punkt, den sie zeigt, wie weit er weg ist, die
+/// Bodenhöhe dort, und wie tief ihr Auge im Boden steckt.
 #[derive(Clone, Copy)]
 struct Spot {
     view: View,
     at: Vec2,
     dist: f32,
     level: f32,
+    deep: f32,
 }
 
 /// So viel fehlt diesem Auge zum Abstand vom Boden.
@@ -237,12 +242,13 @@ impl GameCamera {
                 let fly = Fly::of(&camera);
                 self.orbit = self.landing(fly, ground);
                 let to = self.raised(ground);
+                let eye = pos - to.eye();
                 self.glide = Some(Glide {
-                    eye: pos - to.eye(),
+                    eye,
                     yaw: 0.0,
                     pitch: fly.pitch + to.pitch,
                     t: 0.0,
-                    seconds: PRESET_SECONDS,
+                    seconds: self.seconds(eye, 0.0),
                     lift: 0.0,
                     deep: deep(fly, ground),
                 });
@@ -280,8 +286,10 @@ impl GameCamera {
 
     /// Merkt diesen Blick, statt des bisherigen.
     pub fn mark(&mut self, seed: i64, year: f64, ground: &Ground) {
-        self.mark = Some(Mark { seed, year, spot: self.here(ground) });
-        self.led = None;
+        let spot = self.here(ground);
+        self.mark = Some(Mark { seed, year, spot });
+        // Wer den Blick, zu dem F4 geführt hat, nur nachstellt, findet von ihm noch zurück.
+        self.led = self.led.take().filter(|l| l.there(seed, &spot)).map(|l| Led { to: spot, ..l });
     }
 
     /// F4: zurück, wenn es hierher geführt hat. Sonst zum gemerkten Blick, und ohne einen merkt es diesen.
@@ -303,20 +311,25 @@ impl GameCamera {
 
     /// Der Blick, auf dem die Kamera steht oder ankommt.
     fn here(&self, ground: &Ground) -> Spot {
-        let (view, at, dist) = match self.fly {
+        let (view, at, dist, deep) = match self.fly {
             Some(f) => {
                 let look = f.camera().forward();
                 let dist = ground.trace(f.pos, look, self.world * 2.0);
                 let at = f.pos + look * dist.unwrap_or(0.0);
                 // Dicht am Boden, erst recht darin, wäre man sonst nirgends mehr „dort“.
-                (View::Fly(f), at.xz(), dist.map_or(DIST_MIN, |d| d.max(DIST_LAND)))
+                (View::Fly(f), at.xz(), dist.map_or(DIST_MIN, |d| d.max(DIST_LAND)), deep(f, ground))
             }
             None => {
                 let o = self.orbit;
-                (View::Orbit(o), o.target.xz(), o.dist)
+                (View::Orbit(o), o.target.xz(), o.dist, 0.0)
             }
         };
-        Spot { view, at, dist, level: level(ground, at, dist) }
+        Spot { view, at, dist, level: level(ground, at, dist), deep }
+    }
+
+    /// Dauer eines Wegs um `eye` mit dieser Drehung.
+    fn seconds(&self, eye: Vec3, yaw: f32) -> f32 {
+        PRESET_SECONDS + TRAVEL_SECONDS * (eye.length() / self.world).min(1.0) + TURN_SECONDS * yaw.abs() / PI
     }
 
     /// Gleitet zu diesem Blick, von dort, wo die Kamera gerade ist.
@@ -327,25 +340,30 @@ impl GameCamera {
         (self.glide, self.over, self.follow) = (None, 0.0, 0.0);
         match spot.view {
             View::Orbit(o) => (self.orbit, self.fly) = (Orbit { target: o.target + rise, ..o }, None),
-            View::Fly(f) => self.fly = Some(Fly { pos: f.pos + rise, ..f }),
+            View::Fly(f) => {
+                // Unter ihm kann ein Berg gewachsen sein, während der Boden, den er zeigt, blieb.
+                let pos = f.pos + rise;
+                let least = ground.at(pos.xz()) + CLEARANCE - spot.deep;
+                self.fly = Some(Fly { pos: pos.with_y(pos.y.max(least)), ..f });
+            }
         }
         let to = self.rest(ground);
-        let way = from.pos.xz().distance(to.pos.xz());
+        let eye = from.pos - to.pos;
         // Über den kürzeren Bogen.
         let yaw = (from.yaw - to.yaw + PI).rem_euclid(TAU) - PI;
         let mut glide = Glide {
-            eye: from.pos - to.pos,
+            eye,
             yaw,
             pitch: from.pitch - to.pitch,
             t: 0.0,
-            seconds: PRESET_SECONDS + TRAVEL_SECONDS * (way / self.world).min(1.0) + TURN_SECONDS * yaw.abs() / PI,
+            seconds: self.seconds(eye, yaw),
             lift: 0.0,
             deep: deep(from, ground),
         };
         // So hoch, dass sie über alles hinwegkommt, was dazwischen liegt. Gröber abgetastet fehlte die Spitze
         // eines Grats. Die Luft wächst unterwegs erst: Gleich am Anfang ganz verlangt, schösse sie aus einem
         // tiefen Blick 60 hoch.
-        let mut lift = TRAVEL_RISE * way;
+        let mut lift = TRAVEL_RISE * eye.xz().length();
         for k in 12..=244 {
             glide.t = k as f32 / 256.0;
             let (p, up) = (glide.at(to).pos, (glide.t * PI).sin().powi(2));
@@ -361,7 +379,7 @@ impl GameCamera {
         match &mut self.fly {
             Some(f) => {
                 f.yaw -= d.x * TURN;
-                f.pitch = (f.pitch - d.y * TURN).clamp(-1.55, 1.55);
+                f.pitch = (f.pitch - d.y * TURN).clamp(-UPRIGHT, UPRIGHT);
             }
             None => {
                 self.over = 0.0;
@@ -478,7 +496,10 @@ impl GameCamera {
             (self.orbit, self.glide) = (to, None);
         } else {
             let at = to.target.xz();
-            self.travel(Spot { view: View::Orbit(to), at, dist: to.dist, level: level(ground, at, to.dist) }, ground);
+            self.travel(
+                Spot { view: View::Orbit(to), at, dist: to.dist, level: level(ground, at, to.dist), deep: 0.0 },
+                ground,
+            );
         }
         Ok(())
     }
@@ -743,7 +764,7 @@ mod tests {
             let start = cam.camera(&g);
             cam.toggle_fly(&g);
             let mut path = vec![start];
-            for k in 0..45 {
+            for k in 0..90 {
                 if k == 10 {
                     cam.turn(Vec2::ZERO);
                     cam.zoom(0.0, 1.0);
@@ -752,7 +773,7 @@ mod tests {
                 path.push(cam.camera(&g));
             }
             let end = path.last().unwrap();
-            // Sinus über 36 Bilder: je Bild höchstens 4,4 % des Wegs.
+            // Sinus über mindestens 36 Bilder: je Bild höchstens 4,4 % des Wegs.
             let whole = moved(&start, end);
             for w in path.windows(2) {
                 let step = moved(&w[0], &w[1]);
@@ -772,7 +793,7 @@ mod tests {
         let air = |p: Vec3| p.y - g.at(Vec2::new(p.x, p.z));
         flights(&s, &g, |mut cam| {
             cam.toggle_fly(&g);
-            (0..40).for_each(|_| cam.step(Drive::default(), &g, 1.0 / 60.0));
+            (0..90).for_each(|_| cam.step(Drive::default(), &g, 1.0 / 60.0));
             assert!(air(cam.orbit.target) > -0.1, "Ziel {} unter dem Boden", -air(cam.orbit.target));
             let drag = Vec2::new(6.0, 1.8);
             for k in 0..80 {
@@ -976,6 +997,72 @@ mod tests {
         }
     }
 
+    /// Wächst unter dem Auge eines im Flug gemerkten Blicks ein Berg, steht es darüber statt darin.
+    #[test]
+    fn a_marked_flight_stays_above_a_mountain_that_grew() {
+        let (_, mut g) = synth("gewachsen");
+        let grow = |g: &mut Ground, high: f32| {
+            let at = |k: usize| Vec2::new((k % 128) as f32, (k / 128) as f32) * 100.0 / 127.0 - 50.0;
+            let cone = |k: usize| (high - 2.0 * at(k).distance(Vec2::new(0.0, 30.0))).max(1.0);
+            g.set_heights(&(0..128 * 128).map(cone).collect::<Vec<_>>(), 1.0);
+        };
+        // Einmal über dem Boden, einmal um 1 zu tief: So bleibt es dann auch.
+        for (y, air) in [(4.0, CLEARANCE), (0.6, CLEARANCE - 1.0)] {
+            grow(&mut g, 1.0);
+            let mut cam = GameCamera::new();
+            cam.fly = Some(Fly { pos: Vec3::new(0.0, y, 30.0), yaw: 0.0, pitch: -0.2 });
+            cam.mark(7, 0.0, &g);
+            cam.fly = Some(Fly { pos: Vec3::new(-30.0, 30.0, -30.0), yaw: 0.0, pitch: -0.2 });
+            grow(&mut g, 20.0);
+            assert_eq!(cam.recall(7, 500.0, &g), Recall::There(0.0));
+            let end = ride(&mut cam, &g).last().unwrap().position();
+            let off = end.y - g.at(end.xz()) - air;
+            assert!(end.y > 15.0 && off.abs() < 1e-3, "Auge auf {end}, {off} daneben");
+        }
+    }
+
+    /// Wer den Blick nachstellt und neu merkt, findet von dort noch zurück.
+    #[test]
+    fn marking_anew_keeps_the_way_back() {
+        let (mut cam, g) = (GameCamera::new(), Ground::flat(8.0));
+        let view = |x: f32| Orbit { target: Vec3::new(x, 8.0, 0.0), dist: 24.0, yaw: 0.4, pitch: 0.4 };
+        cam.orbit = view(20.0);
+        cam.mark(7, 0.0, &g);
+        cam.orbit = view(-20.0);
+        let away = cam.camera(&g);
+        cam.recall(7, 500.0, &g);
+        ride(&mut cam, &g);
+        cam.turn(Vec2::new(60.0, 0.0));
+        cam.mark(7, 500.0, &g);
+        assert_eq!(cam.recall(7, 500.0, &g), Recall::Back);
+        assert!(same(ride(&mut cam, &g).last().unwrap(), &away));
+        // Woanders gemerkt, ist man nicht mehr dort.
+        cam.recall(7, 500.0, &g);
+        ride(&mut cam, &g);
+        cam.orbit = view(-35.0);
+        cam.mark(7, 500.0, &g);
+        cam.orbit = view(20.0);
+        assert_eq!(cam.recall(7, 500.0, &g), Recall::There(500.0));
+    }
+
+    /// Wer auf dem Weg dreht, kippt nie über die Senkrechte.
+    #[test]
+    fn turning_on_the_way_never_tips_over() {
+        let g = Ground::flat(1.0);
+        for up in [-1.0, 1.0] {
+            let mut cam = GameCamera::new();
+            let view = |x: f32, pitch: f32| Fly { pos: Vec3::new(x, 20.0, 0.0), yaw: 0.0, pitch };
+            cam.fly = Some(view(20.0, 0.0));
+            cam.mark(7, 0.0, &g);
+            cam.fly = Some(view(-20.0, 1.4 * up));
+            cam.recall(7, 0.0, &g);
+            cam.turn(Vec2::new(0.0, -400.0 * up));
+            for c in ride(&mut cam, &g) {
+                assert!(c.world_from_camera.y_axis.y > 0.0, "steht kopf");
+            }
+        }
+    }
+
     /// Der Weg führt über die Berge, nicht hindurch, und ohne Ruck, auch von einem tiefen Blick zum
     /// anderen. Wer es sich unterwegs anders überlegt, kehrt ohne Sprung um.
     #[test]
@@ -1007,7 +1094,7 @@ mod tests {
             path.extend(ride(&mut cam, &g));
             for w in path.windows(2) {
                 let ([way, turn], p) = (moved(&w[0], &w[1]), w[1].position());
-                assert!(way < 6.0 && turn < 9.0, "{k}: Sprung um {way:.1} und {turn:.1}°");
+                assert!(way < 6.0 && turn < 4.0, "{k}: Sprung um {way:.1} und {turn:.1}°");
                 assert!(p.y - g.at(p.xz()) > 0.9 * CLEARANCE, "{k}: im Berg");
             }
         }
@@ -1173,10 +1260,14 @@ mod tests {
             set(&mut g, island, time);
             let mut cam = GameCamera::new();
             cam.set_world(100.0, false);
-            // Gemerkter Blick, ob er im Flug lag, und ob die Kamera gerade aus dem Boden kommt.
-            let (mut marked, mut sunk) = (None::<(Camera, bool)>, false);
+            // Gemerkter Blick, ob er im Flug lag und wie tief im Boden, und ob die Kamera gerade daraus kommt.
+            let (mut marked, mut sunk) = (None::<(Camera, bool, f32)>, false);
             for _ in 0..30 {
-                let (seed, here) = (island as i64, (cam.rest(&g).camera(), cam.flying()));
+                let stand = |cam: &GameCamera, g: &Ground| {
+                    let to = cam.rest(g);
+                    (to.camera(), cam.flying(), deep(to, g))
+                };
+                let (seed, here, before) = (island as i64, stand(&cam, &g), cam.camera(&g));
                 let key = roll(12);
                 match key {
                     0..=2 => cam.preset(&PRESETS[key], &s, &g, 1.6, false).unwrap(),
@@ -1195,6 +1286,10 @@ mod tests {
                         cam.set_world(100.0, true);
                     }
                     _ => {}
+                }
+                if key < 8 {
+                    let jump = moved(&before, &cam.camera(&g));
+                    assert!(jump[0] < 0.1 && jump[1] < 0.1, "Folge {round}: Taste {key} springt um {jump:?}");
                 }
                 let mut push = |on: bool| if on { roll(3) as f32 - 1.0 } else { 0.0 };
                 let on = key % 4 == 0;
@@ -1225,20 +1320,22 @@ mod tests {
                     // Das erste Bild zeigt die Eingabe selbst.
                     if let Some(last) = last.replace(now) {
                         let [way, turn] = moved(&last, &now).map(|m| m * fps / 60.0);
-                        assert!(way < 6.0 && turn < 9.0, "{}: {way:.2} und {turn:.2}°", what());
+                        assert!(way < 6.0 && turn < 5.0, "{}: {way:.2} und {turn:.2}°", what());
                     }
                 }
-                let away = (cam.rest(&g).camera(), cam.flying());
+                let away = stand(&cam, &g);
                 match (roll(3) == 0).then(|| cam.recall(island as i64, 0.0, &g)) {
                     Some(Recall::Set) => marked = Some(away),
                     Some(Recall::There(_)) => {
                         let what = format!("Folge {round} nach {:?}", &log[log.len().saturating_sub(6)..]);
-                        let (there, flew) = marked.unwrap();
+                        let (there, flew, sank) = marked.unwrap();
                         let at = *ride(&mut cam, &g).last().unwrap();
                         // Die Höhe geht mit dem Land.
                         let off = (at.position() - there.position()).xz().length()
                             + (at.world_from_camera.x_axis - there.world_from_camera.x_axis).length();
                         assert!(off < 0.01 && cam.flying() == flew, "{what}: F4 führt {off} daneben");
+                        let sinks = deep(cam.rest(&g), &g) - sank;
+                        assert!(sinks < 1e-3, "{what}: F4 führt {sinks} tiefer in den Boden");
                         assert_eq!(cam.recall(island as i64, 0.0, &g), Recall::Back, "{what}");
                         let back = *ride(&mut cam, &g).last().unwrap();
                         assert!(same(&back, &away.0) && cam.flying() == away.1, "{what}: F4 führt nicht zurück");
