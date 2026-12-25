@@ -15,5 +15,4 @@ Wenn ein Skill eine Rolle nennt (z. B. „apply the AFK-ready triage label"),
 den entsprechenden Label-String aus dieser Tabelle verwenden.
 
 Die rechte Spalte anpassen, falls das Repo ein anderes Vokabular verwendet.
-`ready-for-agent` und `wontfix` existieren bereits im Repo; `needs-triage`,
-`needs-info` und `ready-for-human` werden bei erster Verwendung angelegt.
+Im Repo fehlt nur noch `ready-for-human`; es wird bei erster Verwendung angelegt.

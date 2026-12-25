@@ -10,8 +10,8 @@ Projektsprache ist **Deutsch**: Code-Kommentare, Doc-Kommentare und alle Dokumen
 **Git-Commit-Nachrichten sind englisch.**
 
 Messprotokolle unter `docs/` von vor dem 25.12.2026 nennen Godot-Pfade und -Schalter, die Werkzeuge
-in `scripts/look` und Typen und Wächter aus `SimRender`, die nur Godot dienten (`ROADMAP.md`
-§ Toter/geparkter Code). Diese Dateien stehen noch in `e6439904` (`git show e6439904:<pfad>`).
+in `scripts/look` und Typen und Wächter aus `SimRender`, die nur Godot dienten. Diese Dateien stehen
+noch in `e6439904` (`git show e6439904:<pfad>`).
 
 ## Befehle
 
@@ -114,14 +114,11 @@ SimCore/.build/release/simperf --hash       # Fingerabdruck aller Zustandsfelder
   (System-libm).
 - Vergleichbar sind nur `--hash`-Werte untereinander, nicht mit einer Welt aus dem Spiel: Der
   Harness fährt `--warmup` statt des Einlaufs von 3000 Jahren.
-- Ältere Messreihen in `docs/perf-measurements.md` brauchen BEIDE Gitter-Schalter
-  (`--n 832 --world 130`).
-
 **Bildzeiten** misst `rr bench` (README und `docs/ARCHITECTURE.md` § Messen im Renderer-Ordner),
 `riversim --lapse` den Zeitraffer im Fenster. Bildzeit und Aussehen hängen an der Pixelzahl: in der
 Größe messen und urteilen, in der gespielt wird (maximiertes Fenster oder `--size`), und
 Ausgabegröße und interne Auflösung mit ins Protokoll schreiben. Wer eine Meldung reproduziert,
-übernimmt deren Fenstergröße.
+übernimmt deren Fenstergröße. Messungen im Fenster gelten nur, solange es sichtbar ist.
 
 ### Schwere Jobs
 
@@ -161,15 +158,10 @@ Alle Jobs laufen parallel, nur `test` und `rust-sim` warten auf ihre Teile und f
 | `rust-scripts` | Skripte des Renderers: `ab.py` (zwei Fassungen vergleichen) mit Schein-Renderer, ohne GPU | in `experiments/river-renderer`: `python3 scripts/test_ab.py` (braucht Pillow, `rustc` und `git`) |
 
 **`rust-sim` und `rust-scripts` dürfen keine Pflicht-Checks im Branch-Schutz werden:** trifft ein PR
-den Pfadfilter nicht, meldet GitHub den Check nie, und der PR bliebe für immer blockiert. Deshalb
-liegen die Jobs auch in eigenen Dateien, ein Pfadfilter in `ci.yml` träfe den Pflicht-Check mit.
+den Pfadfilter nicht, meldet GitHub den Check nie, und der PR bliebe für immer blockiert.
 
 - **GPU-Tests laufen in CI nie,** `rust-sim` übersetzt sie nur, ohne ihren macOS-Teil. Wer den Renderer ändert, fährt sie lokal.
-- Ändert ein PR nichts an SimCore und an der CI, nimmt `test-teil` das fertige Testprogramm eines
-  früheren Laufs. Die Tests laufen immer, `main` baut immer selbst (`docs/ci-measurements.md`
-  § Fertiges Testprogramm).
-- Toolchain-Versionen stehen doppelt und werden nur zusammen angehoben: `SWIFT_VERSION` mit
-  `SWIFT_SHA256` in `ci.yml` und `rust-sim.yml`, `RUST_VERSION` in `rust-sim.yml` und `release.yml`.
+- Toolchain-Versionen stehen in je zwei Workflows und werden nur zusammen angehoben, s. dort.
 - **Laufzeit-Budget:** Pflichtsuite ≤ 15 min Testzeit über alle drei Teile und ≤ 10 min je Teil,
   `rust-sim` ≤ 15 min. Wer einen langen Test hinzufügt, prüft die Zahlen in `docs/ci-measurements.md`
   mit; dort steht auch, was bei Überschreitung zu tun ist.
@@ -241,20 +233,11 @@ von `BrushTool` ein Vertrag mit `Tool` in `crates/simbridge`.
 - `RenderSupport.swift` hält, was mehrere Pässe gleich rechnen müssen (`parallelChunks`,
   Wasserspiegel, Mündungspfad, Halbbreite der Bänder).
 
-| Feld | Quelle |
-| --- | --- |
-| `heights`, `filled`, `bands` | direkt aus der Welt; `filled` ist der ratenbegrenzte Seespiegel (`waterLevel`), nicht `hf` |
-| `water` | `WaterFieldRenderer`: Flüsse und Seen als Raster, unter den Bändern nur ein Saum |
-| `color`, `surface`, `cover` | `TerrainColorRenderer` in einem Pass, mit `CoastMaterial` (Strand, Felsküste), `BarMaterial` (Bänke, Altarme), `WetMeadow` (nasse Wiese statt kleiner Tümpel) |
-| `flow` | `WaterFieldRenderer.flowDetailField` |
-| `protect` | `WaterProtectMask`: Wasserfeld, Band-Deckung und Saum |
-| `forest` | `ForestCanopyMask`: weicht Wasser sofort, wächst über Sim-Jahre nach |
-| `plume` | `SedimentPlume`: Trübung vor großen Mündungen |
-
-`water`, `color`, `surface`, `cover`, `protect` und `forest` hängen auch an früheren Frames derselben
-Sitzung: Der Wald wächst nach, und die Flussbänder entstehen erst neu, wenn sich ein Lauf merklich bewegt
-hat; neue Arme wachsen über 180 Jahre ein, verlassene versiegen über 150. Aus dem Wasserfeld kommt die
-nasse Wiese in Farbe und Material. Zwei Welten mit gleichem Fingerabdruck können dort verschieden sein.
+Was jedes Feld bedeutet, steht in `experiments/river-renderer/docs/EXPORT_FORMAT.md` § Frame-Felder.
+`filled` ist der ratenbegrenzte Seespiegel (`waterLevel`), nicht `hf`. `water`, `color`, `surface`,
+`cover`, `protect` und `forest` hängen auch an früheren Frames derselben Sitzung: Der Wald wächst nach,
+neue Flussarme wachsen über 180 Jahre ein, verlassene versiegen über 150. Zwei Welten mit gleichem
+Fingerabdruck können dort verschieden sein.
 
 **Band-Deckung.** Vom `RiverRibbonRenderer` zählt, welche Zellen ein Flussband deckt
 (`bandChannelFlags`, `bandCoverage`, `bandOwner`, `bandVisibleCoverage`): Dort nimmt sich das
@@ -277,48 +260,10 @@ Raute statt Scheibe beim Verbreitern der Flüsse im Wasserfeld). Sie wirkt auch 
 
 `Terrain.swift` ist absichtlich **eine** große Datei: Klima, Vegetation, Tektonik, Küste, Braiding und
 Auslass-Inzision sind Pässe auf denselben Grids, und ihre **Reihenfolge pro Zeitschritt muss zusammen
-lesbar sein**. Die Reihenfolge in `step()` ist LEM-Konvention und nicht beliebig. Hier vollständig,
-weil jeder neue Prozess sich an einer begründeten Stelle einhängt:
+lesbar sein**. Sie ist LEM-Konvention und nicht beliebig: Reihenfolge und Grund je Pass stehen in
+`Terrain.step()`. Nicht umsortieren. Ein neuer Pass hängt sich dort mit eigener Begründung und
+`mark(…)` ein.
 
-```
-applyUplift (abklingende Hebung + Relief-Servo als Untergrenze)
-→ regenerateDisturbed (Störungs-Regeneration nach Pinselstrich, #26)
-→ updateLithology (Gesteinsfeld auf die frische Höhe nachziehen)
-→ computeFlow: computeRain (+ updateRainWeight/updateRunoffWeight → flowWeight)
-  → priorityFlood → D8-Empfänger/area → capEndorheicBasins → computeMFDArea
-→ relaxWaterLevel (Darstellungs-Seespiegel) → updateSaltCrust (Playa-Kruste)
-→ Gletscher (updateIce: Firn→Eis mit Lawinen-Abgang des Firns von Steilflanken,
-  Eisfluss, glaziale Erosion, Moränen)
-→ Mäander (migrateMeander + meanderStamp; mit `meanderBelt`, Produktion:
-  meanderBeltStep — zuerst die Kopplung an das frische D8-Netz
-  (coupleBeltToDrainage, #187, im festen Takt `meanderBeltCouplingYears`
-  am Schrittanfang), dann Migration und Gürtel-Stempel je Lauf
-  sub-getaktet, #174; Läufe mit getrennten Fenstern parallel, überlappende
-  in ihrer Reihenfolge, bit-identisch: parallelBeltRuns)
-──── ab hier der Produktionszweig `hydraulicEnabled` ────
-→ outletIncision → channelCarve (separat über channelTargetDepth abschaltbar)
-→ fillLakes (geparkt, `basinFill = false`) → fillShallowPonds
-→ braidPass → Droplet-Erosion (Hydraulic.erode) + Stream-Map-EWMA
-→ deltaDeposit (Mündungsbarren: Einzugsgebiet × mittlerer Abtrag von
-  outletIncision + channelCarve dieses Schritts, Höhensummen davor/danach, #174)
-→ Hangdiffusion (sub-getaktet) → wavePass (sub-getaktet)
-────────────────────────────────────────────────────────
-→ zweite Hälfte der Gürtel-Profil-Relaxation (belt.finishProfile, mit
-  `meanderBeltSymmetricStamp`; die erste Hälfte steckt in den Migrations-
-  Teilschritten oben, #174)
-→ Klima-Vertikale (updateClimate: Temperatur + Schneebilanz) → updateVegetation
-```
-
-Der Testpfad (`hydraulicEnabled = false`) fährt statt des eingerahmten Blocks `transportLimited` und
-danach `diffusionPass`/`wavePass` verschränkt. Alles davor und danach läuft in beiden Zweigen.
-
-- **Klima-Vertikale am Schrittende, direkt vor der Vegetation:** Die Temperatur liest die FINALEN
-  Höhen, und `updateVegetation` leitet die Schneegrenze aus dem frischen Schneefeld ab.
-- **Gletscher nach dem Abflussfeld, vor jeder fluvialen Höhenänderung**, weil seine Maske
-  `Terrain.underIce` den fluvialen Abtrag sperrt. Er hat ein eigenes Erosionsgesetz (Flux-Modell
-  `E = K·q^m·S`). Das Eis liegt nicht in `h`, die Entwässerung läuft auf dem Bett. Ein leeres Feld
-  heißt aus: Eine eisfreie Welt rechnet bit-identisch zu einer ohne Gletscher-Pass. Kalibrierung:
-  `SimConfig.iceEnabled` ff., `docs/glacier-measurements.md`.
 - **Jede Bett-Bewegung geht über den EINEN Funnel** `Terrain.Bed.erode/deposit`: erst Sediment, dann
   Fels, `h = rock + sed`, nichts unter Eis. Das gilt auch für die Tropfenschleife (mit der strengeren
   Maske `beltDropletGate`) und den Pinsel. Zwei Ausnahmen sind am Funnel benannt und laufen bewusst
@@ -329,16 +274,11 @@ danach `diffusionPass`/`wavePass` verschränkt. Alles davor und danach läuft in
   einzige Weg, auf dem das Klima in die fluviale Erosion koppelt. Die Kalibrierung hängt daran, dass
   Σ Gewicht über Land = Zahl der Landzellen bleibt (`docs/melt-runoff-measurements.md` § D).
 - **Rollentrennung D8/MFD:** D8 (`area`) speist die Erosion (kalibriert, implizit stabil), MFD
-  (`areaMFD`, Freeman/Quinn) **nur** Render und Braiding. Diese Trennung nicht aufweichen. Einzige
-  Ausnahme in der Gegenrichtung: Die Strahler-Ordnung für den Render läuft auf D8, weil sie den
-  Empfänger-*Baum* braucht.
+  (`areaMFD`, Freeman/Quinn) **nur** Render und Braiding. Diese Trennung nicht aufweichen: Kein
+  anderer Erosionspass liest MFD. Der Render darf beide lesen.
 
-Ausgelagert ist nur, was eine eigene Datenstruktur hat: `Hydraulic.swift` (Tropfen, Stream-Map),
-`Meander.swift` (Zentrumslinie, Migration, Cutoff), `Landform.swift` (Großform der Generierung),
-`HeightBands.swift`, `WorldSnapshot.swift` (Spielstand; das Inventar `TerrainState` steht am Ende von
-`Terrain.swift`), `Profile.swift` (Pass-Marken für `simperf`), `Noise.swift`, `MinHeap.swift` und
-`ErosionFilter.swift` (runevision-Pre-Erosion, **MPL-2.0**, siehe `NOTICE`). Dazu `BrushTool.swift`,
-die Werkzeuge des Pinsels.
+Ausgelagert ist nur, was eine eigene Datenstruktur hat (Tropfen, Mäander, Großform, Spielstand).
+`ErosionFilter.swift` steht unter **MPL-2.0** (`NOTICE`).
 
 **Nebenläufigkeit:** Alle Swift-Targets kompilieren im Swift-6-Modus. Die unsicheren Stellen stehen
 an den Parallel-Helfern (`Terrain.parallel`, `parallelChunks`, `Terrain.BeltSchedule`,
@@ -376,7 +316,11 @@ Drei Konfigurations-Ebenen, die absichtlich auseinanderlaufen:
 
 - **Erst headless messen, dann schrauben.** Visuelle Hypothesen waren hier mehrfach falsch.
   Kennzahlen über die Zeit loggen (Relief, Ruggedness, See-Anteil, meanLand, Churn); Beispiele in
-  `docs/river-baseline-metrics.md`.
+  `docs/river-baseline-metrics.md`. Springen und Flussdynamik sieht man nur in Bewegung, nicht im
+  Standbild.
+- **Nicht zaghaft** („MVP vom MVP"), aber auch nicht blind an Details schrauben, wenn das Gesamtbild
+  nicht stimmt. Soll etwas 30 % besser werden statt 1 %, erst mit Primärquellen recherchieren
+  (`docs/`), statt am Symptom zu drehen.
 - **Jede Performance-Behauptung MUSS gemessen sein.** Ein Perf-Commit oder -PR ohne
   Vorher/Nachher-Zahlen wird nicht gemergt: Median über interleaved A/B (alt und neu abwechselnd,
   nicht nacheinander), auf realistischer Eingabe (Produktions-Config, gealterte Welt), mit Maschine,
@@ -404,13 +348,10 @@ Drei Konfigurations-Ebenen, die absichtlich auseinanderlaufen:
      Halbwertszeit statt τ (`stepCapFraction`).
   3. Raten-Zähler mit Übertrag statt `max(1, …)` (Tropfenzahl, `dropCarry`).
 
-  Wächter: `DtInvariance.swift`, `RelaxationTests.swift`. Zwei **benannte Reste** bleiben bewusst
-  stehen. Wer eine dt-Abweichung misst, prüft zuerst gegen sie:
-  1. **Operator-Splitting-Drift**, der Löwenanteil: Das Abflussfeld wird nur EINMAL je Schritt
-     bestimmt, die Tropfen laufen `dt·Rate` mal dagegen (`docs/dt-invariance-measurements.md` § 5).
-  2. **Der Scour-Deckel in `braidPass`** steht bei festen 0.5 der lokalen Höhendifferenz JE SCHRITT
-     und ist bewusst NICHT auf `stepCapFraction` umgestellt: Als Rate grub der Braid-Scour die
-     abflusslosen Becken tiefer, und die Playa-Fläche fiel von >100 auf 35 Zellen (§ 6 dort und am Code).
+  Wächter: `DtInvariance.swift`, `RelaxationTests.swift`. Zwei **benannte Reste** (#275) bleiben
+  bewusst stehen: die Operator-Splitting-Drift der Tropfen (der Löwenanteil) und der Scour-Deckel in
+  `braidPass`, der JE SCHRITT gilt. Wer eine dt-Abweichung misst, prüft zuerst gegen sie
+  (`docs/dt-invariance-measurements.md` § 5 und § 6).
 - **Masse-Erhaltung gilt nicht** (detachment-limited Stream-Power trägt Material aus). Die Invariante
   ist beschränktes Relief / Fließgleichgewicht, Wächter: `LongRunCollapse.swift`.
 - **Quelltext-Wächter** (z. B. „jeder Bett-Schreiber nutzt den Funnel") lesen den Code über
@@ -422,19 +363,7 @@ Drei Konfigurations-Ebenen, die absichtlich auseinanderlaufen:
 
 ## Agent skills
 
-### Issue tracker
-
-Issues leben in den GitHub Issues von `Fruitseller/river-sim` (via `gh`-CLI);
-externe PRs sind keine Triage-Oberfläche. Siehe `docs/agents/issue-tracker.md`.
-
-### Triage labels
-
-Die fünf kanonischen Triage-Rollen tragen ihre Standardnamen (`needs-triage`,
-`needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`);
-`ready-for-agent` und `wontfix` existieren bereits im Repo.
-Siehe `docs/agents/triage-labels.md`.
-
-### Domain docs
-
-Single-Context: eine `CONTEXT.md` + `docs/adr/` an der Repo-Wurzel (beides wird
-bei Bedarf lazy angelegt, existiert noch nicht). Siehe `docs/agents/domain.md`.
+- **Issue tracker:** GitHub Issues über `gh`, externe PRs zählen nicht (`docs/agents/issue-tracker.md`).
+- **Triage labels:** die fünf Standardnamen (`docs/agents/triage-labels.md`).
+- **Domain docs:** Single-Context, `CONTEXT.md` und `docs/adr/` entstehen erst bei Bedarf
+  (`docs/agents/domain.md`).

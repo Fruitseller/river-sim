@@ -17,7 +17,7 @@ und der nickmcd-Blog inkl. seines Folge-Projekts SoilMachine. Code-Bezüge auf
 > ZEITPUNKT DER RECHERCHE. Die Diagnose ist inzwischen umgesetzt: die lineare
 > Hangdiffusion läuft als `hillslopeDiffusion` im Produktionspfad, `thermalPass`
 > (und `streamPower`) sind entfernt. Aktuelle Pass-Reihenfolge: Klassenkopf von
-> `Terrain` bzw. `AGENTS.md` § SimCore-Aufbau. Zeilennummern hier sind historisch.
+> `Terrain` und `Terrain.step()`. Zeilennummern hier sind historisch.
 
 Der aktive Erosions-Pfad (`cfg.hydraulicEnabled = true`) war zum Recherche-Zeitpunkt:
 `applyUplift → computeFlow → Hydraulic.erode (Droplet) → outletIncision → wavePass`

@@ -56,7 +56,7 @@ Landschaftsentwicklung als Kombination aus:
   Erosionsschutz.
 
 Die Reihenfolge der Pässe pro Zeitschritt ist LEM-Konvention und nicht beliebig. Sie
-steht vollständig in `AGENTS.md` (§ SimCore-Aufbau), kurz im Klassenkopf von `Terrain`.
+steht mit der Begründung je Pass in `Terrain.step()`, kurz im Klassenkopf von `Terrain`.
 
 ## Verwendung
 
