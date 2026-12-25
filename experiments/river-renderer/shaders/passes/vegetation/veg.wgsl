@@ -1,5 +1,5 @@
 // Gemeinsames der Vegetation: Pflanzen-Datensatz, Hüllen, Hash, Rauschen,
-// Kartensymbol. Ohne Bindungen. Bauplan: README § Vegetation.
+// Kartensymbol. Ohne Bindungen. Ablauf und Dateien: README § Vegetation.
 #import "common/lift.wgsl"
 #import "generated/flora.wgsl"
 #import "generated/rest.wgsl"

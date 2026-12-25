@@ -2,7 +2,8 @@
 // Gruppe 1 (Bindungen 8, 9), also in jeder Stufe lesbar, auch im Vertex-Shader.
 // Erzeuger: renderer/src/fields/wind.rs, dort stehen auch Richtung und Tempo.
 //
-//   wind_at(xz, höhe, t) -> Wind    Wind an einem Punkt, `höhe` über Boden bzw. Wasser
+//   wind_at(xz, höhe, t) -> Wind    Wind an einem Punkt, `höhe` über Boden bzw. Wasser;
+//                                   Kronen nehmen ihr Dach, darunter ist es still
 //   wind_edge(wind) -> f32          vordere Hälfte der Böe 0…1, für alles, was kurz aufblitzt
 //   wind_drift(xz, t, carry)        Weg der Luft bis t: verschiebt Nebel- und Dampfrauschen
 //

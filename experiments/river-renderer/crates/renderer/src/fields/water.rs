@@ -11,6 +11,8 @@
 //! | `drift` | Rgba16Float, (2n)² | RG Versatz eines wandernden Laufs vom vorigen in diesen Stand (Welt, xz) · B wann sein vorderes Ufer ankommt, an einer weichenden Wand deren Kante · A wann das hintere abzieht (Anteile des Wegs) |
 //! | `delta` | Rg16Float, (2n)² | R Höhe der Deltas über dem Meer mal Deckung · G Deckung (`scene::channel::delta`, Bindung 18, nur `fields/height.wgsl`); ohne Delta 1² |
 //! | `coast` | Rg32Float, n² | R Abstand zur Küstenlinie (Welt, + im Meer) · G Laufzeit der Wellen zur Küste (s) |
+//! | `silt` | R8Unorm, n², sonst 1² | Quelle des Schwebstoffstoßes nach einem Durchstich (`scene::channel::silt`) |
+//! | `sim_flow` | Rgba16Float, Kachelatlas (`sim_atlas.wgsl`), je Bild | RG simulierte Geschwindigkeit · B Spiegel − W · A 0 außerhalb der Kacheln, sonst 1 + Schaumquelle (Erzeuger: `passes/water/sim.rs`) |
 //!
 //! `flow_velocity` heißt nicht `flow`, weil der Export schon einen Puffer `flow` hat.
 //!

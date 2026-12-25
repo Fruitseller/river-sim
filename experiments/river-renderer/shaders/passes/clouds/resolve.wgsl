@@ -78,7 +78,8 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
             let raw = textureSampleLevel(history, samp_linear, uv, 0.0);
             let old = clamp(raw, min(lo, color), max(hi, color));
             // Passt das Vorbild nicht (schnelle Fahrt nah an der Wolke), zählt überall
-            // das neue Bild: verschiedene Anteile zeigten sonst das Marschraster.
+            // das neue Bild: verschiedene Anteile zeigten sonst das Marschraster. Ein marschierter Punkt
+            // zählt sonst nur 0,4: Nach einem Start sprang mit mehr das Raster.
             let miss = smoothstep(0.02, 0.15, abs(raw.a - old.a));
             color = mix(old, color, mix(select(0.1, 0.4, marched), 1.0, miss));
         }

@@ -132,7 +132,8 @@ fn mist_at(p: vec3<f32>, v: f32, blur: f32) -> f32 {
 }
 
 // Abends dampft das noch warme Wasser in die kühle Talluft: dünne Schleier eine halbe Einheit
-// über den Flüssen, die mit dem Wind den Lauf entlangziehen und in der Böe reißen.
+// über den Flüssen, die mit dem Wind den Lauf entlangziehen und in der Böe reißen. Höher stand
+// er als Ballen am Zusammenfluss.
 fn river_mist(p: vec3<f32>, blur: f32) -> f32 {
     let uv = sim_uv(p.xz);
     if (any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0))) {

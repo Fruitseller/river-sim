@@ -49,7 +49,7 @@ fn turf_amount(s: Surface) -> f32 {
         * smoothstep(0.62, 0.82, s.normal.y);
 }
 
-// Sonne im Halmfeld, Faktor auf `e · Albedo` (nach storm-meadow/light.js, s. README § Vegetation).
+// Sonne im Halmfeld, Faktor auf `e · Albedo` (nach storm-meadow/light.js, Herkunft: NOTICE).
 // Flach gesehen decken die hellen Spitzen den dunklen Fuß zu, steil gesehen blickt man zwischen die
 // Halme: Kuppen bekommen einen weichen Saum. Gegen die Sonne leuchten die Spitzen durch.
 fn turf_sun(ndl: f32, ndv: f32, against: f32) -> vec3<f32> {

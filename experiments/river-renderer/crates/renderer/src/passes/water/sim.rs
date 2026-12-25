@@ -1,5 +1,4 @@
-//! Strömungssimulation (Entwurf § 4.2 „Strömungsfenster", hier ohne Fenster): die
-//! Flachwassergleichungen auf dem gezeichneten Bett, auf den Kacheln aus
+//! Strömungssimulation: die Flachwassergleichungen auf dem gezeichneten Bett, auf den Kacheln aus
 //! `scene::channel` (alle Flüsse ab fünf Texeln Breite und der Küstenstreifen).
 //! Quellen und Ränder folgen dem analytischen Feld (`Ground::hold`), dazwischen
 //! ist die Strömung frei; Reibung und eine schwache Bindung (`water_sim_bind`)

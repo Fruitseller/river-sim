@@ -1,7 +1,7 @@
 //! Kachelbare Rauschtextur für die Material-Masken: zwei unabhängige fraktale
 //! Wertrauschen (fünf Oktaven, Periode `PERIOD` Zellen) samt Mips. Ein Pixel
 //! braucht rund ein Dutzend solcher Masken; gerechnet kostete das im Fragment
-//! mehr als alle Scans zusammen (Messung im README). Die Mips filtern nebenbei.
+//! mehr als alle Scans zusammen. Die Mips filtern nebenbei.
 
 use crate::memory::Tracked;
 use std::sync::OnceLock;

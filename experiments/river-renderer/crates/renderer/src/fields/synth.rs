@@ -111,6 +111,8 @@ const BLOCKS_WIDE: u32 = 256;
 /// Bindung und Massenbilanz mitteln weiter als der Saum. Was sie von draußen lesen, ist aber schon in den gröberen Stufen
 /// gebunden, ihm fehlen nur die feinsten Formen. An zwei echten Ständen (240 Jahre, 4096²) wichen 0,09 % der Texel um mehr
 /// als 0,01 Welt von der ganzen Rechnung ab, zwei Zellen enger 0,20 %, zwei weiter 0,05 %.
+/// An fünf Paaren (170 bis 2000 Jahre Abstand) bewegten sich 1,5 bis 6,4 % der Zellen, die Synthese kostete 90 statt
+/// 215 ms GPU.
 const AROUND: [f32; 2] = [4.0, 6.0];
 
 /// Bindung eines Ausgangs in `synth.wgsl`; die Parameter liegen an 14.

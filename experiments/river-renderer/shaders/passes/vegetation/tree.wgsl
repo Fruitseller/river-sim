@@ -24,7 +24,7 @@ struct VsIn {
     @location(3) normal_wind: vec4<f32>,
 }
 
-// Knapp halten: Millionen kleiner Dreiecke, jeder Wert mehr kostet messbar (README § Vegetation).
+// Knapp halten: Millionen kleiner Dreiecke, jeder Wert mehr kostet messbar.
 struct VsOut {
     @builtin(position) pos: vec4<f32>,
     @location(0) normal: vec3<f32>,
@@ -36,7 +36,7 @@ struct VsOut {
 // --- Halme der Wiese (Meshes aus blades.rs) --------------------------------
 // Spindel statt Fläche: die Mittellinie biegt sich als Bogen um den Fuß, die Breite steht immer
 // quer zum Blick und wird im Bild nie schmaler als ein Bruchteil eines Pixels.
-// Nach storm-meadow/{meadow,wind}.js, s. README § Vegetation.
+// Nach storm-meadow/{meadow,wind}.js (Herkunft: NOTICE).
 const BLADE_WIDEST: f32 = 0.01;
 const BLADE_LEAST: f32 = 0.34;      // halbe Mindestbreite in Pixeln
 // Neigung (rad) der Spitze: im ruhenden Gras, je Einheit `Stir::lean`, höchstens.

@@ -130,6 +130,7 @@ fn cs_site(@builtin(global_invocation_id) id: vec3<u32>) {
     // hinein, es entscheidet nicht, WO Wald ist.
     // Galeriewald, Ufersaum und Lichtungen stecken schon in der Maske der Sim
     // (ForestCanopyMask): was hier noch einmal dazukäme, stünde auf ihren Wiesen.
+    // `sim_vegClass` taugt dafür nicht: sie führt im Tiefland fast überall Wald.
     var pot = forest;
     let shore_gap = min(water.r, water.g);
     let c = channel_at(xz);

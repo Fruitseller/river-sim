@@ -1249,7 +1249,8 @@ fn fs_main(in: FullscreenOut) -> Out {
         let wind = mix(0.45, 1.25, smoothstep(0.35, 0.65, rough)) * mix(0.45, 1.0, min(blow.mean, 1.0)) + 0.20 * blow.gust;
         shoal = 0.6 * (rough - 0.5);
         // Ein Hauch verschoben gelesen, damit keine Wiederholung der Kacheln genau auf die nächste
-        // passt: Im Glitzern der Sonne sah man ihr Raster als Gewebe. Mehr zieht die See zu Marmor.
+        // passt: Im Glitzern der Sonne sah man ihr Raster als Gewebe. Mehr als rund 0,4 Einheiten
+        // zieht die See zu Marmor.
         let slow = textureSampleLevel(noise_tile, samp_repeat, (e.xz - WIND_DIR * 0.3 * frame.time.x) / 71.0 + 0.4, max(tile_lod(footprint, 71.0), 3.0));
         bent = slow.rb - 0.5;
         var sea = e.xz + 0.35 * bent;

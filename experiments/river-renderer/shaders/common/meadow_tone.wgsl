@@ -11,7 +11,7 @@ fn meadow_tone(wet: f32) -> vec3<f32> {
 
 // Wie trocken der Rasen an einem Ort ist, 0 sattgrün … 1 strohig, Mittel um 0,44: vier Maßstäbe
 // von Schlägen (~7 Einheiten) bis zu Horsten (~0,1). So liest sich eine Wiese auch aus der
-// Ferne als Gewebe statt als eine Farbe (Vorbild: `dry` in storm-meadow/meadow.js, s. README).
+// Ferne als Gewebe statt als eine Farbe (Vorbild: `dry` in storm-meadow/meadow.js, Herkunft: NOTICE).
 // `px` Bildpunkt bzw. Texel in Welt: was feiner ist, fällt weg.
 fn meadow_dryness(xz: vec2<f32>, px: f32) -> f32 {
     let warp = vec2<f32>(vnoise(xz * 0.31 + 3.7), vnoise(xz * 0.31 + 41.3)) - 0.5;

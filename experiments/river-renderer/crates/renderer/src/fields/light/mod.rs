@@ -201,6 +201,8 @@ const MAX_BOUNCES: u32 = 4;
 const DISC_STEPS: [f32; 4] = [-1.0, -1.0 / 3.0, 1.0 / 3.0, 1.0];
 
 /// Der goldene Abend: tiefe Sonne hinter der Insel, die Täler von F2 und F3 im Schatten. Grundlage der übrigen Stimmungen.
+/// Verworfen: Azimut −138° (Wiesen im Osten im Bergschatten), −150° (Wände in F2 ohne Sonne), Höhe unter 11° (F1 fast
+/// ganz im Schatten).
 const EVENING: &[(&str, f32)] = &[
     ("sun_elevation", 13.5),
     ("sun_azimuth", -145.0),
