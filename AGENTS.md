@@ -198,9 +198,13 @@ den Pfadfilter nicht, meldet GitHub den Check nie, und der PR bliebe für immer 
   eine eigene Runde zu starten.
 - **Die Übergabe nennt** Commit, Zahl der abgeschlossenen Reviews, Schwerpunkte, Befunde und Erledigung.
 - **Reichen die Ressourcen nicht, melden** und warten, statt mit weniger Reviewern weiterzugehen.
-- Danach gelten weiter grüne CI, die Messungen und Bildvergleiche zur Änderung und der jüngste
-  Bericht von Hermes (Kommentar mit „via hermes-pr-review") mit `REVIEW_RESULT: CLEAN`, dessen
-  `REVIEW_HEAD` der aktuelle Head und dessen `REVIEW_BASE` die aktuelle Basis ist. Agenten mergen nicht selbst, das macht allein der Integrations-Thread auf dem Mac.
+- Danach gelten weiter grüne CI, die Messungen und Bildvergleiche zur Änderung und ein Bericht von Hermes
+  (Kommentar mit „via hermes-pr-review"), dessen `REVIEW_HEAD` der aktuelle Head ist. Schweigen ist kein Urteil.
+- **Nur schwere Befunde sperren den Merge:** verlorene oder beschädigte Spielstände, Absturz oder Hänger,
+  sichtbar falsches Bild, deutlich schlechtere Bildrate oder Speicherbedarf ohne sichtbaren Gewinn, kaputter Bau
+  oder Release, Sicherheitslücke, ein Test, der so etwas verdeckt. Für Kleinigkeiten (Doku, Kommentare, Stil,
+  Testlücken ohne konkreten Fehler) gibt es keinen eigenen Push, Build oder Reviewlauf.
+- Agenten mergen nicht selbst, das macht allein der Integrations-Thread auf dem Mac.
 
 ## Architektur
 
