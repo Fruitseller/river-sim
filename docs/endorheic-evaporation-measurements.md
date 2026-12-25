@@ -219,7 +219,8 @@ und Gestein schwächen ihn nicht.
 
 Gegenprobe auf 24 Seeds, die der Wächter nie sieht (Produktion, zwei
 16er-Blöcke, die sich in 8 Seeds überlappen, also nur zum Teil unabhängige
-Gegenproben; `testBraidingForkSpreadDiagnostic`):
+Gegenproben; `testBraidingForkSpreadDiagnostic`, zuletzt
+`git show 9b200936:SimCore/Tests/SimCoreTests/RiverDynamicsTests.swift`):
 
 | Seeds | #11 / #12 | Inseln | Bank-Fläche | Splits |
 | --- | --- | --- | --- | --- |

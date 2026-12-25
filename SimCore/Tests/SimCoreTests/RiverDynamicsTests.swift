@@ -385,63 +385,6 @@ final class RiverDynamicsTests: XCTestCase {
         }
     }
 
-    /// DIAGNOSE (print-only): Wie flach sind die Reaches, in denen Flüsse laufen?
-    /// Mäander/Braiding brauchen Kanalzellen mit Längsslope < meanderFlatSlope
-    /// (0.02). Misst die Slope-Verteilung der Kanalzellen + größte zusammenhängende
-    /// Flachfläche (Auen-Proxy). Kein Assert außer „Kanäle existieren".
-    func testTerrainFlatnessDiagnostic() throws {
-        try skipUnlessMeasuring()
-        let t = Terrain(config: cfg(n: 256), seed: 1337)
-        while t.years < 15_000 - 1e-6 { t.step(dtYears: 1000) }
-        let n = t.cfg.n, cs = t.cfg.cellSize
-        let flat = 0.02 // meanderFlatSlope
-        @inline(__always) func slope(_ k: Int) -> Double {
-            let i = k % n, j = k / n
-            if i == 0 || i == n - 1 || j == 0 || j == n - 1 { return .infinity }
-            let gx = (t.h[k + 1] - t.h[k - 1]) / (2 * cs)
-            let gz = (t.h[k + n] - t.h[k - n]) / (2 * cs)
-            return (gx * gx + gz * gz).squareRoot()
-        }
-        let chan = channelSet(t, area: t.areaMFD)
-        XCTAssertGreaterThan(chan.count, 0)
-        var lt005 = 0, lt01 = 0, lt02 = 0, lt05 = 0
-        for k in chan {
-            let s = slope(k)
-            if s < 0.005 { lt005 += 1 }
-            if s < 0.01 { lt01 += 1 }
-            if s < flat { lt02 += 1 }
-            if s < 0.05 { lt05 += 1 }
-        }
-        let c = Double(chan.count)
-        print(String(format: "[FLAT] Kanalzellen n=%d | slope<0.005: %.1f%%  <0.01: %.1f%%  <0.02: %.1f%%  <0.05: %.1f%%",
-                     chan.count, 100*Double(lt005)/c, 100*Double(lt01)/c, 100*Double(lt02)/c, 100*Double(lt05)/c))
-        // Größte zusammenhängende Flachfläche über LAND (Auen-Proxy, 4er-Nachbarschaft).
-        var flatLand = [Bool](repeating: false, count: n * n)
-        var flatCount = 0
-        for k in 0..<(n * n) where t.hf[k] > t.cfg.sea && slope(k) < flat {
-            flatLand[k] = true; flatCount += 1
-        }
-        var seen = [Bool](repeating: false, count: n * n)
-        var largest = 0
-        var stack = [Int]()
-        for start in 0..<(n * n) where flatLand[start] && !seen[start] {
-            stack.removeAll(keepingCapacity: true); stack.append(start); seen[start] = true
-            var size = 0
-            while let k = stack.popLast() {
-                size += 1
-                let i = k % n, j = k / n
-                if i > 0 && flatLand[k-1] && !seen[k-1] { seen[k-1] = true; stack.append(k-1) }
-                if i < n-1 && flatLand[k+1] && !seen[k+1] { seen[k+1] = true; stack.append(k+1) }
-                if j > 0 && flatLand[k-n] && !seen[k-n] { seen[k-n] = true; stack.append(k-n) }
-                if j < n-1 && flatLand[k+n] && !seen[k+n] { seen[k+n] = true; stack.append(k+n) }
-            }
-            largest = max(largest, size)
-        }
-        let land = t.landCellCount()
-        print(String(format: "[FLAT] Flach-Land (slope<0.02): %d von %d Landzellen (%.1f%%), größte zusammenhängende Aue: %d Zellen",
-                     flatCount, land, 100*Double(flatCount)/Double(max(1,land)), largest))
-    }
-
     /// Braiding-Metriken auf dem aktuellen Zustand:
     /// - `islands`: kleine trockene Land-Komponenten, die KOMPLETT von Kanalzellen
     ///   umschlossen sind (4er-Flood-Fill, 8er-Rand) = Mittelbänke, um die sich der
@@ -527,13 +470,6 @@ final class RiverDynamicsTests: XCTestCase {
                                                8675309, 31337, 1, 512, 77, 20250809,
                                                2718, 31415, 65537, 999]
 
-    /// 24 weitere Seeds NUR für die Messreihe
-    /// (`testBraidingForkSpreadDiagnostic`): die Gegenprobe, dass die Schranken
-    /// des Wächters nicht an seinen 16 Seeds hängen.
-    private static let braidSpreadSeeds: [UInt32] = [3, 11, 123, 5555, 8086, 6502, 1984, 2001,
-                                                     13, 21, 34, 55, 89, 144, 233, 377,
-                                                     610, 987, 1597, 2584, 4181, 6765, 10946, 17711]
-
     /// Welt des Braiding-Wächters: Produktionsphysik auf dem 256er-Grid, MIT
     /// Becken-Verdunstung (#11) und Gesteinsfeld (#12) — beide waren hier bis
     /// Issue #279 abgeschaltet. Gepinnt bleibt, was die Testwelt selbst trägt:
@@ -565,21 +501,13 @@ final class RiverDynamicsTests: XCTestCase {
     /// Alle 10.000 Jahre gabelt der Wächter die Welt ohne Pass (10k, 20k, 30k).
     private static let braidForkEveryYears = 10_000
     /// Zahl der Gabeln; die letzte liegt bei `braidForkCount × braidForkEveryYears`,
-    /// bis dorthin läuft auch der Langlauf-Vergleich.
+    /// bis dorthin läuft auch die Welt mit Pass.
     private static let braidForkCount = 3
     private static var braidLastForkYears: Double { Double(braidForkCount * braidForkEveryYears) }
     /// Länge eines Gabel-Arms in Schritten à 500 J. (8000 J.). Die Wirkung des
     /// Passes baut sich über die Arm-Länge auf: gemessen (16 Seeds, Produktion)
     /// Insel-Summe an/aus 1.41× nach 4 Schritten, 1.63× nach 8, 1.87× nach 16.
     private static let braidForkSteps = 16
-
-    /// Ergebnis der Gabel-Messung eines Seeds: die Summen beider Arme, dazu der
-    /// Langlauf der Welt ohne Pass für die Log-Zeile (Stichprobe alle 2000 J.
-    /// bis 30.000 J., wie im Arm mit Pass).
-    private struct BraidForkResult {
-        var on = BraidTally(), off = BraidTally()
-        var longBarCells = 0, longIslands = 0, longMaxSplits = 0
-    }
 
     /// Gabel-Messung eines Seeds. Die Welt läuft OHNE Pass (`config` mit
     /// `braidingEnabled = false`). Alle `braidForkEveryYears` wird ihr Zustand
@@ -591,11 +519,11 @@ final class RiverDynamicsTests: XCTestCase {
     /// Laden wäre dieselbe Rechnung noch einmal. Der erste Schritt zählt in
     /// beiden Armen gleich (die Kennzahlen lesen das Abflussfeld vom
     /// Schrittanfang), der Pass zeigt sich ab dem zweiten.
-    private func braidForks(seed: UInt32, config: SimConfig) -> BraidForkResult {
+    private func braidForks(seed: UInt32, config: SimConfig) -> (on: BraidTally, off: BraidTally) {
         var cOn = config; cOn.braidingEnabled = true
         var cOff = config; cOff.braidingEnabled = false
         let world = Terrain(config: cOff, seed: seed)
-        var result = BraidForkResult()
+        var result = (on: BraidTally(), off: BraidTally())
         // Beide Arme zählen nur dann gleich viele Schritte, wenn ein Arm fertig
         // ist, bevor die nächste Gabel `controlStepsLeft` neu setzt; sonst
         // zählte der Arm ohne Pass weniger und die Summen kippten still zum Pass.
@@ -606,17 +534,8 @@ final class RiverDynamicsTests: XCTestCase {
         let end = lastFork + Double(Self.braidForkSteps) * 500
         while world.years < end - 1e-6 {
             world.step(dtYears: 500)
-            let year = Int(world.years)
-            let sampled = world.years < lastFork + 1e-6 && year % 2000 == 0
-            if controlStepsLeft > 0 || sampled {
-                let m = braidMetrics(world)
-                if controlStepsLeft > 0 { result.off.add(m); controlStepsLeft -= 1 }
-                if sampled {
-                    result.longBarCells += m.barCells; result.longIslands += m.islands
-                    result.longMaxSplits = max(result.longMaxSplits, m.splits)
-                }
-            }
-            if world.years < lastFork + 1e-6 && year % Self.braidForkEveryYears == 0 {
+            if controlStepsLeft > 0 { result.off.add(braidMetrics(world)); controlStepsLeft -= 1 }
+            if world.years < lastFork + 1e-6 && Int(world.years) % Self.braidForkEveryYears == 0 {
                 let arm = Terrain(allocating: cOn, seed: seed)
                 arm.restore(world.state)
                 for _ in 0..<Self.braidForkSteps {
@@ -629,75 +548,30 @@ final class RiverDynamicsTests: XCTestCase {
         return result
     }
 
-    /// WÄCHTER Braiding (Task 4): der Murray&Paola-Pass erzeugt auf dem
-    /// Produktions-Pfad Verzweigungen und Mittelbänke — messbar MEHR als ohne ihn —
-    /// und hält dabei das Terrain gesund (kein Runaway, kein Einebnen).
+    /// WÄCHTER Braiding: der Murray&Paola-Pass erzeugt auf dem Produktions-Pfad
+    /// messbar MEHR Verzweigungen und Mittelbänke als ohne ihn und hält das
+    /// Terrain gesund (kein Runaway, kein Einebnen).
     ///
-    /// GEMESSEN WIRD EINE GABEL (Issue #279), kein Vergleich zweier Langläufe.
-    /// Die Welt läuft OHNE den Pass. Bei 10k, 20k und 30k Jahren wird ihr Zustand
-    /// festgehalten und MIT Pass neu geladen; dieser Arm und die Welt selbst
-    /// rechnen 16 Schritte à 500 J., und nach jedem Schritt werden Inseln,
-    /// Bank-Fläche und Splits gezählt (`braidForks`). Beide Arme teilen Gelände,
-    /// Flussnetz, Seen, Klima und Gestein. Was sie trennt, ist der Pass.
+    /// GEMESSEN WIRD EINE GABEL (`braidForks`), kein Vergleich zweier Langläufe:
+    /// die liefen auseinander, und ihre Insel-Mehrheit reißt in 32 % der
+    /// Realisierungen (Issue #279). Beide Arme teilen Gelände, Flussnetz, Seen,
+    /// Klima und Gestein. Was sie trennt, ist der Pass.
     ///
-    /// Davor verglich der Wächter je Seed zwei getrennte 30k-Läufe (mit und ohne
-    /// Pass). Die beiden Welten laufen dabei auseinander, und die Insel-Zahl je
-    /// Seed (0..29) ist dann vor allem Trajektorien-Glück: sie flippte unter
-    /// jeder kleinen Physik-Störung, die geforderte Seed-Mehrheit stand mehrfach
-    /// auf ihrer Schranke (Vegetations-Merge, #11, #12, Eis-Fix von #174), und
-    /// der Wächter lief zuletzt ohne Becken-Verdunstung und ohne Gesteinsfeld,
-    /// also in einer Welt, die die Produktion nicht fährt. Stand dieses
-    /// Langlauf-Vergleichs beim Umbau (16 Seeds, Mac, an / aus):
-    ///   ohne #11/#12 (alter Wächter)  Bank 272 / 204, Inseln 94 / 64 (Seeds 7:3),
-    ///                                 Splits 3796 / 3178
-    ///   mit #11 und #12               Bank 317 / 189, Inseln 112 / 66 (Seeds 8:4),
-    ///                                 Splits 3711 / 3196
-    /// (Linux-CI, alter Wächter: 334 / 178, 119 / 66, Seeds 10:3.) In beiden
-    /// Welten ist es EIN Seed-Flip bis zur alten Schranke „Abstand 3". Die früher
-    /// hier notierten 160 / 81 bei 9:3 und 132 / 119 bei 8:2 gelten nicht mehr.
-    /// Der Langlauf-Vergleich steht weiter als `[BRAID] Langlauf`-Zeile im Log,
-    /// ohne Zusicherung.
-    ///
-    /// ARBEITSPUNKT der Gabel (16 Seeds, mit #11 und #12, Mac, an / aus):
+    /// ARBEITSPUNKT (16 Seeds, Mac, an / aus):
     ///   Inseln       443 / 237 (1.87×), je Seed dafür 12 / dagegen 1
     ///   Bank-Fläche 1172 / 656 (1.79×), je Seed dafür 12 / dagegen 2
     ///   Splits       1.175×,            je Seed dafür 16 / dagegen 0
-    /// Die 24 Seeds, die der Wächter nie sieht, in zwei 16er-Blöcken, die sich
-    /// in 8 Seeds überlappen (17–32 und 25–40, also nur zum Teil unabhängig;
-    /// `testBraidingForkSpreadDiagnostic`): Inseln 1.64× (13:3) und 1.70×
-    /// (14:1), Bank-Fläche 1.44× und 1.36×, Splits 16:0 und 16:0. Dieselbe Gabel
-    /// ohne #11/#12: Inseln 384 / 182 (11:2), Bank 1147 / 557, Splits 13:3 —
-    /// Verdunstung und Gestein schwächen den Pass nicht, sie verschoben nur die
-    /// Lotterie des alten Vergleichs.
     ///
-    /// SCHRANKEN (unten) und wie oft sie reißen, wenn man die 16 Seeds mit
-    /// Zurücklegen neu zieht (20.000 Züge, Ersatz für eine fremde Realisierung
-    /// wie die der Linux-libm): Splits auf ≥ 12 Seeds 0.00 %, Insel-Summe
-    /// > 1.25× 0.1–0.2 %, Insel-Mehrheit mit Abstand 3 0.1 %, Bank-Summe
-    /// an > aus 0.01 %. Die Insel-Mehrheit des alten Langlauf-Vergleichs reißt
-    /// im selben Verfahren in 32 %. Ohne Pass sind beide Arme bit-gleich, alle
-    /// vier Zusicherungen reißen (Mutationsproben und Tabellen:
-    /// docs/endorheic-evaporation-measurements.md §F).
-    ///
-    /// Was Inseln, Bank-Fläche und Splits zählen: `braidMetrics`. Die Fläche
-    /// steht neben der Zahl, weil die Zahl eine echte Mittelbank nicht von einem
-    /// stehen gebliebenen Ufer-Knubbel trennt, den der breite MFD-Lauf zufällig
-    /// umschließt (Aug 2026: der Pass baut BREITERE Bänke, mittlere Bank 3.05
-    /// gegen 2.06 Zellen).
+    /// Gegenprobe auf 24 fremden Seeds, Ausfallrate jeder Schranke und
+    /// Mutationsproben: docs/endorheic-evaporation-measurements.md §F.
     func testBraidingBuildsBars() {
         var forkOn = BraidTally(), forkOff = BraidTally()
         var islandSeedsFor = 0, islandSeedsAgainst = 0, splitSeedsFor = 0, splitSeedsAgainst = 0
-        var longBarOn = 0, longBarOff = 0, longIslOn = 0, longIslOff = 0
-        var longSplitsOn = 0, longSplitsOff = 0, longSeedsFor = 0, longSeedsAgainst = 0
         var everFormed = false, everClosed = false
         for seed in Self.braidSeeds {
             let cOn = braidGuardConfig()
-            let fork = braidForks(seed: seed, config: cOn)
-            let seedOn = fork.on, seedOff = fork.off
-            let barOff = fork.longBarCells, islOff = fork.longIslands
-            let maxSplitsOff = fork.longMaxSplits
-            // Langlauf MIT Pass: Terrain-Gesundheit und transiente Dynamik (unten),
-            // dazu die Log-Zeile des früheren Langlauf-Vergleichs.
+            let (seedOn, seedOff) = braidForks(seed: seed, config: cOn)
+            // Langlauf MIT Pass: Terrain-Gesundheit und transiente Dynamik (unten).
             //
             // Bänke sind TRANSIENT (Arme bilden und schließen sich) — deshalb über
             // die Zeit gesammelt messen, nicht als Schnappschuss.
@@ -708,16 +582,14 @@ final class RiverDynamicsTests: XCTestCase {
             // `braidMetrics` als „Bank" (gemessen Bank-Fläche aus 94 → 212, der
             // Arm mit Pass blieb bei ~180; docs/dt-invariance-measurements.md §7).
             let tOn = Terrain(config: cOn, seed: seed)
-            var barOn = 0, islOn = 0, maxSplitsOn = 0, prevIslOn = 0
+            var prevIslands = 0
             while tOn.years < Self.braidLastForkYears - 1e-6 {
                 tOn.step(dtYears: 500)
                 if Int(tOn.years) % 2000 == 0 {
-                    let mOn = braidMetrics(tOn)
-                    barOn += mOn.barCells; islOn += mOn.islands
-                    maxSplitsOn = max(maxSplitsOn, mOn.splits)
-                    if mOn.islands > prevIslOn { everFormed = true }
-                    if mOn.islands < prevIslOn { everClosed = true }
-                    prevIslOn = mOn.islands
+                    let islands = braidMetrics(tOn).islands
+                    if islands > prevIslands { everFormed = true }
+                    if islands < prevIslands { everClosed = true }
+                    prevIslands = islands
                 }
             }
             forkOn.add(seedOn); forkOff.add(seedOff)
@@ -725,49 +597,17 @@ final class RiverDynamicsTests: XCTestCase {
             else if seedOn.islands < seedOff.islands { islandSeedsAgainst += 1 }
             if seedOn.splits > seedOff.splits { splitSeedsFor += 1 }
             else if seedOn.splits < seedOff.splits { splitSeedsAgainst += 1 }
-            longBarOn += barOn; longBarOff += barOff
-            longIslOn += islOn; longIslOff += islOff
-            longSplitsOn += maxSplitsOn; longSplitsOff += maxSplitsOff
-            if islOn > islOff { longSeedsFor += 1 } else if islOn < islOff { longSeedsAgainst += 1 }
-            print("[BRAID] seed \(seed): Gabel an/aus Inseln \(seedOn.islands) / \(seedOff.islands), "
-                  + "Bank-Fläche \(seedOn.barCells) / \(seedOff.barCells), "
-                  + "Splits \(seedOn.splits) / \(seedOff.splits) · Langlauf Bank-Fläche \(barOn) / \(barOff), "
-                  + "Inseln \(islOn) / \(islOff), Splits-Max \(maxSplitsOn) / \(maxSplitsOff)")
             // Terrain bleibt je Seed gesund (dieselben Schwellen wie LongRunCollapse).
             XCTAssertLessThan(tOn.maxHeight(), 1.0, "Terrain-Runaway unter Braiding (seed \(seed))")
             // „Eingeebnet" wird über das ROBUSTE Relief geprüft (p95 − Median der
-            // Landhöhen), nicht über max − min: über 16 Seeds variiert vor allem
-            // die Höhe des jeweils höchsten Gipfels, und genau die IST max − min
-            // (das Minimum liegt per Definition knapp über `sea`). Gemessen bei
-            // 30k: Seed 20250809 hat mit 0.296 das kleinste max − min, aber ein
-            // völlig gesundes robustes Relief (0.151) — nur eben keinen hohen
-            // Gipfel; umgekehrt hat Seed 31415 max − min 0.439 bei robust 0.098.
-            // Der alte 0.30-Wächter hing an dieser Einzelzelle (Seed 20250809 lag
-            // bei 0.3004 — vier Tausendstel Marge). Die Schwelle war 0.07 = ~28 %
-            // unter dem schwächsten der 16 Seeds (0.098, Spanne 0.098…0.163).
-            // NACHGEZOGEN mit Issue #13 (abklingende Hebung): ohne den
-            // dauer-nachhebenden Relief-Servo altert das Terrain in den ersten 30k
-            // Jahren schneller, das schwächste Seed (8675309) liegt jetzt bei
-            // 0.0674 statt über 0.07 — alle übrigen 15 Seeds bleiben darüber.
-            // Neue Schwelle 0.05 = ~26 % unter diesem gemessenen Minimum, also
-            // dieselbe Marge wie zuvor, und deckungsgleich mit `reliefTarget`
-            // (0.05): darunter würde ohnehin die Relief-Untergrenze eingreifen.
+            // Landhöhen), nicht über max − min: das hinge an der einen höchsten
+            // Zelle. Schwächster der 16 Seeds bei 30k: 0.0674 (8675309). Die
+            // Schwelle 0.05 liegt ~26 % darunter und ist `reliefTarget`: darunter
+            // griffe ohnehin die Relief-Untergrenze ein.
             XCTAssertGreaterThan(tOn.landReliefRobust(), 0.05,
                                  "Terrain eingeebnet unter Braiding (seed \(seed))")
         }
         let seedCount = Self.braidSeeds.count
-        print(String(format: "[BRAID] Gabel Summe an/aus: Inseln %d / %d (%.2f×, je Seed dafür %d / dagegen %d), "
-                     + "Bank-Fläche %d / %d (%.2f×), Splits %.3f× (je Seed dafür %d / dagegen %d)",
-                     forkOn.islands, forkOff.islands,
-                     Double(forkOn.islands) / Double(max(1, forkOff.islands)),
-                     islandSeedsFor, islandSeedsAgainst,
-                     forkOn.barCells, forkOff.barCells,
-                     Double(forkOn.barCells) / Double(max(1, forkOff.barCells)),
-                     Double(forkOn.splits) / Double(max(1, forkOff.splits)),
-                     splitSeedsFor, splitSeedsAgainst))
-        print("[BRAID] Langlauf Summe (ohne Zusicherung): Bank-Fläche an=\(longBarOn) aus=\(longBarOff), "
-              + "Inseln an=\(longIslOn) aus=\(longIslOff), Splits an=\(longSplitsOn) aus=\(longSplitsOff), "
-              + "Inseln je Seed dafür \(longSeedsFor) / dagegen \(longSeedsAgainst)")
         // Verzweigungen: der Pass teilt den Lauf auf (fast) jedem Seed öfter als
         // ohne ihn. Splits zählen in die Hunderte je Seed und Schritt, die
         // Abstimmung ist deshalb die schärfste der drei Größen (gemessen 16:0).
@@ -775,14 +615,10 @@ final class RiverDynamicsTests: XCTestCase {
             "Braiding-Pass muss aktive Verzweigungen erzeugen "
             + "(Splits je Seed dafür \(splitSeedsFor) / dagegen \(splitSeedsAgainst))")
         // Mittelbänke: mindestens ein Viertel mehr Inseln als ohne Pass
-        // (gemessen 1.87×, Linux 1.97×) … Bewusst locker: die Schranke soll
-        // den fehlenden Pass fangen, nicht seine Stärke messen. Bootstrap über
-        // die 16 Seeds (20.000 Züge mit Zurücklegen, Ersatz für eine fremde
-        // Realisierung): 1.25× reißt in 0,16 % (Mac) bzw. 0,03 % (Linux),
-        // 1.4× in 1,35 % / 0,51 %, 1.5× in 4,2 % / 2,1 %. Eine Schranke, die in
-        // jeder 25. Realisierung reißt, brächte die Pins zurück, die #279
-        // abschafft; die halbierte Wirkung (`braidBarHeight` 0 → 1.35×) fängt
-        // der Wächter deshalb nicht (docs/endorheic-evaporation-measurements.md §F).
+        // (gemessen 1.87×, Linux 1.97×). Bewusst locker: die Schranke fängt den
+        // fehlenden Pass, nicht seine halbierte Wirkung. 1.25× reißt in 0,16 %
+        // der Realisierungen, 1.4× in 1,35 %, 1.5× in 4,2 %
+        // (docs/endorheic-evaporation-measurements.md §F).
         XCTAssertGreaterThan(Double(forkOn.islands), 1.25 * Double(forkOff.islands),
             "Braiding-Pass muss Mittelbänke bauen (Inseln an \(forkOn.islands) / aus \(forkOff.islands))")
         // … und zwar systematisch, nicht über einen Ausreißer-Seed: der Pass muss
@@ -797,60 +633,6 @@ final class RiverDynamicsTests: XCTestCase {
                       "Bänke müssen entstehen UND wieder verschwinden (transiente Dynamik)")
     }
 
-    /// MESSREIHE zur Gabel des Braiding-Wächters (Issue #279): dieselbe Messung
-    /// über 40 Seeds (die 16 des Wächters plus `braidSpreadSeeds`) und über die
-    /// vier Kombinationen aus Becken-Verdunstung (#11) und Gesteinsfeld (#12).
-    /// Druckt je Kombination die Summen für die Wächter-Seeds und für die 24
-    /// Seeds daneben (zwei 16er-Blöcke, die sich in 8 Seeds überlappen); die
-    /// Tabelle steht in docs/endorheic-evaporation-measurements.md §F.
-    /// Laufzeit gemessen 144 s (release, M4-Max-Referenz-Mac, unter Fremdlast).
-    func testBraidingForkSpreadDiagnostic() throws {
-        try skipUnlessMeasuring()
-        let seeds = Self.braidSeeds + Self.braidSpreadSeeds
-        for (evaporation, lithology) in [(true, true), (false, false), (true, false), (false, true)] {
-            var cOn = braidGuardConfig()
-            cOn.endorheicEvaporation = evaporation
-            cOn.lithologyEnabled = lithology
-            var perSeed: [(on: BraidTally, off: BraidTally)] = []
-            for seed in seeds {
-                let fork = braidForks(seed: seed, config: cOn)
-                let on = fork.on, off = fork.off
-                perSeed.append((on, off))
-                print("[BRAIDFORK] #11 \(evaporation ? "an" : "aus") #12 \(lithology ? "an" : "aus") "
-                      + "seed \(seed): Inseln \(on.islands) / \(off.islands), "
-                      + "Bank-Fläche \(on.barCells) / \(off.barCells), Splits \(on.splits) / \(off.splits)")
-                flushStdout()
-            }
-            // Blöcke aus den Längen abgeleitet: die Wächter-Seeds, dann zwei
-            // 16er-Blöcke über die übrigen (bei 24 überlappen sie sich in 8).
-            let g = Self.braidSeeds.count, total = seeds.count, block = min(16, total - g)
-            let blocks: [(String, Range<Int>)] = [
-                ("Wächter-Seeds", 0..<g),
-                ("Seeds \(g + 1)–\(g + block)", g..<(g + block)),
-                ("Seeds \(total - block + 1)–\(total)", (total - block)..<total),
-                ("alle \(total)", 0..<total)]
-            for (name, range) in blocks {
-                var on = BraidTally(), off = BraidTally()
-                var islFor = 0, islAgainst = 0, barFor = 0, barAgainst = 0, splitFor = 0, splitAgainst = 0
-                for s in perSeed[range] {
-                    on.add(s.on); off.add(s.off)
-                    if s.on.islands > s.off.islands { islFor += 1 } else if s.on.islands < s.off.islands { islAgainst += 1 }
-                    if s.on.barCells > s.off.barCells { barFor += 1 } else if s.on.barCells < s.off.barCells { barAgainst += 1 }
-                    if s.on.splits > s.off.splits { splitFor += 1 } else if s.on.splits < s.off.splits { splitAgainst += 1 }
-                }
-                print(String(format: "[BRAIDFORK] #11 %@ #12 %@ %@: Inseln %d / %d = %.2f× (%d:%d), "
-                             + "Bank-Fläche %d / %d = %.2f× (%d:%d), Splits %.3f× (%d:%d)",
-                             evaporation ? "an" : "aus", lithology ? "an" : "aus", name,
-                             on.islands, off.islands, Double(on.islands) / Double(max(1, off.islands)),
-                             islFor, islAgainst,
-                             on.barCells, off.barCells, Double(on.barCells) / Double(max(1, off.barCells)),
-                             barFor, barAgainst,
-                             Double(on.splits) / Double(max(1, off.splits)), splitFor, splitAgainst))
-            }
-            flushStdout()
-        }
-    }
-
     /// WÄCHTER Becken-Entwässerung (nickmcd-Verhalten): die Generierung liefert
     /// Terrain, dessen Becken zum Meer entwässert sind — kleiner See-Anteil,
     /// kein Zentralbecken-Mega-See — und das unter Simulation entwässert BLEIBT.
@@ -859,25 +641,13 @@ final class RiverDynamicsTests: XCTestCase {
             var c = SimConfig(); c.n = 256; c.world = calibrationWorld
             let t = Terrain(config: c, seed: seed)
             let s0 = t.lakeStats()
-            var cOff = c; cOff.breachEnabled = false
-            let tOff = Terrain(config: cOff, seed: seed)
-            let sOff = tOff.lakeStats()
             var minDeepLargest = Int.max
             while t.years < 10_000 - 1e-6 {
                 t.step(dtYears: 1000)
                 minDeepLargest = min(minDeepLargest, t.lakeStats(depth: 0.03).largest)
-                if ProcessInfo.processInfo.environment["RS_BREACH_DEBUG"] != nil {
-                    let s = t.lakeStats()
-                    let sd = t.lakeStats(depth: 0.03)
-                    print(String(format: "[sim] seed %u J%.0f: frac=%.3f largest=%d | tief(>0.03): frac=%.3f largest=%d",
-                                 seed, t.years, s.fraction, s.largest, sd.fraction, sd.largest))
-                }
             }
             let s1 = t.lakeStats()
             let land = t.landCellCount()
-            print(String(format: "[BREACH] seed %u: ohne %.1f%%/%d → t0 %.1f%%/%d → 10k %.1f%%/%d (Land %d)",
-                         seed, sOff.fraction*100, sOff.largest,
-                         s0.fraction*100, s0.largest, s1.fraction*100, s1.largest, land))
             // Frisch generiert: entwässert (gemessen 4–5%, ohne Breach 15–30%).
             XCTAssertLessThan(s0.fraction, 0.08, "Becken nicht entwässert (seed \(seed))")
             XCTAssertLessThan(Double(s0.largest), 0.03 * Double(land),
