@@ -105,25 +105,9 @@ impl<M> Tree<M> {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Options {
-    /// Anteil der Kronenkugel an der Laubnormale: 0 Blattfläche … 1 Kugel.
-    pub normal_bend: f32,
-}
-
-impl Default for Options {
-    fn default() -> Self {
-        Options { normal_bend: 0.6 }
-    }
-}
-
 /// Erzeugt einen Baum. `age` läuft von 0 (Sämling) bis 1 (überständig).
 /// Gleiche Eingabe ergibt bytegleiche Ausgabe.
 pub fn generate(species: Species, age: f32, seed: u64) -> Tree {
-    generate_with(species, age, seed, &Options::default())
-}
-
-pub fn generate_with(species: Species, age: f32, seed: u64, options: &Options) -> Tree {
     let mature = species.mature_height();
     // Gleicher Seed, andere Art: andere Zufallsfolge.
     let stream = seed ^ ((species as u64 + 1) << 56);
@@ -133,7 +117,7 @@ pub fn generate_with(species: Species, age: f32, seed: u64, options: &Options) -
         Form::Snag => snag::plan(mature, age, stream),
     };
     let grid = ShadeGrid::new(if plan.shell == Shell::Bare { &[] } else { &plan.blades[0] }, plan.opacity);
-    let emit = Emit { plan: &plan, grid: &grid, normal_bend: options.normal_bend.clamp(0.0, 1.0) };
+    let emit = Emit { plan: &plan, grid: &grid, normal_bend: 0.6 };
 
     let near = emit.lod(0, 1.0);
     let frame = bounds([&near]);

@@ -35,7 +35,7 @@ stehen in `crates/bake`.
 | Attribut | Bedeutung |
 | --- | --- |
 | `position` | Baumfuß im Ursprung, +Y oben. 1 ist ein reifer Waldbaum, Sträucher sind 0,24 hoch (`Species::mature_height`), EIN Maßstab gilt also für alle Arten. Der Stamm reicht 12 % der Höhe unter den Boden, für Hanglagen. |
-| `normal` | Einheitsnormale nach außen, bei Laub zur Teilkrone und Krone gebogen (`Options::normal_bend`). Auf der Rückseite NICHT umdrehen. |
+| `normal` | Einheitsnormale nach außen, bei Laub zur Teilkrone und Krone gebogen (`normal_bend`). Auf der Rückseite NICHT umdrehen. |
 | `color` | Lineare Albedo mit Variation je Blatt, Ast und Teilkrone. |
 | `ao` | Himmelslicht, das durch die eigene Krone ankommt, 0 … 1. |
 | `leaf` | 0 Holz, 1 Laub (für Transluzenz). |

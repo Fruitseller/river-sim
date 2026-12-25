@@ -20,6 +20,7 @@ const BODIES: usize = 3;
 pub(crate) struct Emit<'a> {
     pub plan: &'a Plan,
     pub grid: &'a ShadeGrid,
+    /// Anteil der Kronenkugel an der Laubnormale: 0 Blattfläche … 1 Kugel.
     pub normal_bend: f32,
 }
 

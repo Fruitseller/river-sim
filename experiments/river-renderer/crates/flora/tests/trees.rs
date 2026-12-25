@@ -1,9 +1,6 @@
 //! Verträge der Bibliothek.
 
-use flora::{
-    LIBRARY_AGES, LIBRARY_VARIANTS, LODS, Mesh, Options, Species, Tree, generate, generate_with, library,
-    library_index, measure,
-};
+use flora::{LIBRARY_AGES, LIBRARY_VARIANTS, LODS, Mesh, Species, Tree, generate, library, library_index, measure};
 use glam::Vec3;
 use std::sync::OnceLock;
 
@@ -165,14 +162,6 @@ fn trunk_foot_stands_still() {
             );
         }
     }
-}
-
-#[test]
-fn normal_bend_only_changes_normals() {
-    let flat = generate_with(Species::Beech, 0.7, 1, &Options { normal_bend: 0.0 });
-    let round = generate_with(Species::Beech, 0.7, 1, &Options { normal_bend: 1.0 });
-    assert!(points(&flat.lods[0]).eq(points(&round.lods[0])));
-    assert_ne!(flat.lods[0].vertices, round.lods[0].vertices);
 }
 
 #[test]
