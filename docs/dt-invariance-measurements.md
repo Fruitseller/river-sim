@@ -412,7 +412,8 @@ grün). Die abgeschaltete Ratenbegrenzung fing sie dagegen nie (Mac, Seed 1337,
 | ohne Pins | 0.00547 / 0.01854 = 0.295 | 0.00664 / 0.02119 = 0.313 |
 
 Der Wächter misst seitdem die Stufenantwort wie
-`EndorheicEvaporation.testBasinLevelFollowsTargetRateLimited`, aber mit
+`EndorheicEvaporation.testBasinLevelFollowsTargetRateLimited` (der Langlauf
+`testBasinLevelIsRateLimited` daneben ist inzwischen gelöscht), aber mit
 Gesteinsfeld, inselweit und über vier Seeds: Zustand nach 20×20 J. festhalten,
 zwei bit-gleiche Terrains daraus laden, κ von 6 auf 12 stellen, EINEN Schritt à
 20 J. mit τ = 0 und mit τ = 500 rechnen. Beide Arme haben dasselbe Gelände,

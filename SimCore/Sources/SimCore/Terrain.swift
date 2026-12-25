@@ -3683,9 +3683,8 @@ public final class Terrain {
                         // Differenz ausräumen, und der Braid-Scour gräbt damit den
                         // Boden der abflusslosen Becken tiefer — gemessen fiel die
                         // trockengefallene, verkrustete Playa-Fläche von >100 auf 35
-                        // Zellen und die #11-Wächter `testDriedBedIsRenderedAsPlaya`
-                        // und `testBasinLevelIsRateLimited` kippten. Damit bleibt hier
-                        // eine bekannte (kleine) Schrittweiten-Abhängigkeit stehen;
+                        // Zellen und `testDriedBedIsRenderedAsPlaya` (#11) kippte. Damit
+                        // bleibt hier eine bekannte (kleine) Schrittweiten-Abhängigkeit stehen;
                         // sie ist in docs/dt-invariance-measurements.md §5 vermerkt.
                         let maxScour = invertedNb ? -1.0 : max(0, hk - lowest) * scourFraction
                         localCells.append(BraidActive(
@@ -5624,7 +5623,7 @@ public final class Terrain {
     /// Verworfen: die reine Exponentialform ohne Untergrenze. Sie drosselt
     /// KLEINE Schritte künstlich (bei dt = 20 J. nur 0.027 statt 0.5) und
     /// verschob damit genau die Wächter, die in 20-Jahr-Schritten messen —
-    /// `EndorheicEvaporation.testBasinLevelIsRateLimited` (max. Spiegelsprung
+    /// den Beckenspiegel in `EndorheicEvaporation` (max. Spiegelsprung
     /// 0.0073 gegen die Schranke 0.002) bzw., mit dem zuerst probierten Anker
     /// 100 J., `Lithology.testEndorheicMechanicsSurviveLithology`.
     /// Der Deckel bleibt in jeder Variante ein Deckel: er gibt nie MEHR frei

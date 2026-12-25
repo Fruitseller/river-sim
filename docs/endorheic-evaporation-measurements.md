@@ -138,8 +138,8 @@ Zielstand springt, wenn ein Becken kippt (Deposition hebt die Sill → andere
 Seefläche → anderes Budget); ohne Begrenzung flackerte der Spiegel zwischen
 Sill und Bilanzstand. Der DARSTELLUNGS-Spiegel (`lakeLevelResponseYears` = 250)
 hängt in Serie dahinter. Wächter:
-`EndorheicEvaporation.testBasinLevelIsRateLimited` (max. Sprung des mittleren
-Beckenspiegels je 20-Jahres-Schritt, mit Kontrollarm τ=0),
+`EndorheicEvaporation.testBasinLevelFollowsTargetRateLimited` (Stufenantwort
+eines 20-Jahres-Schritts, τ=500 gegen τ=0),
 `testBalanceLevelIsFramerateIndependent` (50 × 20 J. = 1 × 1000 J.) und der
 bestehende `LakeLevelStability`.
 

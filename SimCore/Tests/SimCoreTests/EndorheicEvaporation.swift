@@ -69,7 +69,7 @@ final class EndorheicEvaporation: XCTestCase {
         //   Ratenbegrenzung selbst bewegt sich um 3 %.
         // * τ=0 (Kontrollarm, instantan): 0.00493 gegen 0.00787 — der
         //   KONTROLLARM fällt mit Eis um 37 % und rutscht unter den
-        //   ratenbegrenzten. `testBasinLevelIsRateLimited` kippt also an einem
+        //   ratenbegrenzten. Der damalige Langlauf-Vergleich kippte also an einem
         //   ruhiger gewordenen Vergleichsarm, nicht an einer schwächeren
         //   Ratenbegrenzung (die Sichtbarkeits-Schranke maxJump/Spanne bleibt
         //   mit 0.320 gegen 0.307 auf ihrem Niveau).
@@ -80,8 +80,8 @@ final class EndorheicEvaporation: XCTestCase {
         // WIE empfindlich diese Wächter sind, hat der erste Pin-Versuch gezeigt:
         // er notierte die Bänder als Abstand über `sea`, wodurch die Rampenbreite
         // 0.68 − 0.5 = 0.18000000000000005 statt 0.18 wurde. Diese EINE ulp auf
-        // ~9 % der Landzellen genügte, um `testBasinLevelIsRateLimited`
-        // (0.00319 gegen die 0.002-Schranke) und die Playa-Fläche (3 statt 1098
+        // ~9 % der Landzellen genügte, um den größten Spiegelsprung (0.00319
+        // gegen die damalige 0.002-Schranke) und die Playa-Fläche (3 statt 1098
         // Zellen) zu kippen. Deshalb hält `HeightBands.legacyAbsolute` die
         // Rampenbreite als Literal — nicht als Differenz zweier Grenzen.
         c.heightBandsOverride = .legacyAbsolute
@@ -392,86 +392,11 @@ final class EndorheicEvaporation: XCTestCase {
 
     // MARK: - Abnahme 4: ratenbegrenzt, kein Flackern
 
-    /// Der Bilanz-Spiegel folgt ratenbegrenzt: über 200 Schritte à 20 Jahren
-    /// bleibt der größte Sprung des mittleren Beckenspiegels weit unter der
-    /// Spanne, um die er insgesamt wandern kann. Die Gegenprobe ohne
-    /// Ratenbegrenzung steht als eigene Stufenantwort daneben, s. unten.
-    /// Der größte Sprung wird RELATIV ZUR SPANNE gemessen (Issue #2): „weit
-    /// unter der Spanne, um die er wandern kann" ist die Aussage dieses
-    /// Wächters. Die frühere absolute Schranke (0.002) hing am Absolutwert
-    /// EINES diskreten Ereignisses — eine Sill bricht, der Priority-Flood
-    /// pegelt das Becken um, und weil die Becken-Hypsometrie flach ist, wandern
-    /// dabei hunderte Zellen zwischen Wasser und Trockenfall (gemessen
-    /// 1319 → 1908 Zellen in EINEM Schritt). Jede Änderung an der
-    /// Zeitintegration würfelt diesen Wert neu.
-    ///
-    /// Die beiden Zusicherungen tragen deshalb unterschiedlich viel:
-    /// - Die **Gegenprobe** gegen den unbegrenzten Arm ist das eigentliche
-    ///   Signal. Sie lief früher als ZWEITER 200-Schritt-Lauf mit τ=0 und
-    ///   verglich die beiden maximalen Sprünge (`main` 0.00325 gegen 0.00612,
-    ///   danach 0.00748 gegen 0.00929). Dieser Vergleich ist AUFGEGEBEN: die
-    ///   zwei Arme durchlaufen verschiedene Landschaften (der Spiegel wirkt
-    ///   über `hf` auf Abfluss und Erosion zurück), und in beiden ist der
-    ///   größte Sprung nicht die EWMA, sondern ein diskretes Ereignis —
-    ///   Sill-Durchbruch, Becken-Teilung, Rollenwechsel —, das per Konstruktion
-    ///   instantan ist (s. `capEndorheicBasins`: der Vorstand wird auf
-    ///   `[h, sill]` geklemmt, bevor relaxiert wird). Welcher Arm dabei den
-    ///   größeren Ausschlag erwischt, ist Lotterie: auf diesem Repo-Stand
-    ///   springt der RATENBEGRENZTE Arm auf macOS mit 0.00878 weiter als der
-    ///   Kontrollarm mit 0.00761 (auf Linux ist es umgekehrt, CI war grün;
-    ///   dasselbe Becken zählt dort 2313 statt 2813 Zellen) —
-    ///   dieselbe Kante, die das Kalibrier-Logbuch oben schon für den
-    ///   Gletscher-Pin notiert („der KONTROLLARM fällt mit Eis um 37 % und
-    ///   rutscht unter den ratenbegrenzten"). Ein Wächter, der an einem
-    ///   libm-Unterschied kippt, prüft nicht mehr die Mechanik.
-    ///   Die Gegenprobe steht deshalb jetzt als **Stufenantwort** daneben
-    ///   (`testBasinLevelFollowsTargetRateLimited`): beide Arme starten aus
-    ///   DEMSELBEN Zustand, bekommen DIESELBE Ziel-Verschiebung und werden über
-    ///   EINEN Schritt verglichen. Das ist genau die Größe, um die es geht (λ),
-    ///   ohne diskrete Ereignisse im Weg.
-    /// - Die **Sichtbarkeits-Schranke** bleibt hier und ist bimodal, weil das
-    ///   Becken je nach Störung in dem einen oder anderen Regime landet:
-    ///   gemessen 0.217 … 0.388 über die Depositions-Varianten von #2
-    ///   (`main` 0.227), auf diesem Stand 0.307 unter Linux und 0.409 unter
-    ///   macOS. Sie fängt ab, dass der Spiegel die
-    ///   volle Spanne in einem Schritt durchläuft (das wäre ~1.0); weil ihr
-    ///   Maximum aus den diskreten Ereignissen oben kommt und nicht aus der
-    ///   Ratenbegrenzung, steht die Schranke auf 0.6 statt auf den früheren
-    ///   0.45, die über der macOS-Messung nur 9 % Luft hatten.
-    func testBasinLevelIsRateLimited() {
-        func run(_ tau: Double) -> (maxJump: Double, span: Double, moved: Double) {
-            var c = dryCfg()
-            c.endorheicResponseYears = tau
-            let t = Terrain(config: c, seed: 1337)
-            // Ein Becken fixieren, das schon bei der Generierung gedeckelt ist.
-            let basin = largestEndorheicBasin(t)
-            XCTAssertGreaterThan(basin.count, 200, "kein abflussloses Becken (τ=\(tau))")
-            let inv = 1.0 / Double(basin.count)
-            func mean() -> Double { basin.reduce(0.0) { $0 + t.hf[$1] * inv } }
-            var prev = mean()
-            let first = prev
-            var maxJump = 0.0, lo = prev, hi = prev
-            for _ in 0..<200 {
-                t.step(dtYears: 20)
-                let m = mean()
-                maxJump = max(maxJump, abs(m - prev))
-                lo = min(lo, m); hi = max(hi, m)
-                prev = m
-            }
-            return (maxJump, hi - lo, abs(prev - first))
-        }
-        let limited = run(500)
-        print(String(format: "[RATE] τ=500: max Sprung %.5f Spanne %.5f (%.3f)",
-                     limited.maxJump, limited.span, limited.maxJump / max(1e-9, limited.span)))
-        XCTAssertGreaterThan(limited.span, 0.005,
-            "Beckenspiegel wandert kaum — es gibt nichts zu begrenzen")
-        XCTAssertLessThan(limited.maxJump, 0.6 * limited.span,
-            "Beckenspiegel springt sichtbar (Ratenbegrenzung wirkt nicht)")
-    }
-
-    /// Gegenprobe zur Ratenbegrenzung als STUFENANTWORT — der Teil von
-    /// `testBasinLevelIsRateLimited`, der früher als zweiter Langlauf mit τ=0
-    /// daneben stand (Begründung des Umbaus dort).
+    /// Der Bilanz-Spiegel folgt seinem Ziel ratenbegrenzt, gemessen als
+    /// STUFENANTWORT. Der größte Sprung eines Langlaufs taugt dafür nicht: Er
+    /// ist ein diskretes Ereignis (Sill-Durchbruch, Becken-Teilung,
+    /// Rollenwechsel) und sah die abgeschaltete Begrenzung nie
+    /// (`docs/dt-invariance-measurements.md` § 6, Nachtrag Issue #277).
     ///
     /// Aufbau: einen Zustand einschwingen, ihn als `TerrainState` festhalten und
     /// daraus ZWEI Terrains laden (derselbe Weg, den `WorldSnapshot.decode`

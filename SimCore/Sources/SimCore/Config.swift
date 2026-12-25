@@ -591,7 +591,7 @@ public struct SimConfig: Sendable, Codable, Equatable {
     // Beckens zwischen Sill und Bilanzstand. 500 J.: doppelt so träge wie der
     // DARSTELLUNGS-Spiegel (lakeLevelResponseYears 250) — der bleibt in Serie
     // dahinter und dämpft den Rest (Wächter: LakeLevelStability,
-    // EndorheicEvaporation.testBasinLevelIsRateLimited). Physisch ist das die
+    // EndorheicEvaporation.testBasinLevelFollowsTargetRateLimited). Physisch ist das die
     // Füll-/Leerzeit eines Sees; geologisch kurz, aber der Spielmaßstab sind
     // 10k-Jahre-Sprünge.
     public var endorheicResponseYears: Double = 500.0
