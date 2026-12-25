@@ -32,13 +32,7 @@ final class RiverWideningTests: XCTestCase {
         let terrain = Terrain(allocating: config, seed: 1337)
         var state = terrain.state
         let cellArea = config.cellSize * config.cellSize
-        for k in 0..<(n * n) {
-            state.h[k] = 0.3
-            state.receiver[k] = -1
-            state.area[k] = 0
-            state.areaMFD[k] = 0
-            state.streamMap[k] = 0
-        }
+        state.h = [Double](repeating: 0.3, count: n * n)
         if let wallRow {
             for j in wallRow..<n { for i in 0..<n { state.h[j * n + i] = 0.4 } }
         }

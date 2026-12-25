@@ -23,13 +23,7 @@ final class WaterFieldStreamTests: XCTestCase {
         let terrain = Terrain(allocating: config, seed: 1337)
         var state = terrain.state
         let cellArea = config.cellSize * config.cellSize
-        for k in 0..<(n * n) {
-            state.h[k] = 0.3
-            state.receiver[k] = -1
-            state.area[k] = 0
-            state.areaMFD[k] = 0
-            state.streamMap[k] = 0
-        }
+        state.h = [Double](repeating: 0.3, count: n * n)
         for i in x0...x1 {
             let k = row * n + i
             state.areaMFD[k] = 20 * config.renderMinCells * cellArea

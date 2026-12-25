@@ -4,14 +4,12 @@ import XCTest
 @testable import SimRender
 
 final class WaterRendererTests: XCTestCase {
-  private func agedTerrain(years: Double, productionGrid: Bool = false) -> Terrain {
+  private func agedTerrain(years: Double) -> Terrain {
     var config = SimConfig()
-    if !productionGrid {
-      config.n = 192
-      config.world = calibrationWorld
-      config.rangeLandform = calibrationRangeLandform  // Großform vor #174
-      config.meanderBelt = calibrationMeanderBelt      // Mäander-Mechanik vor #174
-    }
+    config.n = 192
+    config.world = calibrationWorld
+    config.rangeLandform = calibrationRangeLandform  // Großform vor #174
+    config.meanderBelt = calibrationMeanderBelt      // Mäander-Mechanik vor #174
     return agedWorld(config, years: years)
   }
 
@@ -928,13 +926,7 @@ final class WaterRendererTests: XCTestCase {
     let n = config.n
     let terrain = Terrain(allocating: config, seed: 1337)
     var state = terrain.state
-    for k in 0..<(n * n) {
-      state.h[k] = 0.3
-      state.receiver[k] = -1
-      state.area[k] = 0
-      state.areaMFD[k] = 0
-      state.streamMap[k] = 0
-    }
+    state.h = [Double](repeating: 0.3, count: n * n)
     state.waterLevel = state.h
     for j in 8..<(8 + side) {
       for i in 8..<(8 + side) { state.waterLevel[j * n + i] = 0.35 }
