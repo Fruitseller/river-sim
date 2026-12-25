@@ -67,9 +67,13 @@ struct SourceProbe {
         return count
     }
 
-    /// Alle Treffer der ersten Capture-Gruppe, in Vorkommens-Reihenfolge.
+    struct MissingCaptureGroup: Error { let pattern: String }
+
+    /// Alle Treffer der ersten Capture-Gruppe, in Vorkommens-Reihenfolge. Ein
+    /// Muster ohne Gruppe wirft: `range(at: 1)` bräche sonst den Testprozess ab.
     func captures(pattern: String) throws -> [String] {
         let regex = try NSRegularExpression(pattern: pattern)
+        guard regex.numberOfCaptureGroups > 0 else { throw MissingCaptureGroup(pattern: pattern) }
         let range = NSRange(code.startIndex..<code.endIndex, in: code)
         return regex.matches(in: code, range: range).compactMap { match in
             Range(match.range(at: 1), in: code).map { String(code[$0]) }

@@ -64,6 +64,12 @@ final class SourceProbeTests: XCTestCase {
         XCTAssertEqual(probe.count(of: "let "), 2)
     }
 
+    func testProbeCapturesRejectsPatternWithoutGroup() {
+        XCTAssertThrowsError(try SourceProbe("let min = 0").captures(pattern: "let [a-z]+")) {
+            XCTAssertTrue($0 is SourceProbe.MissingCaptureGroup, "\($0)")
+        }
+    }
+
     func testProbeCountIsNonOverlapping() {
         let probe = SourceProbe("aaa")
         XCTAssertEqual(probe.count(of: "aa"), 1)

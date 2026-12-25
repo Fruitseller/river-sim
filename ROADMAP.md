@@ -555,6 +555,14 @@ Messreihen `docs/dt-invariance-measurements.md`):
   Begründung und Kanten: `docs/world-save-format.md`.
 
 **Toter/geparkter Code (aufräumen oder bewusst behalten):**
+- **Render-Kalibrierung der Godot-Shader** (offen, eigener PR): Mit Godot (#398) sind die Abnehmer
+  weg, der Swift-Code steht noch. Ohne Leser sind `CalibrationRegistry` und alles, was nur darüber
+  hinausging: `ReliefRender` ganz, `WaterRender` (z. B. `fresnelExponent`, `oceanSurfDepth`),
+  `CanopyRender`, `MaterialRender` und `SprayRender` zum Teil. Nur noch Tests lesen
+  `WaterRender.ribbonFadeOpacity` und den GPU-Schwanz in `WaterTailPlan` (`blurMasks()`,
+  `primeBlend`, `blurPassCount`). Im selben Zug gehen die Kommentare in `SimCore/Sources`, die
+  gelöschte Dateien und Typen nennen (`SimNode`, `Main.apply_calibration`, `game/…`, `*.gdshader`).
+  Bedingung: `simperf --hash` und alle Felder, die die Brücke liefert, bleiben bit-gleich.
 - ERLEDIGT (Aug 2026): `streamPower` (detachment-limitierte Grid-Inzision) und
   `thermalPass` (Schwellen-Talus) ENTFERNT — beide waren seit ihrer Ablösung
   unreferenziert. Im Produktionspfad übernimmt die fluviale Makro-Inzision

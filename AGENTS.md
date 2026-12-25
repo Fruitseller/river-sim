@@ -9,8 +9,9 @@ Simulationskern in Swift (`SimCore`).
 Projektsprache ist **Deutsch**: Code-Kommentare, Doc-Kommentare und alle Dokumente. Ausnahme:
 **Git-Commit-Nachrichten sind englisch.**
 
-Messprotokolle unter `docs/` von vor dem 24.12.2026 nennen Godot-Pfade und -Schalter. Diese Dateien
-stehen noch in `e6439904` (`git show e6439904:<pfad>`).
+Messprotokolle unter `docs/` von vor dem 24.12.2026 nennen Godot-Pfade und -Schalter, ebenso noch
+Kommentare in `SimCore/Sources` (`SimNode`, `game/…`, `*.gdshader`; `ROADMAP.md` § Toter/geparkter
+Code). Diese Dateien stehen noch in `e6439904` (`git show e6439904:<pfad>`).
 
 ## Befehle
 
@@ -237,7 +238,9 @@ Wasserfläche samt Bett und Strömung baut der Renderer aus einer eigenen Quelle
 
 **Render-Kalibrierung** steht in `SimCore` neben der Physik, aber nicht in `SimConfig`:
 `WaterRender`, `CanopyRender`, `MaterialRender`, `RenderContract` (`heightScale`). Das sind keine
-Physik-Regler; ihre Paarungen prüfen Verhaltenstests, die die Renderer ausführen.
+Physik-Regler. Was SimRender davon liest, prüfen Verhaltenstests, die seine Renderer ausführen. Ein
+Teil der Werte ging nur an die Godot-Shader und hat keinen Abnehmer mehr (`ROADMAP.md`
+§ Toter/geparkter Code).
 
 Zum Vergleich im selben Build liest SimRender drei Umgebungsvariablen: `RS_WATER_STAMP`,
 `RS_NO_MEANDER_PAINT`, `RS_WIDEN_DIAMOND`. Sie wirken auch im Rust-Spiel.
