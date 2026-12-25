@@ -620,9 +620,9 @@ Messreihen `docs/dt-invariance-measurements.md`):
   (`docs/channel-incision-measurements.md` §E).
 
 **Sim-Schritt-Laufzeit.** Der Schritt ist **Fixkosten**: dt = 0,2 kostet praktisch dasselbe
-wie dt = 100 (400,4 gegen 426,1 ms bei n = 832 auf der Linux-VM, vor Runde 3). Im Zeitraffer
-zahlt also jeder Takt den vollen Schritt, seit #344 auf einem eigenen Sim-Thread. Runde 3
-(Issue #43) hat ihn ohne Physik-Änderung um **~41 %** gesenkt. Messprotokoll, spätere Runden
+wie dt = 100 (400,4 gegen 426,1 ms bei n = 832 auf der Linux-VM, vor der ersten Messrunde). Im Zeitraffer
+zahlt also jeder Takt den vollen Schritt, seit #344 auf einem eigenen Sim-Thread. Die erste
+Messrunde (Issue #43) hat ihn ohne Physik-Änderung um **~41 %** gesenkt. Messprotokoll, spätere Runden
 und die Liste der gemessenen **Fehlschläge**: `docs/perf-measurements.md`.
 
 Der Befund war fast überall derselbe: die Zeit lag nicht in der Arithmetik,
@@ -635,7 +635,7 @@ Helfer `Terrain.fill`/`Terrain.anyCell` decken die Memset-/Suchfälle ab.
 Was bewusst NICHT angetastet wurde:
 - **`priorityFlood`** (jetzt der größte Posten) ist unter der Bit-Identitäts-
   Auflage ausgereizt. Die bekannten Beschleunigungen (Priority-Flood + FIFO nach
-  Barnes, cache-ausgerichteter/8-ärer Heap) ändern die Pop-Reihenfolge bei
+  Barnes, 8-ärer Heap) ändern die Pop-Reihenfolge bei
   gleichen Keys — und `order` ist die SUMMATIONSREIHENFOLGE der
   Flächen-Akkumulation, also Rundung. Messdaten zum Heap in
   `docs/perf-measurements.md` §F.

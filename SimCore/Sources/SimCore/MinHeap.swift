@@ -16,7 +16,7 @@ import Foundation
 ///   (1 Write je Ebene), und vier Kinder halbieren gegenüber einem Binär-Heap
 ///   die Tiefe und damit die Zahl der zufälligen Speicherzugriffe beim Push.
 ///
-/// Perf-Runde 3 hat zwei weitere Posten geholt, beide ergebnis-neutral
+/// Die zweite Messrunde hat zwei weitere Posten geholt, beide ergebnis-neutral
 /// (`docs/perf-measurements.md` §I): die Kindergruppe liegt jetzt auf EINER
 /// Cache-Zeile (Vorlauf in `withRaw`), und die Auswahl des kleinsten Kindes ist
 /// ein Turnier statt einer seriellen Abtastung (`pop`).

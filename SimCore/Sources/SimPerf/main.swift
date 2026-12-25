@@ -101,8 +101,7 @@ if flag("--no-avalanche") { cfg.iceAvalancheSlopeHi = 0 }
 // und damit weiter eingeschwungen als die Produktionswelt, nur über einen
 // anderen Pfad. Der Wert wird NICHT gespiegelt wie die zwei Perf-Flags: er
 // würde die Messwelt verschieben und damit jede Zahl in
-// `docs/perf-measurements.md` samt `--hash`-Fingerabdruck ein weiteres Mal
-// unvergleichbar machen — der Harness vergleicht Vorher/Nachher auf DERSELBEN
+// `docs/perf-measurements.md` ein weiteres Mal unvergleichbar machen — der Harness vergleicht Vorher/Nachher auf DERSELBEN
 // Maschine, und dafür zählt allein, dass beide Läufe dieselbe Welt fahren.
 // Praktische Folge, damit sie nicht wieder Rätsel aufgibt: ein Fingerabdruck
 // aus `--hash` und einer aus der Brücke gehören zu zwei verschiedenen Welten

@@ -5763,7 +5763,7 @@ public final class Terrain {
     ///
     /// Warum es sie gibt: `meanderStamp`, `braidPass` und die Altarm-Pässe
     /// laufen über 692k Zellen bzw. 30k Knoten und adressierten `h`/`sed`/`rock`
-    /// vor der Perf-Runde 3 über die KLASSEN-Property, weil ein Roh-Zeiger mit
+    /// vor der zweiten Messrunde über die KLASSEN-Property, weil ein Roh-Zeiger mit
     /// dem Funnel kollidiert wäre. Das kostete je Zugriff Bounds-, COW- und
     /// Exklusivitäts-Prüfung — gemessen ~4,5 % des Schritts allein in der
     /// Swift-Laufzeit (`swift_beginAccess`/`AccessSet::insert`, s.
@@ -7997,8 +7997,7 @@ public final class Terrain {
         // In der Produktion ist dieser Zweig derzeit wirkungslos:
         // `mfdUpdateInterval` steht auf 1, das Feld würde also auch ohne
         // Braiding jeden Schritt gebaut (nachgemessen für Issue #43 —
-        // `computeMFDArea` ist deshalb NICHT über den Takt einsparbar,
-        // s. docs/perf-measurements.md §E).
+        // `computeMFDArea` ist deshalb NICHT über den Takt einsparbar).
         let updateMFD = cfg.braidingEnabled || Int(flowStepCount % UInt32(mfdInterval)) == 0
         computeFlow(includeMFD: updateMFD, dtYears: dt)
         mark("relaxWaterLevel")

@@ -164,8 +164,8 @@ final class BedFunnelTests: XCTestCase {
     ///
     /// Ein Erwartungswert steht bewusst NICHT hier: der Fingerprint ist ein
     /// Pro-Maschine-Vergleich (System-libm, AGENTS.md „Laufzeit messen").
-    /// Vorher/Nachher-Werte des Umbaus von #81: `docs/perf-measurements.md`
-    /// §K; die Umbau-Belege von #96 (Auslass-Inzision, Tropfen, Pinsel) stehen
+    /// Beim Umbau von #81 war der Wert vorher und nachher gleich
+    /// (`docs/perf-measurements.md` §K); die Umbau-Belege von #96 (Auslass-Inzision, Tropfen, Pinsel) stehen
     /// im PR zu Issue #96.
     func testChangedPathFingerprintDiagnostic() throws {
         try skipUnlessMeasuring()
