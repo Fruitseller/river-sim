@@ -367,9 +367,11 @@ public struct SimConfig: Sendable, Codable, Equatable {
     /// wirkungslos im Pool-Zweig, auf dem flachen Schelf läuft er los und
     /// erodiert (sein Pinsel reicht bis auf Küstenzellen). Sie zu verwerfen
     /// ist deshalb NICHT bit-neutral: über das veränderte Abflussfeld erreicht
-    /// die Abweichung sofort das Land, es entsteht eine andere (statistisch
-    /// gleichwertige) Welt-Realisierung — gemessen und gepinnt in
-    /// `SimCoreTests/PerfFlagAB.swift` (Issue #90). Die
+    /// die Abweichung sofort das Land, es entsteht eine andere Welt. Gemessen
+    /// (Issue #90, n=256, world=130, Seed 1337): nach der Generierung 29 881 von
+    /// 65 536 Zellen mit anderem `h`, nach 5 000 Jahren alle. Ihr Charakter
+    /// bleibt gleich: Landmittel weicht relativ um höchstens 4.4e-4 ab, die
+    /// Landzellenzahl um höchstens 1.5e-3 (Wächter: `PerfFlagAB.swift`). Die
     /// Produktionskonfiguration akzeptiert das für die gesparte Laufzeit; der
     /// Core-Default bleibt für bestehende Kalibrierungen unverändert `false`.
     public var hydraulicSkipWaterSpawns = false
@@ -2170,8 +2172,8 @@ extension SimConfig {
     /// Konfigurations-Ebenen laufen absichtlich auseinander (AGENTS.md „Drei
     /// Konfigurations-Ebenen"). `hydraulicSkipWaterSpawns` ist NICHT
     /// bit-neutral — er verwirft Ozean-Start-Tropfen ganz und erzeugt damit eine
-    /// andere, statistisch gleichwertige Welt-Realisierung (gemessen und in
-    /// beide Richtungen gepinnt: `SimCoreTests/PerfFlagAB.swift`, Issue #90).
+    /// andere, statistisch gleichwertige Welt-Realisierung (Messwerte am
+    /// Schalter selbst).
     /// Die bestehenden Kalibrierungen und Testkonfigs stehen auf dem
     /// Core-Default; als Default hier zöge der Schalter sie alle mit.
     public static var production: SimConfig {
