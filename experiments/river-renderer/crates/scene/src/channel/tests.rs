@@ -619,80 +619,154 @@ fn a_brook_does_not_carry_a_river_that_flows_on_over_a_short_way() {
     assert!(flows(&rivers, [40.0, 90.0]) <= 500.0, "der Bach führt den Fluss noch einmal");
 }
 
-/// Rückt ein Fluss von einem Weltstand zum nächsten gegen einen Hang, kommt dessen Kante überall an, auch wohin das Ufer
-/// nie kommt. Eine Grube, die der Pinsel daneben gräbt, ist keine Wand.
-#[test]
-fn a_wall_retreats_from_one_world_state_to_the_next() {
+/// Künstliche Welt, deren Fluss von Stand zu Stand nach +x rückt. Flussab bis z = −5 steht dort eine Wand, dahinter ein
+/// sanfter Hang, der bleibt.
+struct Undercut {
+    dir: std::path::PathBuf,
+    /// Mittellinie des ersten Stands (Zellen).
+    nodes: Vec<f32>,
+    world: crate::World,
+}
+
+/// Ein Feld über der Welt (xz), Welteinheiten.
+type Over<'a> = &'a dyn Fn(f32, f32) -> f32;
+
+impl Undercut {
     const N: usize = 256;
+    /// So weit (Welt) rückt der Fluss je Stand.
     const BY: f32 = 1.6;
-    let dir = std::env::temp_dir().join(format!("rr-wall-test-{}", std::process::id()));
-    crate::synth::write(&dir, N).unwrap();
-    let load = || Scene::load(&dir).unwrap();
-    let world = load().manifest.world;
-    let nodes = load().buffer("sim_meander_cell").unwrap().f32s().unwrap();
-    // Mitte des alten Flusses (Welt) in der Zeile `z`.
-    let middle = |z: f32| {
-        let (j, nodes) = ((z - world.grid_origin[1]) / world.cell, nodes.as_chunks::<2>().0);
+
+    fn new(name: &str) -> Undercut {
+        let dir = std::env::temp_dir().join(format!("rr-undercut-{name}-{}", std::process::id()));
+        crate::synth::write(&dir, Self::N).unwrap();
+        let scene = Scene::load(&dir).unwrap();
+        let nodes = scene.buffer("sim_meander_cell").unwrap().f32s().unwrap();
+        Undercut { dir, nodes, world: scene.manifest.world }
+    }
+
+    /// Mitte des Flusses im ersten Stand, in der Zeile `z`.
+    fn middle(&self, z: f32) -> f32 {
+        let (j, nodes) = ((z - self.world.grid_origin[1]) / self.world.cell, self.nodes.as_chunks::<2>().0);
         let next = nodes.iter().position(|c| c[1] > j).unwrap_or(nodes.len() - 1).max(1);
         let ([x0, z0], [x1, z1]) = (nodes[next - 1], nodes[next]);
-        world.grid_origin[0] + world.cell * lerp(x0, x1, ((j - z0) / (z1 - z0)).clamp(0.0, 1.0))
-    };
-    // Flussab bis z = −5 eine Wand neben dem Fluss, dahinter ein sanfter Hang, der bleibt.
-    const PIT: f32 = 5.0;
-    let pit = |x: f32, z: f32| 1.0 - smoothstep(0.3, 0.8, (x - middle(PIT) - 3.4).hypot(z - PIT));
-    let state = |year: f64, by: f32, dug: bool, told: bool| {
-        let mut scene = load();
+        self.world.grid_origin[0] + self.world.cell * lerp(x0, x1, ((j - z0) / (z1 - z0)).clamp(0.0, 1.0))
+    }
+
+    /// Der Fluss um `by` gerückt, das Land dazu, von Hand um `hand` verändert. `told`: Puffer mit Strichen.
+    fn state(&self, year: f64, by: f32, hand: Over, told: &[(&str, Over)]) -> Scene {
+        let mut scene = Scene::load(&self.dir).unwrap();
+        let w = &self.world;
         scene.manifest.world.year = year;
-        let over = |f: &dyn Fn(f32, f32) -> f32| -> Vec<u8> {
-            let at = |k: usize, c: usize| world.grid_origin[c] + world.cell * k as f32;
-            let field: Vec<f32> = (0..N * N).map(|k| f(at(k % N, 0), at(k / N, 1))).collect();
+        let over = |f: Over| -> Vec<u8> {
+            let at = |k: usize, c: usize| w.grid_origin[c] + w.cell * k as f32;
+            let field: Vec<f32> = (0..Self::N * Self::N).map(|k| f(at(k % Self::N, 0), at(k / Self::N, 1))).collect();
             bytemuck::cast_slice(&field).to_vec()
         };
         let height = |x: f32, z: f32| {
-            let d = x - middle(z);
+            let d = x - self.middle(z);
             let wall = 3.0 * smoothstep(1.2, 2.0, d - by) * smoothstep(-4.0, -6.0, z);
             let hill = 0.25 * d.clamp(-3.0, 6.0) * smoothstep(-2.0, 0.0, z);
-            let pit = if dug { pit(x, z) } else { 0.0 };
-            (2.4 - 0.168 * z + wall + hill - pit) / world.height_scale
+            (2.4 - 0.168 * z + wall + hill + hand(x, z)) / w.height_scale
         };
-        for name in ["heights", "filled"] {
-            scene.buffers.get_mut(name).unwrap().bytes = over(&height);
-        }
-        let moved: Vec<f32> = nodes.as_chunks::<2>().0.iter().flat_map(|c| [c[0] + by / world.cell, c[1]]).collect();
-        scene.buffers.get_mut("sim_meander_cell").unwrap().bytes = bytemuck::cast_slice(&moved).to_vec();
-        // So breit, dass er überall bis an den Fuß der Wand reicht.
+        // So viel Abfluss, dass der Fluss überall bis an den Fuß der Wand reicht.
         let discharge = scene.buffer("sim_meander_discharge").unwrap().f32s().unwrap();
         let discharge: Vec<f32> = discharge.iter().map(|q| 12.0 * q).collect();
-        scene.buffers.get_mut("sim_meander_discharge").unwrap().bytes = bytemuck::cast_slice(&discharge).to_vec();
-        if told {
-            let cut = crate::Buffer { name: "cut".into(), bytes: over(&pit), ..scene.buffers["heights"].clone() };
-            scene.buffers.insert("cut".into(), cut);
+        let nodes: Vec<f32> = self.nodes.as_chunks::<2>().0.iter().flat_map(|c| [c[0] + by / w.cell, c[1]]).collect();
+        for (name, bytes) in [
+            ("heights", over(&height)),
+            ("filled", over(&height)),
+            ("sim_meander_discharge", bytemuck::cast_slice(&discharge).to_vec()),
+            ("sim_meander_cell", bytemuck::cast_slice(&nodes).to_vec()),
+        ] {
+            scene.buffers.get_mut(name).unwrap().bytes = bytes;
+        }
+        for (name, field) in told {
+            let buffer = crate::Buffer { name: (*name).into(), bytes: over(field), ..scene.buffers["heights"].clone() };
+            scene.buffers.insert((*name).into(), buffer);
         }
         scene
-    };
-    // Versatz und Ankunft `d` neben der alten Mitte nach dem Übergang in diesen Stand.
-    let params = Params { res: 1024, ..Default::default() };
-    let arrives = |dug: bool, told: bool| {
-        let mut memory = Default::default();
-        fields_with_floodplain(&state(0.0, 0.0, false, false), &params, &mut memory).unwrap();
-        let opening = fields_with_floodplain(&state(220.0, BY, dug, told), &params, &mut memory).unwrap().0.opening;
-        move |d: f32, z: f32| {
-            let t = |v: f32, c: usize| (((v - world.grid_origin[c]) / world.cell + 0.5) * 2.0) as usize;
-            let drift = opening.drift[t(z, 1) * opening.size + t(middle(z) + d, 0)].map(from_half);
+    }
+
+    /// Versatz und Ankunft `d` neben der ersten Mitte im Übergang in den letzten dieser Stände.
+    fn arrives<'a>(&'a self, states: &[Scene]) -> impl Fn(f32, f32) -> (f32, f32) + use<'a> {
+        let (params, mut memory) = (Params { res: 1024, ..Default::default() }, Default::default());
+        let fields = states.iter().map(|s| fields_with_floodplain(s, &params, &mut memory).unwrap().0.opening);
+        let opening = fields.last().unwrap();
+        move |d, z| {
+            let t = |v: f32, c: usize| (((v - self.world.grid_origin[c]) / self.world.cell + 0.5) * 2.0) as usize;
+            let drift = opening.drift[t(z, 1) * opening.size + t(self.middle(z) + d, 0)].map(from_half);
             (drift[0], drift[2])
         }
-    };
-    let plain = arrives(false, false);
-    for z in [-16.0, -13.0, -10.0, -8.0] {
-        for d in [2.0, 2.6, 3.2] {
-            let (by, when) = plain(d, z);
-            assert!(by > 0.5 && when < 1.0, "Wand {d} neben dem Fluss, z = {z}: rückt um {by}, Kante bei {when}");
+    }
+}
+
+impl Drop for Undercut {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+const NOTHING: Over = &|_, _| 0.0;
+/// Orte an der Wand: neben der ersten Mitte des Flusses, und z.
+const WALL: [(f32, f32); 9] = [
+    (2.0, -16.0),
+    (2.6, -16.0),
+    (3.2, -16.0),
+    (2.0, -13.0),
+    (2.6, -13.0),
+    (3.2, -13.0),
+    (2.0, -9.0),
+    (2.6, -9.0),
+    (3.2, -9.0),
+];
+
+/// Rückt ein Fluss von einem Weltstand zum nächsten gegen einen Hang, kommt dessen Kante überall an, auch wohin das Ufer
+/// nie kommt. Jeder weitere Stand misst sich am vorigen, nicht am ersten.
+#[test]
+fn a_wall_retreats_from_one_world_state_to_the_next() {
+    let world = Undercut::new("wand");
+    let state = |k: usize| world.state(220.0 * k as f64, Undercut::BY * k as f32, NOTHING, &[]);
+    let first = world.arrives(&[state(0), state(1)]);
+    for (d, z) in WALL {
+        let (by, when) = first(d, z);
+        assert!(by > 0.5 && when < 1.0, "Wand {d} neben dem Fluss, z = {z}: rückt um {by}, Kante bei {when}");
+    }
+    let (long, short) = (world.arrives(&[state(0), state(1), state(2)]), world.arrives(&[state(1), state(2)]));
+    for (d, z) in WALL.map(|(d, z)| (d + Undercut::BY, z)) {
+        let [(by, when), (_, alone)] = [long(d, z), short(d, z)];
+        assert!(by > 0.5 && when < 1.0 && (when - alone).abs() < 0.02, "({d}, {z}): Kante bei {when} statt {alone}");
+    }
+}
+
+/// Was Striche seit dem vorigen Stand bewegt haben, hat kein Fluss untergraben: Eine Grube neben ihm ist keine Wand, und
+/// aufgeschüttetes Land versteckt keine.
+#[test]
+fn strokes_neither_make_nor_hide_a_wall() {
+    let world = Undercut::new("strich");
+    const PIT: (f32, f32) = (3.4, 5.0);
+    let pit = |x: f32, z: f32| smoothstep(0.3, 0.8, (x - world.middle(PIT.1) - PIT.0).hypot(z - PIT.1)) - 1.0;
+    let raised = |_: f32, z: f32| 3.0 * smoothstep(-5.0, -7.0, z);
+    let next = |hand: Over, told: &[(&str, Over)]| world.state(220.0, Undercut::BY, hand, told);
+    let after = |state: Scene| world.arrives(&[world.state(0.0, 0.0, NOTHING, &[]), state]);
+    let plain = after(next(NOTHING, &[]));
+    let bank = plain(PIT.0, PIT.1).1;
+    assert!(bank > 1.3, "neben der Wand kommt schon das Ufer an: {bank}");
+    let untold = after(next(&pit, &[]))(PIT.0, PIT.1).1;
+    assert!(untold < 1.0, "der Test gräbt nicht tief genug: {untold}");
+    // Auch wenn ein Stand dazwischen, in der Pause, die Grube schon kennt.
+    let paused =
+        [world.state(0.0, 0.0, NOTHING, &[]), world.state(0.0, 0.0, &pit, &[("struck", &pit)]), next(&pit, &[])];
+    for dug in [after(next(&pit, &[("struck", &pit)])), world.arrives(&paused)] {
+        let when = dug(PIT.0, PIT.1).1;
+        assert!((when - bank).abs() < 0.1, "die Grube bricht bei {when} ab, das Ufer kommt bei {bank}");
+    }
+    let hidden = after(next(&raised, &[]));
+    assert!(WALL.iter().any(|&(d, z)| (hidden(d, z).1 - plain(d, z).1).abs() > 0.2), "der Test hebt nicht genug");
+    // Gegraben und wieder aufgefüllt bleibt nur der Abtrag.
+    for same in [after(next(&raised, &[("struck", &raised)])), after(next(NOTHING, &[("cut", &raised)]))] {
+        for (d, z) in WALL {
+            let [when, edge] = [same(d, z).1, plain(d, z).1];
+            assert!((when - edge).abs() < 0.05, "({d}, {z}): Kante bei {when} statt {edge}");
         }
     }
-    let bank = plain(3.4, PIT).1;
-    assert!(bank > 1.3, "neben der Wand kommt schon das Ufer an: {bank}");
-    let (dug, told) = (arrives(true, false)(3.4, PIT).1, arrives(true, true)(3.4, PIT).1);
-    assert!(dug < 1.0, "der Test gräbt nicht tief genug: {dug}");
-    assert!((told - bank).abs() < 0.1, "die Grube bricht bei {told} ab, das Ufer kommt bei {bank}");
-    std::fs::remove_dir_all(dir).unwrap();
 }

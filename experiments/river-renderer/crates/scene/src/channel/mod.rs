@@ -295,7 +295,11 @@ pub fn fields_with_floodplain(
         });
         let past = Past::new(scene, input, &rivers, true)?;
         let (year, born) = (scene.manifest.world.year, born(scene)?);
-        let cut = scene.buffers.get("cut").filter(|b| b.len() == input.n * input.n).map(|b| b.f32s()).transpose()?;
+        let strokes = |name| {
+            let field = scene.buffers.get(name).filter(|b| b.len() == input.n * input.n);
+            field.map(|b| b.f32s()).transpose()
+        };
+        let (cut, struck) = (strokes("cut")?, strokes("struck")?);
         let (arms, mut water, mut shown) = (past.arms.clone(), input.clone(), rivers.clone());
         let (send, receive) = std::sync::mpsc::channel();
         let aue = scope.spawn(move || {
@@ -308,10 +312,8 @@ pub fn fields_with_floodplain(
         let wet = memory.shown(year).map(|runs| opening::Wet::new(&water, runs));
         let was = memory.shown(year).map(|runs| drift::Before::new(&water, runs));
         let mut ground_was = memory.trade_ground(&water, year);
-        // Was der Pinsel abtrug, hat kein Fluss untergraben.
-        for (h, cut) in ground_was.iter_mut().zip(cut.iter().flatten()) {
-            *h -= cut;
-        }
+        // Was der Pinsel seither bewegt hat, war kein Fluss.
+        ground_was.iter_mut().zip(struck.iter().flatten()).for_each(|(h, by)| *h += by);
         let (still, opened) = std::thread::scope(|scope| {
             let still = scope.spawn(|| {
                 crate::step_back();

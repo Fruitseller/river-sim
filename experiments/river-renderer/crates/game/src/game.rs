@@ -1182,7 +1182,7 @@ impl Game {
                 Packet::Full { stamp, mut scene, .. } => {
                     self.latest = Some(stamp);
                     self.worlds.meet(stamp, Instant::now());
-                    (self.requested, self.parted) = (false, true);
+                    self.requested = false;
                     if self.shown.as_ref().is_some_and(|s| s.stamp.world != stamp.world) {
                         // Ein Strich endet mit seiner Welt.
                         (self.last_stroke, self.stroke, self.waiting) = (None, None, None);
@@ -1191,8 +1191,11 @@ impl Game {
                     let same = self.shown.as_ref().filter(|s| s.stamp.world == stamp.world);
                     // Ein volles Paket enthält alle Hiebe der Pakete vor ihm.
                     let cut = std::mem::take(&mut self.cut);
+                    let parted = std::mem::replace(&mut self.parted, true);
+                    let struck = self.strokes.last().filter(|_| !parted).map(|(_, s)| over_grid(s, &scene));
                     if same.is_some() {
-                        attach_cut(&mut scene, &cut);
+                        attach(&mut scene, "cut", &cut);
+                        attach(&mut scene, "struck", &struck.unwrap_or_default());
                     }
                     let carry = same.map(|s| s.renderer.carry());
                     self.worker.build(stamp, scene, self.size, carry);
@@ -1471,21 +1474,35 @@ fn add_cut(cut: &mut Vec<f32>, before: &[f32], after: &[f32], scale: f32) {
     }
 }
 
-/// Legt den Abtrag als Puffer `cut` in die Szene; ohne Abtrag fehlt er.
-fn attach_cut(scene: &mut scene::Scene, cut: &[f32]) {
+/// Ein Strich auf dem ganzen Raster, in Welteinheiten.
+fn over_grid(stroke: &Stroke, scene: &scene::Scene) -> Vec<f32> {
+    let (n, scale) = (scene.manifest.world.n, scene.manifest.world.height_scale);
+    let mut grid = vec![0.0; n * n];
+    let wide = stroke.max[0] - stroke.min[0];
+    for (row, by) in stroke.by.chunks_exact(wide).enumerate() {
+        let from = (stroke.min[1] + row) * n + stroke.min[0];
+        grid[from..from + wide].iter_mut().zip(by).for_each(|(sum, by)| *sum = by * scale);
+    }
+    grid
+}
+
+/// Legt der Szene bei, was Striche bewegt haben; haben sie es nicht, fehlt der Puffer. `cut`: Abtrag, bis ihn ein Stand
+/// zeigt. `struck`: mit Vorzeichen, seit dem vorigen Stand, auch wenn der verworfen wurde: Seine Höhen kennt
+/// `scene::Memory` schon.
+fn attach(scene: &mut scene::Scene, name: &str, by: &[f32]) {
     let n = scene.manifest.world.n;
-    if cut.len() != n * n || cut.iter().all(|c| *c == 0.0) {
+    if by.len() != n * n || by.iter().all(|by| *by == 0.0) {
         return;
     }
     let buffer = scene::Buffer {
-        name: "cut".into(),
+        name: name.into(),
         dtype: scene::DType::F32,
         shape: vec![n, n],
-        bytes: bytemuck::cast_slice(cut).to_vec(),
+        bytes: bytemuck::cast_slice(by).to_vec(),
         source: "frame".into(),
-        desc: "Abtrag durch Pinselstriche seit dem vorigen Stand (Welteinheiten)".into(),
+        desc: "Von Strichen bewegt (Welteinheiten)".into(),
     };
-    scene.buffers.insert("cut".into(), buffer);
+    scene.buffers.insert(name.into(), buffer);
 }
 
 #[cfg(test)]
@@ -1568,11 +1585,11 @@ mod tests {
             v
         };
         add_cut(&mut cut, &level(0.5), &level(0.6), 24.0);
-        attach_cut(&mut scene, &cut);
+        attach(&mut scene, "cut", &cut);
         assert!(!scene.buffers.contains_key("cut"));
         add_cut(&mut cut, &level(0.6), &level(0.5), 24.0);
         add_cut(&mut cut, &level(0.5), &level(0.4), 24.0);
-        attach_cut(&mut scene, &cut);
+        attach(&mut scene, "cut", &cut);
         let got = scene.buffer("cut").unwrap().f32s().unwrap();
         assert!((got[7] - 4.8).abs() < 1e-4 && got.iter().sum::<f32>() == got[7], "{}", got[7]);
     }
@@ -2636,6 +2653,57 @@ mod tests {
             let dug = 0.01 * state as f32 * scale;
             assert!((cut - dug).abs() < 1e-3 && (struck + dug).abs() < 1e-3, "Strich {state}: {cut}, {struck}");
         }
+        let _ = std::fs::remove_file(log);
+    }
+
+    /// Jeder Stand erfährt, was Striche seit dem vorigen bewegten, mit Vorzeichen. Der Nachfolger eines verworfenen kennt
+    /// dessen Striche schon: Sie stecken in den Höhen, an die sich die Szene erinnert. Der Abtrag für die Trübung
+    /// zählt dagegen, bis ihn ein Stand zeigt.
+    #[test]
+    fn a_state_learns_what_strokes_moved_since_the_one_before() {
+        let Some(_turn) = crate::gpu_turn() else { return };
+        let scene = island("bewegt");
+        let (scale, sea) = (scene.manifest.world.height_scale, scene.manifest.world.sea_level);
+        let mut heights = scene.buffer("heights").unwrap().f32s().unwrap();
+        let land = heights.iter().position(|h| *h > sea + 0.1).unwrap();
+        let (mut game, packets, log) = playing(scene, "bewegt");
+        let mut state = 0;
+        let mut strike = |game: &mut Game, by: f32| {
+            state += 1;
+            heights[land] += by / scale;
+            let (stamp, trigger) = (Stamp { world: 1, state, year: 0.0 }, Trigger::Stroke);
+            let heights = heights.clone().into();
+            packets.send(Packet::Fast { stamp, trigger, heights, filled: None, fields: Vec::new() }).unwrap();
+            game.receive();
+        };
+        // Baut den nächsten Stand und gibt ihn samt dem Inhalt beider Puffer heraus.
+        let build = |game: &mut Game, state: u64| {
+            let stamp = Stamp { world: 1, state, year: 0.0 };
+            packets.send(Packet::Full { stamp, trigger: Trigger::Stroke, scene: island("bewegt") }).unwrap();
+            let end = Instant::now() + Duration::from_secs(60);
+            while game.ready.is_none() {
+                assert!(Instant::now() < end && game.failed.is_none(), "kein Stand: {:?}", game.failed);
+                game.receive();
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let built = game.ready.take().unwrap();
+            let held = |name: &str| built.renderer.scene().buffer(name).map_or(0.0, |b| b.f32s().unwrap()[land]);
+            let held = ["cut", "struck"].map(held);
+            (built, held)
+        };
+        let same = |a: [f32; 2], b: [f32; 2]| (0..2).all(|k| (a[k] - b[k]).abs() < 1e-3);
+        for by in [-0.5, 0.2] {
+            strike(&mut game, by);
+        }
+        let (first, held) = build(&mut game, 2);
+        assert!(same(held, [0.5, -0.3]), "erster Stand: {held:?}");
+        strike(&mut game, -0.4);
+        game.discard(first);
+        let (second, held) = build(&mut game, 3);
+        assert!(same(held, [0.9, -0.4]), "nach dem verworfenen: {held:?}");
+        game.install(second);
+        let (_, held) = build(&mut game, 4);
+        assert!(same(held, [0.0; 2]), "ohne Strich: {held:?}");
         let _ = std::fs::remove_file(log);
     }
 

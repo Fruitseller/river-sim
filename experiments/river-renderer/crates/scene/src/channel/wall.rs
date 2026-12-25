@@ -16,7 +16,7 @@ const EDGE: f32 = 0.12;
 const STEPS: usize = 16;
 
 /// Je Sim-Zelle die Ankunft der Kante (Anteil des Wegs) und 1, wo eine Wand weicht. Leer, wenn keine es tut.
-/// `was`: Höhen des vorigen Stands samt dem, was der Pinsel seither abtrug, leer ohne; `drift`: `drift::field`.
+/// `was`: Höhen des vorigen Stands samt dem, was Striche seither bewegten, leer ohne; `drift`: `drift::field`.
 pub(super) fn field(input: &Input, was: &[f32], drift: &[[f32; 5]]) -> Vec<[f32; 2]> {
     if was.len() != input.h.len() || drift.is_empty() {
         return Vec::new();
