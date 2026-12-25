@@ -32,7 +32,7 @@ impl Presence {
             #[cfg(target_os = "macos")]
             activity: None,
             #[cfg(target_os = "macos")]
-            window: mac::ns_window(window),
+            window: mac::ns_window(window).inspect(|w| mac::ask_before_quitting(w)),
             covered: false,
         }
     }
@@ -83,8 +83,10 @@ impl Drop for Presence {
 #[cfg(target_os = "macos")]
 mod mac {
     use objc2::rc::Retained;
-    use objc2_app_kit::{NSView, NSWindow, NSWindowOcclusionState};
-    use objc2_foundation::{NSActivityOptions, NSObject, NSProcessInfo, NSString};
+    use objc2::runtime::AnyObject;
+    use objc2::sel;
+    use objc2_app_kit::{NSApplication, NSView, NSWindow, NSWindowOcclusionState};
+    use objc2_foundation::{MainThreadMarker, NSActivityOptions, NSObject, NSProcessInfo, NSString};
     use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use winit::window::Window;
 
@@ -98,6 +100,30 @@ mod mac {
         // SAFETY: winit gibt die lebende Ansicht des Fensters heraus, gerufen auf dem Hauptfaden.
         let view: &NSView = unsafe { handle.ns_view.cast().as_ref() };
         view.window()
+    }
+
+    /// Cmd+Q tut, was der rote Knopf tut. Der Menüeintrag von winit ruft sonst `terminate:`, und das
+    /// Programm endet ohne die Frage nach dem Speichern. Ziel ist das Delegate, nicht das Fenster:
+    /// `performClose:` ist für ein minimiertes Fenster nicht zugesagt.
+    pub fn ask_before_quitting(window: &NSWindow) {
+        let Some(main) = MainThreadMarker::new() else { return };
+        // SAFETY: gewöhnliche Aufrufe auf dem Hauptfaden. Das Delegate ist ein Objekt und lebt so
+        // lange wie das Fenster; `windowShouldClose:` nimmt den Absender.
+        unsafe {
+            let menu = NSApplication::sharedApplication(main)
+                .mainMenu()
+                .filter(|m| m.numberOfItems() > 0)
+                .and_then(|m| m.itemAtIndex(0))
+                .and_then(|i| i.submenu());
+            let (Some(menu), Some(delegate)) = (menu, window.delegate()) else { return };
+            let delegate: Retained<AnyObject> = Retained::cast(delegate);
+            for item in (0..menu.numberOfItems()).filter_map(|i| menu.itemAtIndex(i)) {
+                if item.action() == Some(sel!(terminate:)) {
+                    item.setTarget(Some(&delegate));
+                    item.setAction(Some(sel!(windowShouldClose:)));
+                }
+            }
+        }
     }
 
     pub fn seen(window: &NSWindow) -> bool {

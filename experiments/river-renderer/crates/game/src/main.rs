@@ -320,12 +320,6 @@ fn main() -> anyhow::Result<()> {
         event_loop.set_control_flow(ControlFlow::Poll);
         let mut app = App { script: options.script(), options, state: None, error: None };
         event_loop.run_app(&mut app)?;
-        if let Some(s) = &mut app.state {
-            if app.options.memory {
-                s.game.report_memory();
-            }
-            s.game.finish();
-        }
         if let Some(e) = app.error {
             return Err(e);
         }
@@ -507,7 +501,7 @@ impl ApplicationHandler for App {
     fn window_event(&mut self, el: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         let Some(s) = self.state.as_mut() else { return };
         match event {
-            WindowEvent::CloseRequested => el.exit(),
+            WindowEvent::CloseRequested => s.close(self.script.is_some()),
             WindowEvent::RedrawRequested => {
                 // Vor allem anderen: Was danach kommt, gehört zum nächsten Bild.
                 if let Some(pace) = &mut s.game.pace {
@@ -532,6 +526,17 @@ impl ApplicationHandler for App {
         }
         if s.quit {
             el.exit();
+        }
+    }
+
+    /// Endet mit dem Programm, nicht mit `main`: Beim Beenden aus dem Dock und beim Abmelden kehrt
+    /// `run_app` unter macOS nicht zurück, und ein eben gedrücktes F5 bliebe ungeschrieben.
+    fn exiting(&mut self, _: &ActiveEventLoop) {
+        if let Some(s) = &mut self.state {
+            if self.options.memory {
+                s.game.report_memory();
+            }
+            s.game.finish();
         }
     }
 
@@ -605,6 +610,17 @@ impl State {
             counted: (0, Instant::now()),
             quit: false,
         })
+    }
+
+    /// Der rote Knopf und Cmd+Q. Die Frage braucht ein Fenster, das zu sehen ist.
+    fn close(&mut self, scripted: bool) {
+        match if scripted { Some(Request::Quit) } else { self.ui.close(&self.game.hud()) } {
+            Some(wanted) => self.request(wanted),
+            None => {
+                self.window.set_minimized(false);
+                self.window.focus_window();
+            }
+        }
     }
 
     /// `scripted`: Ein Ablauf spielt, der Mensch darf nur schließen.

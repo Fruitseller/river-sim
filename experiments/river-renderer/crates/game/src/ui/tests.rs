@@ -515,6 +515,31 @@ fn nothing_else_starts_during_a_jump() {
 }
 
 #[test]
+fn closing_the_window_asks_first() {
+    let mut b = Bench::usual();
+    // Hilfe, ein Zeitsprung und die ausgeblendete Oberfläche halten die Frage nicht auf.
+    b.click("Hilfe");
+    b.hud.jump = Some(leap(0.4, 100.0));
+    assert_eq!(b.ui.close(&b.hud), None);
+    assert!(b.ui.asking() && !b.ui.state.help);
+    b.settle();
+    assert_eq!(b.click("Zurück"), []);
+    assert!(!b.ui.asking());
+    b.hud.jump = None;
+    b.ui.toggle_hidden();
+    assert_eq!(b.ui.close(&b.hud), None);
+    b.settle();
+    // Noch einmal schließen ist keine Antwort.
+    assert_eq!(b.ui.close(&b.hud), None);
+    assert!(b.ui.asking());
+    b.settle();
+    assert_eq!(b.click("Speichern und beenden"), [Request::Act(Action::Leave)]);
+    // Ohne Welt gibt es nichts zu verlieren.
+    b.hud.ready = false;
+    assert_eq!(b.ui.close(&b.hud), Some(Request::Quit));
+}
+
+#[test]
 fn escape_leads_back_step_by_step() {
     let mut b = Bench::usual();
     b.click("Hilfe");

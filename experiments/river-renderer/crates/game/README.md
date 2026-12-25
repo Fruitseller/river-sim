@@ -38,6 +38,10 @@ neue Insel und kein Spielstand.
 | `G` | Wind: normal, Sturm, still, leicht |
 | `B` | Pinselring zeigen, verbergen |
 | Esc | schließt, was offen ist, dann bricht es den Zeitsprung ab, dann fragt es nach dem Beenden |
+| Fenster schließen, Cmd+Q | fragt sofort nach dem Beenden |
+
+„Beenden“ im Dock und das Abmelden fragen nicht: Das Spiel schreibt dann nur zu Ende, was mit F5 oder
+„Speichern und beenden“ schon verlangt war.
 
 **Eingreifen und zuschauen.** Mit Oberfläche greift der Spieler ein: Der Pinsel steht immer im Bild,
 auch im Zeitraffer und bei ruhender Maus. So ist vor jedem Klick zu sehen, was er träfe. `Tab` nimmt

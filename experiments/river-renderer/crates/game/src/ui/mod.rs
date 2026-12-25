@@ -309,6 +309,17 @@ impl Ui {
         None
     }
 
+    /// Der rote Knopf und Cmd+Q fragen sofort, was auch offen ist und läuft. Steht die Frage
+    /// schon, bleibt sie stehen: Ein Doppelklick auf den Knopf kostet keine Welt.
+    pub fn close(&mut self, hud: &Hud) -> Option<Request> {
+        if !hud.ready {
+            return Some(Request::Quit);
+        }
+        let s = &mut self.state;
+        (s.leaving, s.help, s.menu, self.hidden) = (true, false, None, false);
+        None
+    }
+
     /// Fragt „Beenden?" gerade? Dann gelten keine anderen Tasten.
     pub fn asking(&self) -> bool {
         self.state.leaving
