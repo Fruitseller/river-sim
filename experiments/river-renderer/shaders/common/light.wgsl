@@ -779,24 +779,22 @@ fn scene_cone(heights: texture_2d<f32>, bounds: texture_2d<f32>, origin: vec3<f3
     }
     if (slope > low) {
         let blur = spread * stretch * f32(textureDimensions(field_rad).x) / frame.field_rect.w;
-        let before = air_between(origin);
         if (under.x > 0.0) {
-            light += under.x * cone_land(origin, before, go, under.y / under.x, low + 0.5 * under.x, blur);
+            light += under.x * cone_land(origin, go, under.y / under.x, low + 0.5 * under.x, blur);
         }
         if (over.x > 0.0) {
-            light += over.x * cone_land(origin, before, go, over.y / over.x, middle + 0.5 * over.x, blur);
+            light += over.x * cone_land(origin, go, over.y / over.x, middle + 0.5 * over.x, blur);
         }
     }
     return light / (high - low);
 }
 
-// Land, das `scene_cone` in der Entfernung `r` unter `slope` sieht. `before`: Luft bis `origin`, `blur`: Breite des
-// Kegels je Entfernung (Texel).
-fn cone_land(origin: vec3<f32>, before: Air, go: vec2<f32>, r: f32, slope: f32, blur: f32) -> vec3<f32> {
+// Land, das `scene_cone` in der Entfernung `r` unter `slope` sieht. `blur`: Breite des Kegels je Entfernung (Texel).
+fn cone_land(origin: vec3<f32>, go: vec2<f32>, r: f32, slope: f32, blur: f32) -> vec3<f32> {
     let hit = origin + r * vec3<f32>(go.x, slope, go.y);
     let color = rad_at(sim_uv(hit.xz), log2(max(r * blur, 1.0))).rgb * shower_ground(hit);
     // Ohne die Luft dazwischen stünde der Kamm im Spiegel dunkler und schärfer als der echte darüber.
-    return apply_air_mirrored(color, before, hit);
+    return apply_air_mirrored(color, origin, hit);
 }
 
 // Strecke bis zum Gelände, −1 = verfehlt. Ein Strahl der Öffnung `spread` (rad) prüft das

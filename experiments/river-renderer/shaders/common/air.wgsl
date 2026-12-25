@@ -61,9 +61,12 @@ fn air_between(world: vec3<f32>) -> Air {
     return Air(mix(vec3<f32>(1.0), t, before), s * before);
 }
 
-// Luft auf dem Weg vom Spiegel zum gespiegelten Ort: was der Blick auf `far` mehr durchquert als der
-// auf den Spiegel (`a`).
-fn apply_air_mirrored(color: vec3<f32>, a: Air, far: vec3<f32>) -> vec3<f32> {
+// Luft auf dem Weg vom Spiegel (`near`) zum gespiegelten Ort: was der Blick auf `far` hinter der Entfernung des
+// Spiegels noch durchquert. Beide Abgriffe liegen auf DIESEM Blick: Der Blick auf den Spiegel streut weniger, wenn die
+// Sonne hinter dem Berg steht, und die Differenz der beiden zählte das als Dunst vor dem Berg.
+fn apply_air_mirrored(color: vec3<f32>, near: vec3<f32>, far: vec3<f32>) -> vec3<f32> {
+    let cam = frame.camera_pos.xyz;
+    let a = air_between(mix(cam, far, min(distance(near, cam) / distance(far, cam), 1.0)));
     let b = air_between(far);
     let left = max(a.transmit, vec3<f32>(1e-3));
     return color * min(b.transmit / left, vec3<f32>(1.0)) + max(b.scatter - a.scatter, vec3<f32>(0.0)) / left;
