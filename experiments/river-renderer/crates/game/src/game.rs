@@ -1483,7 +1483,7 @@ impl Game {
                         if what == Failed::Save {
                             self.journal.error(&e)
                         } else {
-                            self.journal.say(&e)
+                            self.journal.say(format!("Fehler: {e}"))
                         }
                         self.worlds.failed(what, e, &self.facts());
                     }

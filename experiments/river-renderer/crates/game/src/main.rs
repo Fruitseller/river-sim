@@ -102,7 +102,7 @@ Bedienung (im Spiel: H)
   B                 Pinselring zeigen/verbergen       I          Zwischenbilder an/aus (experimentell)
 Spielstand: ein Platz im Datenordner des Systems (RR_SAVES = anderer Ordner), daneben
             bis zu sieben Sicherungen, die das Spiel selbst schreibt (Menü Zeitsprung)
-Protokoll der Bildzeiten: ~/Library/Logs/RiverSim/frames.log, mit --out im Ordner der Bilder (RR_LOG = andere Datei)";
+Protokoll der Bildzeiten: ~/Library/Logs/RiverSim/frames.log, ohne Fenster im Ordner der Bilder (RR_LOG = andere Datei)";
 
 /// Ein Prüfablauf gibt auf, wenn ihn so lange niemand sehen kann: Was macOS dann misst, ist
 /// gedrosselt.
@@ -307,8 +307,10 @@ impl Options {
     }
 
     fn log(&self) -> PathBuf {
+        // Stehen mehrere Ziele da, gilt das des Ablaufs, den `run` wählt.
         let still = self.still.as_ref().map(|s| &s.out);
-        renderer::resources::log_file(self.out.as_ref().or(still).map(PathBuf::as_path))
+        let sequence = self.sequence.as_ref().map(|s| &s.out);
+        renderer::resources::log_file(still.or(sequence).or(self.out.as_ref()).map(PathBuf::as_path))
     }
 
     fn game(
@@ -1337,7 +1339,7 @@ mod tests {
         }
     }
 
-    /// Bilder ohne Fenster führen ihr Protokoll neben sich, `--out` wie `--still`.
+    /// Bilder ohne Fenster führen ihr Protokoll neben sich, `--out` wie `--still` und `--between`.
     #[test]
     fn every_run_without_a_window_logs_next_to_its_pictures() {
         let own = |out: &str| renderer::resources::log_file(Some(std::path::Path::new(out)));
@@ -1346,6 +1348,8 @@ mod tests {
             ("--demo bilder", own("bilder")),
             ("--lapse 5 --out film", own("film")),
             ("szene --still einzeln", own("einzeln")),
+            ("szene --between folge", own("folge")),
+            ("szene --still einzeln --out film", own("einzeln")),
         ] {
             assert_eq!(Options::parse(text.split(' ').map(String::from)).unwrap().log(), log, "{text}");
         }
