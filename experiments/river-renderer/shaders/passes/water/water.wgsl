@@ -887,18 +887,22 @@ fn water_sun(e: vec3<f32>, uv: vec2<f32>, from_coast: f32) -> f32 {
 // Bergschatten im Meer, weich über `SEA_SHADE` Höhe. Stufe 4 mittelt Schattenhöhen, vor der Küste auch die
 // des Landes selbst. Hart verglichen lief dort rings um die Insel eine dunkle Linie, eine Kante je Abgriff. Weich
 // bleibt nur eine leichte Abdunklung.
-const SEA_SHADE: f32 = 0.5;
+const SEA_SHADE: f32 = 1.0;
 
 fn soft_land_sun(p: vec3<f32>) -> f32 {
     let y = sun_query_y(p);
-    let h = sun_heights(p.xz, 4.0);
-    let v = smoothstep(-SEA_SHADE, SEA_SHADE, y - 0.5 * (h.y + h.z));
+    let v = soft_above(sun_heights(p.xz, 4.0), y);
     let left = then_left();
     if (left <= 0.0) {
         return v;
     }
-    let g = sun_heights_of(then_sun_h, p.xz, 4.0);
-    return mix(v, smoothstep(-SEA_SHADE, SEA_SHADE, then_query_y(p.xz, y) - 0.5 * (g.y + g.z)), left);
+    return mix(v, soft_above(sun_heights_of(then_sun_h, p.xz, 4.0), then_query_y(p.xz, y)), left);
+}
+
+// Ab der Schattenhöhe volle Sonne, der Übergang liegt ganz darunter: Im Flachen steht die Schattenhöhe des
+// besonnten Grunds dicht unter dem Spiegel, ein Übergang um sie herum verdunkelte es überall.
+fn soft_above(h: vec4<f32>, y: f32) -> f32 {
+    return smoothstep(-SEA_SHADE, 0.0, y - 0.5 * (h.y + h.z));
 }
 
 // Himmel und Abpraller auf der waagrechten Fläche, EINMAL je Pixel: Wasserkörper, Grund,
