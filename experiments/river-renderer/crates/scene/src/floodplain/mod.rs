@@ -5,7 +5,7 @@
 //! (`form`). Die Uferwälle selbst entstehen erst beim Lesen:
 //! `shaders/common/aue.wgsl`, in Rust gespiegelt in `read`. `check` misst, ob sich
 //! der frühere Lauf aus der Höhe allein ablesen lässt. Zwischen zwei Weltständen gleiten die
-//! Felder (`memory`), wie viel dabei springt, zählt `examples/aue-folge.rs`.
+//! Felder (`memory`).
 //!
 //! | Feld | Format | Kanäle |
 //! | --- | --- | --- |
