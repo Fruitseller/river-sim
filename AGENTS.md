@@ -78,7 +78,8 @@ swift test -c release --package-path SimCore --filter testBraidingBuildsBars   #
 
   ```sh
   docker run --rm -v "$PWD":/src:ro -v rs-build:/build swift:6.3.3-jammy bash -c \
-      "cd /src && swift test -c release --package-path SimCore --scratch-path /build"
+      "cd /src && swift test -c release --package-path SimCore --scratch-path /build \
+       --filter <methode>"
   ```
 
   Kippt ein Mechanik-Wächter nur dort, wird gepinnt (§ Konfiguration, Testkonfigs), nicht die
@@ -125,8 +126,8 @@ Zeit**, und eigene Artefakte danach löschen. Regeln und Aufräum-Skript:
 `experiments/river-renderer/README.md` § Ressourcen.
 
 - **Allein (`RR_MESSUNG=1`) läuft nur, was es braucht:** Zeitmessungen, GPU-Tests und Bildvergleiche
-  mit Toleranz. Builds, clippy und Tests ohne GPU melden sich mit `RR_PARALLEL=1` an. Als Messung
-  angemeldet, sperrt die SimCore-Suite den ganzen Rechner und nutzt davon zwei bis drei Kerne.
+  mit Toleranz. Builds, clippy und Tests ohne GPU melden sich mit `RR_PARALLEL=1` an, auch die
+  SimCore-Suite: Sie nie als Messung anmelden, sonst wartet der ganze Rechner auf sie.
 - **Jeder parallele Job hat seinen eigenen Build-Ordner und Arbeitsbaum.** Gegenproben ändern
   Quellen, und ein zweiter Lauf daneben prüfte dann den falschen Stand.
 - **Im Hintergrund warten:** Lange Läufe im Hintergrund starten, weiterarbeiten und sich vom Ende
@@ -171,8 +172,9 @@ einer eigenen Datei, ein Pfadfilter in `ci.yml` träfe den Pflicht-Check mit.
   (Faustregel: ab 16 GB RAM), erst lokal bauen und gezielt testen. Auf der agentbox (7,8 GB) ist CI
   die Verifikationsebene für schwere Builds: committen, dann
   `~/git/agentbox/bin/ci-verify.sh <task> --watch` (pusht, stellt den Draft-PR sicher, wartet auf die
-  Checks, druckt bei Rot das Log-Ende). Die SimCore-Suite ist überall erlaubt
-  (Teil 1 allein braucht in der Spitze 2,2 GB).
+  Checks, druckt bei Rot das Log-Ende). Für die SimCore-Suite reicht der
+  Speicher überall (Teil 1 allein braucht in der Spitze 2,2 GB). Wann sie lokal voll läuft, steht
+  in § Sim-Kern testen.
 
 ## Architektur
 
