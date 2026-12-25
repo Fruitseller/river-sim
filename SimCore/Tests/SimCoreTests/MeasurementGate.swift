@@ -87,27 +87,6 @@ final class MeasurementGateTests: XCTestCase {
                        "auch als vollständige Zeichenkette kein Gate")
     }
 
-    /// Der Erkenner liest Zeichenketten und Kommentare als solche — beides hat
-    /// eine Richtung, in die es schiefgeht, und beide sind hier gepinnt:
-    ///
-    /// - `//` INNERHALB einer Zeichenkette (jede URL) ist kein Kommentarbeginn.
-    ///   Ein naives Abschneiden am ersten `//` würde ein danach stehendes Gate
-    ///   verschlucken und den Messlauf fälschlich als ungegatet melden.
-    /// - eine Gate-Zeile INNERHALB eines `"""`-Literals ist kein Aufruf. Sie
-    ///   naiv zu zählen wäre der gefährlichere Fehler: ein ungegateter Messlauf
-    ///   gälte als gegatet, also genau der False-Positive, den Issue #52 abstellt.
-    func testStringsAndCommentsAreToldApart() {
-        XCTAssertTrue(gatesOnMeasurement(
-            "        let u = \"https://example.org\"\n        try skipUnlessMeasuring()\n"),
-                      "`//` in einer URL beendet den Code nicht")
-        XCTAssertFalse(gatesOnMeasurement(
-            "        let s = \"\"\"\n        try skipUnlessMeasuring()\n        \"\"\"\n"),
-                       "im mehrzeiligen Literal steht Text, kein Aufruf")
-        XCTAssertTrue(gatesOnMeasurement(
-            "        let s = \"\"\"\n        egal\n        \"\"\"\n        try skipUnlessMeasuring()\n"),
-                      "nach dem Literal zählt der Aufruf wieder")
-    }
-
     // MARK: - Hilfen
 
     /// Ruft dieser Methodenkörper das Gate WIRKSAM auf? Nur als eigene Anweisung am

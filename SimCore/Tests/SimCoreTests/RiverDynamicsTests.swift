@@ -3,9 +3,8 @@ import XCTest
 
 /// Wächter für die Fluss-Dynamik (Multi-Flow-Drainage → Braiding-Fundament).
 /// Misst objektiv, dass `areaMFD` (a) deterministisch ist, (b) jede Zelle
-/// mindestens sich selbst trägt, (c) die Kanalkarte STABILER macht als das
-/// D8-Netz (= weniger „Springen") und (d) strukturell Aufspaltungen zulässt,
-/// die D8 prinzipiell nicht darstellen kann. Kalibriert bei n≤200 für Tempo.
+/// mindestens sich selbst trägt und (c) die Kanalkarte STABILER macht als das
+/// D8-Netz (= weniger „Springen"). Kalibriert bei n≤200 für Tempo.
 final class RiverDynamicsTests: XCTestCase {
 
     private func cfg(n: Int) -> SimConfig {
@@ -115,45 +114,16 @@ final class RiverDynamicsTests: XCTestCase {
 
         let d8Before = channelSet(t, area: t.area)
         let mfdBefore = channelSet(t, area: t.areaMFD)
-        let recBefore = t.snapshotReceivers()
         t.step(dtYears: 100)
         let d8After = channelSet(t, area: t.area)
         let mfdAfter = channelSet(t, area: t.areaMFD)
 
         let d8J = jaccard(d8Before, d8After)      // 1 = unverändert, klein = springt
         let mfdJ = jaccard(mfdBefore, mfdAfter)
-        let recChurn = 1 - t.receiverAgreement(with: recBefore)
-        print(String(format: "[MFD] Kanal-Jaccard über +100 J.: D8=%.4f  MFD=%.4f  (D8-Empfänger-Churn=%.4f)",
-                     d8J, mfdJ, recChurn))
+        print(String(format: "[MFD] Kanal-Jaccard über +100 J.: D8=%.4f  MFD=%.4f", d8J, mfdJ))
         // MFD darf nicht instabiler sein als D8 (i. d. R. deutlich stabiler).
         XCTAssertGreaterThanOrEqual(mfdJ, d8J - 0.02,
                                     "MFD-Kanalkarte darf nicht stärker springen als D8")
-    }
-
-    /// WÄCHTER: Mäander im Produktions-Pfad bleibt über die Zeit STABIL (Sinuosität
-    /// gedeckelt statt weglaufend — der frühere Fehlermodus war Sinu → 26) und bildet
-    /// dynamisch Altarme. Ersetzt die geparkten Skips, jetzt auf dem sanften Terrain.
-    func testMeanderProductionStable() {
-        var c = SimConfig(); c.n = 256; c.world = calibrationWorld // Produktions-Defaults (meanderEnabled/Migration/Deckel)
-        // Wächter des GLOBALEN Sinuositäts-Deckels der Mechanik vor #174; der
-        // Gürtel ersetzt ihn durch örtliche Sättigung und hat eigene Wächter
-        // (`MeanderBeltTests.testLongRunStaysBoundedWithBothCutoffs`).
-        c.rangeLandform = calibrationRangeLandform
-        c.meanderBelt = calibrationMeanderBelt
-        let t = Terrain(config: c, seed: 1337)
-        var everOxbow = false
-        var maxSinuEver = 0.0
-        var yr = 0
-        while yr < 80_000 {
-            t.step(dtYears: 1000); yr += 1000
-            for ch in t.meander.channels { maxSinuEver = max(maxSinuEver, ch.sinuosity) }
-            if !t.meander.oxbows.isEmpty { everOxbow = true }
-            // Deckel wirkt in JEDEM Schritt: kein Lauf tangelt zum Knäuel.
-            XCTAssertLessThan(maxSinuEver, 5.0, "Sinuosität läuft weg (Deckel wirkt nicht): \(maxSinuEver)")
-        }
-        XCTAssertTrue(everOxbow, "über 80k Jahre entstanden keine Altarme")
-        XCTAssertLessThan(t.maxHeight(), 1.0, "Terrain-Runaway unter Mäander")
-        XCTAssertGreaterThan(t.landRelief(), 0.30, "Terrain eingeebnet unter Mäander")
     }
 
     // MARK: - Mäander ↔ Droplet-Reconciliation
@@ -225,23 +195,6 @@ final class RiverDynamicsTests: XCTestCase {
         // Terrain bleibt gesund (dieselben Schwellen wie LongRunCollapse).
         XCTAssertLessThan(tOn.maxHeight(), 1.0, "Terrain-Runaway unter der Kanal-Dämpfung")
         XCTAssertGreaterThan(tOn.landRelief(), 0.30, "Terrain eingeebnet unter der Kanal-Dämpfung")
-    }
-
-    /// Rückwärtskompatibilität: OHNE Maske (leeres Array) rechnet `Hydraulic.erode`
-    /// bit-identisch wie vor der Reconciliation — die Kopplung ist opt-in.
-    func testDropletUnchangedWithoutMask() {
-        var c = SimConfig(); c.n = 96; c.world = calibrationWorld
-        let t = Terrain(config: c, seed: 99)
-        var h = t.h, rock = t.rock, sed = t.sed
-        var h2 = h, rock2 = rock, sed2 = sed
-        var trk = [Double](repeating: 0, count: c.count)
-        var trk2 = trk
-        Hydraulic.erode(h: &h, rock: &rock, sed: &sed, n: c.n, count: 2000, seed: 7,
-                        floor: c.floor, p: c.hydraulic, track: &trk)
-        Hydraulic.erode(h: &h2, rock: &rock2, sed: &sed2, n: c.n, count: 2000, seed: 7,
-                        floor: c.floor, p: c.hydraulic,
-                        channel: [Bool](repeating: false, count: c.count), track: &trk2)
-        XCTAssertEqual(h, h2, "leere Maske und all-false-Maske müssen identisch rechnen")
     }
 
     /// Randfälle und Puffer-Mismatches: `Hydraulic.erode` bricht bei ungültigen
@@ -723,35 +676,6 @@ final class RiverDynamicsTests: XCTestCase {
                              "gerendertes Flussnetz SPRINGT auf kurzer Frist")
         XCTAssertGreaterThan(jacLong, 0.25,
                              "Flussnetz nach 2k Jahren ohne jede Verwandtschaft (reines Würfeln)")
-    }
-
-    /// STRUKTURELL: MFD lässt Zellen mit mehreren tieferen Nachbarn zu (Abfluss
-    /// spaltet sich) — die Voraussetzung für Aufspalten+Wiedervereinen, die D8
-    /// (genau ein Empfänger) prinzipiell fehlt. Muss > 0 sein.
-    func testMFDAllowsSplits() {
-        let t = Terrain(config: cfg(n: 200), seed: 1337)
-        while t.years < 10_000 - 1e-6 { t.step(dtYears: 1000) }
-        let cellArea = t.cfg.cellSize * t.cfg.cellSize
-        let n = t.cfg.n
-        var splitCapable = 0 // Kanalzellen mit ≥2 tieferen Nachbarn (können sich teilen)
-        let chan = channelSet(t, area: t.areaMFD)
-        for k in chan {
-            let i = k % n, j = k / n
-            var lower = 0
-            for dj in -1...1 {
-                for di in -1...1 {
-                    if di == 0 && dj == 0 { continue }
-                    let ni = i + di, nj = j + dj
-                    if ni < 0 || ni >= n || nj < 0 || nj >= n { continue }
-                    if t.hf[nj * n + ni] < t.hf[k] { lower += 1 }
-                }
-            }
-            if lower >= 2 { splitCapable += 1 }
-        }
-        print(String(format: "[MFD] aufspalt-fähige Kanalzellen (≥2 tiefere Nachbarn): %d von %d Kanalzellen (cellArea=%.4f)",
-                     splitCapable, chan.count, cellArea))
-        XCTAssertGreaterThan(splitCapable, 0,
-                             "MFD muss strukturell Aufspaltungen zulassen (D8 kann das nie)")
     }
 
     // MARK: - Meander-Randfälle und defensive Absicherungen

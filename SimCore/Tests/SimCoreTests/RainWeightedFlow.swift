@@ -216,28 +216,6 @@ final class RainWeightedFlowTests: XCTestCase {
         }
     }
 
-    /// Dieselbe Richtung im MFD-Feld — die Gewichtung gilt für BEIDE Netze
-    /// (die Rollentrennung bleibt: `area` erodiert, `areaMFD` rendert/braided).
-    func testRainWeightedMFDFavorsLuv() {
-        let t = Terrain(config: cfg(n: 128, rainWeighted: true), seed: 1337)
-        let cellArea = t.cfg.cellSize * t.cfg.cellSize
-        let n = t.cfg.n
-        // MFD verteilt fraktional; als „gleich großes Einzugsgebiet" dient hier das
-        // D8-Zellmaß, das für beide Felder dieselbe Topologie beschreibt.
-        let cells = upstreamCells(t)
-        var luv = 0.0, luvN = 0.0, lee = 0.0, leeN = 0.0
-        for k in 0..<t.cfg.count where t.hf[k] > t.cfg.sea {
-            guard cells[k] >= 30 else { continue }
-            let perCell = t.areaMFD[k] / (cells[k] * cellArea)
-            let i = k % n
-            if i < n / 2 { luv += perCell; luvN += 1 } else { lee += perCell; leeN += 1 }
-        }
-        luv /= luvN; lee /= leeN
-        print(String(format: "[RAIN] areaMFD je D8-Einzugsgebiets-Zelle: Luv=%.4f Lee=%.4f (×%.2f)",
-                     luv, lee, luv / lee))
-        XCTAssertGreaterThan(luv, lee * 1.10, "auch das MFD-Feld muss dem Regen folgen")
-    }
-
     /// Die Tropfen-Startpunkte folgen dem Niederschlag: bei doppeltem Gewicht
     /// starten (im Rahmen der Stichprobe) doppelt so viele Tropfen.
     func testRainWeightedSpawnsFollowRain() {

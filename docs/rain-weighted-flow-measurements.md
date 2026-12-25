@@ -124,8 +124,8 @@ cellArea)`. Das ist genau der mittlere Niederschlag über dem Einzugsgebiet von
 Abfluss, wenn dieser Wert höher liegt. Die Zellzahl des Einzugsgebiets rechnet
 der Test unabhängig aus dem `receiver`-Netz nach (Kahn-Topologie).
 
-n = 128, Seed 1337, Einzugsgebiete ≥ 30 Zellen (`testRainWeightedFlowFavorsLuv`,
-`testRainWeightedMFDFavorsLuv`):
+n = 128, Seed 1337, Einzugsgebiete ≥ 30 Zellen (`testRainWeightedFlowFavorsLuv`; Messcode der
+`areaMFD`-Zeile: `git show 9b200936:SimCore/Tests/SimCoreTests/RainWeightedFlow.swift`):
 
 | Feld | Luv (West) | Lee (Ost) | Verhältnis |
 |---|---:|---:|---:|

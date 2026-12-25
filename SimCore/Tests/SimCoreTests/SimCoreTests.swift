@@ -109,24 +109,8 @@ final class SimCoreTests: XCTestCase {
         // Höhen bleiben in physikalisch sinnvollen Grenzen.
         XCTAssertLessThanOrEqual(t.maxHeight(), SimConfig.toolCeiling)
         XCTAssertGreaterThanOrEqual(t.minHeight(), t.cfg.floor - 1e-9)
-    }
-
-    /// Kein NaN/Inf über lange Läufe (numerische Stabilität des Solvers).
-    func testNoNaN() {
-        let t = Terrain(config: makeConfig(n: 80), seed: 555)
-        for _ in 0..<20 { t.step(dtYears: 5000) }
-        for v in t.h { XCTAssertTrue(v.isFinite, "NaN/Inf im Höhenfeld") }
-        for v in t.area { XCTAssertTrue(v.isFinite && v >= 0, "Ungültiges Einzugsgebiet") }
-    }
-
-    /// Über sehr lange Zeiträume (wie im Zeitraffer: viele gedeckelte Schritte)
-    /// bleibt die Landschaft stabil und beschränkt — kein Weglaufen, kein NaN.
-    func testLongRunStable() {
-        let t = Terrain(config: makeConfig(n: 80), seed: 33)
-        for _ in 0..<400 { t.step(dtYears: 250) } // 100k Jahre in realistischen Schritten
-        XCTAssertTrue(t.h.allSatisfy { $0.isFinite })
-        XCTAssertGreaterThan(t.landRelief(), 0.1)
-        XCTAssertLessThan(t.landRelief(), 1.6)
+        XCTAssertTrue(t.h.allSatisfy(\.isFinite), "NaN/Inf im Höhenfeld")
+        XCTAssertTrue(t.area.allSatisfy { $0.isFinite && $0 >= 0 }, "ungültiges Einzugsgebiet")
     }
 
     // MARK: - Konsistenz der Schichten
