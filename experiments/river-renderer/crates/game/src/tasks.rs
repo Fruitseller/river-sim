@@ -380,12 +380,12 @@ impl Tasks {
         left.filter_map(|l| l.world.as_mut()).for_each(|w| w.filed = false);
     }
 
-    /// Vor einem Zeitsprung oder Tausch ist die Sicherung unterwegs, auf den Platz, den das liefert. Nur nach
-    /// [`Tasks::worth_keeping`], sonst ist vielleicht keiner frei.
-    pub fn begin_backup(&mut self, worth: Worth) -> usize {
-        let slot = self.spare(worth).unwrap_or_default();
+    /// Vor einem Zeitsprung oder Tausch ist die Sicherung unterwegs, auf den Platz, den das liefert. `None`: Es ist keiner
+    /// frei, und keine beginnt. Das sagt vorher schon [`Tasks::worth_keeping`].
+    pub fn begin_backup(&mut self, worth: Worth) -> Option<usize> {
+        let slot = self.spare(worth)?;
         self.saving.push_back(Saving::Backup(slot, worth));
-        slot
+        Some(slot)
     }
 
     /// `world` ist gesichert. Ein Weg zurück wird daraus erst mit der vergangenen Zeit ([`Tasks::end_jump`]) oder der
@@ -734,7 +734,7 @@ mod tests {
     fn exchange(t: &mut Tasks, change: Change, here: Place, to: (i64, Stamp), now: Instant) -> Option<Way> {
         t.begin_change(change);
         if t.worth_keeping(Worth::Built, false) {
-            let slot = t.begin_backup(Worth::Built);
+            let slot = t.begin_backup(Worth::Built).unwrap();
             t.end_save(true);
             t.backed_up(slot, Worth::Built, World { island: here.0, ..world(here.1) });
         }
@@ -858,7 +858,7 @@ mod tests {
                 let less = change.is_some() && was[0].is_some_and(|l| l.worth > worth);
                 assert!(kept || less || worth < Worth::Built, "{}: eine geformte Welt weicht ungesichert", what(step));
                 if kept {
-                    let slot = t.begin_backup(worth);
+                    let slot = t.begin_backup(worth).unwrap();
                     if change.is_none() {
                         t.begin_jump(0.0, 100.0);
                     }
@@ -1022,7 +1022,7 @@ mod tests {
                 }
                 t.begin_change(Change::Island(number + 1));
                 if t.worth_keeping(worth, false) {
-                    let slot = t.begin_backup(worth);
+                    let slot = t.begin_backup(worth).unwrap();
                     assert_ne!(Some(slot), home);
                     t.end_save(true);
                     t.backed_up(slot, worth, World { island: number.into(), ..world(1) });
@@ -1055,7 +1055,7 @@ mod tests {
             }
             let worth = t.worth(stand(1, year));
             assert!(t.worth_keeping(worth, true), "Jahr {year}");
-            let slot = t.begin_backup(worth);
+            let slot = t.begin_backup(worth).unwrap();
             assert!(slot > 1, "Jahr {year}");
             t.begin_jump(year as f64, 1.0);
             t.end_save(true);
@@ -1081,7 +1081,7 @@ mod tests {
             assert!(t.worth(stand(1, 1)) == Worth::Fresh && !t.unsaved(stand(1, 1)));
             let labels = t.ways(1337, 0.0);
             if t.worth_keeping(Worth::Fresh, false) {
-                let slot = t.begin_backup(Worth::Fresh);
+                let slot = t.begin_backup(Worth::Fresh).unwrap();
                 t.begin_change(load);
                 t.end_save(true);
                 t.backed_up(slot, Worth::Fresh, world(0));
@@ -1108,7 +1108,7 @@ mod tests {
         assert_eq!(back, Some(Way::Other));
         let home = t.left(Way::Other);
         for year in [100, 200] {
-            let slot = t.begin_backup(Worth::Built);
+            let slot = t.begin_backup(Worth::Built).unwrap();
             t.begin_jump(year.into(), 100.0);
             t.end_save(true);
             t.backed_up(slot, Worth::Built, World { island: 3, ..world(year) });
@@ -1133,7 +1133,7 @@ mod tests {
     fn a_jump_that_went_nowhere_leaves_the_way_back() {
         let mut t = Tasks::default();
         for (from, to, back) in [(100, 200.0, 100), (200, 200.0, 100), (200, 201.0, 200)] {
-            let slot = t.begin_backup(Worth::Built);
+            let slot = t.begin_backup(Worth::Built).unwrap();
             t.begin_jump(from.into(), 1000.0);
             t.end_save(true);
             t.backed_up(slot, Worth::Built, world(from));
@@ -1307,7 +1307,7 @@ mod tests {
         t.lost(Failed::Save);
         assert_eq!(kept(&t), [0], "F5 scheiterte");
         // Ein Sprung sichert auf denselben Platz und macht ihn zum Rückweg.
-        assert_eq!(t.begin_backup(Worth::Built), 0);
+        assert_eq!(t.begin_backup(Worth::Built), Some(0));
         t.begin_jump(0.0, 100.0);
         t.end_save(true);
         t.backed_up(0, Worth::Built, world(1));
@@ -1346,7 +1346,7 @@ mod tests {
             assert_eq!(slots(&t), after, "{way:?}");
             // Gleich, was in der Welt noch geschieht: Dieser Weg bleibt, und niemand überschreibt ihn.
             for year in [100, 200] {
-                let slot = t.begin_backup(Worth::Built);
+                let slot = t.begin_backup(Worth::Built).unwrap();
                 t.begin_jump(year.into(), 100.0);
                 t.end_save(true);
                 t.backed_up(slot, Worth::Built, World { island: 7, ..world(year) });
@@ -1362,6 +1362,7 @@ mod tests {
         let mut t = Tasks::default();
         t.adopt(&shaped(&[2, 0, 1, 3]), false);
         assert_eq!((t.begin_autosave(Worth::Aged), t.worth_keeping(Worth::Aged, true)), (None, false));
+        assert_eq!((t.begin_backup(Worth::Aged), t.saving()), (None, false), "ungefragt");
         assert_eq!((t.begin_autosave(Worth::Built), kept(&t)), (Some(3), vec![3, 2, 0, 1]));
     }
 
@@ -1383,7 +1384,7 @@ mod tests {
                     t.begin_change(Change::Rewind { way, running: false });
                     // Von der Startinsel, an der nichts hängt, führt kein Weg zurück.
                     if step > 0 {
-                        let slot = t.begin_backup(Worth::Built);
+                        let slot = t.begin_backup(Worth::Built).unwrap();
                         t.end_save(true);
                         t.backed_up(slot, Worth::Built, world(0));
                     }
@@ -1454,12 +1455,12 @@ mod tests {
             // Bauen, F9, im Spielstand bauen, springen.
             t.touch();
             t.begin_change(load);
-            let island = t.begin_backup(Worth::Built);
+            let island = t.begin_backup(Worth::Built).unwrap();
             t.end_save(true);
             t.backed_up(island, Worth::Built, World { island: 3, ..world(0) });
             shows(&mut t, load, (9, 0), 4);
             t.touch();
-            let before = t.begin_backup(Worth::Built);
+            let before = t.begin_backup(Worth::Built).unwrap();
             t.begin_jump(0.0, 100.0);
             t.end_save(true);
             t.backed_up(before, Worth::Built, World { island: 9, ..world(0) });
@@ -1480,7 +1481,7 @@ mod tests {
             let mut t = Tasks::default();
             t.meet(stand(1, 1), false, now);
             t.touch();
-            let before = t.begin_backup(Worth::Built);
+            let before = t.begin_backup(Worth::Built).unwrap();
             t.begin_jump(0.0, 1000.0);
             t.end_save(true);
             t.backed_up(before, Worth::Built, world(0));
@@ -1504,7 +1505,7 @@ mod tests {
             t.adopt(&shaped(&[2, 0, 1, 3]), false);
             if backup {
                 t.begin_change(Change::Island(3));
-                assert_eq!(t.begin_backup(Worth::Built), 3);
+                assert_eq!(t.begin_backup(Worth::Built), Some(3));
                 t.lost(Failed::Save);
             } else {
                 assert_eq!(t.begin_autosave(Worth::Built), Some(3));
@@ -1523,7 +1524,7 @@ mod tests {
     #[test]
     fn a_save_from_within_a_jump_leaves_the_world_before_it() {
         let mut t = Tasks::default();
-        let slot = t.begin_backup(Worth::Built);
+        let slot = t.begin_backup(Worth::Built).unwrap();
         t.begin_jump(0.0, 1000.0);
         t.end_save(true);
         t.backed_up(slot, Worth::Built, World { filed: true, ..world(0) });
@@ -1548,7 +1549,7 @@ mod tests {
             if island {
                 exchange(&mut t, Change::Island(3), (1337, 1), (3, stand(2, 2)), now);
             }
-            let before = t.begin_backup(Worth::Built);
+            let before = t.begin_backup(Worth::Built).unwrap();
             t.begin_jump(1.0, 1000.0);
             t.end_save(true);
             t.backed_up(before, Worth::Built, World { island: 3, ..world(1) });
@@ -1578,7 +1579,7 @@ mod tests {
         t.secured(stand(1, 2), now);
         assert!(t.filed(stand(1, 2)) && !t.filed(stand(1, 3)));
         t.begin_change(Change::Island(3));
-        let slot = t.begin_backup(Worth::Built);
+        let slot = t.begin_backup(Worth::Built).unwrap();
         t.end_save(true);
         t.backed_up(slot, Worth::Built, World { filed: true, ..world(2) });
         t.meet(stand(2, 4), false, now);
@@ -1599,7 +1600,7 @@ mod tests {
             let mut t = Tasks::default();
             let slot = t.begin_autosave(Worth::Built).unwrap();
             t.begin_change(load);
-            assert_eq!(t.begin_backup(Worth::Built), slot);
+            assert_eq!(t.begin_backup(Worth::Built), Some(slot));
             assert!(t.autosaving() && !t.backing_up() && !t.saving_game());
             t.end_save(done);
             assert_eq!(
@@ -1648,7 +1649,7 @@ mod tests {
         t.adopt(&shaped(&[2, 0, 1]), false);
         let ways = [(Way::Last, "Zur Sicherung davor".into()), (Way::Other, "Zur Sicherung vom letzten Mal".into())];
         assert_eq!(t.ways(1337, 0.0), ways);
-        assert_eq!(t.begin_backup(Worth::Built), 3);
+        assert_eq!(t.begin_backup(Worth::Built), Some(3));
     }
 
     /// Die Sitzung beginnt mit einer Insel, auch wenn ein Spielstand daliegt. Den kennt sie erst, wenn sie ihn lud oder
@@ -1696,10 +1697,10 @@ mod tests {
         let mut t = Tasks::default();
         t.begin_save(0.0);
         t.begin_change(load);
-        let slot = t.begin_backup(Worth::Built);
+        let slot = t.begin_backup(Worth::Built).unwrap();
         assert_eq!((t.lost(Failed::Save), t.change()), (Some(true), None));
         t.begin_change(load);
-        assert_eq!(t.begin_backup(Worth::Built), slot);
+        assert_eq!(t.begin_backup(Worth::Built), Some(slot));
         t.end_save(true);
         t.backed_up(slot, Worth::Built, world(1));
         assert_eq!((t.change_due(), t.left(Way::Last)), (None, None), "die eigene Sicherung steht noch aus");

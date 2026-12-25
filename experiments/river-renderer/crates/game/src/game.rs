@@ -600,7 +600,7 @@ impl Game {
             if self.tasks.worth_keeping(self.worth(), true) {
                 // Erst sichern, dann springen: Die Simulation arbeitet der Reihe nach.
                 match self.guarded() {
-                    Ok(()) => self.back_up(),
+                    Ok(()) => drop(self.back_up()),
                     Err(e) => self.unsaved = (!self.scripted).then_some(e),
                 }
             }
@@ -623,11 +623,12 @@ impl Game {
         self.tasks.ways(self.island(), self.latest.map_or(0.0, |l| l.year))
     }
 
-    /// Sichert die Welt, bevor sie springt oder einer anderen weicht.
-    fn back_up(&mut self) {
+    /// Sichert die Welt, bevor sie springt oder einer anderen weicht. `false`: Es ist kein Platz frei.
+    fn back_up(&mut self) -> bool {
+        let Some(slot) = self.tasks.begin_backup(self.worth()) else { return false };
         // Die Datei von vorhin bleibt, bis die neue ganz dasteht: Vielleicht ist es die letzte automatische Sicherung.
-        let file = crate::saves::back(&self.saves, self.tasks.begin_backup(self.worth()));
-        self.source.send(Command::Save(file));
+        self.source.send(Command::Save(crate::saves::back(&self.saves, slot)));
+        true
     }
 
     /// Sichert eine veränderte Welt von selbst, sobald es niemanden stört. Davon erfährt nur, wer nach einem Absturz neu
@@ -732,7 +733,9 @@ impl Game {
             self.set_running(false);
         }
         let keep = guarded.is_ok() && self.tasks.worth_keeping(self.worth(), false);
-        if keep { self.back_up() } else { self.exchange() }
+        if !keep || !self.back_up() {
+            self.exchange();
+        }
     }
 
     /// Schickt den Tausch ab, sobald alles Speichern davor beantwortet ist.

@@ -281,10 +281,14 @@ mod tests {
         let mode =
             |bits| std::fs::set_permissions(&folder, std::os::unix::fs::PermissionsExt::from_mode(bits)).unwrap();
         mode(0o500);
-        let kept = set_aside(&file);
+        // Für root gelten die Rechte nicht, dort lässt er sich entfernen.
+        let locked = std::fs::File::create(folder.join("probe")).is_err();
+        let kept = locked.then(|| set_aside(&file));
         mode(0o700);
-        assert_eq!((std::fs::read_to_string(&file).unwrap(), kept.is_err()), ("Welt 3".into(), true));
+        let _ = std::fs::remove_file(folder.join("probe"));
+        assert!(kept.is_none_or(|kept| kept.is_err()));
         assert!(!settle(&file, false));
+        assert_eq!(lies(), ["Welt 2", "Welt 3"]);
         // Echte Welten erkennt es am Kopf und liest sie nicht: Der trägt die Prüfsumme.
         let swift = include_str!("../../../../../SimCore/Sources/SimCore/WorldSnapshot.swift");
         assert!(swift.contains(&format!("static let headerLength = {HEAD}\n")));
