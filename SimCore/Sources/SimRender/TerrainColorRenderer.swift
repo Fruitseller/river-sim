@@ -120,7 +120,6 @@ enum TerrainColorRenderer {
         let cell = terrain.cfg.world / Double(n)
         let slopeScale = cell > 0 && cell.isFinite ? 2 * RenderContract.heightScale / cell : 0
         let hscale = RenderContract.heightScale
-        let radius = max(0, MaterialRender.screeReachCells)
         // Strand und Felsküste (Issue #174 C): Abstand zum Meer, Strandbreite
         // und Steilküste je Zelle. Ein zu kurzes Feld (n ≤ 2) lässt die Küste aus.
         let shore = CoastMaterial.shore(terrain)
@@ -144,12 +143,32 @@ enum TerrainColorRenderer {
         var colors = [UInt8](repeating: 255, count: n * n * 4)
         var surfaces = [UInt8](repeating: 0, count: n * n * 4)
         var covers = [UInt8](repeating: 0, count: n * n * 4)
-        // Felsanteil je Zelle (Durchgang 1), je Zeile und dann je Spalte
-        // verbreitert (Durchgang 2).
+
+        // (1) Felsanteil aus Weltsteigung und Konvexität, nur auf Land und
+        // innerhalb des ±2-Stencils (am Rand ist Meer).
         var rockField = [Float](repeating: 0, count: n * n)
+        h.withUnsafeBufferPointer { hb in
+        rockField.withUnsafeMutableBufferPointer { rfb in
+            let ph = hb.baseAddress!, prock = rfb.baseAddress!
+            parallelChunks(n) { jLo, jHi in
+                for j in jLo..<jHi where j > 1 && j < n - 2 {
+                    for i in 2..<max(2, n - 2) {
+                        let k = j * n + i
+                        guard ph[k] > sea + 0.012 else { continue }
+                        prock[k] = Float(rockTarget(
+                            worldSlope: Terrain.macroSlope(ph, k, n) * slopeScale,
+                            convexity: convexity(ph, k, n) * hscale))
+                    }
+                }
+            }
+        }}
+        // (2) Quer verbreitert über ±`screeReachCells`.
         var rowSpread = [Float](repeating: 0, count: n * n)
         var reach = [Float](repeating: 0, count: n * n)
+        maxFilter(rockField, radius: max(0, MaterialRender.screeReachCells), n: n,
+                  rows: &rowSpread, into: &reach)
 
+        // (3) Farbe und Gewichte.
         h.withUnsafeBufferPointer { hb in
         rain.withUnsafeBufferPointer { rnb in
         veg.withUnsafeBufferPointer { vgb in
@@ -159,9 +178,8 @@ enum TerrainColorRenderer {
         ice.withUnsafeBufferPointer { icb in
         disturb.withUnsafeBufferPointer { dsb in
         temp.withUnsafeBufferPointer { tmb in
-        rockField.withUnsafeMutableBufferPointer { rfb in
-        rowSpread.withUnsafeMutableBufferPointer { rsb in
-        reach.withUnsafeMutableBufferPointer { reb in
+        rockField.withUnsafeBufferPointer { rfb in
+        reach.withUnsafeBufferPointer { reb in
         coastDistance.withUnsafeBufferPointer { cdb in
         beachWidth.withUnsafeBufferPointer { bwb in
         shoreCliff.withUnsafeBufferPointer { scb in
@@ -174,52 +192,17 @@ enum TerrainColorRenderer {
         covers.withUnsafeMutableBufferPointer { cvb in
         // Nach dem Guard oben hat jeder Puffer mindestens eine Zelle (Eingaben n*n bzw. [0.0],
         // Ausgaben n*n*4 mit n > 0), baseAddress ist beweisbar ungleich nil.
-        // Force-Unwrap folgt dem Stil der Nachbar-Renderer (WaterFieldRenderer, RiverRibbonRenderer).
         let ph = hb.baseAddress!, prain = rnb.baseAddress!, pveg = vgb.baseAddress!
         let psalt = slb.baseAddress!, plith = ltb.baseAddress!
         let psnow = snb.baseAddress!, pice = icb.baseAddress!, pdist = dsb.baseAddress!
         let ptemp = tmb.baseAddress!
-        let prock = rfb.baseAddress!, prow = rsb.baseAddress!, preach = reb.baseAddress!
+        let prock = rfb.baseAddress!, preach = reb.baseAddress!
         let pcolor = cb.baseAddress!, psurface = sb.baseAddress!, pcover = cvb.baseAddress!
         let pcoast = cdb.baseAddress!
         let pbeach = bwb.baseAddress!, pshoreCliff = scb.baseAddress!
         let pbsand = bsb.baseAddress!, pbveg = bvb.baseAddress!, pbreed = brb.baseAddress!
         let pbage = bab.baseAddress!
 
-        // (1) Felsanteil aus Weltsteigung und Konvexität, nur auf Land und
-        // innerhalb des ±2-Stencils (am Rand ist Meer).
-        parallelChunks(n) { jLo, jHi in
-            for j in jLo..<jHi where j > 1 && j < n - 2 {
-                for i in 2..<max(2, n - 2) {
-                    let k = j * n + i
-                    guard ph[k] > sea + 0.012 else { continue }
-                    prock[k] = Float(rockTarget(
-                        worldSlope: Terrain.macroSlope(ph, k, n) * slopeScale,
-                        convexity: convexity(ph, k, n) * hscale))
-                }
-            }
-        }
-        // (2) Separierbarer Maximum-Filter über ±`screeReachCells`.
-        parallelChunks(n) { jLo, jHi in
-            for j in jLo..<jHi {
-                for i in 0..<n {
-                    var m: Float = 0
-                    for d in max(0, i - radius)...min(n - 1, i + radius) { m = max(m, prock[j * n + d]) }
-                    prow[j * n + i] = m
-                }
-            }
-        }
-        parallelChunks(n) { jLo, jHi in
-            for j in jLo..<jHi {
-                for i in 0..<n {
-                    var m: Float = 0
-                    for d in max(0, j - radius)...min(n - 1, j + radius) { m = max(m, prow[d * n + i]) }
-                    preach[j * n + i] = m
-                }
-            }
-        }
-
-        // (3) Farbe und Gewichte.
         parallelChunks(n) { jLo, jHi in
             for j in jLo..<jHi {
                 for i in 0..<n {
@@ -436,7 +419,7 @@ enum TerrainColorRenderer {
                 }
             }
         }
-        }}}}}}}}}}}}}}}}}}}}}}
+        }}}}}}}}}}}}}}}}}}}}}
 
         softenSand(&colors, h: h, sea: sea, n: n)
         return Buffers(colors: colors, surfaces: surfaces, covers: covers)

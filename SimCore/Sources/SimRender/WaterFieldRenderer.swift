@@ -207,23 +207,12 @@ final class WaterFieldRenderer {
         // trägt der G-Kanal das Sichtbarkeits-GATE, keine Tiefe: die Tiefe rechnet
         // der Renderer aus derselben Wassersäule.
 
-        if waterStream.count != cnt {
-            waterStream = [Double](repeating: 0, count: cnt)
-            waterWiden = [Double](repeating: 0, count: cnt)
-            waterLake = [Double](repeating: 0, count: cnt)
+        // Diese drei beschreibt der Lauf vollständig, bevor er sie liest; alle
+        // anderen Felder setzt `refill` zurück und legt sie dabei passend an.
+        if waterBlur.count != cnt {
             waterBlur = [Double](repeating: 0, count: cnt)
-            waterMDX = [Double](repeating: 0, count: cnt)
-            waterMDZ = [Double](repeating: 0, count: cnt)
-            waterRawWet = [Bool](repeating: false, count: cnt)
             waterMask = [Bool](repeating: false, count: cnt)
-            waterComponentFade = [Double](repeating: 0, count: cnt)
-            waterSeen = [Bool](repeating: false, count: cnt)
-            waterStamp = [Bool](repeating: false, count: cnt)
-            waterCapped = [Bool](repeating: false, count: cnt)
             waterBytes = [UInt8](repeating: 0, count: cnt * 4)
-            wetMeadow = [Bool](repeating: false, count: cnt)
-            waterComponent.removeAll(keepingCapacity: false)
-            waterStack.removeAll(keepingCapacity: false)
         }
 
         // Lokale Variablen halten die Hot-Loops schnell; durch das Tauschen mit
@@ -255,7 +244,7 @@ final class WaterFieldRenderer {
         // kräftiger (Hauptflüsse breit + tiefblau, Bäche dünn). Die Intensität
         // folgt log(Einzugsgebiet); nur kräftige Zellen verbreitern sich danach
         // als Scheiben mit variabler Breite (`RiverWidening`).
-        sd.withUnsafeMutableBufferPointer { $0.baseAddress!.update(repeating: 0, count: cnt) }
+        refill(&sd, with: 0, count: cnt)
         // nickmcd-Rendering: gemalt wird die STREAM-MAP (zeitgemittelte Tropfen-
         // Pfade = wo Wasser wirklich fließt, scharfe Fäden), die Intensität/
         // Breiten-Hierarchie kommt weiter aus dem Abfluss (areaMFD). Die reine
@@ -272,38 +261,9 @@ final class WaterFieldRenderer {
         // das Feld 0, das Vertrauen gilt dann überall.
         let clearance = WaterRender.ribbonTrustBandClearanceCells
         let bandNearby = bandCoverage.count == cnt
-        b.withUnsafeMutableBufferPointer { $0.baseAddress!.update(repeating: 0, count: cnt) }
+        refill(&b, with: 0, count: cnt)
         if bandNearby {
-            bandCoverage.withUnsafeBufferPointer { cb in
-            blur.withUnsafeMutableBufferPointer { rb in
-                let pc = cb.baseAddress!, pr = rb.baseAddress!
-                parallelChunks(n) { jLo, jHi in
-                    for j in jLo..<jHi {
-                        for i in 0..<n {
-                            var m = 0.0
-                            for di in max(0, i - clearance)...min(n - 1, i + clearance) {
-                                m = max(m, pc[j * n + di])
-                            }
-                            pr[j * n + i] = m
-                        }
-                    }
-                }
-            }}
-            blur.withUnsafeBufferPointer { rb in
-            b.withUnsafeMutableBufferPointer { nb in
-                let pr = rb.baseAddress!, pn = nb.baseAddress!
-                parallelChunks(n) { jLo, jHi in
-                    for j in jLo..<jHi {
-                        for i in 0..<n {
-                            var m = 0.0
-                            for dj in max(0, j - clearance)...min(n - 1, j + clearance) {
-                                m = max(m, pr[dj * n + i])
-                            }
-                            pn[j * n + i] = m
-                        }
-                    }
-                }
-            }}
+            maxFilter(bandCoverage, radius: clearance, n: n, rows: &blur, into: &b)
         }
         // ABZWEIGE (Befund des Eigners 2026-10-18, „der Fluss fließt durchgehend
         // weiter, aber man sieht das Wasser nicht durchgehend"): Gürtel-Linie
@@ -321,12 +281,8 @@ final class WaterFieldRenderer {
         // die Abkürzung über die Bank, und das Band malt den Fluss
         // (`RiverRibbonRenderer.bandOwner`). Abzweig-Zellen malt das Raster wie einen
         // getrackten Lauf, und die Bank-Schranke lässt sie stehen.
-        if waterDeparture.count != cnt {
-            waterDeparture = [Double](repeating: 0, count: cnt)
-            waterDepartureOpen = [Bool](repeating: false, count: cnt)
-        }
-        waterDeparture.withUnsafeMutableBufferPointer { $0.baseAddress!.update(repeating: 0, count: cnt) }
-        waterDepartureOpen.withUnsafeMutableBufferPointer { $0.baseAddress!.update(repeating: false, count: cnt) }
+        refill(&waterDeparture, with: 0, count: cnt)
+        refill(&waterDepartureOpen, with: false, count: cnt)
         let d8Area = terrain.area
         if bandNearby && cellArea > 0 && cellArea.isFinite && d8Area.count == cnt {
             let inBand = WaterRender.rasterBarBandCoverage
@@ -547,9 +503,9 @@ final class WaterFieldRenderer {
         // kann. Das Band liegt so in einem weichen Nass-Saum statt an einer harten
         // Kante (die dokumentierte Rückbau-Ursache von f3556c8).
         let haloIntensity = WaterRender.ribbonHaloIntensity
-        mdx.withUnsafeMutableBufferPointer { $0.baseAddress!.update(repeating: 0, count: cnt) }
-        mdz.withUnsafeMutableBufferPointer { $0.baseAddress!.update(repeating: 0, count: cnt) }
-        mstamp.withUnsafeMutableBufferPointer { $0.baseAddress!.update(repeating: false, count: cnt) }
+        refill(&mdx, with: 0, count: cnt)
+        refill(&mdz, with: 0, count: cnt)
+        refill(&mstamp, with: false, count: cnt)
         // Stempelt den Saum um eine Rasterposition. Als lokale Funktion, weil sie
         // sd/mstamp/mdx/mdz schreibt. `mstamp` ist zugleich die Maske des
         // Raster-Deckels unten.
@@ -705,8 +661,8 @@ final class WaterFieldRenderer {
         // weich ein (dort lag die Ploppe), der Fluss-Kanal wird nur GEGATET —
         // Herleitung und Fenster in `WaterRender`, headless abgesichert durch
         // `SimCoreTests/WaterRenderTests.swift`.
-        rawWet.withUnsafeMutableBufferPointer { $0.baseAddress!.update(repeating: false, count: cnt) }
-        capped.withUnsafeMutableBufferPointer { $0.baseAddress!.update(repeating: false, count: cnt) }
+        refill(&rawWet, with: false, count: cnt)
+        refill(&capped, with: false, count: cnt)
         // EIN Durchlauf für zwei Dinge, die beide vor der Kohärenz-Maske stehen
         // müssen (jede eigene Vollbild-Schleife kostete hier messbar Zeit):
         //  1. `rawWet` — Schwelle == `WaterRender.lakeRawWetDepth` (0.03,
@@ -727,15 +683,12 @@ final class WaterFieldRenderer {
         let barCheck = bandCoverage.count == cnt && barAge.count == cnt
             && cellArea > 0 && cellArea.isFinite
         if barCheck {
-            if waterBandQ.count != cnt { waterBandQ = [Double](repeating: 0, count: cnt) }
-            waterBandQ.withUnsafeMutableBufferPointer { $0.baseAddress!.update(repeating: 0, count: cnt) }
+            refill(&waterBandQ, with: 0, count: cnt)
             for (chIndex, ch) in terrain.meander.channels.enumerated()
             where chIndex < bandChannelFlags.count && bandChannelFlags[chIndex] {
                 for (i, node) in ch.nodes.enumerated() where i < ch.discharge.count {
                     guard node.x.isFinite, node.z.isFinite, ch.discharge[i].isFinite else { continue }
-                    let ci = min(max(Int(node.x.rounded()), 0), n - 1)
-                    let cj = min(max(Int(node.z.rounded()), 0), n - 1)
-                    let k = cj * n + ci
+                    let k = nearestCell(node.x, node.z, n: n)
                     if bandCoverage[k] >= WaterRender.rasterBarBandCoverage {
                         waterBandQ[k] = max(waterBandQ[k], ch.discharge[i])
                     }
@@ -802,31 +755,13 @@ final class WaterFieldRenderer {
             // Fluss gemalt WÜRDE, zählt für die Komponente.
             mask[k] = rawWet[k] || sd[k] >= WaterRender.riverMaskLo
         }
-        componentFade.withUnsafeMutableBufferPointer { $0.baseAddress!.update(repeating: 0, count: cnt) }
-        seen.withUnsafeMutableBufferPointer { $0.baseAddress!.update(repeating: false, count: cnt) }
-        wetMeadow.withUnsafeMutableBufferPointer { $0.baseAddress!.update(repeating: false, count: cnt) }
+        refill(&componentFade, with: 0, count: cnt)
+        refill(&seen, with: false, count: cnt)
+        refill(&wetMeadow, with: false, count: cnt)
         remnantStats.removeAll(keepingCapacity: true)
-        waterComponent.removeAll(keepingCapacity: true)
-        waterStack.removeAll(keepingCapacity: true)
         let departureOpen = waterDepartureOpen
         for start in 0..<cnt where mask[start] && !seen[start] {
-            waterComponent.removeAll(keepingCapacity: true)
-            waterStack.removeAll(keepingCapacity: true)
-            waterStack.append(start); seen[start] = true
-            var allCapped = true
-            var departs = false
-            while let k = waterStack.popLast() {
-                waterComponent.append(k)
-                if departureOpen[k] { departs = true }
-                // Stehendes Wasser gehört nie zum Rest: ein Mündungs-Korridor
-                // reicht in den See, und dessen Fläche malt das Raster.
-                if !capped[k] || rawWet[k] { allCapped = false }
-                let i = k % n, j = k / n
-                if i > 0 && mask[k - 1] && !seen[k - 1] { seen[k - 1] = true; waterStack.append(k - 1) }
-                if i < n - 1 && mask[k + 1] && !seen[k + 1] { seen[k + 1] = true; waterStack.append(k + 1) }
-                if j > 0 && mask[k - n] && !seen[k - n] { seen[k - n] = true; waterStack.append(k - n) }
-                if j < n - 1 && mask[k + n] && !seen[k + n] { seen[k + n] = true; waterStack.append(k + n) }
-            }
+            floodFill(from: start, inside: mask, n: n, seen: &seen, stack: &waterStack, into: &waterComponent)
             // REST-FLECKEN am Band (Issue #174 C): eine kleine Komponente, die
             // NUR aus anteilig gedeckelten Korridor-Zellen besteht (Band deckt
             // dort, aber nicht voll), ist kein eigener Lauf, sondern der
@@ -840,7 +775,10 @@ final class WaterFieldRenderer {
             // ausblendet, erreichen die Schwelle nicht (eine eigene
             // Kaskaden-Ausnahme gibt es seit #174 C2 nicht mehr, s. o.): die
             // Raster-Übergabe an Steilstrecken bleibt unberührt.
-            if allCapped && waterComponent.count < WaterRender.wetMeadowMaxCells {
+            // Stehendes Wasser gehört nie zum Rest: ein Mündungs-Korridor
+            // reicht in den See, und dessen Fläche malt das Raster.
+            if waterComponent.count < WaterRender.wetMeadowMaxCells
+                && waterComponent.allSatisfy({ capped[$0] && !rawWet[$0] }) {
                 remnantStats.append(waterComponent.count)
                 for k in waterComponent {
                     if sd[k] > haloIntensity { sd[k] = haloIntensity }
@@ -852,7 +790,8 @@ final class WaterFieldRenderer {
             // auch wenn er kurz ist (das Meer zählt nicht zur Komponente, ein
             // See schon). Ein kurzer zwischen zwei Bändern bleibt unter dem
             // Gate: dort tragen die Bandkanten das Bild.
-            let fade = departs ? 1 : WaterRender.componentFade(cells: waterComponent.count)
+            let fade = waterComponent.contains { departureOpen[$0] }
+                ? 1 : WaterRender.componentFade(cells: waterComponent.count)
             if fade > 0 {
                 for k in waterComponent { componentFade[k] = fade }
             }
@@ -865,24 +804,14 @@ final class WaterFieldRenderer {
         // liegt mit Saum-Intensität außerhalb von `rawWet` (Mündungs-
         // Korridore reichen dagegen IN den See), deshalb zählt auch der
         // 4er-Nachbar. Die Fluss-Intensität der Zellen bleibt unberührt.
-        seen.withUnsafeMutableBufferPointer { $0.baseAddress!.update(repeating: false, count: cnt) }
+        refill(&seen, with: false, count: cnt)
         componentStats.removeAll(keepingCapacity: true)
         for start in 0..<cnt where rawWet[start] && !seen[start] {
-            waterComponent.removeAll(keepingCapacity: true)
-            waterStack.removeAll(keepingCapacity: true)
-            waterStack.append(start); seen[start] = true
-            var banded = false
-            while let k = waterStack.popLast() {
-                waterComponent.append(k)
+            floodFill(from: start, inside: rawWet, n: n, seen: &seen, stack: &waterStack, into: &waterComponent)
+            let banded = waterComponent.contains { k in
                 let i = k % n, j = k / n
-                if mstamp[k] || (i > 0 && mstamp[k - 1]) || (i < n - 1 && mstamp[k + 1])
-                    || (j > 0 && mstamp[k - n]) || (j < n - 1 && mstamp[k + n]) {
-                    banded = true
-                }
-                if i > 0 && rawWet[k - 1] && !seen[k - 1] { seen[k - 1] = true; waterStack.append(k - 1) }
-                if i < n - 1 && rawWet[k + 1] && !seen[k + 1] { seen[k + 1] = true; waterStack.append(k + 1) }
-                if j > 0 && rawWet[k - n] && !seen[k - n] { seen[k - n] = true; waterStack.append(k - n) }
-                if j < n - 1 && rawWet[k + n] && !seen[k + n] { seen[k + n] = true; waterStack.append(k + n) }
+                return mstamp[k] || (i > 0 && mstamp[k - 1]) || (i < n - 1 && mstamp[k + 1])
+                    || (j > 0 && mstamp[k - n]) || (j < n - 1 && mstamp[k + n])
             }
             let visible = waterComponent.contains { componentFade[$0] > 0 }
             componentStats.append(ComponentStat(cells: waterComponent.count,
@@ -921,6 +850,7 @@ final class WaterFieldRenderer {
         // Sim-Auflösung, bilinear). Ein zell-binär geschwelltes Tiefenfeld kann
         // nach Blur + Smoothstep nur Zell-Treppen liefern; das Gate darf grob
         // sein, die Kontur aus der Wassersäule schneidet es zu.
+        refill(&lk, with: 0, count: cnt)
         sd.withUnsafeMutableBufferPointer { sdb in
         lk.withUnsafeMutableBufferPointer { lkb in
         mstamp.withUnsafeBufferPointer { msb in
@@ -931,7 +861,6 @@ final class WaterFieldRenderer {
             let psd = sdb.baseAddress!, plk = lkb.baseAddress!
             let pms = msb.baseAddress!, pcf = cfb.baseAddress!
             let prw = rwb.baseAddress!
-            plk.update(repeating: 0, count: cnt)
             parallelChunks(cnt) { lo, hi in
                 for k in lo..<hi {
                     // Fluss-Kanal: GATE, kein weicher Fade. Er ist eine

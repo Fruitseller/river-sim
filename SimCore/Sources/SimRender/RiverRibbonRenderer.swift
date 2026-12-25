@@ -281,33 +281,17 @@ final class RiverRibbonRenderer {
         // Kanal je Zelle: eigener Puffer während des Baus (`stampCoverage`
         // schreibt ihn neben `bands.bandCoverage`), am Ende dorthin getauscht.
         swap(&owners, &bands.bandOwner)
-        if owners.count != cnt {
-            owners = [Int32](repeating: -1, count: cnt)
-        } else {
-            owners.withUnsafeMutableBufferPointer { $0.update(repeating: -1) }
-        }
+        refill(&owners, with: -1, count: cnt)
         stampOwner = -1
-        if bandVisibleCoverage.count != cnt {
-            bandVisibleCoverage = [Double](repeating: 0, count: cnt)
-        } else {
-            bandVisibleCoverage.withUnsafeMutableBufferPointer { $0.update(repeating: 0) }
-        }
-        if bands.bandCoverage.count != cnt {
-            bands.bandCoverage = [Double](repeating: 0, count: cnt)
-        } else {
-            bands.bandCoverage.withUnsafeMutableBufferPointer { $0.update(repeating: 0) }
-        }
+        refill(&bandVisibleCoverage, with: 0, count: cnt)
+        refill(&bands.bandCoverage, with: 0, count: cnt)
         let cs = terrain.cfg.cellSize
         // Übergänge (Einwachsen/Versiegen): ausgewachsene Deckung des vorigen
         // Baus merken; eine Kopplung seit dem letzten Bau (jüngerer Knoten)
         // legt dessen Fluss-Bänder als versiegende Arme ab.
         let year = terrain.years
         swap(&previousMatureCoverage, &matureCoverage)
-        if matureCoverage.count != cnt {
-            matureCoverage = [Double](repeating: 0, count: cnt)
-        } else {
-            matureCoverage.withUnsafeMutableBufferPointer { $0.update(repeating: 0) }
-        }
+        refill(&matureCoverage, with: 0, count: cnt)
         var coupled = -Double.infinity
         if let since = lastBuildYear, year >= since {
             for ch in terrain.meander.channels {
@@ -337,6 +321,18 @@ final class RiverRibbonRenderer {
         // Knoten-Cutoff; ein Cache nur nach Mäander-Struktur wäre fachlich alt.
         let orders = terrain.strahlerOrders(minCells: terrain.cfg.meanderMinCells)
         assert(orders.count == cnt)
+        // D8 und Lagrange-Zentrumslinie liegen nicht zellgenau übereinander.
+        // Ein 1-Zellen-Stützsaum verhindert, dass ein Band beim Überqueren
+        // EINER Zellgrenze zwischen Ordnung 3/4 komplett ein-/ausblendet
+        // (räumliche Hysterese ohne Zustand).
+        func orderNear(_ k: Int) -> Double {
+            let i = k % n, j = k / n
+            var highest: Int32 = 0
+            for oj in max(0, j - 1)...min(n - 1, j + 1) {
+                for oi in max(0, i - 1)...min(n - 1, i + 1) { highest = max(highest, orders[oj * n + oi]) }
+            }
+            return Double(highest)
+        }
 
         let subdivisions = 3 // Samples je Knoten-Segment (Knotenabstand ~1.5 Zellen)
         // Große Läufe ZUERST: jedes Band blendet dort aus, wo ein früheres
@@ -405,19 +401,7 @@ final class RiverRibbonRenderer {
             var rank = [Double](repeating: 0, count: cnt)
             var supportSum = 0.0, supportWeight = 0.0
             for a in 0..<cnt {
-                let ci = min(max(Int(px[a].rounded()), 0), n - 1)
-                let cj = min(max(Int(pz[a].rounded()), 0), n - 1)
-                // D8 und Lagrange-Zentrumslinie liegen nicht zellgenau
-                // übereinander. Ein 1-Zellen-Stützsaum verhindert, dass ein
-                // Band beim Überqueren EINER Zellgrenze zwischen Ordnung 3/4
-                // komplett ein-/ausblendet (räumliche Hysterese ohne Zustand).
-                var localOrder: Int32 = 0
-                for oj in max(0, cj - 1)...min(n - 1, cj + 1) {
-                    for oi in max(0, ci - 1)...min(n - 1, ci + 1) {
-                        localOrder = max(localOrder, orders[oj * n + oi])
-                    }
-                }
-                let ord = Double(localOrder)
+                let ord = orderNear(nearestCell(px[a], pz[a], n: n))
                 rank[a] = clamp01(ord / WaterRender.ribbonRankDivisor)
                 // Die Zentrumslinie ist kontinuierlich; die Sichtbarkeit ebenso
                 // bilinear aus der Stream-Map lesen. Nearest-Cell erzeugte bei
@@ -503,8 +487,7 @@ final class RiverRibbonRenderer {
                             exempt += 1
                         }
                     }
-                    let ci = min(max(Int(px[a].rounded()), 0), n - 1)
-                    let cj = min(max(Int(pz[a].rounded()), 0), n - 1)
+                    let cell = nearestCell(px[a], pz[a], n: n), ci = cell % n, cj = cell / n
                     if couplingBuild, g >= 1,
                        bilinearGrid(previousCoverage, px[a], pz[a], n: n) < WaterRender.ribbonGrowVisibleCoverage {
                         // Übernommen, aber bisher unsichtbar: wächst ab der Kopplung ein.
@@ -516,8 +499,8 @@ final class RiverRibbonRenderer {
                                 py[jj * n + ii] = coupled
                             }
                         }
-                    } else if g >= 1, py[cj * n + ci].isFinite {
-                        g = WaterRender.ribbonGrowth(ageYears: year - py[cj * n + ci])
+                    } else if g >= 1, py[cell].isFinite {
+                        g = WaterRender.ribbonGrowth(ageYears: year - py[cell])
                         if g < 1 { young += 1 }
                     }
                     growth[a] = g
@@ -529,14 +512,7 @@ final class RiverRibbonRenderer {
             // Diskrete Strahler-Zellen können an Netz-Kreuzungen verbleibende
             // Sprünge erzeugen. Symmetrisch längs filtern: keine zeitliche
             // Verzögerung, längere aktive Reaches bleiben unverändert.
-            let alphaRadius = 6 // Samples à ~0.5 Zellen → ±3 Zellen
-            var prefix = [Double](repeating: 0, count: cnt + 1)
-            for a in 0..<cnt { prefix[a + 1] = prefix[a] + alpha[a] }
-            for a in 0..<cnt {
-                let aLo = max(0, a - alphaRadius)
-                let aHi = min(cnt, a + alphaRadius + 1)
-                alpha[a] = (prefix[aHi] - prefix[aLo]) / Double(aHi - aLo)
-            }
+            alpha = RiverRibbonRenderer.boxMean(alpha, radius: 6) // Samples à ~0.5 Zellen → ±3 Zellen
             for a in 0..<cnt where growth[a] < 1 { alpha[a] *= growth[a] }
             // Unsichtbare Schwänze (Deckkraft ≈ 0) nicht emittieren; 2 Samples
             // Vorlauf bleiben für den weichen Einstieg.
@@ -554,14 +530,8 @@ final class RiverRibbonRenderer {
             // 3000 Zellen Abfluss, fielen sonst ans Raster zurück).
             var junctionRank = 0.0
             for k in mTrim..<nodes.count where nodes[k].x.isFinite && nodes[k].z.isFinite {
-                let ci = min(max(Int(nodes[k].x.rounded()), 0), n - 1)
-                let cj = min(max(Int(nodes[k].z.rounded()), 0), n - 1)
-                for oj in max(0, cj - 1)...min(n - 1, cj + 1) {
-                    for oi in max(0, ci - 1)...min(n - 1, ci + 1) {
-                        junctionRank = max(junctionRank,
-                                           clamp01(Double(orders[oj * n + oi]) / WaterRender.ribbonRankDivisor))
-                    }
-                }
+                junctionRank = max(junctionRank, clamp01(orderNear(nearestCell(nodes[k].x, nodes[k].z, n: n))
+                                                         / WaterRender.ribbonRankDivisor))
             }
             // Der Anschluss hebt nur Läufe, die selbst schon Strahler 2
             // erreichen (`ribbonJunctionOwnRank`): Kleinstarme kamen sonst als
@@ -631,9 +601,7 @@ final class RiverRibbonRenderer {
             // Krümmungs-Deckel verengte die Mündung an der Wasserlinie). Die
             // Mündung läuft von dort geradeaus weiter (`mouthPath`).
             if let wet = (lo...hi).first(where: { a in
-                let ci = min(max(Int(px[a].rounded()), 0), n - 1)
-                let cj = min(max(Int(pz[a].rounded()), 0), n - 1)
-                return terrain.h[cj * n + ci] <= terrain.cfg.sea
+                terrain.h[nearestCell(px[a], pz[a], n: n)] <= terrain.cfg.sea
             }), wet - 1 > lo + 2, wet <= hi,
                // Der Strahler-Anschluss (s. oben) muss auch auf dem gekürzten
                // Band liegen, sonst stünde ein Band ohne ihn.
@@ -766,9 +734,7 @@ final class RiverRibbonRenderer {
                 var taper = WaterRender.ribbonTailTaperCells
                 if let firstSea = samples.indices.first(where: { a in
                     guard a >= junction else { return false }
-                    let ci = min(max(Int(samples[a].x.rounded()), 0), n - 1)
-                    let cj = min(max(Int(samples[a].z.rounded()), 0), n - 1)
-                    return terrain.h[cj * n + ci] <= terrain.cfg.sea
+                    return terrain.h[nearestCell(samples[a].x, samples[a].z, n: n)] <= terrain.cfg.sea
                 }) {
                     var wet = 0.0
                     for a in (firstSea + 1)..<max(firstSea + 1, samples.count) {
@@ -958,9 +924,7 @@ final class RiverRibbonRenderer {
         var submergedCells = 0.0
         var fade = [Double](repeating: 1, count: samples.count)
         for a in samples.indices {
-            let ci = min(max(Int(samples[a].x.rounded()), 0), n - 1)
-            let cj = min(max(Int(samples[a].z.rounded()), 0), n - 1)
-            let k = cj * n + ci
+            let k = nearestCell(samples[a].x, samples[a].z, n: n)
             // Der SEE-Fade liest die Wassersäule BILINEAR am Stützpunkt — wie
             // der Alpha-Pass die Stream-Map: nearest-cell sprang an den
             // Zellkanten des Ufersaums um bis zu ~0.5 Deckkraft in EINEM
@@ -1093,7 +1057,7 @@ final class RiverRibbonRenderer {
         let n = terrain.cfg.n, cnt = n * n
         guard fromX.isFinite, fromZ.isFinite, cover.count == cnt,
               terrain.receiver.count == cnt, terrain.h.count == cnt else { return nil }
-        var k = min(max(Int(fromZ.rounded()), 0), n - 1) * n + min(max(Int(fromX.rounded()), 0), n - 1)
+        var k = nearestCell(fromX, fromZ, n: n)
         if cover[k] >= WaterRender.ribbonJoinCoverage { return [] }
         var path: [(x: Double, z: Double)] = []
         for _ in 0..<WaterRender.ribbonJoinSearchCells {
@@ -1116,24 +1080,6 @@ final class RiverRibbonRenderer {
             }
         }
         return nil
-    }
-
-    /// Die D8-Kette zickzackt in 45°-Schritten; am Knick faltete der
-    /// Krümmungs-Deckel das Band zu Splittern (Gremium 3, Befund 1). Drei
-    /// Durchgänge 1/4–1/2–1/4 wie in `mouthPath`, Laufende und letztes
-    /// Kettenglied bleiben fest.
-    static func smoothedChain(_ path: [(x: Double, z: Double)], fromX: Double,
-                              fromZ: Double) -> [(x: Double, z: Double)] {
-        guard path.count >= 2 else { return path }
-        var smooth = [(x: fromX, z: fromZ)] + path
-        for _ in 0..<3 {
-            let raw = smooth
-            for a in 1..<(raw.count - 1) {
-                smooth[a].x = 0.5 * raw[a].x + 0.25 * (raw[a - 1].x + raw[a + 1].x)
-                smooth[a].z = 0.5 * raw[a].z + 0.25 * (raw[a - 1].z + raw[a + 1].z)
-            }
-        }
-        return Array(smooth.dropFirst())
     }
 
     /// Trägt ein Band aus `samples` in die Deckung ein: Verdeckung durch
@@ -1443,9 +1389,7 @@ final class RiverRibbonRenderer {
                 let node = oxbow[nodeIndex]
                 guard node.x.isFinite, node.z.isFinite,
                       abs(node.x) < 1e9, abs(node.z) < 1e9 else { continue }
-                let ci = min(max(Int(node.x.rounded()), 0), n - 1)
-                let cj = min(max(Int(node.z.rounded()), 0), n - 1)
-                let k = cj * n + ci
+                let k = nearestCell(node.x, node.z, n: n)
                 let edgeSteps = min(nodeIndex - first, last - nodeIndex)
                 let endFade = clamp01(Double(edgeSteps + 1) / WaterRender.oxbowEndFadeSteps)
                 var alpha = 0.0

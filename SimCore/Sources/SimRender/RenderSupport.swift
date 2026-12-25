@@ -100,6 +100,85 @@ func byte01(_ value: Double) -> UInt8 {
     return UInt8(value * 255)
 }
 
+/// Index der Zelle, deren Mitte dem Punkt am nächsten liegt (randgeklemmt).
+@inline(__always)
+func nearestCell(_ x: Double, _ z: Double, n: Int) -> Int {
+    min(max(Int(z.rounded()), 0), n - 1) * n + min(max(Int(x.rounded()), 0), n - 1)
+}
+
+/// Setzt einen Arbeitspuffer auf `count` gleiche Werte; neu angelegt wird er
+/// nur, wenn die Länge nicht stimmt.
+func refill<T>(_ buffer: inout [T], with value: T, count: Int) {
+    if buffer.count == count {
+        buffer.withUnsafeMutableBufferPointer { $0.update(repeating: value) }
+    } else {
+        buffer = [T](repeating: value, count: count)
+    }
+}
+
+/// Größter Wert im Quadrat ±`radius` um jede Zelle (≥ 0), separabel: Zeilen
+/// nach `rows`, dann Spalten nach `out`. Jede Zelle schreibt nur sich selbst,
+/// parallel also bit-identisch zur sequenziellen Schleife.
+func maxFilter<T: BinaryFloatingPoint>(_ source: [T], radius: Int, n: Int, rows: inout [T], into out: inout [T]) {
+    source.withUnsafeBufferPointer { sb in
+    rows.withUnsafeMutableBufferPointer { rb in
+    out.withUnsafeMutableBufferPointer { ob in
+        let ps = sb.baseAddress!, pr = rb.baseAddress!, po = ob.baseAddress!
+        parallelChunks(n) { jLo, jHi in
+            for j in jLo..<jHi {
+                for i in 0..<n {
+                    var m: T = 0
+                    for d in max(0, i - radius)...min(n - 1, i + radius) { m = max(m, ps[j * n + d]) }
+                    pr[j * n + i] = m
+                }
+            }
+        }
+        parallelChunks(n) { jLo, jHi in
+            for j in jLo..<jHi {
+                for i in 0..<n {
+                    var m: T = 0
+                    for d in max(0, j - radius)...min(n - 1, j + radius) { m = max(m, pr[d * n + i]) }
+                    po[j * n + i] = m
+                }
+            }
+        }
+    }}}
+}
+
+/// Zellen der Komponente um `start` (4er-Nachbarschaft über `inside`), nach
+/// `component`; `seen` merkt sich die besuchten, `stack` ist Arbeitsspeicher.
+func floodFill(from start: Int, inside: [Bool], n: Int, seen: inout [Bool],
+               stack: inout [Int], into component: inout [Int]) {
+    component.removeAll(keepingCapacity: true)
+    stack.removeAll(keepingCapacity: true)
+    stack.append(start); seen[start] = true
+    while let k = stack.popLast() {
+        component.append(k)
+        let i = k % n, j = k / n
+        if i > 0 && inside[k - 1] && !seen[k - 1] { seen[k - 1] = true; stack.append(k - 1) }
+        if i < n - 1 && inside[k + 1] && !seen[k + 1] { seen[k + 1] = true; stack.append(k + 1) }
+        if j > 0 && inside[k - n] && !seen[k - n] { seen[k - n] = true; stack.append(k - n) }
+        if j < n - 1 && inside[k + n] && !seen[k + n] { seen[k + n] = true; stack.append(k + n) }
+    }
+}
+
+/// Glättet eine D8-Kette, die in 45°-Schritten zickzackt: Am Knick verengte
+/// der Krümmungs-Deckel (`WaterRender.ribbonCurvatureWidthFactor`) das Band
+/// zur Spitze. Drei Durchgänge 1/4–1/2–1/4 mit dem Laufende (`fromX`/`fromZ`)
+/// als festem Anker; das letzte Kettenglied bleibt ebenfalls fest.
+func smoothedChain(_ path: [(x: Double, z: Double)], fromX: Double, fromZ: Double) -> [(x: Double, z: Double)] {
+    guard path.count >= 2 else { return path }
+    var smooth = [(x: fromX, z: fromZ)] + path
+    for _ in 0..<3 {
+        let raw = smooth
+        for a in 1..<(raw.count - 1) {
+            smooth[a].x = 0.5 * raw[a].x + 0.25 * (raw[a - 1].x + raw[a + 1].x)
+            smooth[a].z = 0.5 * raw[a].z + 0.25 * (raw[a - 1].z + raw[a + 1].z)
+        }
+    }
+    return Array(smooth.dropFirst())
+}
+
 /// Feldwert an kontinuierlicher Grid-Position (bilinear, randgeklemmt).
 @inline(__always)
 func bilinearGrid(_ field: [Double], _ gx: Double, _ gz: Double, n: Int) -> Double {
@@ -221,8 +300,6 @@ func ribbonHalfWidthCells(_ q: Double, cfg: SimConfig) -> Double {
 /// in der Wasserfläche liegt. Leer = binnen `WaterRender.mouthSearchCells`
 /// kein Wasser.
 ///
-/// Die D8-Kette läuft in Zell-Schritten und zickzackt entsprechend; ein
-/// 3-Punkt-Mittel glättet sie, ohne die Endpunkte zu verschieben.
 /// Wird von BEIDEN Pfaden gebraucht: die Geometrie baut daraus ihre
 /// Mündung, das Wasserfeld stempelt denselben Korridor als Saum (sonst
 /// malte das D8-Raster unter dem verlängerten Band eine zweite Fluss-Version).
@@ -248,9 +325,7 @@ func mouthPath(_ terrain: Terrain, fromX: Double, fromZ: Double,
        let ray = mouthRay(n: n, h: h, wl: wl, sea: sea, fromX: fromX, fromZ: fromZ, dirX: dirX, dirZ: dirZ) {
         return ray
     }
-    let i0 = min(max(Int(fromX.rounded()), 0), n - 1)
-    let j0 = min(max(Int(fromZ.rounded()), 0), n - 1)
-    var k = j0 * n + i0
+    var k = nearestCell(fromX, fromZ, n: n)
     var path: [(x: Double, z: Double, surface: Double?)] = []
     var wetCells = 0.0
     for _ in 0..<WaterRender.mouthSearchCells {
@@ -294,22 +369,8 @@ func mouthPath(_ terrain: Terrain, fromX: Double, fromZ: Double,
             }
         }
     }
-    // Die D8-Kette zickzackt in 45°-Schritten; ein 3-Punkt-Mittel ließ davon
-    // so viel stehen, dass der Krümmungs-Deckel des Bands
-    // (`ribbonCurvatureWidthFactor`) die Mündung auf eine Spitze verengte
-    // (Halbbreite 3,2 → 0,2 auf den letzten zwei Zellen, Seed 1337 Jahr
-    // 20.000). Drei Durchgänge mit dem Laufende als festem Anker glätten sie
-    // zu einer sanften Kurve; das letzte Kettenglied bleibt fest.
-    var smooth = [(x: fromX, z: fromZ)] + path.map { (x: $0.x, z: $0.z) }
-    for _ in 0..<3 {
-        let raw = smooth
-        for a in 1..<max(raw.count - 1, 1) {
-            smooth[a].x = 0.5 * raw[a].x + 0.25 * (raw[a - 1].x + raw[a + 1].x)
-            smooth[a].z = 0.5 * raw[a].z + 0.25 * (raw[a - 1].z + raw[a + 1].z)
-        }
-    }
-    for a in path.indices { path[a].x = smooth[a + 1].x; path[a].z = smooth[a + 1].z }
-    return path
+    let smooth = smoothedChain(path.map { ($0.x, $0.z) }, fromX: fromX, fromZ: fromZ)
+    return zip(smooth, path).map { ($0.x, $0.z, $1.surface) }
 }
 
 /// Geradeaus-Mündung ins Meer (s. `mouthPath`): Schritte von einer Zelle
