@@ -614,6 +614,11 @@ impl Game {
         self.latest.map_or(Worth::Built, |here| self.tasks.worth(here))
     }
 
+    /// Fehlt der letzte Strich noch im jüngsten Stand der Simulation?
+    fn striking(&self) -> bool {
+        self.last_stroke.is_some_and(|l| l.state.is_none())
+    }
+
     fn ways(&self) -> Vec<(Way, String)> {
         self.tasks.ways(self.island(), self.latest.map_or(0.0, |l| l.year))
     }
@@ -714,7 +719,8 @@ impl Game {
         let guarded = self.guarded();
         if let (Err(e), false) = (&guarded, self.scripted) {
             // Eine geformte Welt geht nur, wenn F5 genau diesen Stand hat.
-            if self.worth() == Worth::Built && !self.latest.is_some_and(|here| self.tasks.filed(here)) {
+            let filed = self.latest.is_some_and(|here| self.tasks.filed(here)) && !self.striking();
+            if self.worth() == Worth::Built && !filed {
                 // Vor dem Laden nicht: Das F5 ersetzte den Spielstand, den der Spieler gerade holen will.
                 let first = if matches!(change, Change::Load { .. }) { "" } else { FIRST_SAVE };
                 return self.tell(format!("{e}. Diese Welt bleibt{first}"), true);
@@ -1659,7 +1665,7 @@ impl Game {
         // Das Dock und das Abmelden fragen nicht, und „Beenden“ ohne Speichern heißt nur, dass der Spielstand
         // bleibt, wie er ist. Was der Spieler zuletzt baute, kommt trotzdem auf die Platte.
         self.end_stroke();
-        let striking = self.last_stroke.is_some_and(|l| l.state.is_none());
+        let striking = self.striking();
         if self.tasks.owes_save() {
             self.store();
         }
@@ -2455,6 +2461,11 @@ mod tests {
                 assert_eq!(took(), [Command::Save(file.clone())]);
                 packets.send(Packet::Saved { path: file.clone(), bytes: 1 }).unwrap();
                 game.receive();
+                // Der Strich danach steht nicht im Spielstand, auch wenn die Simulation ihn noch nicht meldete.
+                game.last_stroke = Some(LastStroke { ended: Instant::now(), state: None });
+                game.act(Action::NewIsland);
+                assert_eq!((took(), game.hud().change), (vec![], None), "der letzte Strich ist fort");
+                game.last_stroke = None;
             }
             game.act(Action::NewIsland);
             assert!(matches!(took()[..], [Command::Generate { .. }]), "Ablauf: {scripted}");
