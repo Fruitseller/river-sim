@@ -479,9 +479,8 @@ pub fn index_buffer(device: &wgpu::Device, label: &str, data: &[u32]) -> wgpu::B
     })
 }
 
-/// Pipeline für Flächen (Einstieg `vs_main`/`fs_main`, Override-Konstanten über
-/// `constants`): `build` für die Stufe `geometry` (G-Buffer), `build_forward`
-/// für `forward` (HDR). Beide testen und schreiben Tiefe.
+/// Pipeline für Flächen der Stufe `geometry` (G-Buffer), Einstieg `vs_main`/`fs_main`,
+/// Override-Konstanten über `constants`. Testet und schreibt Tiefe.
 pub struct GeometryPipeline<'a> {
     pub label: &'a str,
     pub module: &'a wgpu::ShaderModule,
@@ -494,14 +493,6 @@ pub struct GeometryPipeline<'a> {
 
 impl GeometryPipeline<'_> {
     pub fn build(&self, device: &wgpu::Device) -> wgpu::RenderPipeline {
-        self.build_for(device, &gbuffer_targets())
-    }
-
-    pub fn build_forward(&self, device: &wgpu::Device) -> wgpu::RenderPipeline {
-        self.build_for(device, &[Some(HDR_FORMAT.into())])
-    }
-
-    fn build_for(&self, device: &wgpu::Device, targets: &[Option<wgpu::ColorTargetState>]) -> wgpu::RenderPipeline {
         let options = wgpu::PipelineCompilationOptions { constants: self.constants, ..Default::default() };
         device.render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some(self.label),
@@ -519,7 +510,7 @@ impl GeometryPipeline<'_> {
                 module: self.module,
                 entry_point: Some("fs_main"),
                 compilation_options: options,
-                targets,
+                targets: &gbuffer_targets(),
             }),
             multiview_mask: None,
             cache: None,

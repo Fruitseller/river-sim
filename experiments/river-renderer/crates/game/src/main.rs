@@ -47,10 +47,6 @@ use journal::Journal;
 use script::{Script, Step};
 use ui::{Request, Ui};
 
-#[cfg(feature = "mimalloc")]
-#[global_allocator]
-static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
-
 const USAGE: &str =
     "riversim [<export>] [--check [sekunden] | --demo [ordner] | --input] [--vsync 0] [--seed zahl] [--set name=wert]... [--shaders ordner]
   ohne <export>     die echte Simulation, Seed 1337 (ohne Feature `bridge`: eine kleine Testszene)

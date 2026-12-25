@@ -12,8 +12,6 @@ path = "src/main.rs"
 [features]
 # Die echte Simulation. Braucht Swift, s. crates/simbridge/README.md.
 bridge = ["sim/bridge", "dep:simbridge"]
-# Versuch: anderer Allokator, für den Vergleich des Speichers.
-mimalloc = ["dep:mimalloc"]
 
 [dependencies]
 scene = { path = "../scene" }
@@ -29,7 +27,6 @@ glam.workspace = true
 bytemuck.workspace = true
 image.workspace = true
 anyhow.workspace = true
-mimalloc = { version = "0.1", default-features = false, optional = true }
 
 # Für presence.rs und `--input` (events.rs), Versionen wie in winit.
 [target.'cfg(target_os = "macos")'.dependencies]
