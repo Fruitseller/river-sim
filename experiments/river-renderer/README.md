@@ -72,7 +72,7 @@ target/release/rr side  links.png rechts.png --out neben.jpg [--width 1600]
 target/release/rr synth ordner/ [--n 256]
 scripts/shots.sh ausgabe/ [rr-Argumente…]         # Abgabe-Bilder nah, tal, diorama; Exporte: record --views 1
 RR_REFERENCE=32 scripts/shots.sh ausgabe/          # dazu die native Referenz je Kamera
-target/release/rr steady $E --path fluss alt=alt.mp4 neu=neu.mp4 --sections 0,5,9,14.5   # Ruhe fertiger Bildfolgen
+target/release/rr steady $E --path fluss --size 1728x1052 alt=alt.mp4 neu=neu.mp4 --sections 0,5,9,14.5   # Ruhe fertiger Bildfolgen
 scripts/bench-quiet.sh $E [rr-Argumente…]         # rr bench, wartet auf ein Fenster ohne fremde GPU-Last
 scripts/motion.sh $E ausgabe/ [rr-Argumente…]     # Clips mit/ohne TAAU, Flimmer-Zahlen, Standbilder
 scripts/clips.sh boe|schauer $E clip.mp4 …        # beschriftete Clips: stehende Kamera

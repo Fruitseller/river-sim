@@ -263,7 +263,8 @@ class AbTest(Case):
                 self.assertEqual(end.exception.code, 2)
 
     def test_what_would_have_no_effect_is_refused(self):
-        """`rr` überginge es still, samt dem Wort danach: Nach `--force` fiele so `--shaders` weg."""
+        """Eine ältere abgelegte Fassung von `rr` überginge es still, samt dem Wort danach: Nach `--force` fiele so
+        `--shaders` weg."""
         for kind, *args, named in (["glide", "--after", "w1", "--after"], ["glide", "--accumulate", "32", "--accumulate"],
                                    ["shot", "w2", "w2"], ["shot", "--time", "4", "w2", "w2"], ["shot", "--force", "--force"],
                                    ["shot", "--orbt", "1,2,3,0,1", "--orbt"], ["shot", "--orbit=1,2,3,0,1", "--orbit=1,2,3,0,1"],

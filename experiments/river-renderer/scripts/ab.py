@@ -286,7 +286,8 @@ def keep(name, with_game):
 
 def options(kind, args):
     """Trennt die Kameras von den übrigen Angaben."""
-    # Was `rr` nicht kennt, übergeht es samt dem nächsten Wort: `--force --shaders x` rendert mit fremden Shadern.
+    # Ältere abgelegte Fassungen von `rr` übergehen, was sie nicht kennen, samt dem nächsten Wort: `--force --shaders x`
+    # rendert dort mit fremden Shadern.
     known = ["--orbit", "--size", "--set", "--mood", "--look", "--quality"]
     if kind == "shot":
         known += ["--accumulate", "--time", "--after", "--brush"]
