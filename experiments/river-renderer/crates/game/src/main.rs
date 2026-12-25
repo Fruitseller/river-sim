@@ -634,6 +634,8 @@ impl State {
             let set = &options.switches;
             game.pace = Some(renderer::pace::Pace::new(id, hertz, set.on("dyn_scale"), set.get("dyn_min")));
         }
+        // Aus dem Terminal gestartet, kann das Fenster hinten liegen. Dann meldet das System keinen Verlust des Fokus.
+        let front = Front { away: !window.has_focus(), back: None };
         Ok(State {
             presence: presence::Presence::new(&window),
             paint: ui::Paint::new(game.gpu(), screen.format()),
@@ -646,7 +648,7 @@ impl State {
             modifiers: ModifiersState::empty(),
             wiped: 0.0,
             turning: false,
-            front: Front::default(),
+            front,
             hidden: None,
             counted: (0, Instant::now()),
             quit: false,
