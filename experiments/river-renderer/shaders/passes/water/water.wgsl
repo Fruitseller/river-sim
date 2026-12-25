@@ -1345,6 +1345,9 @@ fn fs_main(in: FullscreenOut) -> Out {
                 tails = (1.3 * foam_tails(e.xz, lod) + 0.55 * smoothstep(0.12, 0.6, fe.z)) * (1.0 - se.on);
             }
             tails += 1.1 * carried.x * se.on;
+            // Vor der Mündung staut das Meer den Lauf: Er wird ruhig, sein Schaum reißt auf. Sonst endete das Weiß
+            // an der Küste wie abgeschnitten. Wo es steil hinabgeht, bleibt es weiß.
+            tails *= 1.0 - 0.9 * smoothstep(0.15, 0.04, arrival.level - sea_y) * smoothstep(-0.9, 0.0, coast.x) * (1.0 - smoothstep(0.2, 0.5, fall));
             // Auf schnellen Strecken zieht der Schaum in Bahnen, dazwischen bleibt
             // grünes Wasser; geschlossen weiß ist erst der Sturz.
             tails *= mix(mix(0.22, 1.15, smoothstep(0.36, 0.64, lane)), 1.0, smoothstep(0.4, 0.9, fall));
