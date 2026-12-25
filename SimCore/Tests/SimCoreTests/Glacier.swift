@@ -1187,7 +1187,6 @@ final class Glacier: XCTestCase {
         XCTAssertTrue(t.underIce.isEmpty, "abgeschaltet ist die Eismaske nicht leer")
         XCTAssertEqual(t.ice.count, off.count, "das Eisfeld soll trotzdem existieren (#33)")
         XCTAssertEqual(t.ice.max(), 0, "abgeschaltet ist das Eisfeld nicht konstant 0")
-        XCTAssertEqual(t.iceMask, .init(repeating: false, count: off.count), "nach außen eine volle Karte")
     }
 
     /// Eine Welt, die NIE Eis bekommt (Meeresspiegel-Temperatur so hoch, dass

@@ -29,13 +29,11 @@ public struct WorldField: Sendable {
         }
         let state = Terrain.stateFieldNames
         return grid(state.f64, .f32) + grid(state.i32, .i32) + grid(state.u8 + state.bool, .u8)
-            + grid(["underIce"], .u8) + grid(["flowWeight"], .f32) + grid(["strahler"], .i32)
+            + grid(["flowWeight"], .f32)
             + [list("meander_cell", .f32, 2), list("meander_world", .f32, 2),
                list("meander_discharge", .f32), list("meander_width", .f32),
-               list("meander_bend", .f32), list("meander_born", .f32),
-               list("meander_run", .u32), list("meander_strip_starts", .u32),
-               list("oxbow_cell", .f32, 2), list("oxbow_world", .f32, 2),
-               list("oxbow_strip_starts", .u32), list("oxbow_age", .f32)]
+               list("meander_born", .f32), list("meander_strip_starts", .u32),
+               list("oxbow_cell", .f32, 2), list("oxbow_strip_starts", .u32), list("oxbow_age", .f32)]
     }()
 
     /// Leer = die zugehörige Physik ist in der Config aus (oder kein Lauf da).
@@ -47,9 +45,7 @@ public struct WorldField: Sendable {
             .u32(counts.reduce(into: [0]) { $0.append($0.last! + UInt32($1)) })
         }
         switch name {
-        case "underIce": return .bool(terrain.iceMask)
         case "flowWeight": return .f64(terrain.nextFlowWeight())
-        case "strahler": return .i32(terrain.strahlerOrders(minCells: cfg.renderMinCells))
         case "meander_cell":
             return .f32(channels.flatMap { $0.nodes.flatMap { [Float($0.x), Float($0.z)] } })
         case "meander_world":
@@ -59,18 +55,10 @@ public struct WorldField: Sendable {
             return .f64(channels.flatMap { ch in
                 ch.nodes.indices.map { MeanderState.beltWidthCells(discharge: ch.discharge[$0], config: cfg) }
             })
-        case "meander_bend":
-            let h = terrain.h
-            return .f64(channels.flatMap { ch in
-                MeanderState.bendStrength(ch, config: cfg) { Self.bilinear(h, $0.x, $0.z, n: cfg.n) }
-            })
         case "meander_born":
             return .f64(channels.flatMap { ch in ch.nodes.indices.map { ch.bornAt($0) } })
-        case "meander_run":
-            return .u32(channels.enumerated().flatMap { r, ch in ch.nodes.map { _ in UInt32(r) } })
         case "meander_strip_starts": return starts(channels.map(\.nodes.count))
         case "oxbow_cell": return .f32(oxbows.flatMap { $0.flatMap { [Float($0.x), Float($0.z)] } })
-        case "oxbow_world": return .f32(oxbows.flatMap { $0.flatMap { [world($0.x), world($0.z)] } })
         case "oxbow_strip_starts": return starts(oxbows.map(\.count))
         case "oxbow_age": return .f64(terrain.meander.oxbowAge)
         default:
@@ -79,16 +67,5 @@ public struct WorldField: Sendable {
             }
             return values
         }
-    }
-
-    /// Bilineare Abtastung in Zellkoordinaten, am Rand geklemmt; Rechenweg wie
-    /// `SimExport.bilinear`, sonst wäre `meander_bend` nicht bit-gleich.
-    private static func bilinear(_ f: [Double], _ x: Double, _ z: Double, n: Int) -> Double {
-        let xc = min(max(x, 0), Double(n - 1)), zc = min(max(z, 0), Double(n - 1))
-        let i0 = min(Int(xc), n - 2), j0 = min(Int(zc), n - 2)
-        let fx = xc - Double(i0), fz = zc - Double(j0)
-        let a = f[j0 * n + i0], b = f[j0 * n + i0 + 1]
-        let c = f[(j0 + 1) * n + i0], d = f[(j0 + 1) * n + i0 + 1]
-        return (a * (1 - fx) + b * fx) * (1 - fz) + (c * (1 - fx) + d * fx) * fz
     }
 }

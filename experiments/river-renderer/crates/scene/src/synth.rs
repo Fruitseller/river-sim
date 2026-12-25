@@ -189,8 +189,8 @@ const EMPTY_FIELDS: &[(&str, &str, &[usize])] = &[
         "f32",
         &[],
     ),
-    ("sim_vegClass sim_endorheicBasin sim_playaBed sim_isChannel sim_underIce", "u8", &[]),
-    ("sim_receiver sim_floodParent sim_strahler", "i32", &[]),
+    ("sim_vegClass sim_endorheicBasin sim_playaBed sim_isChannel", "u8", &[]),
+    ("sim_receiver sim_floodParent", "i32", &[]),
 ];
 
 /// Kamera → Welt (spaltenweise 4×4) für eine Kamera in `eye`, die auf

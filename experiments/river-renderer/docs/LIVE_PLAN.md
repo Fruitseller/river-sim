@@ -275,8 +275,7 @@ Diese überträgt die Brücke nicht. Wer eines braucht, ergänzt eine Zeile in B
 `sim_upliftBase`, `sim_rainWeight`, `sim_lithHardness`, `sim_snow`, `sim_hf`, `sim_lakeBalance`,
 `sim_saltCrust`, `sim_endorheicInflow`, `sim_endorheicBasin`, `sim_playaBed`, `sim_areaMFD`,
 `sim_floodParent`, `sim_order`, `sim_isChannel`, `sim_streamMap`, `sim_streamRate`, `sim_disturb`,
-`sim_regenPending`, `sim_underIce`, `sim_strahler`, `sim_meander_run`, `sim_meander_bend`,
-`sim_meander_born`, `sim_oxbow_world`.
+`sim_regenPending`, `sim_meander_born`.
 
 Zwei davon könnten später nützen. `sim_meander_born` gibt es nur live, im Spielstand fehlt es,
 und es sagt, wo ein Arm neu einwächst. `sim_saltCrust` zeigt Playas, die der Rust-Renderer heute

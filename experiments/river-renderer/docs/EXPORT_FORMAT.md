@@ -219,9 +219,7 @@ Höhen in Sim-Einheiten (normiert, Meer bei `sea_level`); Welt-Y = Höhe ·
 
 | Name | dtype | Bedeutung | Herkunft |
 | --- | --- | --- | --- |
-| `sim_underIce` | u8 | Vergletscherung: ice > `iceMinThickness` | aus `ice` |
 | `sim_flowWeight` | f32 | Abfluss-Gewicht Regen + Schmelze, Landmittel 1 | `computeRain` auf einer Kopie; der Schmelzanteil steht nicht im Spielstand. Das Gewicht, mit dem `area` akkumuliert wurde, lag einen Schritt davor |
-| `sim_strahler` | i32 | Strahler-Ordnung des D8-Netzes, 0 = kein Netz | `Terrain.strahlerOrders(minCells: renderMinCells)` |
 
 ### Mäander-Zentrumslinien und Altarme
 
@@ -235,12 +233,9 @@ genauso mit `oxbow_strip_starts`.
 | `sim_meander_world` | f32 | [N, 2] | dieselben Knoten in Weltkoordinaten (x, z) = grid_origin + (i, j)·cell | geladen |
 | `sim_meander_discharge` | f32 | [N] | Abfluss je Knoten in Zellflächen (vergleichbar mit area / cell²) | geladen |
 | `sim_meander_width` | f32 | [N] | Kanalbreite in Zellen (`MeanderState.beltWidthCells`, Kurve der Bänder) | nachgerechnet |
-| `sim_meander_bend` | f32 | [N] | signierte Bogenstärke −1…+1 (+ Linksbogen), × Mobilität | nachgerechnet (`MeanderState.bendStrength`, Höhe bilinear aus h) |
 | `sim_meander_born` | f32 | [N] | Geburtsjahr je Knoten, −inf = schon immer da | steht nicht im Spielstand, bei `simexport` deshalb überall −inf; `record` schreibt die echten Jahre |
-| `sim_meander_run` | u32 | [N] | Lauf-Index je Knoten | geladen |
 | `sim_meander_strip_starts` | u32 | [R+1] | erster Knoten je Lauf, letzter Eintrag = N | geladen |
 | `sim_oxbow_cell` | f32 | [M, 2] | Altarm-Knoten in Zellkoordinaten | geladen |
-| `sim_oxbow_world` | f32 | [M, 2] | Altarm-Knoten in Weltkoordinaten | geladen |
 | `sim_oxbow_strip_starts` | u32 | [A+1] | erster Knoten je Altarm, letzter Eintrag = M | geladen |
 | `sim_oxbow_age` | f32 | [A] | Alter je Altarm seit dem Abschnüren | geladen, Sim-Jahre |
 

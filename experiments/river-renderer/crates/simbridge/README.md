@@ -61,8 +61,8 @@ abgeschaltetem Feature leer mitgebaut würde.
 - **Unterschied zum Export:** `sim_meander_born` trägt live die echten Geburtsjahre, im
   Export überall −∞, weil sie nicht im Spielstand stehen. Alle anderen Felder sind
   bit-gleich (`tests/world.rs`).
-- `sim_flowWeight`, `sim_strahler` und `sim_meander_*` werden beim Lesen nachgerechnet;
-  die ersten beiden sind entsprechend teuer.
+- `sim_flowWeight` und `sim_meander_width` werden beim Lesen nachgerechnet; das erste ist
+  entsprechend teuer.
 
 Ein Programm, das diese Crate einbindet, setzt seinen rpath selbst; `riversim` tut das schon
 (`crates/game/build.rs`). Cargo reicht den Ordner nur an DIREKTE Abhängige weiter: wer

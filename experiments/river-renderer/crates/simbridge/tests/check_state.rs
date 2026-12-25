@@ -60,10 +60,10 @@ fn save_load_continue_equals_no_break() {
 fn brushing_after_load_equals_brushing_without_load() {
     let mut whole = world();
     whole.step(200.0).unwrap();
-    let ice = whole.field::<u8>("sim_underIce").unwrap();
+    let ice = whole.field::<f32>("sim_ice").unwrap();
     let n = whole.grid_size();
-    let k = ice.iter().position(|v| *v == 1).expect("die Welt braucht Eis");
-    println!("{} Zellen unter Eis", ice.iter().filter(|v| **v == 1).count());
+    // Ab `SimConfig.iceMinThickness` sperrt das Eis das Bett.
+    let k = ice.iter().position(|v| *v > 0.002).expect("die Welt braucht Eis");
     let (cell, half) = (whole.cell_size(), whole.world_size() / 2.0);
     let (x, z) = ((k % n) as f64 * cell - half, (k / n) as f64 * cell - half);
     let mut loaded = reload(&mut whole, "eis");

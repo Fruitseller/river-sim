@@ -82,10 +82,10 @@ final class SimExportTests: XCTestCase {
                      "barAge", "hf", "waterLevel", "lakeBalance", "saltCrust", "endorheicInflow",
                      "endorheicBasin", "playaBed", "receiver", "order", "floodParent", "area", "areaMFD",
                      "isChannel", "streamMap", "streamRate", "disturb", "regenPending",
-                     "underIce", "flowWeight", "strahler",
-                     "meander_cell", "meander_world", "meander_discharge", "meander_width", "meander_bend",
-                     "meander_born", "meander_run", "meander_strip_starts",
-                     "oxbow_cell", "oxbow_world", "oxbow_strip_starts", "oxbow_age"] {
+                     "flowWeight",
+                     "meander_cell", "meander_world", "meander_discharge", "meander_width",
+                     "meander_born", "meander_strip_starts",
+                     "oxbow_cell", "oxbow_strip_starts", "oxbow_age"] {
             XCTAssertNotNil(buffers["sim_\(name)"], name)
         }
         XCTAssertEqual(buffers["sim_h"]?["shape"] as? [Int], [64, 64])
@@ -132,7 +132,6 @@ final class SimExportTests: XCTestCase {
         let cellXZ = try buffer(out, "sim_meander_cell", Float.self)
         let worldXZ = try buffer(out, "sim_meander_world", Float.self)
         let starts = try buffer(out, "sim_meander_strip_starts", UInt32.self)
-        let run = try buffer(out, "sim_meander_run", UInt32.self)
         XCTAssertEqual(starts.count, channels.count + 1)
         XCTAssertEqual(Int(starts.last!), channels.reduce(0) { $0 + $1.nodes.count })
         // Weltpunkte nach der Regel, die das Manifest Lesern nennt (`sim.index`).
@@ -147,7 +146,6 @@ final class SimExportTests: XCTestCase {
             XCTAssertEqual(cellXZ[2 * k + 1], Float(p.z))
             XCTAssertEqual(Double(worldXZ[2 * k]), origin[0] + p.x * cell, accuracy: 1e-5)
             XCTAssertEqual(Double(worldXZ[2 * k + 1]), origin[1] + p.z * cell, accuracy: 1e-5)
-            XCTAssertEqual(run[k], UInt32(r))
         }
     }
 

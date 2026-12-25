@@ -182,13 +182,6 @@ public final class Terrain {
     /// Begründung und der nötige Handgriff beim Zurückspielen stehen an der
     /// Einordnung (`SimCoreTests/StateInventoryTests.classification`, Issue #98).
     public private(set) var underIce: [Bool] = []
-    /// `underIce` als volle Karte (n×n) für Abnehmer außerhalb der Sim (`WorldField`,
-    /// `simexport`), denen „leer heißt aus“ nichts sagt: ohne vergletscherte Zelle
-    /// lauter `false`, leer nur ohne Eisfeld. Liest die Maske, statt die Schwelle ein
-    /// zweites Mal zu ziehen; nach dem Laden stimmt sie, weil `restore` sie baut.
-    public var iceMask: [Bool] {
-        ice.isEmpty || !underIce.isEmpty ? underIce : .init(repeating: false, count: ice.count)
-    }
     /// Arbeitspuffer des Eistransports (Zwei-Phasen-Scratch, s. `iceFlowSubStep`):
     /// Ausstrom je Einheit Oberflächen-Abfall (`iceRate`), die eingefrorene
     /// Eis-Oberfläche des Teilschritts (`iceSurf`) und die lokale glaziale

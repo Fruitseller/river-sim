@@ -354,7 +354,7 @@ impl World {
         let c_name = CString::new(field.name).expect("Name steht in der Feldliste");
         let stride = size_of::<T>();
         // Karten haben eine bekannte Länge: ein Aufruf genügt. Das spart bei
-        // nachgerechneten Feldern (Strahler) die zweite Rechnung.
+        // nachgerechneten Feldern (`sim_flowWeight`) die zweite Rechnung.
         let guess =
             if field.is_grid { self.grid_size().pow(2) * field.components * field.element.size() / stride } else { 0 };
         out.resize(guess, T::default());

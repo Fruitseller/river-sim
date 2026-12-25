@@ -111,15 +111,7 @@ public enum SimExport {
             loadedNames.append(field.name)
         }
 
-        // 2. Nachgerechnet, ohne den Zustand fortzuschreiben (kein `step`).
-        if !terrain.iceMask.isEmpty {
-            try emit("underIce", bytes(terrain.iceMask), dtype: "u8", shape: [n, n],
-                     desc: "Vergletscherungsmaske 1 = ice > iceMinThickness (\(cfg.iceMinThickness)), "
-                        + "Gate des fluvialen Abtrags [nachgerechnet aus ice]")
-            derivedNames.append("underIce")
-        } else {
-            report.absent["underIce"] = "kein Eisfeld im Spielstand"
-        }
+        // 2. Nachgerechnet, ohne den Zustand fortzuschreiben (kein `step`):
         // `runoffWeight` (Schmelzanteil) steht nicht im Spielstand. `computeRain`
         // auf einer KOPIE der geladenen Welt baut es so, wie der nächste Schritt
         // es zu Beginn sähe; die exportierte Welt bleibt unberührt.
@@ -134,11 +126,6 @@ public enum SimExport {
         } else {
             report.absent["flowWeight"] = "ungewichteter Abfluss (rainWeightedFlow aus)"
         }
-        let strahler = terrain.strahlerOrders(minCells: cfg.renderMinCells)
-        try emit("strahler", bytes(strahler), dtype: "i32", shape: [n, n],
-                 desc: "Strahler-Ordnung des D8-Netzes (Netz = Land mit area ≥ renderMinCells = "
-                    + "\(cfg.renderMinCells) Zellen), 0 = kein Netz [nachgerechnet: Terrain.strahlerOrders]")
-        derivedNames.append("strahler")
 
         // 3. Mäander-Zentrumslinien und Altarme.
         let meander = try meanderBuffers(terrain)
@@ -274,35 +261,27 @@ public enum SimExport {
     /// Zentrumslinien aller Läufe als flache Knotenliste plus Strip-Starts
     /// (Präfix-Offsets, letzter Eintrag = Knotenzahl), dazu die Altarme.
     static func meanderBuffers(_ terrain: Terrain) throws -> [Buffer] {
-        let cfg = terrain.cfg, n = cfg.n
+        let cfg = terrain.cfg
         let cell = cfg.cellSize, half = cfg.world / 2
-        let h = terrain.h
-        func heightAt(_ p: MeanderNode) -> Double { bilinear(h, p.x, p.z, n: n) }
 
         var cellXZ: [Float] = [], worldXZ: [Float] = []
-        var discharge: [Float] = [], width: [Float] = [], born: [Float] = [], bend: [Float] = []
-        var run: [UInt32] = [], starts: [UInt32] = [0]
-        for (r, ch) in terrain.meander.channels.enumerated() {
-            let b = MeanderState.bendStrength(ch, config: cfg, heightAt: heightAt)
+        var discharge: [Float] = [], width: [Float] = [], born: [Float] = []
+        var starts: [UInt32] = [0]
+        for ch in terrain.meander.channels {
             for (i, p) in ch.nodes.enumerated() {
                 cellXZ += [Float(p.x), Float(p.z)]
                 worldXZ += [Float(p.x * cell - half), Float(p.z * cell - half)]
                 discharge.append(Float(ch.discharge[i]))
                 width.append(Float(MeanderState.beltWidthCells(discharge: ch.discharge[i], config: cfg)))
                 born.append(Float(ch.bornAt(i)))
-                bend.append(Float(b[i]))
-                run.append(UInt32(r))
             }
             starts.append(UInt32(cellXZ.count / 2))
         }
-        let nodes = run.count, runs = starts.count - 1
+        let nodes = width.count, runs = starts.count - 1
 
-        var oxCell: [Float] = [], oxWorld: [Float] = [], oxStarts: [UInt32] = [0]
+        var oxCell: [Float] = [], oxStarts: [UInt32] = [0]
         for ox in terrain.meander.oxbows {
-            for p in ox {
-                oxCell += [Float(p.x), Float(p.z)]
-                oxWorld += [Float(p.x * cell - half), Float(p.z * cell - half)]
-            }
+            for p in ox { oxCell += [Float(p.x), Float(p.z)] }
             oxStarts.append(UInt32(oxCell.count / 2))
         }
         let oxNodes = oxCell.count / 2, oxCount = oxStarts.count - 1
@@ -318,37 +297,20 @@ public enum SimExport {
             Buffer(name: "meander_width", payload: bytes(width), dtype: "f32", shape: [nodes],
                    desc: "Kanalbreite in Zellen aus dem Abfluss (MeanderState.beltWidthCells, dieselbe Kurve "
                     + "wie die Band-Geometrie); × cell = Welteinheiten [nachgerechnet]"),
-            Buffer(name: "meander_bend", payload: bytes(bend), dtype: "f32", shape: [nodes],
-                   desc: "signierte Bogenstärke −1…+1 (+ = Linksbogen, Außenseite rechts der Fließrichtung), "
-                    + "× Mobilität; Kolk zur Außenkurve (MeanderState.bendStrength, Höhe bilinear aus h) [nachgerechnet]"),
             Buffer(name: "meander_born", payload: bytes(born), dtype: "f32", shape: [nodes],
                    desc: "Geburtsjahr je Knoten (Sim-Jahr), −inf = schon immer da; NICHT im Spielstand, "
                     + "nach dem Laden deshalb überall −inf [geladen = Ladezustand]"),
-            Buffer(name: "meander_run", payload: bytes(run), dtype: "u32", shape: [nodes],
-                   desc: "Lauf-Index je Knoten (0 … \(max(0, runs - 1))), Reihenfolge wie meander.channels"),
             Buffer(name: "meander_strip_starts", payload: bytes(starts), dtype: "u32", shape: [runs + 1],
                    desc: "erster Knoten je Lauf, letzter Eintrag = Knotenzahl (\(runs) Läufe); Knoten laufen Quelle → Mündung"),
             Buffer(name: "oxbow_cell", payload: bytes(oxCell), dtype: "f32", shape: [oxNodes, 2],
                    desc: "Altarme, Knoten (x = i, z = j) in Zellkoordinaten; Altarm a = Knoten "
                     + "[oxbow_strip_starts[a], oxbow_strip_starts[a+1]) [geladen]"),
-            Buffer(name: "oxbow_world", payload: bytes(oxWorld), dtype: "f32", shape: [oxNodes, 2],
-                   desc: "Altarm-Knoten in Weltkoordinaten (x, z) [geladen]"),
             Buffer(name: "oxbow_strip_starts", payload: bytes(oxStarts), dtype: "u32", shape: [oxCount + 1],
                    desc: "erster Knoten je Altarm, letzter Eintrag = Knotenzahl (\(oxCount) Altarme)"),
             Buffer(name: "oxbow_age", payload: bytes(terrain.meander.oxbowAge.map(Float.init)), dtype: "f32",
                    shape: [terrain.meander.oxbowAge.count],
                    desc: "Alter je Altarm in Sim-Jahren seit dem Abschnüren [geladen]"),
         ]
-    }
-
-    /// Bilineare Abtastung eines n×n-Felds in Zellkoordinaten, am Rand geklemmt.
-    static func bilinear(_ f: [Double], _ x: Double, _ z: Double, n: Int) -> Double {
-        let xc = min(max(x, 0), Double(n - 1)), zc = min(max(z, 0), Double(n - 1))
-        let i0 = min(Int(xc), n - 2), j0 = min(Int(zc), n - 2)
-        let fx = xc - Double(i0), fz = zc - Double(j0)
-        let a = f[j0 * n + i0], b = f[j0 * n + i0 + 1]
-        let c = f[(j0 + 1) * n + i0], d = f[(j0 + 1) * n + i0 + 1]
-        return (a * (1 - fx) + b * fx) * (1 - fz) + (c * (1 - fx) + d * fx) * fz
     }
 }
 
