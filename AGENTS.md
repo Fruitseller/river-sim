@@ -9,9 +9,9 @@ Simulationskern in Swift (`SimCore`).
 Projektsprache ist **Deutsch**: Code-Kommentare, Doc-Kommentare und alle Dokumente. Ausnahme:
 **Git-Commit-Nachrichten sind englisch.**
 
-Messprotokolle unter `docs/` von vor dem 25.12.2026 nennen Godot-Pfade und -Schalter, dazu Typen und
-Wächter aus `SimRender`, die nur Godot dienten (`ROADMAP.md` § Toter/geparkter Code). Diese Dateien
-stehen noch in `e6439904` (`git show e6439904:<pfad>`).
+Messprotokolle unter `docs/` von vor dem 25.12.2026 nennen Godot-Pfade und -Schalter, die Werkzeuge
+in `scripts/look` und Typen und Wächter aus `SimRender`, die nur Godot dienten (`ROADMAP.md`
+§ Toter/geparkter Code). Diese Dateien stehen noch in `e6439904` (`git show e6439904:<pfad>`).
 
 ## Befehle
 
@@ -156,7 +156,7 @@ Alle Jobs laufen parallel, nur `test` und `rust-sim` warten auf ihre Teile und f
 
 | Check | Prüft | Lokal reproduzieren |
 | --- | --- | --- |
-| `test` | Sim-Kern: die Pflichtsuite ohne `RS_MEASURE`, verteilt auf drei Jobs `test-teil (1, 2, rest)`; dazu der Job `hill-climber` (Auswertung des visuellen Hill-Climbers, #341). Zeigt die Fehlerzeilen der roten Jobs | `swift test -c release --package-path SimCore`, `python3 -m unittest discover -s scripts/look/tests` |
+| `test` | Sim-Kern: die Pflichtsuite ohne `RS_MEASURE`, verteilt auf drei Jobs `test-teil (1, 2, rest)`. Zeigt die Fehlerzeilen der roten Jobs | `swift test -c release --package-path SimCore` |
 | `rust-sim` | Swift-Brücke für Rust: `simbridge`, `sim` und `scene`, dazu `game`, die Formen (`flora`, `lithos`), `rr` und die Tests des Renderers, die ohne GPU laufen. Drei parallele Jobs: `rust-teil (sim, rest)` und `formen` | in `experiments/river-renderer` die `cargo test`-Zeile mit `game/bridge` oben |
 | `rust-scripts` | Skripte des Renderers: `ab.py` (zwei Fassungen vergleichen) mit Schein-Renderer, ohne GPU | in `experiments/river-renderer`: `python3 scripts/test_ab.py` (braucht Pillow, `rustc` und `git`) |
 

@@ -553,7 +553,7 @@ jetzt auf **30°**, wärmer (`SUN_COLOR` 1,0/0,85/0,66) und kräftiger
 Totalen, wie es die Referenz `docs/references/zielbild/d-insel-diorama-schoen.jpg`
 zeigt. Die Gegenlicht-Schwäche der 28° fängt ein kühleres Himmelslicht ab
 (Himmelsanteil 0,80), dazu mehr AgX-Kontrast (1,45) und Sättigung (1,15).
-Bewertet mit dem blinden Paarvergleich (`docs/look-hillclimb.md`); Werte und
+Bewertet mit einem blinden Paarvergleich durch Bewertungsmodelle; Werte und
 Begründung stehen in `game/scripts/Lighting.gd`.
 
 Belegt für alle Matrixwelten aus denselben vier Richtungen, je vorher und

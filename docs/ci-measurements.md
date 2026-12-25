@@ -26,8 +26,8 @@ nicht das langsame Wachstum. Das Wachstum fängt dieses Dokument — wer einen
 langen Testlauf hinzufügt, misst nach und zieht die Zahlen unten mit.
 
 Alle Jobs laufen parallel. Nur `test` und `rust-sim` warten mit `needs:` auf ihre Teile
-(`test-teil` und `hill-climber` bzw. `rust-teil` und `formen`) und fassen sie in Sekunden zusammen. Ein
-CI-Lauf kostet also die Zeit des langsamsten Jobs, nicht die Summe.
+(`test-teil` bzw. `rust-teil` und `formen`) und fassen sie in Sekunden zusammen. Ein CI-Lauf
+kostet also die Zeit des langsamsten Jobs, nicht die Summe.
 
 ## Gemessen
 
@@ -97,8 +97,8 @@ fallen, und eine neue Klasse braucht keinen Eintrag. Wächst ein Teil deutlich �
 anderen, verschiebt man eine Klasse.
 
 Der Pflicht-Check heißt weiter `test`. Er läuft mit `if: always()` und ist nur grün,
-wenn alle drei Teile und `hill-climber` `success` melden. Ohne `always()` würde GitHub
-ihn nach einem roten Teil überspringen und als bestanden werten.
+wenn alle drei Teile `success` melden. Ohne `always()` würde GitHub ihn nach einem roten
+Teil überspringen und als bestanden werten.
 
 Gemessen am 24.12., beide Fassungen auf demselben Stand der CI (mit `scripts/ci-apt.sh`):
 

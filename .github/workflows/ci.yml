@@ -1,8 +1,7 @@
 name: CI
 
-# Der Pflicht-Check `test`: der Sim-Kern (SimCore, headless XCTest, GPU-frei, PLAN.md §5)
-# und die Auswertung des visuellen Hill-Climbers. Gerechnet wird in den Jobs
-# `test-teil (1, 2, rest)` und `hill-climber`, `test` fasst sie zusammen. Budget und
+# Der Pflicht-Check `test`: der Sim-Kern (SimCore, headless XCTest, GPU-frei, PLAN.md §5).
+# Gerechnet wird in den Jobs `test-teil (1, 2, rest)`, `test` fasst sie zusammen. Budget und
 # Messwerte: docs/ci-measurements.md.
 #
 # Die Brücke zum Rust-Spiel und der Renderer stehen in rust-sim.yml.
@@ -125,44 +124,33 @@ jobs:
           fi
           swift test -c release --package-path SimCore "${bau[@]}" "${auswahl[@]}"
 
-  # Auswertung des visuellen Hill-Climbers (Issue #341): Regel je Ansicht gegen
-  # gespeicherte Beispielstimmen, nur Python-Standardbibliothek. Eigener Job, weil sie
-  # nach Sekunden fertig ist und keine Swift-Toolchain braucht.
-  hill-climber:
-    runs-on: ubuntu-22.04
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: python3 -m unittest discover -s scripts/look/tests
-
   # Der Pflicht-Check des Branch-Schutzes. `always()` ist nötig: Ohne es würde der
   # Job nach einem roten oder abgebrochenen Teil ÜBERSPRUNGEN, und GitHub wertet
   # einen übersprungenen Pflicht-Check als bestanden. Bricht ein neuer Push den Lauf ab,
   # läuft `test` deshalb trotzdem und wird rot. Das ist gewollt: Der überholte Commit
   # ist nicht fertig geprüft.
   test:
-    needs: [test-teil, hill-climber]
+    needs: [test-teil]
     if: always()
     runs-on: ubuntu-22.04
     timeout-minutes: 5
     permissions:
       actions: read # Logs der roten Jobs lesen
     steps:
-      - name: SimCore-Suite und Hill-Climber grün?
+      - name: SimCore-Suite grün?
         env:
           SUITE: ${{ needs.test-teil.result }}
-          HILL_CLIMBER: ${{ needs.hill-climber.result }}
           TOKEN: ${{ github.token }}
         # Bei Rot stehen die Fehlerzeilen der roten Jobs auch hier: Wer wie ci-verify.sh
         # (agentbox) nur das Log von `test` liest, sieht den gescheiterten Test. Ein
         # hängender Test bleibt unbekannt, XCTest puffert seine Ausgabe unter Linux.
         run: |
-          echo "test-teil: $SUITE, hill-climber: $HILL_CLIMBER"
-          if [[ "$SUITE" == success && "$HILL_CLIMBER" == success ]]; then exit 0; fi
-          echo "::error::Nicht bestanden, test-teil: $SUITE, hill-climber: $HILL_CLIMBER. cancelled heißt: neuer Push oder Zeitdeckel."
+          echo "test-teil: $SUITE"
+          if [[ "$SUITE" == success ]]; then exit 0; fi
+          echo "::error::Nicht bestanden, test-teil: $SUITE. cancelled heißt: neuer Push oder Zeitdeckel."
           api() { curl -fsSL --max-time 60 -H "Authorization: Bearer $TOKEN" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/$1"; }
           api "runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" |
-            jq -r '.jobs[] | select(.conclusion != "success" and (.name | test("^(test-teil|hill-climber)"))) | "\(.id) \(.conclusion) \(.name)"' |
+            jq -r '.jobs[] | select(.conclusion != "success" and (.name | test("^test-teil"))) | "\(.id) \(.conclusion) \(.name)"' |
             while read -r id ergebnis name; do
               echo "--- $name: $ergebnis"
               api "jobs/$id/logs" | grep -E 'error: |Test Case .* failed|(FAIL|ERROR): |##\[error\]' | tail -20 || true
