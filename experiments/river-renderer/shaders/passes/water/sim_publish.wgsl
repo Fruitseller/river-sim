@@ -17,11 +17,6 @@ fn load(k: u32) -> vec4<f32> {
     return vec4<f32>(s.x + ground[k].bed, s.x, speed_of(s.x, s.yz));
 }
 
-fn neighbor(w: u32, side: u32, x: u32, y: u32, own: u32) -> u32 {
-    let n = tiles[w].near[side];
-    return select(n * CELLS + y * TILE + x, own, n == NO_TILE);
-}
-
 @compute @workgroup_size(16, 16)
 fn cs_publish(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_id) l: vec3<u32>) {
     let tile = active_tiles[group.x];

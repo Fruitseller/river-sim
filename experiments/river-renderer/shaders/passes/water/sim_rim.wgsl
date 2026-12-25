@@ -1,8 +1,14 @@
-// Schreiben in den Kachelatlas (sim_atlas.wgsl): eigene Zelle und die Ränder der Nachbarn.
+// Über den Rand einer Kachel: Zellen der Nachbarn und das Schreiben in den Kachelatlas (sim_atlas.wgsl).
 #import "passes/water/sim_common.wgsl"
 #import "passes/water/sim_atlas.wgsl"
 
 @group(3) @binding(0) var<storage, read> tiles: array<SimTile>;
+
+// Nummer der Zelle (x, y) in der Nachbarkachel an `side` (Reihenfolge von `near`), ohne Nachbar `own`.
+fn neighbor(w: u32, side: u32, x: u32, y: u32, own: u32) -> u32 {
+    let n = tiles[w].near[side];
+    return select(n * CELLS + y * TILE + x, own, n == NO_TILE);
+}
 
 // Randtexel fremder Kacheln, die diese Zelle ebenfalls zeigen: x Kachel (−1 = keine),
 // yz Zelle relativ zu deren Ecke.

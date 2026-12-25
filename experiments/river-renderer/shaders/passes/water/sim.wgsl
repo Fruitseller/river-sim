@@ -4,9 +4,8 @@
 // ruhig, trockene Zellen bleiben trocken.
 #import "common/surface.wgsl"
 #import "common/channel.wgsl"
-#import "passes/water/sim_common.wgsl"
+#import "passes/water/sim_rim.wgsl"
 
-@group(3) @binding(0) var<storage, read> tiles: array<SimTile>;
 @group(3) @binding(1) var<storage, read_write> ground: array<Ground>;
 @group(3) @binding(2) var<storage, read_write> state_a: array<vec4<f32>>;  // h, hu, hv, –
 @group(3) @binding(3) var<storage, read_write> state_b: array<vec4<f32>>;
@@ -241,12 +240,6 @@ fn settle(u_in: vec3<f32>, g: Ground, xz: vec2<f32>, dt: f32) -> vec4<f32> {
 
 fn primitive(s: vec4<f32>, bed: f32) -> vec4<f32> {
     return vec4<f32>(s.x + bed, s.x, speed_of(s.x, s.yz));
-}
-
-// Zelle (x, y) relativ zur Kachel w, bis zwei Zellen über den Rand.
-fn neighbor(w: u32, side: u32, x: u32, y: u32, own: u32) -> u32 {
-    let n = tiles[w].near[side];
-    return select(n * CELLS + y * TILE + x, own, n == NO_TILE);
 }
 
 @compute @workgroup_size(16, 16)
