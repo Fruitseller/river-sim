@@ -41,10 +41,6 @@ name = "record"
 required-features = ["bridge"]
 
 [[example]]
-name = "dauer"
-required-features = ["bridge"]
-
-[[example]]
 name = "stand"
 required-features = ["bridge"]
 
