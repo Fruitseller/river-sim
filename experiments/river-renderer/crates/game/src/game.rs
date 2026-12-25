@@ -2134,10 +2134,13 @@ mod tests {
         s.saved(&a);
         assert_eq!((s.took(), s.ways()), (vec![Command::Jump(1000.0)], vec![]), "noch ist er nicht gesprungen");
         s.fast(Trigger::JumpEnd, 1000.0);
-        let ends = "Im Menü Zeitsprung geht es zurück, bis zum nächsten Sprung";
+        let menu = "Im Menü Zeitsprung geht es zurück";
         assert_eq!(
             (s.says(), s.ways()),
-            (format!("Zeitsprung zu Ende: Jahr 1.000. {ends}, Wechsel oder Beenden"), vec!["Zurück ins Jahr 0".into()])
+            (
+                format!("Zeitsprung zu Ende: Jahr 1.000. {menu}, bis zum nächsten Sprung, Wechsel oder Beenden"),
+                vec!["Zurück ins Jahr 0".into()]
+            )
         );
 
         let back = |s: &Stage| Action::Rewind(s.game.hud().rewind[0].way);
@@ -2147,9 +2150,10 @@ mod tests {
         s.saved(&b);
         assert_eq!(s.took(), [Command::Load(a.clone())]);
         s.arrives(0, 0.0);
+        // Wer hier nur schaut, verliert ihn nicht: Bis wann er gilt, sagt das Menü erst nach einem Strich.
         assert_eq!(
             (s.says(), s.ways()),
-            (format!("Wieder im Jahr 0, angehalten. {ends} oder Wechsel"), vec!["Vor ins Jahr 1.000".into()])
+            (format!("Wieder im Jahr 0, angehalten. {menu}"), vec!["Vor ins Jahr 1.000".into()])
         );
         assert_eq!(is(&s), (0.0, Some(0), false));
 
