@@ -374,7 +374,8 @@ ein Hänger. Zeilen:
 - `GEDROSSELT`, `nicht mehr gedrosselt`: macOS hat den Hauptfaden zurückgestuft (App Nap). Zeiten
   dazwischen sagen nichts über das Spiel.
 - `Fenster nicht zu sehen`, `Fenster zu sehen`: s. § Unbesehen.
-- `PHASE`, `FEHLER`, `ENDE`.
+- `FEHLER`: auch, wenn das Spiel gar nicht erst startet. `PANIK`: ein Absturz mit Ort und Faden.
+- `PHASE`, `ENDE`.
 
 `RR_GPU_TIMES=0` schaltet die GPU-Zeitstempel ab. Ein Modul meldet ein Ereignis mit
 `ctx.trace.event(…)`.

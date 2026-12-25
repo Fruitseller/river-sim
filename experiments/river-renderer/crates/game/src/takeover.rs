@@ -16,7 +16,7 @@ use renderer::{Carry, Gpu, Renderer, Switches};
 
 use sim::Stamp;
 
-use crate::journal::{describe, ms, quantile};
+use crate::journal::{describe, last_words, ms, quantile};
 
 /// So viele Bilder nach dem Tausch zählen zum Ruck.
 const WATCHED: u32 = 12;
@@ -51,22 +51,24 @@ const THREAD: &str = "felder";
 /// Meldung der Panik, an der der laufende Weltstand scheitert, mit Ort.
 static CAUSE: Mutex<String> = Mutex::new(String::new());
 
-/// Merkt sich ab jetzt in `CAUSE`, woran der Feld-Faden scheitert. Aus dem Bundle gestartet liest
-/// niemand stderr: Die Meldung samt Ort muss ins Protokoll. Der Haken gilt für den ganzen Prozess,
-/// deshalb hängt er nur einmal, egal wie viele Worker starten.
-fn watch_panics() {
+/// Schreibt ab jetzt jede Panik samt Ort ins Protokoll und merkt sich in `CAUSE`, woran der Feld-Faden
+/// scheitert. Der Haken gilt für den ganzen Prozess, deshalb hängt er nur einmal, egal wie viele Worker
+/// starten.
+pub fn watch_panics() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
         let print = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
             // Die Helfer des Feld-Fadens tragen keinen Namen. Scheitert einer, meldet der Feld-Faden
             // danach nur noch, dass er ihn verlor: Die erste Meldung nennt die Ursache.
-            if std::thread::current().name().is_none_or(|name| name == THREAD) {
+            let thread = std::thread::current();
+            if thread.name().is_none_or(|name| name == THREAD) {
                 let mut cause = CAUSE.lock().unwrap();
                 if cause.is_empty() {
                     *cause = info.to_string().replace('\n', " ");
                 }
             }
+            last_words(&format!("PANIK im Faden {}: {info}", thread.name().unwrap_or("ohne Namen")));
             print(info);
         }));
     });
@@ -416,6 +418,16 @@ mod tests {
         let first = hook();
         watch_panics();
         assert_eq!(first, hook(), "jeder Worker hängt einen Haken über den vorigen");
+
+        // Jeder Absturz steht im Protokoll, auch der des Sim-Threads und des Hauptthreads.
+        let log = std::env::temp_dir().join(format!("riversim-panik-{}.log", std::process::id()));
+        crate::journal::log_to(Some(log.clone()));
+        stranger_dies();
+        crate::journal::log_to(None);
+        let noted = std::fs::read_to_string(&log).unwrap_or_default();
+        let line = noted.lines().find(|l| l.contains("PANIK im Faden fremd: ")).expect("kein Wort im Protokoll");
+        assert!(line.contains("takeover.rs") && line.contains("fremde Panik"), "{line}");
+        let _ = std::fs::remove_file(log);
 
         const STAMP: Stamp = Stamp { world: 1, state: 2, year: 30.0 };
         let fine = guarded(STAMP, || {

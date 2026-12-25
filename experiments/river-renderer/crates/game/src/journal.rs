@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -36,6 +37,27 @@ const BEFORE: usize = 2;
 const THROTTLED: i32 = 20;
 /// So viele Bilder wartet eine Zeile auf ihre GPU-Zeiten.
 const PATIENCE: usize = 12;
+
+/// Logdatei dieses Laufs für das, was ohne `Journal` hineinmuss: Fehler vor seinem Beginn und Panik in jedem Faden.
+static LOG: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+/// Wohin [`last_words`] schreibt. `None`: nirgendwohin.
+pub fn log_to(path: Option<PathBuf>) {
+    *LOG.lock().unwrap() = path;
+}
+
+/// Eine Zeile sofort und am schreibenden Faden vorbei: Danach endet vielleicht das Programm. Aus dem Bundle gestartet
+/// liest niemand stderr.
+pub fn last_words(line: &str) {
+    let Some(path) = LOG.lock().ok().and_then(|path| path.clone()) else { return };
+    let line = format!("{} {}\n", utc(SystemTime::now()), line.replace('\n', " "));
+    let _ = appending(&path).and_then(|mut file| file.write_all(line.as_bytes()));
+}
+
+fn appending(path: &Path) -> std::io::Result<File> {
+    std::fs::create_dir_all(path.parent().unwrap_or(Path::new(".")))?;
+    File::options().create(true).append(true).open(path)
+}
 
 /// Was `renderer::pace` über eine Reihe von Bildern erreicht hat.
 #[derive(Clone, Copy, Default)]
@@ -107,11 +129,10 @@ struct Sink {
 
 impl Sink {
     fn reopen(&mut self) -> std::io::Result<()> {
-        std::fs::create_dir_all(self.path.parent().unwrap_or(Path::new(".")))?;
         if std::fs::metadata(&self.path).is_ok_and(|m| m.len() > MAX_BYTES / 2) {
             std::fs::rename(&self.path, self.path.with_extension("1.log"))?;
         }
-        let file = File::options().create(true).append(true).open(&self.path)?;
+        let file = appending(&self.path)?;
         self.bytes = file.metadata()?.len();
         self.file = Some(file);
         Ok(())

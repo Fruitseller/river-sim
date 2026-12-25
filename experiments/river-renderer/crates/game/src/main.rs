@@ -306,6 +306,11 @@ impl Options {
         })))
     }
 
+    fn log(&self) -> PathBuf {
+        let still = self.still.as_ref().map(|s| &s.out);
+        renderer::resources::log_file(self.out.as_ref().or(still).map(PathBuf::as_path))
+    }
+
     fn game(
         &self,
         source: Box<dyn sim::WorldSource>,
@@ -314,7 +319,7 @@ impl Options {
         size: [u32; 2],
         scale: f32,
     ) -> Game {
-        let mut journal = Journal::open(renderer::resources::log_file(self.out.as_deref()));
+        let mut journal = Journal::open(self.log());
         journal.write(&format!(
             "START {} | Fenster {}×{} | {} | {}",
             gpu.describe(),
@@ -335,6 +340,12 @@ impl Options {
 
 fn main() -> anyhow::Result<()> {
     let options = Options::parse(std::env::args().skip(1))?;
+    journal::log_to(Some(options.log()));
+    takeover::watch_panics();
+    run(options).inspect_err(|e| journal::last_words(&format!("FEHLER {e:#}")))
+}
+
+fn run(options: Options) -> anyhow::Result<()> {
     if options.check.is_some() || options.strokes.is_some() || options.lapse.is_some() {
         measure_alone(options.world.as_deref())?;
     }
