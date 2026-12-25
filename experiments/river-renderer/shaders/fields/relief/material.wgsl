@@ -172,8 +172,8 @@ fn over(a: Layer, b: Layer, w: f32, sharp: f32) -> Layer {
 // Besonnung der Sim-Fläche: Feuchtwiese in Rinnen und Aue, Trockenrasen auf
 // Sonnenhängen und Rücken, darüber alpine Matte. Dazu Formen des Hangs:
 // Lawinenstriche in den Runsen, Fließerde-Loben in der Höhe.
-// In der Aue legen Senken und Kämme (`aue`) die Feuchte fest.
-fn meadow(g: GroundPoint, maps: vec4<f32>, aue: AueGround) -> Layer {
+// In der Aue legen Senken und Kämme (`aue`) die Feuchte fest. `fall` = `smooth_grad` am Ort.
+fn meadow(g: GroundPoint, fall: vec2<f32>, maps: vec4<f32>, aue: AueGround) -> Layer {
     let xz = g.base.xz;
     let uv = sim_uv(xz);
     let rain = field(f_rain, uv).r;
@@ -182,8 +182,7 @@ fn meadow(g: GroundPoint, maps: vec4<f32>, aue: AueGround) -> Layer {
     let patchy = cloud(xz * 1.9 + 9.0, 1.9);
     let high = g.base.y / frame.world.x;
     // Besonnung des Hangs (Azimut der Sonne steht für Süden), Mulden und Rinnen.
-    let grad = smooth_grad(xz);
-    let sunny = -dot(grad, normalize(frame.sun_dir.xz)) / (0.45 + length(grad));
+    let sunny = -dot(fall, normalize(frame.sun_dir.xz)) / (0.45 + g.slope);
     let hollow = clamp((0.5 - maps.b) * 1.2, -0.5, 0.5);
     let wet = clamp(0.16 + 0.30 * smoothstep(0.2, 1.1, rain) + 0.55 * maps.r + hollow - 0.42 * sunny
                     + 0.7 * (broad - 0.5) + 0.45 * (patchy - 0.5)
@@ -413,10 +412,8 @@ struct Fan {
     lift: f32,     // Höhe hinauf in die durchbrochene Bank (Welt-Y)
 }
 
-fn breach_fan(base: vec3<f32>, site: RockSite) -> Fan {
+fn breach_fan(base: vec3<f32>, grad: vec2<f32>, steep: f32, site: RockSite) -> Fan {
     var r = Fan(0.0, 0.0, 0.0);
-    let grad = smooth_grad(base.xz);
-    let steep = length(grad);
     if (steep < 0.25 || !sw_on(SW_SURFACE_BREACH) || !sw_on(SW_SURFACE_LEDGES)) {
         return r;
     }
@@ -513,6 +510,7 @@ fn ground_material(g: GroundPoint) -> Material {
     let surf = field(f_surface, uv);
     let cov = field(f_cover, uv);
     let maps = textureSampleLevel(f_maps, samp_linear, uv, 0.0);
+    let fall = smooth_grad(xz);     // Länge: g.slope
     // Wo das Auenfeld gilt, ersetzt es den Sand aus der Makrofarbe (Zellmaß).
     let aue = aue_ground(xz, g.px, g.world.y);
     var shore = shore_at(g.world, xz, col.a * (1.0 - aue.on));
@@ -533,7 +531,7 @@ fn ground_material(g: GroundPoint) -> Material {
     let loose_at = max(maps.g, smoothstep(0.35, 0.9, cov.r) * smoothstep(2.4, 1.2, g.slope));
     // Unten wächst die Halde zu, oben und unter Rinnen kommt laufend Neues nach.
     let grown = cloud(xz * 2.1 + 21.0, 2.1) + 0.50 * maps.a + 0.10 * surf.r - 0.45 * smoothstep(0.30, 0.55, maps.r);
-    let fallen = rockfall(xz, smooth_grad(xz), maps.g);
+    let fallen = rockfall(xz, fall, maps.g);
     let talus = max(loose_at * (1.0 - smoothstep(0.66, 0.92, grown)),
                     smoothstep(0.15, 0.55, fallen + 0.5 * (cloud(xz * 5.0 + 3.0, 5.0) - 0.5)));
     // Rasen hält, solange die FEINE Form flach genug ist; weiche Lagen tragen ihn
@@ -554,33 +552,32 @@ fn ground_material(g: GroundPoint) -> Material {
         bare_rock = max(bare_rock * (1.0 - 0.95 * ledge), face) * (1.0 - 0.85 * rill);
     }
     let apron = rock_apron(xz, g.slope) * (1.0 - shore.gravel);
-    let fan = breach_fan(g.base, g.site);
+    let fan = breach_fan(g.base, fall, g.slope, g.site);
     bare_rock *= 1.0 - fan.amount;
     // Schnee. Die Sim sagt, WO Schnee fällt und bleibt (Zellmaß); wie er liegt,
     // folgt aus Form und Exposition: Wind räumt Grate und Kuppen, er sammelt sich in
     // Rinnen und Karen, hält auf Schattenhängen und rutscht von Wänden. In
     // steilen Runsen unter der Schneegrenze zieht er als Couloir hinab.
     var white = 0.0;
-    let fall = smooth_grad(xz);
-    let lean = length(fall);
     var above = 0.0;
     var around = 0.0;
     for (var k = 1; k <= 3; k++) {
         // Hangauf bis 1,2 Einheiten; quer dazu gemittelt, einzelne Zellen zählen nicht.
-        let up = xz + fall / max(lean, 0.05) * 0.4 * f32(k);
-        let side = vec2<f32>(-fall.y, fall.x) / max(lean, 0.05) * 0.35;
+        let up = xz + fall / max(g.slope, 0.05) * 0.4 * f32(k);
+        let side = vec2<f32>(-fall.y, fall.x) / max(g.slope, 0.05) * 0.35;
         above = max(above, field(f_surface, sim_uv(up)).b);
         around += (field(f_surface, sim_uv(xz + side * f32(k))).b + field(f_surface, sim_uv(xz - side * f32(k))).b) / 6.0;
     }
+    let rocky = lie_at(xz).rocky;
     let cover_ = max(0.55 * surf.b + 0.45 * around, 0.0);
     let gully = smoothstep(0.30, 0.58, maps.r) * smoothstep(0.02, -0.10, maps.b - 0.5);
     // Absatz in der Wand: im Großen steil, hier flach. Dort bleibt liegen, was von oben kommt.
     let loose_snow = sw(SW_SURFACE_LOOSE);
-    let shelf = loose_snow * smoothstep(0.70, 0.90, g.n.y) * smoothstep(0.75, 1.4, max(lean, lie_at(xz).rocky));
-    let supply = max(cover_, above * max(0.85 * gully * smoothstep(0.7, 1.3, lean) * smoothstep(2.6, 1.7, lean), 0.75 * shelf));
+    let shelf = loose_snow * smoothstep(0.70, 0.90, g.n.y) * smoothstep(0.75, 1.4, max(g.slope, rocky));
+    let supply = max(cover_, above * max(0.85 * gully * smoothstep(0.7, 1.3, g.slope) * smoothstep(2.6, 1.7, g.slope), 0.75 * shelf));
     if (supply > 0.01) {
-        let shady = -(-dot(fall, normalize(frame.sun_dir.xz)) / (0.45 + lean));
-        let crest = max(maps.b - 0.5, 0.0) * 2.2 + smoothstep(0.35, 1.0, lie_at(xz).rocky - lean) * 0.55;
+        let shady = dot(fall, normalize(frame.sun_dir.xz)) / (0.45 + g.slope);
+        let crest = max(maps.b - 0.5, 0.0) * 2.2 + smoothstep(0.35, 1.0, rocky - g.slope) * 0.55;
         // Wo die Form schon eine Decke trägt (`snow_depth`), ist ihre eigene Wulst keine Steilwand.
         // Die Farbe beginnt ein Stück vor der Dicke, sonst schaut am Fuß der Wulst Fels heraus.
         let packed = min(loose_snow, 1.0) * smoothstep(-0.16, -0.03, snow_hold(xz, surf.b, g.slope));
@@ -604,7 +601,7 @@ fn ground_material(g: GroundPoint) -> Material {
     let over_soil = max(over_scree, loose);
     var l = Layer(vec3<f32>(0.1), vec3<f32>(0.0), 0.9, 0.5);
     if (over_soil < HIDDEN) {
-        l = meadow(g, maps, aue);
+        l = meadow(g, fall, maps, aue);
         let wood = field(f_forest, uv).r;
         if (wood > 0.02) {
             l = over(l, forest_floor(g, l), 0.85 * smoothstep(0.0, 1.0, wood + 0.7 * (cloud(xz * 3.0, 3.0) - 0.5)), 1.0);
