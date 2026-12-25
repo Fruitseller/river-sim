@@ -1,8 +1,8 @@
 // Wasser, wie es gerade zu sehen ist. Wer es zeichnet, liest Spiegel, Ufer und Breite hier statt
 // in common/channel.wgsl; Rechenpässe der Felder nie. Zwei Übergänge:
 //
-// - Nach einem Pinselstrich läuft es den neuen Weg entlang ein und den alten leer, bis und
-//   während der volle Stand übernimmt (renderer/src/fields/live.rs, Weg und Zeiten in
+// - Nach einem Pinselstrich füllt sich der neue Lauf, und der alte läuft leer, bis und während
+//   der volle Stand übernimmt (renderer/src/fields/live.rs, was sich ändert in
 //   scene/src/channel/front.rs). `frame.settle.w` ist null, solange nichts läuft.
 // - Nach dem Tausch gleitet es wie das Gelände (`settle_at`) vom Wasser des vorigen Stands ins
 //   eigene (renderer/src/fields/past_water.rs).
