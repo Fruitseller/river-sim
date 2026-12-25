@@ -199,7 +199,7 @@ impl Texel {
         // er im alten Bett, läuft seine Uhr weit in dessen Verlanden aus. In einen verlassenen Arm, der neben ihm
         // abzweigt, reicht sie nicht: Der verlandete sonst an seinem Anfang zuerst.
         let stays = self.stays * (1.0 - self.rill);
-        let w = new * (1.0 - stays) + old * (1.0 - stays.max(self.around * (1.0 - self.left) * (1.0 - self.rill)));
+        let w = new * (1.0 - stays) + old * (1.0 - self.around * (1.0 - self.left) * (1.0 - self.rill));
         let late = if self.shuts[1] > 0.0 { self.shuts[0] / self.shuts[1] } else { CLOSES };
         let (start, takes) = (lerp(late, start, share), lerp(DURATION, takes, share));
         // Wo ein Bett aufgeht, rutscht nichts. In der Rinne bleibt der Versatz: An ihrem Saum stünde sonst
@@ -872,7 +872,7 @@ mod tests {
         let before = Before::new(&input, old.into_iter());
         let moves = drift::moves(&before, &now);
         let field = super::field(&input, &[], &Wet::new(&input, old.into_iter()), &before, &now, &moves);
-        for z in [44.0, 46.0, 50.0] {
+        for z in [43.0, 44.0, 46.0, 50.0] {
             assert!(progress(&field, 75.0, z, 0.5) < 0.1, "z = {z}: {}", progress(&field, 75.0, z, 0.5));
         }
         assert!(

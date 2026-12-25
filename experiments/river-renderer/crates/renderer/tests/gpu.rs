@@ -781,6 +781,28 @@ fn old_ground_keeps_the_light_of_its_lift_at_the_swap() {
     assert!(seen > 1.0 && off < 0.2 * seen, "der Tausch ändert das Bild um {off}, die Verschiebung um {seen}");
 }
 
+/// Ein Bett, das vorher wie nachher Wasser führt, fällt unterwegs nicht trocken, auch wo sein Spiegel mit dem Boden
+/// sinkt: Nur steigendes Wasser eilt dem Boden voraus. In einem neuen Bett steht es weiter, sobald das halb offen ist.
+/// Beides gilt für den Spiegel über dem Boden wie für den aus den Wasserfeldern allein (`front_in`).
+#[test]
+fn a_bed_that_holds_water_in_both_states_never_runs_dry() {
+    let Some(mut t) = rig("trocken", &["height_res=512", "channel_res=512"]) else { return };
+    let camera = t.camera;
+    t.frame(&camera);
+    const DEEP: f32 = 0.05;
+    // x Anteil neues Bett, y Uhr, z so weit sinkt der Boden (Welt), w Tiefe an beiden Enden.
+    let points: Vec<[f32; 4]> = (0..5 * 21 * 9)
+        .map(|k| [0.25 * (k % 5) as f32, 0.05 * (k / 5 % 21) as f32, 0.25 * (k / 105) as f32 - 0.5, DEEP])
+        .collect();
+    let body = "let g = Glide(p.yy, 0.0, p.x, vec2<f32>(0.0), 0.0, false, 0.0, 0.0); let wet = water_between(g, vec2<f32>(p.w, p.w - p.z), vec2<f32>(0.0, -p.z)).x + p.y * p.z; let dug = water_between(g, vec2<f32>(-60.0, 0.0), vec2<f32>(1.0, -0.2)).x; let here = vec2<f32>(0.0); let falls = front_in(here, Between(g, vec4<f32>(0.0), p.w - p.z, vec4<f32>(p.w, 0.0, 0.0, 0.0))).level + p.y * p.z; let fills = front_in(here, Between(g, vec4<f32>(0.0), 0.0, vec4<f32>(-60.0, 0.0, 0.0, 0.0))).level; data[id.x] = vec4<f32>(wet, dug, falls, fills);";
+    let probe = Probe { fields: LIVE_FIELDS, import: "common/live.wgsl", body };
+    for (p, [wet, dug, falls, fills]) in points.iter().zip(run_points_in(&t, probe, &points, *t.r.frame_uniforms())) {
+        assert!(wet.min(falls) > DEEP - 1e-4, "{p:?}: nur noch {wet} tief, ohne Boden {falls}");
+        let stands = dug.abs().max(fills.abs()) < 1e-4;
+        assert!(p[0] < 1.0 || p[1] < 0.5 || stands, "{p:?}: im neuen Bett erst bei {dug}, ohne Boden {fills}");
+    }
+}
+
 /// Zwischen einem wandernden Lauf und einem neuen Bett liegt keine Naht: Sind beide weiter als der
 /// gewöhnliche Gang, ist es auch jeder Ort dazwischen. Sonst stünde dort altes Land als Nadel im Fluss.
 #[test]

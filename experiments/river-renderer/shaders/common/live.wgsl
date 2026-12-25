@@ -31,10 +31,11 @@ struct Front {
                   // x die des vorigen Stands, y die eigenen
 }
 
-// Wie weit der Spiegel aus dem vorigen Stand im neuen ist.
-fn front_settle(g: Glide) -> f32 {
-    // Im neuen Bett steht das Wasser, wenn es halb offen ist: erst der schmale Strom, dann die Ufer.
-    return min(g.clock.x * (1.0 + g.bed), 1.0);
+// Wie weit der Spiegel aus dem vorigen Stand im neuen ist. `rise`: um so viel (Welt) steigt er dabei.
+fn front_settle(g: Glide, rise: f32) -> f32 {
+    // Im neuen Bett steht das Wasser, wenn es halb offen ist: erst der schmale Strom, dann die Ufer. Fallendes eilt dem
+    // Boden nicht voraus, sonst läge ein Bett, das vorher wie nachher Wasser führt, unterwegs trocken.
+    return min(g.clock.x * (1.0 + g.bed * smoothstep(0.0, 0.05, rise)), 1.0);
 }
 
 // Beide Stände des Übergangs an einem Ort, einmal gelesen: Der vorige kostet vier Griffe.
@@ -85,9 +86,11 @@ fn front_in(xz: vec2<f32>, b: Between) -> Front {
     var f = front_of(b.now, c, c.w < 0.0);
     // Der vorige Stand kannte die Änderung noch nicht, er zeigte ihren Anfang.
     let past = front_of(b.past.x, c, false);
-    let s = front_settle(b.g);
-    f.level = glide(past.level, f.level, s);
-    f.top = glide(past.top, f.top, s);
+    let span = span_of(past.level, f.level);
+    let s = front_settle(b.g, span.y - span.x);
+    f.level = mix(span.x, span.y, s);
+    let top = span_of(past.top, f.top);
+    f.top = mix(top.x, top.y, s);
     f.fine = mix(past.fine, f.fine, s);
     f.fresh = mix(past.fresh, f.fresh, s);
     return f;
@@ -166,23 +169,29 @@ fn front_between(xz: vec2<f32>, past_height: texture_2d<f32>, b: Between) -> Fro
     if (f.fills + f.drains > 0.0 || abs(f.level - sea) < 1e-3) {
         return f;
     }
-    // Über Land nennt ein Stand den Spiegel irgendeines nahen Laufs, oft weit darunter. Von dort käme
-    // das Wasser zu spät und risse den Fluss auf: Es steigt knapp unter dem Boden auf und sinkt dorthin.
     if (max(past.x, now) > NO_WATER) {
-        let start = max(past.x, min(now, old) - EMPTY);
-        let end = max(now, min(past.x, own) - EMPTY);
-        let t = front_settle(g);
-        f.level = tied(mix(start, end, t), ground, mix(start - old, end - own, t), past.y, coastal);
+        let water = water_between(g, vec2<f32>(past.x, now), vec2<f32>(old, own));
+        f.level = tied(water.x, ground, water.y, past.y, coastal);
     }
     f.top = f.level;
     return f;
 }
 
-// Von Spiegel zu Spiegel; wo nur ein Stand Wasser hat, taucht es aus dem Boden auf oder ab.
-fn glide(past: f32, now: f32, s: f32) -> f32 {
+// Spiegel und seine Tiefe über dem Boden zwischen zwei Ständen, aus Spiegel und Boden im vorigen (x) und neuen (y).
+// Über Land nennt ein Stand den Spiegel irgendeines nahen Laufs, oft weit darunter. Von dort käme
+// das Wasser zu spät und risse den Fluss auf: Es steigt knapp unter dem Boden auf und sinkt dorthin.
+fn water_between(g: Glide, level: vec2<f32>, ground: vec2<f32>) -> vec2<f32> {
+    let start = max(level.x, min(level.y, ground.x) - EMPTY);
+    let end = max(level.y, min(level.x, ground.y) - EMPTY);
+    let t = front_settle(g, end - start);
+    return vec2<f32>(mix(start, end, t), mix(start - ground.x, end - ground.y, t));
+}
+
+// Von Spiegel (x) zu Spiegel (y); wo nur ein Stand Wasser hat, taucht es aus dem Boden auf oder ab.
+fn span_of(past: f32, now: f32) -> vec2<f32> {
     let start = select(now - EMPTY, past, past > NO_WATER);
     let end = select(past - EMPTY, now, now > NO_WATER);
-    return select(now, mix(start, end, s), max(past, now) > NO_WATER);
+    return select(vec2<f32>(now), vec2<f32>(start, end), max(past, now) > NO_WATER);
 }
 
 // Voriger Stand: x Spiegel, genau wie `water_level_at` ihn dort las, yzw wie gba in `channel_field`.
