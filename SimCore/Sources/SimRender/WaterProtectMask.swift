@@ -69,11 +69,15 @@ public enum WaterProtectMask {
         }
 
         // 3. Frische Bänke, nach dem Saum (ohne eigenen Saum, s. o.).
-        if barSand.count == cnt {
-            let limit = Float(WaterRender.barProtectSand)
-            for k in 0..<cnt where barSand[k] >= limit { mask[k] = 255 }
-        }
+        blockBars(barSand, in: &mask)
         return mask
+    }
+
+    /// Sperrt frische Bänke; `barSand` leer = keine.
+    private static func blockBars(_ barSand: [Float], in mask: inout [UInt8]) {
+        guard barSand.count == mask.count else { return }
+        let limit = Float(WaterRender.barProtectSand)
+        for k in mask.indices where barSand[k] >= limit { mask[k] = 255 }
     }
 
     /// Sperre und Abstandskarte für das Kronendach (Look-Iteration 12,
@@ -113,10 +117,7 @@ public enum WaterProtectMask {
         var mask = [UInt8](repeating: 0, count: cnt)
         for k in 0..<cnt where Int(distance[k]) <= CanopyRender.waterSeamCells
             || Int(rasterDistance[k]) <= WaterRender.protectSeamCells { mask[k] = 255 }
-        if barSand.count == cnt {
-            let limit = Float(WaterRender.barProtectSand)
-            for k in 0..<cnt where barSand[k] >= limit { mask[k] = 255 }
-        }
+        blockBars(barSand, in: &mask)
         return (mask, distance)
     }
 

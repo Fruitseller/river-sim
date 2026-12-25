@@ -19,29 +19,17 @@ public enum ForestCanopyMask {
     /// und Weltbreite, nicht am Zustand (und bewusst nicht am Welt-Seed: kein
     /// Weltwechsel muss es neu rechnen); `RenderState` rechnet es einmal.
     public static func clumpField(n: Int, world: Double) -> [Float] {
-        guard n > 0 else { return [] }
         let scale = CanopyRender.clumpFrequency * world / Double(n)
         let clearScale = CanopyRender.clearingFrequency * world / Double(n)
-        var field = [Float](repeating: 0, count: n * n)
-        field.withUnsafeMutableBufferPointer { fb in
-            let pf = fb.baseAddress!
-            parallelChunks(n) { jLo, jHi in
-                for j in jLo..<jHi {
-                    for i in 0..<n {
-                        let v = clumpNoise((Double(i) + 0.5) * scale, (Double(j) + 0.5) * scale)
-                        // Lichtungen in großer Skala (Look-Iteration 6): ein
-                        // zweites, gröberes fBm schneidet auch in dichte
-                        // Bestände Lücken, deren Größe mit den Oktaven
-                        // streut (Einzellichtung bis Wiesental).
-                        let c = clumpNoise((Double(i) + 0.5) * clearScale + 41.3,
-                                           (Double(j) + 0.5) * clearScale + 7.9)
-                        let clearing = 1 - smoothstep(CanopyRender.clearingLo, CanopyRender.clearingHi, c)
-                        pf[j * n + i] = Float(v - CanopyRender.clumpMean - clearing * CanopyRender.clearingDepth)
-                    }
-                }
-            }
+        return noiseField(n: n) { x, y in
+            let v = clumpNoise(x * scale, y * scale)
+            // Lichtungen in großer Skala (Look-Iteration 6): ein zweites,
+            // gröberes fBm schneidet auch in dichte Bestände Lücken, deren
+            // Größe mit den Oktaven streut (Einzellichtung bis Wiesental).
+            let c = clumpNoise(x * clearScale + 41.3, y * clearScale + 7.9)
+            let clearing = 1 - smoothstep(CanopyRender.clearingLo, CanopyRender.clearingHi, c)
+            return v - CanopyRender.clumpMean - clearing * CanopyRender.clearingDepth
         }
-        return field
     }
 
     /// Auwald-Rauschen je Zelle (0 … 0,94, Mittel ≈ 0,47; Look-Iteration 12):
@@ -49,17 +37,19 @@ public enum ForestCanopyMask {
     /// (`CanopyRender.riparian*`). Wie `clumpField` nur von Gittergröße und
     /// Weltbreite abhängig; `RenderState` rechnet es einmal.
     public static func riparianField(n: Int, world: Double) -> [Float] {
-        guard n > 0 else { return [] }
         let scale = CanopyRender.riparianFrequency * world / Double(n)
+        return noiseField(n: n) { x, y in clumpNoise(x * scale + 113.7, y * scale + 61.2) }
+    }
+
+    /// n×n-Feld aus `value`, gerufen mit der Zellmitte in Zellen.
+    private static func noiseField(n: Int, _ value: (Double, Double) -> Double) -> [Float] {
+        guard n > 0 else { return [] }
         var field = [Float](repeating: 0, count: n * n)
         field.withUnsafeMutableBufferPointer { fb in
             let pf = fb.baseAddress!
             parallelChunks(n) { jLo, jHi in
                 for j in jLo..<jHi {
-                    for i in 0..<n {
-                        pf[j * n + i] = Float(clumpNoise((Double(i) + 0.5) * scale + 113.7,
-                                                         (Double(j) + 0.5) * scale + 61.2))
-                    }
+                    for i in 0..<n { pf[j * n + i] = Float(value(Double(i) + 0.5, Double(j) + 0.5)) }
                 }
             }
         }

@@ -142,27 +142,20 @@ public enum CoastMaterial {
                 - sum[(j1 + 1) * (n + 1) + i0] + sum[j0 * (n + 1) + i0]
             return Double(s) / Double((i1 - i0 + 1) * (j1 - j0 + 1))
         }
-        // Rückland-Relief: höchste Höhe im Fenster über der Küstenzelle.
-        let rr = max(1, WaterRender.beachReliefRadiusCells)
-        func relief(_ i: Int, _ j: Int) -> Double {
+        // Anstieg: höchste Höhe im Fenster über der Küstenzelle.
+        func rise(_ i: Int, _ j: Int, within radius: Int) -> Double {
             var top = h[j * n + i]
-            for jj in max(0, j - rr)...min(n - 1, j + rr) {
-                for ii in max(0, i - rr)...min(n - 1, i + rr) { top = max(top, h[jj * n + ii]) }
+            for jj in max(0, j - radius)...min(n - 1, j + radius) {
+                for ii in max(0, i - radius)...min(n - 1, i + radius) { top = max(top, h[jj * n + ii]) }
             }
             return top - h[j * n + i]
         }
-        // Kliffhöhe: Anstieg binnen `cliffRiseRadiusCells` hinter der
-        // Küstenzelle. Über das Rückland-Relief (Radius 8) allein wurde eine
-        // flache Uferterrasse vor einem Berg zur Felsküste: dunkles Geröll auf
-        // ebenem Boden (Befund #174, Seed 42 Südküste).
-        let cr = max(1, WaterRender.cliffRiseRadiusCells)
-        func rise(_ i: Int, _ j: Int) -> Double {
-            var top = h[j * n + i]
-            for jj in max(0, j - cr)...min(n - 1, j + cr) {
-                for ii in max(0, i - cr)...min(n - 1, i + cr) { top = max(top, h[jj * n + ii]) }
-            }
-            return top - h[j * n + i]
-        }
+        // Zwei Fenster: das Rückland-Relief für die Strandbreite, die
+        // Kliffhöhe direkt hinter der Küste für den Fels. Über das Relief
+        // allein wurde eine flache Uferterrasse vor einem Berg zur Felsküste:
+        // dunkles Geröll auf ebenem Boden (Befund #174, Seed 42 Südküste).
+        let reliefRadius = max(1, WaterRender.beachReliefRadiusCells)
+        let cliffRadius = max(1, WaterRender.cliffRiseRadiusCells)
         let supply = mouthSupply(terrain, seeds: seeds)
         let sediment = terrain.sed
 
@@ -171,7 +164,8 @@ public enum CoastMaterial {
         for (index, k) in seeds.enumerated() {
             let i = k % n, j = k / n
             guard i >= 2, i < n - 2, j >= 2, j < n - 2 else { continue }
-            let (w, c) = beach(relief: relief(i, j), rise: rise(i, j), openness: openness(i, j),
+            let (w, c) = beach(relief: rise(i, j, within: reliefRadius),
+                               rise: rise(i, j, within: cliffRadius), openness: openness(i, j),
                                supply: supply[index], noise: alongShoreNoise(i, j))
             // Angeschlossene Delta-Ebene (flach, dicke frische Schüttung):
             // schmaler Sandrand wie auf den Inseln, dahinter Bewuchs. Über
