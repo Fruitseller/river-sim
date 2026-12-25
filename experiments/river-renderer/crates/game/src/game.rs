@@ -363,8 +363,9 @@ pub struct Game {
     water_sim: f32,
     /// Schalterwert `between`, s. [`Game::between`].
     between: f32,
-    /// Meldungen darüber ([`Game::announce`]), und weshalb es zuletzt eine Runde lang keine gab.
-    pictures: Pictures,
+    /// Meldungen darüber ([`Game::announce`]), `None` = still, denn niemand hat danach gefragt.
+    pictures: Option<Pictures>,
+    /// Weshalb es zuletzt eine Runde lang keine gab.
     without: Why,
     /// Zählt für [`Moment::strikes`].
     strikes: u64,
@@ -465,7 +466,7 @@ impl Game {
             halting: 0,
             water_sim: 0.0,
             between: 0.0,
-            pictures: Pictures::default(),
+            pictures: None,
             without: Why::Building,
             strikes: 0,
             eye: None,
@@ -852,15 +853,22 @@ impl Game {
         self.between
     }
 
-    /// Zwischenbilder an und aus, zum Vergleichen im laufenden Spiel.
+    /// Zwischenbilder an und aus, für diese Sitzung. Wer das tut, erfährt auch, ob sie laufen.
     pub fn toggle_between(&mut self) {
-        self.between = if self.between > 0.0 { 0.0 } else { self.base.get("between").max(1.0) };
+        self.pictures = Some(Pictures::default());
+        let on = if self.between > 0.0 { 0.0 } else { self.base.get("between").max(1.0) };
+        let what = self.set_between(on);
+        self.note(what, false, About::Pictures);
+    }
+
+    fn set_between(&mut self, value: f32) -> String {
+        self.between = value;
         // Neue Weltstände bringen gleich mit, was MetalFX vom Renderer braucht.
-        self.worker.switches.set("between", (self.between == 2.0).into()).expect("Schalter der Zwischenbilder");
-        (self.pictures, self.without) = (Pictures::default(), Why::Building);
-        let on = if self.between > 0.0 { "an, sobald sie hineinpassen" } else { "aus" };
-        self.journal.event(format!("Zwischenbilder {on}"));
-        self.note(format!("Zwischenbilder {on}"), false, About::Pictures);
+        self.worker.switches.set("between", (value == 2.0).into()).expect("Schalter der Zwischenbilder");
+        self.without = Why::Building;
+        let what = format!("Zwischenbilder {}", if value > 0.0 { "an, sobald sie hineinpassen" } else { "aus" });
+        self.journal.event(what.clone());
+        what
     }
 
     fn extra(&self) -> Option<Extra> {
@@ -884,7 +892,8 @@ impl Game {
     }
 
     /// Nach jeder Runde. Zwischenbilder kosten Bedienung, und das soll niemand nur spüren: Gehen sie an oder auf eine
-    /// andere Stufe, steht es im Bild. Bleiben sie aus, steht da, warum.
+    /// andere Stufe, steht es im Bild. Bleiben sie aus, steht da, warum. Laufen sie nur ab Werk, sagen es allein Hilfe
+    /// und Protokoll.
     pub fn announce(&mut self, verdict: Verdict) {
         if let Verdict::Real(why) = verdict {
             self.without = why;
@@ -901,7 +910,7 @@ impl Game {
         if self.standing().is_some_and(|t| t.about != About::Pictures) {
             return;
         }
-        if let Some(text) = self.pictures.news(state, Instant::now()) {
+        if let Some(text) = self.pictures.as_mut().and_then(|p| p.news(state, Instant::now())) {
             self.note(text, false, About::Pictures);
         }
     }
@@ -909,13 +918,21 @@ impl Game {
     /// Es gibt keine.
     pub fn refuse_between(&mut self, why: String) {
         self.between = 0.0;
-        self.tell(format!("Keine Zwischenbilder: {why}"), true);
+        let why = format!("Keine Zwischenbilder: {why}");
+        match self.pictures {
+            Some(_) => self.tell(why, true),
+            None => self.journal.write(&format!("FEHLER {why}")),
+        }
     }
 
-    /// Beim Start mit `--set between=1`.
-    pub fn begin_between(&mut self) {
-        if self.base.get("between") > 0.0 {
+    /// Beim Start. `asked`: Der Schalter steht in der Befehlszeile. Sonst gilt die Vorgabe, und Meldungen bleiben aus.
+    pub fn begin_between(&mut self, asked: bool) {
+        let value = self.base.get("between");
+        if value > 0.0 && asked {
             self.toggle_between();
+        } else if value > 0.0 {
+            let what = self.set_between(value);
+            self.journal.write(&what);
         }
     }
 
@@ -1922,7 +1939,7 @@ pub(crate) mod tests {
     /// Dasselbe mit Zwischenbildern.
     pub(crate) fn playing_between(name: &str) -> (Game, std::sync::mpsc::Sender<Packet>, PathBuf) {
         let (mut game, packets, log) = loading_with(island(name), name, &["between=1"]);
-        game.begin_between();
+        game.begin_between(true);
         show(&mut game);
         (game, packets, log)
     }
@@ -2847,6 +2864,53 @@ pub(crate) mod tests {
             let same = done.len() == hits.len() && done.iter().zip(hits).all(|(a, b)| a.distance(*b) < 1e-3);
             assert!(same, "Werkzeug {tool}: {done:?} statt {hits:?}");
         }
+        let _ = std::fs::remove_file(log);
+    }
+
+    /// Ab Werk laufen Zwischenbilder still, die Hilfe nennt sie trotzdem. Wer `I` drückt oder den Schalter angibt, bekommt
+    /// Meldungen. Was nur MetalFX liest, baut der Worker in keinem Fall.
+    #[test]
+    fn pictures_between_stay_silent_until_someone_asks() {
+        let Some(_turn) = crate::gpu_turn() else { return };
+        let start = |name: &str, set: &str, asked| {
+            let (mut game, _packets, log) = loading_with(island(name), name, &[set]);
+            game.begin_between(asked);
+            (game, log)
+        };
+        let builds = |game: &Game| game.worker.switches.get("between");
+        let said = |game: &Game| game.standing().map(|t| t.notice.text.clone());
+        // So lange gibt es keine, dass es eine Meldung wert wäre.
+        let lacking = |game: &mut Game| {
+            game.announce(Verdict::Real(Why::Room));
+            std::thread::sleep(Duration::from_millis(1600));
+            game.announce(Verdict::Real(Why::Room));
+        };
+
+        let (mut game, log) = start("still-an", "between=1", false);
+        assert_eq!((game.between(), builds(&game), said(&game)), (1.0, 0.0, None));
+        lacking(&mut game);
+        assert_eq!(said(&game), None);
+        assert!(matches!(game.hud().extra, Some(Err(_))), "die Hilfe sagt, warum keine laufen");
+        game.toggle_between();
+        assert_eq!((game.between(), said(&game)), (0.0, Some("Zwischenbilder aus".into())));
+        assert!(game.hud().extra.is_none());
+        game.toggle_between();
+        assert_eq!((game.between(), builds(&game)), (1.0, 0.0));
+        assert_eq!(said(&game), Some("Zwischenbilder an, sobald sie hineinpassen".into()));
+        lacking(&mut game);
+        assert!(said(&game).is_some_and(|t| t.starts_with("Keine Zwischenbilder: ")), "{:?}", said(&game));
+        let _ = std::fs::remove_file(log);
+
+        // Auch ein Fehler bleibt still, die echten Bilder laufen ja weiter.
+        let (mut game, log) = start("still-fehler", "between=1", false);
+        game.refuse_between("kaputt".into());
+        assert_eq!((game.between(), said(&game)), (0.0, None));
+        let _ = std::fs::remove_file(log);
+
+        let (mut game, log) = start("aus", "between=0", true);
+        assert_eq!((game.between(), said(&game)), (0.0, None));
+        game.toggle_between();
+        assert_eq!(game.between(), 1.0, "`I` schaltet sie trotzdem an");
         let _ = std::fs::remove_file(log);
     }
 

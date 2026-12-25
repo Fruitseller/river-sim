@@ -81,7 +81,8 @@ const USAGE: &str =
                     Szene steht davor: riversim <szene> --still <ziel>. Dazu --size 1728x1052, --time s,
                     --orbit, --timings
   --between ziel    feste Folge mit Zwischenbildern in den Ordner ziel, ohne Fenster: jedes gezeigte Bild als PNG,
-                    dazu folge.txt. Auch mit --size. Im Fenster: --set between=1 oder Taste I
+                    dazu folge.txt. Auch mit --size. Im Fenster sind Zwischenbilder (experimentell) ab Werk an und
+                    kommen, wenn die Grafikkarte Luft hat. Aus: Taste I für diese Sitzung, --set between=0 beim Start
   --mood name       Lichtstimmung nachmittag (Vorgabe), abend, morgen, sturm, tag, gegenlicht oder schauer; --set gilt darüber
   --quality film    Filmqualität für Standbilder und Clips: langsam, dafür volle Auflösung, alle Pflanzen, mehr Gischt
   --orbit x,z,abstand,gier,neigung   mit --still oder mit --lapse, --rate und --out: diese Kamera statt einer Ansicht
@@ -99,7 +100,7 @@ Bedienung (im Spiel: H)
                     mit S und O)                      Esc        zurück, abbrechen, beenden
   R                 Shader neu laden                  M          Speicher-Aufstellung
   L                 nächste Lichtstimmung             G          Wind: normal, Sturm, still, leicht
-  B                 Pinselring zeigen/verbergen       I          Zwischenbilder an/aus (Versuch)
+  B                 Pinselring zeigen/verbergen       I          Zwischenbilder an/aus (experimentell)
 Spielstand: ein Platz im Datenordner des Systems (RR_SAVES = anderer Ordner), daneben
             bis zu sieben Sicherungen, die das Spiel selbst schreibt (Menü Zeitsprung)
 Protokoll der Bildzeiten: ~/Library/Logs/RiverSim/frames.log (RR_LOG)";
@@ -113,6 +114,8 @@ struct Options {
     #[cfg_attr(not(feature = "bridge"), allow(dead_code))]
     seed: u32,
     switches: renderer::Switches,
+    /// `--set between=…` steht da. Sonst sagt das Spiel von sich aus nichts über Zwischenbilder.
+    asked: bool,
     shaders: PathBuf,
     check: Option<f32>,
     /// Nur diese Ansicht prüfen (0–2).
@@ -162,6 +165,7 @@ impl Options {
             input: false,
             vsync: true,
             memory: false,
+            asked: false,
             out: None,
             still: None,
             sequence: None,
@@ -236,7 +240,12 @@ impl Options {
             // Ohne Uhr im Nacken läuft die Strömung ganz ein.
             o.switches.set("water_sim_budget", 0.0).map_err(anyhow::Error::msg)?;
         }
+        // Ab Werk an, aber nur im Fenster und im Takt des Schirms: Alles andere baut nichts davon.
+        if o.vsync && o.out.is_none() && stills.is_none() && between.is_none() {
+            o.switches.set("between", 1.0).map_err(anyhow::Error::msg)?;
+        }
         for set in sets {
+            o.asked |= set.split('=').next().is_some_and(|name| name.trim() == "between");
             o.switches.set_from_arg(&set).map_err(anyhow::Error::msg)?;
         }
         let given = time.is_some() || timings;
@@ -316,7 +325,7 @@ impl Options {
         let mut game = Game::new(gpu, source, worker, format, size, scale, journal);
         let scripted = self.out.is_some() || self.sequence.is_some() || self.script().is_some();
         game.begin_with(self.seed, self.world.as_deref(), scripted);
-        game.begin_between();
+        game.begin_between(self.asked);
         game
     }
 }
@@ -1304,6 +1313,28 @@ mod tests {
         assert!(Options::parse(["--timings".to_string()].into_iter()).is_err(), "ohne --still wirkt es nicht");
         let budget = |text: &str| parse(text).get("water_sim_budget");
         assert_eq!((budget("--still aus"), budget("--set water_sim_budget=9 --still aus")), (0.0, 9.0));
+    }
+
+    /// Im Fenster sind Zwischenbilder an, ohne dass jemand gefragt hat. Ein ausdrückliches Aus gilt, und was kein Fenster
+    /// oder keinen Takt hat, baut nichts davon.
+    #[test]
+    fn pictures_between_are_on_in_the_window_only() {
+        let parse = |text: &str| {
+            let o = Options::parse(text.split_whitespace().map(String::from)).unwrap();
+            (o.switches.get("between"), o.asked)
+        };
+        for text in ["", "--seed 42", "--check 60 --quality film --mood abend"] {
+            assert_eq!(parse(text), (1.0, false), "{text}");
+        }
+        for (text, value) in [("--set between=0", 0.0), ("--set between=0 --check", 0.0), ("--set between=2", 2.0)] {
+            assert_eq!(parse(text), (value, true), "{text}");
+        }
+        for text in
+            ["welt --still ziel", "welt --between ziel", "--demo ziel", "--lapse --out ziel --clip", "--vsync 0"]
+        {
+            assert_eq!(parse(text), (0.0, false), "{text}");
+        }
+        assert_eq!(renderer::default_switches().get("between"), 0.0, "`rr` kennt keine");
     }
 
     /// Wer mit Strg+Klick dreht und dabei mit S rückwärts fährt, speichert nicht. Mit der rechten Taste und nach dem

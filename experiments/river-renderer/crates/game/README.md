@@ -37,7 +37,7 @@ neue Insel und kein Spielstand.
 | `L` | nächste Lichtstimmung |
 | `G` | Wind: normal, Sturm, still, leicht |
 | `B` | Pinselring zeigen, verbergen |
-| `I` | Zwischenbilder an, aus (Versuch), siehe unten |
+| `I` | Zwischenbilder für diese Sitzung aus, wieder an (experimentell), siehe unten |
 | Esc | schließt, was offen ist, dann bricht es den Zeitsprung ab, dann fragt es nach dem Beenden |
 | Fenster schließen, Cmd+Q | fragt sofort nach dem Beenden |
 
@@ -152,20 +152,24 @@ Sekunde). Stimmt sie nicht mehr, geht sie sofort (`About` in `notice.rs`), „an
 
 Gemalt wird nach dem Renderer in voller Auflösung, ohne Eingriff in `crates/renderer`.
 
-## Zwischenbilder (Versuch)
+## Zwischenbilder (experimentell)
 
-`--set between=1` oder die Taste `I`: Zwischen zwei echten Bildern zeigt das Spiel ein oder zwei gerechnete
-(`renderer/src/between/`). Auf einem Schirm mit 120 Hz sind das 60 echte und 120 gezeigte Bilder/s oder 40 echte und
-120 gezeigte. Ohne den Schalter läuft alles wie bisher.
+Zwischen zwei echten Bildern zeigt das Spiel ein oder zwei gerechnete (`renderer/src/between/`). Auf einem Schirm mit
+120 Hz sind das 60 echte und 120 gezeigte Bilder/s oder 40 echte und 120 gezeigte. Im Fenster sind sie ab Werk an und
+kommen nur, wenn die Grafikkarte Luft hat. `I` schaltet sie für diese Sitzung ab, `--set between=0` beim Start.
+`--still`, `--out`, `--vsync 0` und `rr` bauen nichts davon.
+
+Laufen sie ab Werk, meldet das Spiel nichts dazu, den Stand nennen Hilfe und Protokoll. Meldungen kommen erst nach
+einem Druck auf `I` oder mit `--set between=…`.
 
 - **Interpolator:** Es rechnet der eigene (`renderer/src/between/own.rs`). Er kann jede Phase und läuft überall.
   `between=2` nimmt zum Vergleichen MetalFX, wo ein einzelnes Bild dazwischen liegt. Es kann nur die Mitte, braucht
   macOS 26 und am Anfang jeder Folge drei Bilder Anlauf; so lange und bei einem Ausfall rechnet der eigene.
 - **Latenz:** Ein echtes Bild erscheint später als ohne, denn die Zwischenbilder gehen ihm voraus: im Modell je nach
-  Ansicht rund 7 bis 16 ms, mit `between=3` 18 bis 22 (`Pace::later`). Der Wert steht in der Hilfe, im Protokoll und in
-  der Meldung, wenn Zwischenbilder angehen oder die Stufe wechselt. Ein Teil der Bewegung ist dafür schon da zu sehen,
-  wo sonst die ganze käme. Wie die Bilder aufeinander folgen, steht im Kopf von `twice.rs` und von
-  `renderer/src/pace.rs`.
+  Ansicht rund 7 bis 16 ms, mit `between=3` 18 bis 22 (`Pace::later`). Am Schirm gemessen waren es bei 40 → 120 rund
+  17 ms (M4 Max, F3 in Fahrt). Der Wert steht in der Hilfe, im Protokoll und in der Meldung, wenn Zwischenbilder
+  angehen oder die Stufe wechselt. Ein Teil der Bewegung ist dafür schon da zu sehen, wo sonst die ganze käme. Wie die
+  Bilder aufeinander folgen, steht im Kopf von `twice.rs` und von `renderer/src/pace.rs`.
 - **Ohne Zwischenbild** bleiben Striche, Ruhe, Schnitte der Kamera, Laden, Pause und Tempowechsel und alles, was
   unregelmäßig kommt (`renderer/src/between/judge.rs`). Im Strich und in Ruhe geht das echte Bild sofort hinaus. Mit
   `between=2` läuft es auch über den Wechsel des Weltstands hinweg, zum Vergleichen.

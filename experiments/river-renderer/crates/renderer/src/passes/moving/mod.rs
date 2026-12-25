@@ -15,8 +15,8 @@ use crate::targets::MOTION_FORMAT;
 pub const SWITCHES: &[Switch] = &[Switch {
     name: "between",
     default: 0.0,
-    doc: "Versuch, nur im Spiel: gerechnete Zwischenbilder (1 an, zum Vergleichen: 2 über MetalFX und auch über einen neuen \
-          Weltstand, 3 erzwingt 40 echte und 120 gezeigte)",
+    doc: "experimentell, nur im Spiel: gerechnete Zwischenbilder, wenn die Grafikkarte Luft hat. Im Fenster ab Werk 1, \
+          0 = aus (zum Vergleichen: 2 über MetalFX und auch über einen neuen Weltstand, 3 erzwingt 40 echte und 120 gezeigte)",
 }];
 
 const REACTIVE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;

@@ -71,7 +71,8 @@ behält den Verlauf von TAAU und Wolken und lässt die Detailstufen stehen. Bis 
 nächsten Bilds schläft im Spiel die Ereignisschleife (`Pace::spare`, `about_to_wait`), damit Eingaben aus
 dieser Zeit noch ins Bild kommen.
 
-Mit `between=1` (Versuch, Vorgabe 0) zeigt das Spiel zwischen zwei echten Bildern ein oder zwei gerechnete:
+Mit `between=1` (experimentell, im Fenster des Spiels ab Werk) zeigt das Spiel zwischen zwei echten Bildern ein oder
+zwei gerechnete, wenn die GPU Luft hat:
 `renderer/src/between/` hält die Bilder, entscheidet und rechnet (`own.rs`, zum Vergleichen MetalFX), `pace.rs`
 teilt den Takt, `crates/game/src/twice.rs` ist der Ablauf (`crates/game/README.md` § Zwischenbilder). Damit das
 wartende echte Bild nicht hinter der ganzen nächsten Szene ansteht, reicht der Renderer diese dort in zwei Hälften ein
