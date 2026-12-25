@@ -730,7 +730,7 @@ fn scene_ray(heights: texture_2d<f32>, bounds: texture_2d<f32>, origin: vec3<f32
 // Grat frei ist oder die steilste erreicht. Was er dabei überstreicht, ist der Anteil des Lands, darüber steht
 // Himmel. Die Höhen liest er so grob, wie der Kegel dort breit ist, das verwischt auch senkrechte Umrisse. Der
 // Anteil folgt Ort und Richtung ohne Kante und Rauschen, nur die Schrittfolge trifft einen Kamm mal etwas höher,
-// mal tiefer (1 bis 3 %).
+// mal tiefer (meist 1 bis 3 % des Anteils, bei flachem Blick in der Fahrt bis 10 %).
 fn scene_cone(heights: texture_2d<f32>, bounds: texture_2d<f32>, origin: vec3<f32>, dir: vec3<f32>, spread: f32) -> vec3<f32> {
     // Steigung und Strecke `r` waagerecht gemessen.
     let flat_len = max(length(dir.xz), 1e-4);
