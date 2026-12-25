@@ -154,4 +154,3 @@ stark gerundeter Granit und Moräne sowie Granit und Küstenblock von der Landse
 - Geröll zeigt an den Schliffkanten bei 200 Pixeln gerade Dreieckskanten.
 - LOD3 ist in Großaufnahme ein Kristall; bei 6 Pixeln (Lupe) ist kein Unterschied zu
   sehen. LOD3 der Haufen trägt erst unter etwa 40 Pixeln.
-- Die Vorschau hat harte Schlagschatten, aber keine Mikrotextur und kein Moos.
