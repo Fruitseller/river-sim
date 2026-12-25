@@ -166,4 +166,4 @@ jobs:
           FORMEN: ${{ needs.formen.result }}
         run: |
           echo "rust-teil: $TEILE, formen: $FORMEN"
-          [[ "$TEILE $FORMEN" == "success success" ]] || { echo "::error::Nicht bestanden, Fehler in den Jobs rust-teil und formen."; exit 1; }
+          [[ "$TEILE $FORMEN" == "success success" ]] || { echo "::error::Nicht bestanden: rust-teil $TEILE, formen $FORMEN."; exit 1; }

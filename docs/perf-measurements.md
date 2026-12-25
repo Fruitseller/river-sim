@@ -7,8 +7,9 @@ rund 135 bis 145 ms.
 Hier steht je Runde eine Zeile, auch für nächtliche Messläufe (`nightly-perf-*`), dazu jede verworfene
 Variante mit Grund und Zahl. Rohtabellen, Fingerabdrücke und die Beschreibung der Änderung gehören in den PR. Die ausführlichen Protokolle bis zum
 25.12.2026 zeigt `git show 9b200936:docs/perf-measurements.md`. Die Buchstaben und Nummern der Abschnitte
-stammen von dort, weil Code und Dokumente darauf verweisen, und haben deshalb Lücken. J, L, V (Bildzeit)
-und XXI stehen am Ende unter „Aus der Godot-Fassung".
+stammen von dort, weil Code und Dokumente darauf verweisen, und haben deshalb Lücken. Mit „Runde 3, 4, 5
+und 7" sind dort und im Code die Abschnitte I, O, P und S gemeint. J, L, V (Bildzeit) und XXI stehen am
+Ende unter „Aus der Godot-Fassung".
 
 ---
 
