@@ -786,7 +786,8 @@ mod tests {
     }
 
     /// Wer in der Ereignisschleife schläft, beginnt jedes Bild, wann `wait` allein es begänne, gleich wie oft Eingaben
-    /// ihn wecken. Ein später Wecker verschiebt nur dieses Bild, auch wenn er jedes Mal zu spät kommt.
+    /// ihn wecken. Kommt der Wecker bis zu einem Bildabstand zu spät, verschiebt das nur dieses Bild, auch wenn es jedes
+    /// Mal geschieht. Darüber zielt `begin` neu.
     #[test]
     fn waking_early_often_or_late_moves_no_frame() {
         let odd = |n: u32| if n % 50 == 49 { 5e6 } else { 0.0 };
@@ -822,8 +823,8 @@ mod tests {
         assert!((second - first - 2.0 * T).abs() < 3e5, "{} ms", (second - first) * 1e-6);
     }
 
-    /// Mit der echten Uhr: Jedes `wait` verbraucht den Beginn, den `spare` nannte. Fremde Last macht die Abstände nur
-    /// länger.
+    /// Mit der echten Uhr: Jedes `wait` verbraucht den Beginn, den `spare` nannte, und kehrt nicht vorher zurück. Fremde
+    /// Last macht die Abstände nur länger.
     #[test]
     fn every_frame_uses_up_its_plan() {
         let mut p = Pace::new(None, 120.0, true, 0.5);
@@ -835,6 +836,8 @@ mod tests {
                 slept += 1;
             }
             p.wait();
+            let early = p.goal - MARGIN * p.period - p.start;
+            assert!(early <= 0.0, "das Bild beginnt {} ms zu früh", early * 1e-6);
         }
         assert!(slept > 0, "die Ereignisschleife schläft nie");
         assert!(p.goal - first > 23.9 * T, "{} Takte statt 24", (p.goal - first) / T);
@@ -845,7 +848,7 @@ mod tests {
     fn a_fixed_pace_never_sleeps() {
         for on in [false, true] {
             let mut p = Pace::new(None, 120.0, on, 0.5);
-            p.goal = clock::now() + 2.0 * T;
+            p.at = Some(clock::now() + 1e10);
             assert_eq!(p.spare().is_some(), on);
         }
     }

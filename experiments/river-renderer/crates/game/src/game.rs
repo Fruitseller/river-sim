@@ -987,9 +987,8 @@ impl Game {
         }
     }
 
-    /// Erst der Hieb, dann die Pakete: Gezielt ist er auf den Boden des letzten Bilds. Das Paket des
-    /// vorigen Hiebs nimmt diesem bis zum nächsten `Shown::follow` die wandernden Ufer
-    /// (`Ground::local`), und der Hieb landete daneben.
+    /// Erst der Hieb, dann die Pakete: Gezielt ist er auf den Boden des letzten Bilds. An wandernden Ufern
+    /// (`Ground::local`) steht der Boden mit dem Paket schon so, wie ihn der vorige Hieb hinterließ.
     fn strike_then_receive(&mut self, gap: Duration) {
         if self.stroke.is_some() {
             self.dab(gap.as_secs_f32());
@@ -1150,6 +1149,8 @@ impl Game {
                                 // Sonst kopierte der Strich die Felder, die der Zeiger noch hält.
                                 s.ground.local = None;
                                 s.renderer.strike(&stroke, false);
+                                // Vor dem nächsten Bild kann schon der nächste Druck kommen.
+                                s.ground.local = s.renderer.local_ground(s.clock.settle());
                                 let whole = match self.strokes.pop_if(|_| !self.parted) {
                                     Some((_, before)) => before.and(&stroke),
                                     None => stroke,
@@ -2582,6 +2583,50 @@ mod tests {
             let same = done.len() == hits.len() && done.iter().zip(hits).all(|(a, b)| a.distance(*b) < 1e-3);
             assert!(same, "Werkzeug {tool}: {done:?} statt {hits:?}");
         }
+        let _ = std::fs::remove_file(log);
+    }
+
+    /// Kommt das Paket eines Hiebs zwischen zwei Bildern an, etwa gleich nach dem Loslassen, trifft der nächste Druck
+    /// weiter das wandernde Ufer und nicht die Höhe der Simulation darunter.
+    #[test]
+    fn a_packet_between_frames_leaves_the_wandering_bank() {
+        use renderer::fields::local::Opening;
+        let Some(_turn) = crate::gpu_turn() else { return };
+        let (scene, mut next) = (island("ufer"), island("ufer-danach"));
+        let mut heights = scene.buffer("heights").unwrap().f32s().unwrap();
+        let raised: Vec<f32> = heights.iter().map(|h| h + 0.3).collect();
+        next.buffers.get_mut("heights").unwrap().bytes = bytemuck::cast_slice(&raised).to_vec();
+        let (mut game, packets, log) = playing(scene, "ufer");
+        let stamp = |state| Stamp { world: 1, state, year: 0.0 };
+        packets.send(Packet::Full { stamp: stamp(1), trigger: Trigger::Settled, scene: next }).unwrap();
+        let view = renderer::Offscreen::new(&game.gpu.device, [64, 36]);
+        let end = Instant::now() + Duration::from_secs(60);
+        while game.shown.as_ref().unwrap().stamp != stamp(1) {
+            assert!(Instant::now() < end, "der zweite Stand kommt nicht an");
+            game.frame(Instant::now(), Duration::ZERO, &view.view, &|_, _| false);
+        }
+        // Mitten im Übergang, überall ein neues Bett: Zu sehen ist der gehobene Boden, die Simulation steht noch tiefer.
+        let shown = game.shown.as_mut().unwrap();
+        let opening = Opening { size: 2, beds: vec![[0; 2]; 4].into(), drift: vec![[0; 4]; 4].into() };
+        shown.renderer.fields().set_opening(Some(opening));
+        shown.clock.step(0.5, false, 60.0);
+        shown.follow(false);
+        // Auf Land am Fluss.
+        game.camera.orbit =
+            renderer::orbit::Orbit { target: Vec3::new(10.0, 6.0, -10.0), dist: 40.0, yaw: 0.0, pitch: 0.5 };
+        game.cursor = Some(Vec2::new(32.0, 18.0));
+        let place = |game: &Game| game.pointer().map(|p| Vec2::new(p.x, p.z)).unwrap();
+        let seen = place(&game);
+        let local = game.shown.as_mut().unwrap().ground.local.take();
+        assert!(seen.distance(place(&game)) > 1.0, "der Test sieht kein Ufer");
+        game.shown.as_mut().unwrap().ground.local = local;
+        // Ein Hieb weit weg vom Zeiger.
+        heights[0] += 0.1;
+        let (trigger, heights) = (Trigger::Stroke, heights.into());
+        packets.send(Packet::Fast { stamp: stamp(2), trigger, heights, filled: None, fields: Vec::new() }).unwrap();
+        game.receive();
+        assert_eq!(game.latest, Some(stamp(2)));
+        assert!(seen.distance(place(&game)) < 1e-3, "{seen} gezeigt, {} getroffen", place(&game));
         let _ = std::fs::remove_file(log);
     }
 
