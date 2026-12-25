@@ -979,6 +979,14 @@ impl Game {
         self.rolling() || self.stroke.is_some() || !self.worlds.free() || !self.settled()
     }
 
+    /// Gleich nach einem Bild: Was hier abgeholt wird, geht vom Warten ab statt vom nächsten Bild. Im Strich holt erst das
+    /// nächste Bild ab, nach dem Hieb (`strike_then_receive`).
+    pub fn receive_after_frame(&mut self) {
+        if self.stroke.is_none() {
+            self.receive();
+        }
+    }
+
     /// Erst der Hieb, dann die Pakete: Gezielt ist er auf den Boden des letzten Bilds. Das Paket des
     /// vorigen Hiebs nimmt diesem bis zum nächsten `Shown::follow` die wandernden Ufer
     /// (`Ground::local`), und der Hieb landete daneben.
@@ -2526,7 +2534,8 @@ mod tests {
     }
 
     /// Ein gehaltener Strich trifft in jedem Bild den Boden, den der Spieler sieht, auch wo der gerade
-    /// anders steht als die Höhe der Simulation und das Paket des vorigen Hiebs dazwischenkommt.
+    /// anders steht als die Höhe der Simulation und das Paket des vorigen Hiebs dazwischenkommt, schon beim
+    /// Zeichnen oder erst im Warten.
     #[test]
     fn a_held_stroke_hits_the_ground_on_the_screen() {
         let Some(_turn) = crate::gpu_turn() else { return };
@@ -2562,6 +2571,8 @@ mod tests {
                     Packet::Fast { stamp, trigger: Trigger::Stroke, heights, filled: None, fields: Vec::new() };
                 packets.send(packet).unwrap();
                 shift(&mut game, k);
+                // Wie die Ereignisschleife nach jedem Bild.
+                game.receive_after_frame();
                 game.strike_then_receive(Duration::from_millis(16));
             }
             game.end_stroke();

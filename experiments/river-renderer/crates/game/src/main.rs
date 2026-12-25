@@ -628,7 +628,7 @@ impl ApplicationHandler for App {
             if !seen {
                 s.game.receive();
             } else if s.rest.over() {
-                s.game.receive();
+                s.game.receive_after_frame();
             }
             if s.presence.watch(seen && s.game.active()) {
                 s.game.journal.event("Tätigkeit an- oder abgemeldet");
