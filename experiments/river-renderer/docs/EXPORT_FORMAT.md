@@ -244,8 +244,8 @@ genauso mit `oxbow_strip_starts`.
 | `sim_oxbow_strip_starts` | u32 | [A+1] | erster Knoten je Altarm, letzter Eintrag = M | geladen |
 | `sim_oxbow_age` | f32 | [A] | Alter je Altarm seit dem Abschnüren | geladen, Sim-Jahre |
 
-Bei einer Welt ohne Läufe oder Altarme haben die Knotenpuffer Länge 0 (leere
-Datei), die Strip-Starts genau einen Eintrag 0.
+Bei einer Welt ohne Läufe oder Altarme haben die Knotenpuffer bei `simexport` Länge 0
+(leere Datei), die Strip-Starts genau einen Eintrag 0; `record` lässt leere Puffer weg.
 
 ## Abgeleitete Felder
 

@@ -6,5 +6,5 @@ version.workspace = true
 license.workspace = true
 publish = false
 # Reicht den Ordner der Bibliothek als DEP_RIVERSIMBRIDGE_LIB_DIR an die
-# build.rs abhängiger Crates weiter (für deren rpath, s. crates/viewer/build.rs).
+# build.rs abhängiger Crates weiter (für deren rpath, s. crates/game/build.rs).
 links = "RiverSimBridge"

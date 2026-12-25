@@ -13,8 +13,8 @@ dazu der Anteil der Bildpunkte, die sich von Bild zu Bild um mehr als 8/255
 ändern. Die Aufnahmen haben verschiedene Bildraten (die Aufnahme bremst das
 Spiel je nach Stand verschieden); verglichen wird deshalb auf einem
 gemeinsamen Takt von 12 Bildern je Sekunde (ffmpeg wählt das jeweils nächste
-Bild). Videos aus scripts/look/zeitraffer-video.sh. Braucht ffmpeg, numpy,
-Pillow.
+Bild). Die Videos schrieb scripts/look/zeitraffer-video.sh, das mit Godot
+entfallen ist: letzter Stand in e6439904. Braucht ffmpeg, numpy, Pillow.
 """
 import subprocess
 import sys

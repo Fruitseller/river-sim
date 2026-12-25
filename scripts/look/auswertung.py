@@ -24,10 +24,11 @@ für keine Regel. Exit 0 = B_BEHALTEN,
 1 = VERWERFEN, 3 = Aufruf- oder Lesefehler. Daneben steht immer die bisherige
 Gesamtregel (Zeile GESAMTREGEL).
 
-`bedingungen` vergleicht die `bedingungen.txt` zweier Aufnahme-Ordner aus
-`scripts/look/shots.sh` Zeile für Zeile (Rechner, Godot, Startweg #260,
-Renderer, Viewport, Qualitätsstufe, Faktor, Verfahren je Ansicht). Fehlt
-eine oder weicht eine Zeile ab: BEDINGUNGEN UNGLEICH, Exit 3.
+`bedingungen` vergleicht die `bedingungen.txt` zweier Aufnahme-Ordner Zeile
+für Zeile (Rechner, Godot, Startweg #260, Renderer, Viewport,
+Qualitätsstufe, Faktor, Verfahren je Ansicht). Fehlt eine oder weicht eine
+Zeile ab: BEDINGUNGEN UNGLEICH, Exit 3. Geschrieben hat sie
+scripts/look/shots.sh, das mit Godot entfallen ist: letzter Stand in e6439904.
 """
 import argparse
 import csv

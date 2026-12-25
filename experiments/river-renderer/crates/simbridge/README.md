@@ -64,8 +64,8 @@ abgeschaltetem Feature leer mitgebaut würde.
 - `sim_flowWeight`, `sim_strahler` und `sim_meander_*` werden beim Lesen nachgerechnet;
   die ersten beiden sind entsprechend teuer.
 
-Ein Programm, das diese Crate einbindet, setzt seinen rpath selbst; `rr` tut das schon
-(`crates/viewer/build.rs`). Cargo reicht den Ordner nur an DIREKTE Abhängige weiter: wer
+Ein Programm, das diese Crate einbindet, setzt seinen rpath selbst; `riversim` tut das schon
+(`crates/game/build.rs`). Cargo reicht den Ordner nur an DIREKTE Abhängige weiter: wer
 die Simulation über `sim` mit dem Feature `bridge` nutzt, trägt `simbridge` zusätzlich
 selbst als Abhängigkeit ein.
 

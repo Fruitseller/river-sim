@@ -1,5 +1,5 @@
 //! rpath der eigenen Tests und Beispiele zur Swift-Bibliothek (Feature `bridge`).
-//! Programme anderer Crates setzen ihren selbst, s. crates/viewer/build.rs.
+//! Programme anderer Crates setzen ihren selbst, s. crates/game/build.rs.
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");

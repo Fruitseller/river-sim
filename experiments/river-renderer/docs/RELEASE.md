@@ -4,9 +4,7 @@ Eine Version entsteht NUR, wenn der Eigner auf GitHub ein Release veröffentlich
 (oder den Workflow von Hand startet), nie bei einem Push. Workflow:
 `.github/workflows/release.yml`, Paketierung: `scripts/package-macos.sh`.
 
-Stand Dezember 2026: Workflow und Paketierung sind hier nur unter Linux geprüft
-(Syntax, `actionlint`, `shellcheck`, Bundle-Struktur mit `--layout-only`). Ein
-echter Lauf auf macOS steht noch aus, s. § Erster Probelauf.
+Stand Dezember 2026: Der Workflow lief für `v0.0.1-pre` bis `v0.0.5` durch.
 
 ## Eine Version veröffentlichen
 
@@ -20,8 +18,8 @@ echter Lauf auf macOS steht noch aus, s. § Erster Probelauf.
 4. Titel und Text schreiben. Zum Ausprobieren **Set as a pre-release** ankreuzen.
 5. **Publish release**. Ein bloß gespeicherter Entwurf („Save draft“) löst
    NICHTS aus.
-6. Unter **Actions → Release** läuft der Job `macos-arm64` (Kaltbau geschätzt
-   10–20 min, nicht gemessen). Am Ende hängen am Release:
+6. Unter **Actions → Release** läuft der Job `macos-arm64` (gemessen
+   10–14 min). Am Ende hängen am Release:
    - `RiverSim-v0.3.0-macos-arm64.zip`
    - `RiverSim-v0.3.0-macos-arm64.zip.sha256`
 7. Schlägt der Lauf fehl, bleibt das Release ohne Dateien stehen. Nach der
@@ -125,10 +123,10 @@ prüfen.
 
 Reihenfolge mit dem geringsten Risiko:
 
-1. **Ohne Release, nur Artefakt:** nachdem `release.yml` auf `main` liegt,
-   **Actions → Release → Run workflow**, `tag` = `main` (Branch-Namen gehen auch).
+1. **Ohne Release, nur Artefakt:** **Actions → Release → Run workflow**,
+   `tag` = `main` (Branch-Namen gehen auch).
    Weil es kein Release „main“ gibt, lädt der Lauf nichts hoch; ZIP, Prüfsumme
-   und ggf. das Offscreen-Bild liegen 14 Tage als Workflow-Artefakt
+   und ggf. die Bilder der Vorführung liegen 14 Tage als Workflow-Artefakt
    `RiverSim-macos-arm64` am Lauf. Herunterladen, Gatekeeper-Weg oben
    durchspielen, Doppelklick testen.
 2. **Vorab-Release auf einem Test-Tag:** Release mit Tag z. B. `v0.0.1-test`,
@@ -142,17 +140,17 @@ alle sichtbar und lädt Watcher per Benachrichtigung ein; es erscheint nicht
 als „Latest“. Ein gelöschter Tag kann in fremden Klonen weiterleben. Der Lauf
 kostet macOS-Runner-Minuten (für öffentliche Repos frei, sonst Faktor 10 auf
 das Kontingent). Der Cargo-Cache eines Tag-Laufs gilt nur für diesen Tag, der
-erste Release-Lauf ist also immer ein Kaltbau. Der Rauchtest „Offscreen-Bild“
-darf rot sein, ohne dass der Job fehlschlägt: ob die Apple-Silicon-VM von
-GitHub wgpu ein Metal-Gerät gibt, ist nicht zugesagt (Ergebnis in der
-Zusammenfassung des Laufs).
+erste Release-Lauf ist also immer ein Kaltbau. Der Schritt
+„Rauchtest Vorführung (nicht blockierend)“ darf rot sein, ohne dass der Job
+fehlschlägt: ob die Apple-Silicon-VM von GitHub wgpu ein Metal-Gerät gibt, ist
+nicht zugesagt (Ergebnis in der Zusammenfassung des Laufs).
 
 ## Verschiebbare Ressourcen
 
 Alle Ordner sucht EIN Helfer, `crates/renderer/src/resources.rs`: **Umgebungsvariable →
 Bundle (`<exe>/../Resources/<name>`) → neben dem Binary → Quellbaum
-(`CARGO_MANIFEST_DIR`, für Entwickler)**. Geprüft per Test am Ordnerbaum, noch nicht
-an einem fertigen Bundle.
+(`CARGO_MANIFEST_DIR`, für Entwickler)**. Geprüft per Test am Ordnerbaum und im
+Release-Lauf am Bundle (Rauchtest Vorführung).
 
 | Was | Variable | Bundle | Quellbaum |
 | --- | --- | --- | --- |
@@ -174,27 +172,23 @@ Weiter offen:
 | `crates/columns/src/main.rs` (`rc`, Säulenwelt) | `shaders/columns/` relativ zum Crate | erst wenn `rc` ausgeliefert wird |
 
 Nur Tests und Entwickler-Werkzeuge, bleiben am Quellbaum (kein Handlungsbedarf):
-`crates/viewer/src/path.rs:509` (Test), `crates/scene/src/floodplain/tests.rs:763`, `:796`,
-`crates/columns/src/render.rs:639` (Test), `crates/flora/src/bin/flora-preview.rs:614`,
-`crates/lithos/src/bin/lithos-preview.rs:958`, `crates/*/build.rs` (Quellen-Hash zur
-Bauzeit, nicht zur Laufzeit).
+die Tests in `crates/{scene,sim,simbridge}`, `crates/renderer/src/memory.rs`,
+`crates/game/src/tools.rs` und `crates/columns/src/render.rs`, die Vorschauen
+`flora-preview` und `lithos-preview` sowie `crates/*/build.rs` (zur Bauzeit, nicht zur
+Laufzeit).
 
 ## Swift-Brücke
 
-Liegt `experiments/river-renderer/simbridge/Package.swift` im gebauten Stand,
-baut der Workflow sie VOR `cargo` mit dem Swift aus Xcode des Runners
+Der Workflow baut die Brücke VOR `cargo` mit dem Swift aus Xcode des Runners
 (`swift build -c release --package-path simbridge`) und setzt
-`SIMBRIDGE_LIB_DIR` auf `simbridge/.build/release`. `package-macos.sh` nimmt
+`SIMBRIDGE_LIB_DIR` auf `simbridge/.build/release`; damit nimmt
+`crates/simbridge/build.rs` die fertige Bibliothek. `package-macos.sh` nimmt
 alle `lib*.dylib` von dort (oder die per `--dylib` genannten) nach
 `Contents/Frameworks`, setzt ihre Install-Namen auf `@rpath/<name>`, biegt die
-Verweise in `rr` darauf um und ergänzt `@executable_path/../Frameworks` als
-rpath. Es bricht ab, wenn `rr` oder eine Bibliothek an einem Pfad außerhalb von
+Verweise des Spiels darauf um und ergänzt `@executable_path/../Frameworks` als
+rpath. Es bricht ab, wenn das Spiel oder eine Bibliothek an einem Pfad außerhalb von
 System und Bundle hängt. Die Swift-Laufzeit liegt im System (Mindestversion macOS 13) und
 wird nicht mitgeliefert.
-
-Abzustimmen mit der Brücke, sobald sie da ist: wie `crates/simbridge` die
-Bibliothek beim Linken findet (Name der Variable im Workflow) und ob die
-Bibliothek weitere SwiftPM-Dylibs nachzieht (die Prüfung oben meldet das).
 
 ## Lokal paketieren
 

@@ -62,7 +62,8 @@ runs:
       # Warum eine Prüfsumme: HTTPS sichert nur den Transport,
       # nicht den Inhalt — ohne sha256 wäre das ein ungeprüftes ~1-GB-Fremdarchiv,
       # aus dem anschließend jeder Compiler-Aufruf dieses Repos stammt. Der Wert
-      # unten stammt aus dem Archiv, dessen mitgelieferte Signatur gegen den
+      # (`SWIFT_SHA256` in ci.yml und rust-sim.yml) stammt aus dem Archiv, dessen
+      # mitgelieferte Signatur gegen den
       # „Swift 6.x Release Signing Key" (52BB 7E3D E28A 71BE 22EC  05FF EF80 A866
       # B47A 981F) verifiziert wurde. Beim Anheben der Version neu ableiten:
       #

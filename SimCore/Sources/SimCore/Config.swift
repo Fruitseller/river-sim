@@ -578,8 +578,7 @@ public struct SimConfig: Sendable, Codable, Equatable {
     // Orographie, die den Zufluss verteilt, verteilt auch die Verdunstung, nur
     // mit umgekehrtem Vorzeichen. a=0.5: bei gemessener Gewichtsspanne 0.35…2.9
     // liegt der Faktor real zwischen 0.75 (nasses Luv) und 1.33 (Lee).
-    // a=0 = klima-neutrale Verdunstung (Referenzarm der Messung: Wächter
-    // `testAridityLowersTheLeewardBasin` vergleicht a=0 gegen a=0.5).
+    // a=0 = klima-neutrale Verdunstung.
     public var endorheicAridity: Double = 0.5
     // Becken kleiner als das werden nicht bilanziert (Rest-Pfützen einzelner
     // Zellen). Bewusst KLEIN: das Größen-Gate ist nur ein Rechen-/Rausch-Deckel,

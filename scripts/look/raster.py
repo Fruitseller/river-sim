@@ -4,7 +4,8 @@
     LOOK_LABELS="S,golden,alpin,kueste" python3 scripts/look/raster.py \
         <ausgabe.jpg> <ordner1> <ordner2> …
 
-Jeder Ordner kommt aus scripts/look/shots.sh (diorama.png, tal.png, nah.png).
+Jeder Ordner enthält diorama.png, tal.png und nah.png. Geschrieben hat sie
+scripts/look/shots.sh, das mit Godot entfallen ist: letzter Stand in e6439904.
 Je Zelle das Bild auf ZELLE_B Pixel Breite verkleinert, ohne Beschnitt;
 Beschriftung über jeder Spalte. `LOOK_ROWS` wählt die Ansichten
 (Standard "diorama,tal,nah").

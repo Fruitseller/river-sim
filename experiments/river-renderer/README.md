@@ -158,14 +158,14 @@ sun_disk stress taa taa_frames taa_clip dof dof_tilt bloom sharpen exposure tone
 Sichtbarkeit, 8 Himmelslicht, 9 Abpraller, 10 Offenheit, 11 Geschichte der Aue (§ Aue), 12 zeitliche Verlässlichkeit (HDR.a). `height_res` und `sun_res`
 gelten ab Start bzw. `R`. Eigene Kamera für shot, bench und path: `--eye x,y,z
 --look x,y,z` (Welt). `rr path` und `rr bench` lassen mit `--sun von:bis` die Sonne
-wandern (Grad Höhe), `rr path --turn grad` begrenzt die Drehung.
+wandern (Grad Höhe).
 
 ## Ressourcen
 
 Builds, Bilder und Clips sind schwer (Akku, GPU, Platte), mehrere Agenten teilen sich
 einen Rechner:
 
-- **Schleuse:** `shots.sh`, `motion.sh` und `bench-quiet.sh` starten jeden
+- **Schleuse:** `shots.sh`, `motion.sh`, `clips.sh` und `bench-quiet.sh` starten jeden
   schweren Aufruf einzeln über `scripts/gate.sh`. `RR_GATE` muss gesetzt sein: auf ein
   Schleusen-Skript, das über den Start entscheidet (`RR_WER` nennt den Aufrufer), oder leer
   (`RR_GATE=`), dann laufen die Befehle direkt. Ende 75 heißt „jetzt nicht"; mit `RR_RESUME=1` später erneut gestartet, rechnen
@@ -269,8 +269,8 @@ Gruppe 1). Bauplan: `research/design-light.md`.
 - **Nebel und Dunst:** Talnebel liegt in Kaltluftseen (`fog_pool`: Einschluss, Feuchte,
   `sim_temperature`) und reißt über großen Flüssen (`sim_area`) auf; `air_mist_lie` hält
   ihn morgens auch in der Sonne. `air_layer` ist die Dunstschicht unter der Inversion, in
-  der Lichtfinger stehen; sie dämpft und rötet auch die Sonne darunter. Der Abend
-  (Vorgabe) und der klare Tag haben fast keine (0,0005): 0,002 trennt die Grate stärker, legt aber mit `air_ap` 0,11
+  der Lichtfinger stehen; sie dämpft und rötet auch die Sonne darunter. Nachmittag
+  (Vorgabe), Abend und klarer Tag haben fast keine (0,0005): 0,002 trennt die Grate stärker, legt aber mit `air_ap` 0,11
   einen Schleier über Land und Meer, der Fels grau und Schatten blau macht. `air_far` verdichtet die Luft nur HINTER der Insel, damit das Meer in den
   Himmel verläuft statt an einer Linie zu enden.
   `air_river` ist der dünne Abenddampf über den Flüssen; höher als eine halbe Einheit stand er als

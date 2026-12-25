@@ -209,14 +209,12 @@ Physik weiterlaufen lassen will, braucht eine bewusste Migration.
 (`WorldSession.load`, Issue #212) tauscht ihr `Terrain` aus, und der Konstruktor `Terrain(allocating:seed:)` legt nur Puffer an,
 ohne zu generieren (der Snapshot bringt jedes Feld mit).
 
-**Eine Grenze zieht das Frontend:** eine laufende Godot-Sitzung ist auf EINE
-Geometrie festgelegt — Höhen-/Farb-/Wasser-Texturen und der Höhen-Cache haben
-n × n Einträge; Mesh-Größe und -Tessellation, Kamera-Distanz, Wasserebene,
-Pinsel-Ring und die Welt→Zelle-Umrechnung von Raycast und Werkzeugen
-(`half`, `step`, `cell_area`) hängen an `world`. `Main.gd` prüft deshalb vor dem
-Laden BEIDE Werte über `SimNode.worldFileGridSize()` und
-`SimNode.worldFileWorldSize()` (lesen nur Kopf + Config, nicht die 100 MB
-Felder) und lehnt eine abweichende Welt ab, BEVOR die laufende ersetzt ist.
+**Eine Grenze zieht das Spiel:** Eine laufende Sitzung ist auf EINE Geometrie
+festgelegt. `Bridge::load` (`experiments/river-renderer/crates/sim/src/bridge.rs`) prüft
+deshalb vor dem Laden Gitter und Weltgröße (`rsb_saved_grid_size`,
+`rsb_saved_world_size`, lesen nur den Dateianfang) und lehnt eine abweichende Welt ab,
+BEVOR die laufende ersetzt ist. Beginnt das Spiel mit einer Datei
+(`riversim welt.rsworld`), bestimmt sie die Geometrie.
 
 `n` allein genügt nicht: bei gleicher Auflösung, aber anderer Weltgröße ändert
 sich die Zellgröße (`world/(n−1)`), und die geladene Simulation würde in anderen
@@ -225,14 +223,9 @@ diesem Projekt nur zusammen geändert werden, ist eine Konvention für den
 QUELLCODE — die Datei kann jede Kombination mitbringen, weil ihre Config beim
 Laden autoritativ ist.
 
-*Ablehnen statt umbauen* ist bewusst gewählt: die abhängigen Render- und
-Interaktionsstrukturen nach dem Laden vollständig neu aufzubauen wäre ein
-zweiter, nur mit fremden Dateien überhaupt erreichbarer Aufbaupfad neben
-`_setup_scene` — mehr Code und mehr Bruchfläche als der Fall wert ist. Die
-Entscheidungslogik steckt in der reinen Funktion
-`Main.gd._world_geometry_mismatch()` und wird im Godot-Smoke-Test ohne Szene
-geprüft (passende Geometrie, abweichendes `n`, abweichendes `world`,
-unlesbare Datei).
+*Ablehnen statt umbauen* ist bewusst gewählt: Alles nach dem Laden neu aufzubauen wäre
+ein zweiter, nur mit fremden Dateien erreichbarer Aufbaupfad. Wächter für die Weltgröße:
+`a_file_with_another_world_size_is_refused` (`crates/sim/tests/check_thread.rs`).
 
 Der Sim-Kern selbst kann jede Geometrie laden
 (`testDeviatingConfigAndSeedTravelWithTheWorld` speichert mit abweichendem `n`
@@ -240,12 +233,14 @@ UND `world` und lädt reproduzierbar).
 
 ## Bedienung
 
-* Knopf **💾 Speichern** / Taste **F5** → `user://saves/welt.rsworld`
-* Knopf **📂 Laden** / Taste **F9**; nach dem Laden ist die Sim **pausiert**.
-* Fehler erscheinen als Dialog mit der wörtlichen Meldung aus SimCore.
+* `F5` speichert, `F9` lädt (auch Cmd/Strg mit `S` und `O`). Nach dem Laden ist die
+  Simulation **pausiert**.
+* Datei: `welt.rsworld` im Datenordner des Systems (`crates/game/src/saves.rs`,
+  `RR_SAVES` nennt einen anderen Ordner).
+* Fehler zeigt das Spiel als Meldung mit dem Wortlaut der Simulation.
 * Ein fester Speicherplatz statt Dateidialog: das Spiel führt genau eine Welt.
   Mehrere Slots sind eine eigene UI-Frage (ROADMAP).
 
-Der Godot-Smoke-Test (`game/tests/smoke.gd`) deckt die Brücke ab: Datei
-entsteht, Zustand kommt zurück (Jahr + Höhensumme), eine Datei mit fremder
-Formatversion wird abgelehnt, ohne die laufende Welt anzutasten.
+Hin- und Rückweg über die Brücke prüft `save_and_load_keep_the_fingerprint`
+(`crates/simbridge/tests/world.rs`), beschädigte Dateien `damaged_files_are_refused`
+(`crates/simbridge/tests/check_ffi.rs`).

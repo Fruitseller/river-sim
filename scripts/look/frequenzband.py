@@ -3,8 +3,9 @@
 
     scripts/look/frequenzband.py <ordner> [<ordner> ...]
 
-Jeder Ordner ist ein Aufnahme-Satz aus `scripts/look/shots.sh` (diorama.jpg,
-tal.jpg, nah.jpg); sein Name ist die Zeilenbeschriftung. Die Vorbilder liegen
+Jeder Ordner ist ein Aufnahme-Satz (diorama.jpg, tal.jpg, nah.jpg) aus
+`scripts/look/shots.sh`, das mit Godot entfallen ist: letzter Stand in
+e6439904. Sein Name ist die Zeilenbeschriftung. Die Vorbilder liegen
 in docs/references/zielbild/ (anderer Ort: `LOOK_REFS=<ordner>`).
 
 Ausgabe je Aufnahme und Satz: Energie in vier Bändern (Zyklen je Bildbreite),

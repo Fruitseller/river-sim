@@ -10,8 +10,9 @@ Projektsprache ist **Deutsch**: Code-Kommentare, Doc-Kommentare und alle Dokumen
 **Git-Commit-Nachrichten sind englisch.**
 
 Messprotokolle unter `docs/` von vor dem 24.12.2026 nennen Godot-Pfade und -Schalter, ebenso noch
-Kommentare in `SimCore/Sources` (`SimNode`, `game/…`, `*.gdshader`; `ROADMAP.md` § Toter/geparkter
-Code). Diese Dateien stehen noch in `e6439904` (`git show e6439904:<pfad>`).
+Kommentare in `SimCore/Sources` (`SimNode`, `game/…`, `*.gdshader`, gelöschte Wächter wie
+`CalibrationRegistryTests`; `ROADMAP.md` § Toter/geparkter Code). Diese Dateien stehen noch in
+`e6439904` (`git show e6439904:<pfad>`).
 
 ## Befehle
 

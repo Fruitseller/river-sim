@@ -22,8 +22,9 @@ fest, die Bildvorlagen liegen in `docs/references/zielbild/`.
 - **Renderer:** Gelände, Bett, Wasser, Pflanzen und Licht entstehen aus denselben
   Weltfeldern (`experiments/river-renderer/docs/ARCHITECTURE.md`). Flüsse und Deltas baut
   `crates/scene` aus den Zentrumslinien und dem Abfluss der Simulation. Von `SimRender`
-  liest das Spiel Farben, Bodenbedeckung, Waldmaske, Schutzmaske, Sedimentfahnen und vom
-  Wasserfeld nur den See-Kanal.
+  liest das Spiel Farben, Bodenbedeckung, Waldmaske, Schutzmaske, Sedimentfahnen, die
+  Abflussdichte (`flow`, lichtet den Wald in Rutschbahnen) und vom Wasserfeld nur den
+  See-Kanal.
 - **Großform (#174, Paket A):** `generate()` legt die Grate entlang EINES Gebirgskamms mit
   Seitenästen an (`RangeSkeleton`, `Landform.swift`); daneben Hügelland, zur
   Küste eine Ebene, zwei bis vier Täler vom Kamm zum Meer, die Tektonik nur im
@@ -571,8 +572,11 @@ Messreihen `docs/dt-invariance-measurements.md`):
   (`RiverCorridor`, `mesh.corridor`, `mesh.profile`) sowie Farben, UVs und Lauf-Größen des
   Band-Meshes (`colors`, `uvs`, `uv2s`, `flows`; davon lebt nur noch die Gischt-Auswahl).
   Die Band-Deckung aus demselben Bau wird weiter gebraucht (Wasserfeld, Schutz- und Waldmaske).
-  Was der Ausbau spart, ist ungemessen; die Zahlen kommen mit dem Aufräum-PR. Im selben Zug gehen die Kommentare in `SimCore/Sources`, die
-  gelöschte Dateien und Typen nennen (`SimNode`, `Main.apply_calibration`, `game/…`, `*.gdshader`).
+  Was der Ausbau spart, ist ungemessen; die Zahlen kommen mit dem Aufräum-PR. Im selben Zug gehen
+  die Kommentare in `SimCore/Sources`, die gelöschte Dateien und Typen (`SimNode`,
+  `Main.apply_calibration`, `game/…`, `*.gdshader`) oder gelöschte Wächter nennen
+  (`CalibrationRegistryTests`, `ReliefUniformsTests`, `DiagStatsContractTests`,
+  `testMainUsesTheFrameTriggerValues`).
   Bedingung: `simperf --hash` und alle Felder, die die Brücke liefert, bleiben bit-gleich.
 - ERLEDIGT (Aug 2026): `streamPower` (detachment-limitierte Grid-Inzision) und
   `thermalPass` (Schwellen-Talus) ENTFERNT — beide waren seit ihrer Ablösung
@@ -679,7 +683,7 @@ BEWUSSTEN Physik-Neukalibrierung angehen.
   `experiments/river-renderer/` ändert. Mess-/Sweep-Tests laufen nur mit `RS_MEASURE=1`.
   Laufzeit-Budget und Zahlen: `docs/ci-measurements.md`.
 - **Laufzeit:** `SimCore/.build/release/simperf --repeat 3` (Mess-Harness aus
-  Issue #43: Produktions-Config mit `n`/`world` aus `SimConfig()` selbst,
+  Issue #43: Produktions-Config aus `SimConfig.production`,
   Einlauf + Pass-Tabelle) und `simperf --hash` als Bit-Identitäts-Wächter
   vor/nach einer Optimierung. Protokoll und Messhygiene:
   `docs/perf-measurements.md`.

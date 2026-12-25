@@ -43,7 +43,7 @@ fn main() {
     println!("cargo:rustc-link-search=native={}", lib_dir.display());
     println!("cargo:rustc-link-lib=dylib=RiverSimBridge");
     // Gilt nur für Tests und Beispiele DIESER Crate; ein abhängiges Programm
-    // setzt seinen rpath selbst (crates/viewer/build.rs).
+    // setzt seinen rpath selbst (crates/game/build.rs).
     println!("cargo:rustc-link-arg=-Wl,-rpath,{}", lib_dir.display());
     println!("cargo:lib_dir={}", lib_dir.display());
 }

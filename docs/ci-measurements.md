@@ -358,6 +358,7 @@ In dieser Reihenfolge prüfen:
    auf `n = 96…256`; die Produktionsauflösung (derzeit `n = 720`) gehört in
    `simperf`, nicht in die Suite.
 3. **Ist der Cache kaputt statt der Test langsam?** Ein Kaltbau sieht in der
-   Übersicht wie eine langsame Suite aus. Der Schritt „SimCore-Build-Cache" bzw.
-   „Build-Cache" im Log sagt, was er gefunden hat.
+   Übersicht wie eine langsame Suite aus. Was er gefunden hat, sagt im Log
+   „Fertiges Testprogramm" (`test-teil`, nur in PRs) bzw. „Build-Cache (Abhängigkeiten)"
+   (`rust-teil`).
 4. Erst dann das Budget anheben — und diese Zahlen hier mitziehen.

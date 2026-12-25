@@ -3,7 +3,8 @@
 
     scripts/look/kontaktbogen.py <vorher-ordner> <nachher-ordner> <ausgabe-ordner>
 
-Die Ordner sind Aufnahme-Sätze aus `scripts/look/shots.sh`. Je Aufnahme
+Die Ordner sind Aufnahme-Sätze aus `scripts/look/shots.sh`, das mit Godot
+entfallen ist: letzter Stand in e6439904. Je Aufnahme
 entsteht `kontaktbogen-<name>.jpg` (drei Bilder nebeneinander, je 1200 px
 breit, das Vorbild auf dieselbe Höhe beschnitten). Braucht Pillow.
 `LOOK_LABELS="Start,bester Stand"` beschriftet die ersten beiden Spalten

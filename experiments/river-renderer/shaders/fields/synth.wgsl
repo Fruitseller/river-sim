@@ -1,7 +1,7 @@
 // Höhen-Synthese: aus der groben Sim-Fläche eine Meso-Fläche mit Rinnen,
 // Graten und Schuttkegeln (Rust-Seite: renderer/src/fields/synth.rs).
 //
-// Kern ist eine Nach-Erosion über mehrere Auflösungen (1024² → 4096²):
+// Kern ist eine Nach-Erosion über mehrere Auflösungen (512² → 4096²):
 // Abfluss sammeln, Stream-Power-Abtrag, Hangrutschen über dem Grenzgefälle.
 // Vorbild: Schott, Paris, Fournier, Guérin, Galin, „Terrain Amplification
 // using Multi-scale Erosion" (2024, MIT, s. NOTICE). Der Abfluss verteilt sich nach den

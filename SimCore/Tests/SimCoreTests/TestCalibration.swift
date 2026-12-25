@@ -70,7 +70,7 @@ let calibrationRangeLandform = false
 /// der Suite (n = 96…256 mit `calibrationWorld`, Zellgröße 0,5–1,4) erreicht
 /// kaum ein Lauf den Mindestabfluss: gemessen „Läufe mäandern nicht mehr"
 /// (Sinuosität 1,0008), keine Altarme, keine Schlingen. Die Gürtel-Mechanik hat
-/// eigene Wächter (`MeanderBeltTests`, `ZielbildBeltTests`).
+/// eigene Wächter (`MeanderBeltTests`).
 let calibrationMeanderBelt = false
 
 /// Kopplungs-Takt der alten Aging-Realisierung: je Aufruf, vor der Korrektur

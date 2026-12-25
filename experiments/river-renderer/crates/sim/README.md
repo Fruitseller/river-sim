@@ -145,7 +145,8 @@ ab (`tests/live.rs`: `quitting_during_generation_is_immediate`).
 - „Neue Insel" und Laden beenden einen gehaltenen Pinselstrich; die restlichen Hiebe
   galten der alten Welt und verfallen.
 - Der Zeitraffer ruht, solange ein Sprung läuft.
-- Im Strich kommt der Abfluss erst am Ende nach.
+- In der Pause kommt der Abfluss im Strich erst am Ende nach (oder mit einem `Save`
+  dazwischen), im Zeitraffer mit dem nächsten Schritt.
 - Der Zeitraffer läuft im Strich weiter. Das Bild liegt gut zwei
   Umläufe hinter der Simulation. Ruhte sie im Strich, zehrte er diesen Vorlauf auf, und das
   Bild stünde. Hiebe wirken vor dem nächsten Schritt. Ein Sprung ruht im Strich weiterhin.
