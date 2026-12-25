@@ -73,9 +73,7 @@ final class RainWeightedFlowTests: XCTestCase {
         return count
     }
 
-    // MARK: - 1) Ausgeschaltet = heutiges Verhalten
-
-    // MARK: - 1b) Die Normierung aus #10 (Basis der Rekalibrierung)
+    // MARK: - 1) Die Normierung aus #10 (Basis der Rekalibrierung)
 
     /// Das Gewicht ist `rain / Landmittel(rain)` auf Land und 1.0 über See.
     /// Daraus folgt direkt: Σ Gewicht über Land = Zahl der Landzellen — der
