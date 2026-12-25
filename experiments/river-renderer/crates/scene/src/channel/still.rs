@@ -7,7 +7,7 @@ use std::collections::BinaryHeap;
 
 use super::march::{Item, distance_to, march};
 use super::raster::NO_WATER;
-use super::{Input, lerp, smoothstep};
+use super::{Input, Place, lerp, smoothstep};
 
 /// Außerhalb der Aue ist stehendes Wasser, das nirgends tiefer ist als der erste Wert (Welt-Y), nasse
 /// Wiese, ab dem zweiten ein See. Dazwischen sinkt der Spiegel stetig bis auf den Grund: An einer
@@ -117,7 +117,7 @@ impl StillWater {
     }
 
     /// Der Spiegel, wenn er in all diesen Zellen (Spalten, Zeilen) derselbe ist: offenes Meer oder
-    /// Land weit weg von jedem Wasser. `at` liefert dort überall genau das.
+    /// Land weit weg von jedem Wasser. `on` liefert dort überall genau das.
     pub fn everywhere(&self, input: &Input, [columns, rows]: [std::ops::Range<usize>; 2]) -> Option<f32> {
         let first = self.sea[rows.start * input.n + columns.start];
         if first != 0.0 && first != f32::INFINITY {
@@ -128,14 +128,18 @@ impl StillWater {
         all.then_some(if first == 0.0 { input.sea } else { NO_WATER })
     }
 
+    #[cfg(test)]
     pub fn at(&self, input: &Input, p: [f32; 2]) -> Still {
-        let c = [(p[0] - input.origin[0]) / input.cell, (p[1] - input.origin[1]) / input.cell];
+        self.on(input, [0, 1].map(|c| input.place((p[c] - input.origin[c]) / input.cell)))
+    }
+
+    /// Das stehende Wasser an einer Lage im Sim-Raster (Spalte, Zeile).
+    pub(super) fn on(&self, input: &Input, c: [Place; 2]) -> Still {
         let drop = |d: f32| {
             let y = (d.min(1e3) - 1.6).max(0.0);
             y * y * 1.5 + y * 0.3
         };
-        let cell = |v: f32| v.round().clamp(0.0, input.n as f32 - 1.0) as usize;
-        let near = cell(c[1]) * input.n + cell(c[0]);
+        let near = c[1].near * input.n + c[0].near;
         let mut level = input.sea - drop(input.sample_far(&self.sea, c));
         if self.lake.1[near] > NO_WATER {
             level = level.max(self.lake.1[near] - drop(input.sample_far(&self.lake.0, c)));
@@ -148,7 +152,7 @@ impl StillWater {
             // stünde: außerhalb der nassen Zellen zählt nur der Abstand. Sonst grübe der
             // Tümpel sich den Hang hinab einen Graben.
             let inside = 1.0 - smoothstep(0.55, 1.05, away);
-            let depth = lerp(-0.03, w - input.sample(&input.h, c[0], c[1]), inside);
+            let depth = lerp(-0.03, w - input.sample_at(&input.h, c), inside);
             if away < 2.5 {
                 let shore = if depth > 0.0 { 0.0 } else { away * input.cell };
                 // Jenseits des Ufers fällt der Spiegel schneller als jeder Hang.
@@ -442,6 +446,30 @@ mod tests {
                 let (a, b) = (wet(0.13 - 0.003 * i as f32), wet(0.127 - 0.003 * i as f32));
                 assert!((a - b).abs() < 45, "Aue ab {from}, Tiefe {}: {a} auf {b} Zellen", 0.13 - 0.003 * i as f32);
             }
+        }
+    }
+
+    /// Die einmal gerechnete Lage liest dieselben Bits wie die Formeln an jedem Punkt, auch am Rand und außerhalb.
+    #[test]
+    fn a_place_reads_the_same_bits_as_its_coordinate() {
+        let mut input = bowl(0.13, |_| true);
+        input.h.iter_mut().enumerate().for_each(|(k, h)| *h += 0.001 * (k * 7919 % 101) as f32);
+        let far: Vec<f32> =
+            (0..N * N).map(|k| if k % 5 == 0 { f32::INFINITY } else { (k % 37) as f32 * 1.7 }).collect();
+        let coordinates: Vec<f32> =
+            (-20..270).map(|i| i as f32 * 0.1003).chain([0.0, 22.999, 23.0, 0.5, 1.5]).collect();
+        for (&x, &z) in coordinates.iter().flat_map(|x| coordinates.iter().map(move |z| (x, z))) {
+            let m = N as f32 - 1.001;
+            let ([a, b], places) = ([x, z].map(|v| v.clamp(0.0, m)), [x, z].map(|v| input.place(v)));
+            let (i, j) = (a as usize, b as usize);
+            let (u, v, k) = (a - i as f32, b - j as f32, j * N + i);
+            let h = &input.h;
+            let near = (h[k] * (1.0 - u) + h[k + 1] * u) * (1.0 - v) + (h[k + N] * (1.0 - u) + h[k + N + 1] * u) * v;
+            assert_eq!(input.sample_at(h, places).to_bits(), near.to_bits(), "{x}, {z}");
+            let d = |k: usize| far[k].min(40.0);
+            let away = lerp(lerp(d(k), d(k + 1), u), lerp(d(k + N), d(k + N + 1), u), v);
+            assert_eq!(input.sample_far(&far, places).to_bits(), away.to_bits(), "{x}, {z}");
+            assert_eq!(places.map(|p| p.near), [x, z].map(|v| v.round().clamp(0.0, N as f32 - 1.0) as usize));
         }
     }
 

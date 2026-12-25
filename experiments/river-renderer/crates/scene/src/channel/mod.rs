@@ -147,13 +147,34 @@ impl Input {
 
     /// Bilinear an Zellkoordinaten.
     pub fn sample(&self, a: &[f32], x: f32, z: f32) -> f32 {
-        let m = self.n as f32 - 1.001;
-        let (x, z) = (x.clamp(0.0, m), z.clamp(0.0, m));
-        let (i, j) = (x as usize, z as usize);
-        let (u, v) = (x - i as f32, z - j as f32);
-        let k = j * self.n + i;
+        self.sample_at(a, [self.place(x), self.place(z)])
+    }
+
+    /// `sample` an einer Lage, die schon ausgerechnet ist.
+    #[inline]
+    fn sample_at(&self, a: &[f32], [x, z]: [Place; 2]) -> f32 {
+        let (k, u, v) = (z.cell * self.n + x.cell, x.part, z.part);
         (a[k] * (1.0 - u) + a[k + 1] * u) * (1.0 - v) + (a[k + self.n] * (1.0 - u) + a[k + self.n + 1] * u) * v
     }
+
+    /// Eine Zellkoordinate als Lage auf ihrer Achse.
+    #[inline]
+    fn place(&self, v: f32) -> Place {
+        let inner = v.clamp(0.0, self.n as f32 - 1.001);
+        let near = v.round().clamp(0.0, self.n as f32 - 1.0) as usize;
+        Place { near, cell: inner as usize, part: inner - inner as usize as f32 }
+    }
+}
+
+/// Lage auf einer Achse des Sim-Rasters. Das Raster der Gerinne ist viel feiner und fragt mehrere Felder je Texel: Es
+/// rechnet sie je Spalte und Zeile einer Kachel nur einmal aus.
+#[derive(Clone, Copy)]
+struct Place {
+    /// Nächste Zelle.
+    near: usize,
+    /// Zelle davor und Anteil 0…1 bis zur folgenden, fürs bilineare Lesen.
+    cell: usize,
+    part: f32,
 }
 
 fn floodplain(scene: &Scene, n: usize, bar_age: &[f32]) -> Result<Vec<bool>, SceneError> {

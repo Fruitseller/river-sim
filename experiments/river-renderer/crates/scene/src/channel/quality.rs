@@ -4,6 +4,7 @@
 
 use super::still::areas;
 use super::{Input, smoothstep};
+use crate::floodplain::par_map;
 use crate::{DType, Scene};
 
 /// Fracht, Gletschermilch, Huminstoffe.
@@ -105,7 +106,7 @@ impl Quality {
             }
             [1, 2, 3].map(|c| (sum[c] / sum[0].max(1e-6)).clamp(0.0, 1.0))
         };
-        Quality((0..n * n).map(mean).collect())
+        Quality(par_map(n * n, mean))
     }
 
     /// An Zellkoordinaten; Extreme gedämpft, damit wenige Zellen nichts prägen.

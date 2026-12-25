@@ -10,7 +10,7 @@ use super::spray::{self, Emitter};
 use super::station::Station;
 use super::still::{Pond, StillWater};
 use super::tiles::{self, SimTile};
-use super::{Input, Params, lerp, smoothstep};
+use super::{Input, Params, Place, lerp, smoothstep};
 
 /// Kein Wasser: weit unter jedem Gelände.
 pub const NO_WATER: f32 = -100.0;
@@ -75,7 +75,7 @@ struct Acc {
     dam: f32,
     /// Spiegel stehenden Wassers; der der Gerinne steht in `sum`.
     level: f32,
-    /// Hier steht See oder Meer: Gerinne ziehen ihre Rinne, aber keine Dämme.
+    /// Hier steht See oder Meer: Gerinne ziehen ihre Rinne, aber keine Dämme. Nur in Kacheln mit Lauf gesetzt.
     standing: bool,
     /// Tümpel der Aue an dieser Stelle oder in Ufernähe.
     pond: Option<Pond>,
@@ -177,7 +177,10 @@ pub(super) fn rasterize(
         let first = [t % tiles * TILE, t / tiles * TILE];
         let [xs, ys]: [[f32; TILE]; 2] = [0, 1].map(|c| std::array::from_fn(|i| centre(c, first[c] + i)));
         let at = |q: usize| [xs[q % TILE], ys[q / TILE]];
-        let cell = |p: [f32; 2]| [0, 1].map(|c| (p[c] - input.origin[c]) / input.cell);
+        // Lage der Spalten und Zeilen im Sim-Raster.
+        let places: [[Place; TILE]; 2] =
+            [(0, xs), (1, ys)].map(|(c, axis)| axis.map(|v| input.place((v - input.origin[c]) / input.cell)));
+        let place = |q: usize| [places[0][q % TILE], places[1][q / TILE]];
         acc.clear();
         acc.resize(TILE * TILE, EMPTY);
         for block in 0..(TILE / BLOCK).pow(2) {
@@ -187,9 +190,10 @@ pub(super) fn rasterize(
                 continue;
             }
             for q in (0..BLOCK * BLOCK).map(|b| (from[1] + b / BLOCK) * TILE + from[0] + b % BLOCK) {
-                let (s, c) = (still.at(input, at(q)), cell(at(q)));
+                let s = still.on(input, place(q));
                 let highest = s.pond.map_or(s.level, |p| s.level.max(p.level));
-                let standing = highest > input.sample(&input.h, c[0], c[1]) + 0.006;
+                // Ohne Lauf ändert es nichts: Es gilt überall der Spiegel des stehenden Wassers.
+                let standing = !bins[t].is_empty() && highest > input.sample_at(&input.h, place(q)) + 0.006;
                 acc[q] = Acc { level: s.level, standing, pond: s.pond, ..EMPTY };
             }
         }
@@ -223,8 +227,7 @@ pub(super) fn rasterize(
                 let n = dd.sqrt() * (-st.tan[1] * e[0] + st.tan[0] * e[1]).signum();
                 let levee = section::levee_reach(&st);
                 if n.abs() < section::reach_beside(&st, levee) {
-                    let c = cell(p);
-                    acc[q].add(&st, n, levee, input.sample(&closed, c[0], c[1]));
+                    acc[q].add(&st, n, levee, input.sample_at(&closed, place(q)));
                 }
             }
         }
@@ -713,13 +716,9 @@ fn between(a: &Station, b: &Station, t: f32) -> Station {
 
 impl Input {
     /// Bilinear, unendliche Abstände auf einen großen Wert gekappt.
-    pub(super) fn sample_far(&self, a: &[f32], c: [f32; 2]) -> f32 {
-        let m = self.n as f32 - 1.001;
-        let (x, z) = (c[0].clamp(0.0, m), c[1].clamp(0.0, m));
-        let (i, j) = (x as usize, z as usize);
-        let v = |di: usize, dj: usize| a[(j + dj) * self.n + i + di].min(40.0);
-        let (u, w) = (x - i as f32, z - j as f32);
-        lerp(lerp(v(0, 0), v(1, 0), u), lerp(v(0, 1), v(1, 1), u), w)
+    pub(super) fn sample_far(&self, a: &[f32], [x, z]: [Place; 2]) -> f32 {
+        let v = |di: usize, dj: usize| a[(z.cell + dj) * self.n + x.cell + di].min(40.0);
+        lerp(lerp(v(0, 0), v(1, 0), x.part), lerp(v(0, 1), v(1, 1), x.part), z.part)
     }
 }
 
@@ -808,7 +807,54 @@ pub fn half_bits(x: f32) -> u16 {
 
 #[cfg(test)]
 mod tests {
+    use super::super::tests::from_half;
     use super::*;
+
+    /// Zieht ein Lauf durch einen tieferen See ohne Tümpel, gilt gleich neben seiner Rinne der Spiegel des Sees, und dort
+    /// steht kein Damm.
+    #[test]
+    fn a_run_through_a_lake_leaves_no_banks() {
+        let (n, cell, bed, lake) = (64, 0.16, 0.0, 0.3);
+        let all = |v: f32| vec![v; n * n];
+        let input = Input {
+            n,
+            cell,
+            origin: [0.0; 2],
+            sea: -1.0,
+            h: all(bed),
+            filled: all(lake),
+            ice: all(0.0),
+            floodplain: vec![false; n * n],
+            area: Vec::new(),
+            receiver: Vec::new(),
+            disturb: Vec::new(),
+        };
+        let river = (0..100).map(|i| Station {
+            pos: [1.0 + 0.08 * i as f32, 5.0],
+            tan: [1.0, 0.0],
+            s: 0.08 * i as f32,
+            discharge: 5000.0,
+            level: lake + 0.1,
+            half: [0.3; 2],
+            depth: 0.1,
+            speed: 0.4,
+            open: 1.0,
+            ..Station::default()
+        });
+        let params = Params { res: 512, boulders: 0.0, ..Params::default() };
+        let (ground, still) = (Ground::new(&input), StillWater::new(&input));
+        let out = rasterize(&input, &Quality::clear(n), &[river.collect()], &params, ground, still);
+        let mut beside = 0;
+        for (level, channel) in out.level.iter().zip(&out.channel) {
+            let shore = from_half(channel[1]);
+            // Ohne Lauf in Reichweite ist das Ufer `EMPTY.shore` weit weg.
+            if shore > 0.06 && shore < EMPTY.shore {
+                assert!((level[0] - lake).abs() < 1e-4 && level[1] < bed, "{level:?}, {shore} neben dem Lauf");
+                beside += 1;
+            }
+        }
+        assert!(beside > 10_000, "nur {beside} Texel neben dem Lauf");
+    }
 
     /// Ein Bach neben dem Bett, das der Strich trockengelegt hat, quer geschnitten im Texelmaß.
     #[test]
