@@ -286,8 +286,12 @@ impl Rig {
         uniforms.jitter = world.jitter.extend(0.0).extend(1.0);
         frame.update(&self.gpu.queue, &uniforms, &default_switches());
         let water = texture(&self.gpu, inner, HDR_FORMAT).create_view(&Default::default());
-        let desc =
-            wgpu::RenderPassDescriptor { color_attachments: &[color_attachment(&water, true)], ..Default::default() };
+        // Leer wie im Wasser-Pass, also ohne Deckung: Mit Alpha 1 (`color_attachment`) gälte überall die Bewegung
+        // eines Wassers, das steht, und die aus dem G-Buffer zählte nirgends.
+        let empty =
+            wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store };
+        let surface = color_attachment(&water, true).map(|a| wgpu::RenderPassColorAttachment { ops: empty, ..a });
+        let desc = wgpu::RenderPassDescriptor { color_attachments: &[surface], ..Default::default() };
         self.draw(World { time: 1.0, size, ..world }, &self.surface, &desc);
         let drawn =
             Drawn { frame: &frame.bind_group, image: &targets.read_hdr, opaque: &targets.scene_depth, water: &water };
