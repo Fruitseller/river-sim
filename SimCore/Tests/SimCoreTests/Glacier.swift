@@ -11,7 +11,7 @@ import XCTest
 /// 2. V→U-Kennzahl entwickelt sich → `testGlaciatedValleysWidenTowardsU`,
 ///    Messreihe `testValleyShapeSeriesDiagnostic`
 /// 3. Moränen entstehen, Schichtbuchhaltung bleibt grün →
-///    `testMoraineBuildsAtTheTongue`, `testLayersStayConsistent`
+///    `testMoraineBuildsAtTheTongue`, `testLongRunIceStaysBounded`
 /// 4. unter Eis kein fluvialer Abtrag → `testNoFluvialErosionUnderIce`
 ///    (isoliert), `testNoFluvialErosionUnderIceInProduction` (mit den
 ///    Bett-Pässen Mäander und Braiding) und
@@ -513,23 +513,6 @@ final class Glacier: XCTestCase {
                              "die Moräne wurde nicht als Sediment gebucht")
     }
 
-    /// `h == rock + sed` — die Schichtbuchhaltung, die BEIDE Eingriffe des
-    /// Gletschers respektieren müssen (Abrasion nimmt erst Sediment, dann Fels;
-    /// die Moräne legt Sediment auf).
-    func testLayersStayConsistent() {
-        let c = cfg(n: 256)
-        let t = Terrain(config: c, seed: 1337)
-        run(t, to: 30_000)
-        XCTAssertGreaterThan(Glacier.iceStats(t).glacier, 50, "Testaufbau: kein Eis")
-        var worst = 0.0
-        for k in 0..<c.count {
-            worst = max(worst, abs(t.h[k] - (t.rock[k] + t.sed[k])))
-            XCTAssertGreaterThanOrEqual(t.sed[k], -1e-12, "negatives Sediment, Zelle \(k)")
-            XCTAssertGreaterThanOrEqual(t.ice[k], 0, "negative Eisdicke, Zelle \(k)")
-        }
-        XCTAssertLessThan(worst, 1e-9, "h weicht von rock+sed ab (max \(worst))")
-    }
-
     // MARK: - Abnahme 4: unter Eis kein fluvialer Abtrag
 
     /// Der Wächter ohne die konkurrierenden Bett-Pässe: hier arbeiten NUR
@@ -1029,14 +1012,18 @@ final class Glacier: XCTestCase {
     /// Über sehr lange Läufe darf weder das Eis noch das Relief entgleisen —
     /// dieselbe Invariante wie `LongRunCollapse`, hier mit dem Gletscher an
     /// Bord. Der Deckel für das Eis ist die Konstruktion selbst
-    /// (`iceFirnPerSnowYear · snow · iceTurnoverYears`, s. dort).
+    /// (`iceFirnPerSnowYear · snow · iceTurnoverYears`, s. dort). Dazu nach jedem
+    /// Schritt die Schichtbuchhaltung, die BEIDE Eingriffe des Gletschers
+    /// respektieren müssen: Abrasion nimmt erst Sediment, dann Fels, die Moräne
+    /// legt Sediment auf.
     func testLongRunIceStaysBounded() {
         let c = cfg(n: 192)
         let t = Terrain(config: c, seed: 1337)
         let bound = c.iceFirnPerSnowYear * c.iceTurnoverYears   // snow ≤ 1.0
-        var seen = 0.0
+        var seen = 0.0, iceCells = 0
         while t.years < 200_000 {
             t.step(dtYears: 2000)
+            iceCells = max(iceCells, Glacier.iceStats(t).glacier)
             let maxIce = t.ice.max() ?? 0
             seen = max(seen, maxIce)
             XCTAssertLessThanOrEqual(maxIce, bound + 1e-9,
@@ -1044,16 +1031,19 @@ final class Glacier: XCTestCase {
             // Je Zelle: `max()` übergeht ein NaN, das nicht an erster Stelle steht.
             XCTAssertTrue(t.ice.allSatisfy(\.isFinite), "Eisfeld nicht endlich bei \(t.years) J.")
             XCTAssertTrue(t.h.allSatisfy(\.isFinite), "Höhenfeld nicht endlich bei \(t.years) J.")
+            XCTAssertTrue((0..<c.count).allSatisfy { abs(t.h[$0] - (t.rock[$0] + t.sed[$0])) < 1e-9 },
+                          "Schichtbuchhaltung kaputt bei \(t.years) J.")
+            XCTAssertTrue(t.sed.allSatisfy { $0 >= -1e-12 }, "negatives Sediment bei \(t.years) J.")
+            XCTAssertTrue(t.ice.allSatisfy { $0 >= 0 }, "negative Eisdicke bei \(t.years) J.")
         }
+        XCTAssertGreaterThan(iceCells, 50, "Testaufbau: kein Eis")
         // ZUSÄTZLICH empirisch: die Konstruktions-Grenze (4.0) ist so weit weg,
         // dass sie ein Entgleisen erst merkte, wenn das Eis das ganze Relief
         // überragt. Gemessen bleibt das Maximum unter 0.3 (§B) — 2.0 lässt
         // reichlich Luft für andere Seeds und fängt trotzdem jedes Weglaufen.
         XCTAssertLessThan(seen, 2.0, "Eisdicke läuft weg (max \(seen))")
-        print(String(format: "200k Jahre, n=%d: größte Eisdicke %.4f", c.n, seen))
+        print(String(format: "200k Jahre, n=%d: größte Eisdicke %.4f, höchstens %d Eiszellen", c.n, seen, iceCells))
         XCTAssertLessThan(t.landReliefRobust(), 1.0, "Relief entgleist")
-        XCTAssertTrue((0..<c.count).allSatisfy { abs(t.h[$0] - (t.rock[$0] + t.sed[$0])) < 1e-9 },
-                      "Schichtbuchhaltung nach 200k Jahren kaputt")
     }
 
     /// Regression: Schliff ohne Schrittweite (`cellSize == 0`, hier n = 3 mit
