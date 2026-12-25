@@ -821,11 +821,13 @@ fn an_f5_that_fails_after_quit_keeps_the_game_open() {
     // Beim zweiten Mal hat er es gelesen.
     more(&mut walk, "Quit");
     assert!(walk.ended);
-    // Das zweite kann es noch gutmachen.
-    let mut walk = play(0, "Stroke Sim F5 Lapse F5 Quit Fails");
-    assert!(walk.worlds.leaving());
-    more(&mut walk, "Calm");
-    assert!(walk.ended && walk.worlds.disk.holds().0.is_some());
+    // Ein F5 dahinter kann es noch gutmachen, auch nach einer Sicherung.
+    for all in ["Stroke Sim F5 Lapse F5 Quit Fails", "Stroke Sim Wait F5 Quit Fails"] {
+        let mut walk = play(0, all);
+        assert!(walk.worlds.leaving(), "{all}");
+        more(&mut walk, "Calm");
+        assert!(walk.ended && walk.worlds.disk.holds().0.is_some(), "{all}");
+    }
 }
 
 /// Dass vorher etwas scheiterte, heißt nicht, dass er ohne diese Welt gehen will.

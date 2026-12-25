@@ -364,7 +364,7 @@ pub struct Worlds<D> {
     seed: u32,
     /// Ist die gezeigte Welt ein Spielstand?
     from_file: bool,
-    /// Begann die Sitzung mit einer weggelegten ([`crate::saves::laid`])? Die Datei weicht vielleicht bald.
+    /// Begann die Sitzung mit einer weggelegten ([`crate::saves::laid`]), die sonst keine Datei hat? Die weicht vielleicht bald.
     pub from_laid: bool,
     here: Option<Stamp>,
     dabs: u32,
@@ -1284,7 +1284,8 @@ impl<D: Disk> Worlds<D> {
     fn write_failed(&mut self, e: String) {
         self.failing = true;
         let e = e.trim_end_matches('.');
-        if matches!(self.leaving, Leaving::Waiting(false) | Leaving::Saving) {
+        // Ein F5, das noch schreibt, kann es gutmachen.
+        if matches!(self.leaving, Leaving::Waiting(false) | Leaving::Saving) && !self.writes(Spot::Save) {
             self.refuse();
             self.tell(format!("Die Welt lässt sich nicht sichern: {e}. Das Spiel bleibt offen"), true);
         } else if !std::mem::replace(&mut self.told, true) {

@@ -501,9 +501,9 @@ impl Game {
         let laid = (1..=saves::LAID).map(|k| saves::laid(&save, k)).find(|laid| is(laid));
         let laid = laid.map(|laid| saves::head(&laid));
         let (folder, found) = saves::open(&save, scripted);
-        // Wer sie zum zweiten Mal öffnet, hat sie schon auf einem Platz.
-        let there = |(slot, _): &(usize, bool)| laid == Some(folder.head(Spot::Place(*slot)));
-        self.worlds.from_laid = laid.is_some() && !found.iter().any(there);
+        // Wer sie zum zweiten Mal öffnet, hat sie schon auf einem Platz oder im Spielstand.
+        let mut there = found.iter().map(|(slot, _)| Spot::Place(*slot)).chain([Spot::Save]);
+        self.worlds.from_laid = laid.is_some() && !there.any(|spot| laid == Some(folder.head(spot)));
         let alone = folder.owned().err().filter(|_| !scripted);
         self.greeting =
             alone.map(|why| format!("{why}. Dieses Spiel sichert nichts von selbst. Vor dem Beenden speichern (F5)"));

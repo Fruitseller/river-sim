@@ -271,8 +271,8 @@ jedem belegten führt eine Zeile im Menü, außer zu dem mit der Welt im Bild. D
   davon gibt. Drei bleiben, höchstens 324 MB, die nächste verdrängt die älteste. Wovon es nie eine Datei gab, das kann
   auch das Netz nicht halten. Ein neuer Versuch derselben Welt gilt als neuere Fassung: Endet der Weg zum alten, ist er
   fort, wie es das Menü sagt. Nach einem Absturz gilt auch als geformt, was nach seinem Datum nichts zählt. Das Netz
-  fehlt im zweiten Spiel, auf FAT und exFAT, die keinen zweiten Namen kennen, und wenn der Spielstand ein Verweis auf
-  ein anderes Laufwerk ist.
+  fehlt im zweiten Spiel und auf FAT und exFAT, die keinen zweiten Namen kennen, und für den Spielstand selbst, wenn er
+  ein Verweis auf ein anderes Laufwerk ist.
 - Ins Menü kommen weggelegte Welten nicht von selbst. `riversim <Ordner>/weggelegt-1.rsworld` öffnet eine, und beim Beenden
   bekommt sie wieder einen Platz neben dem Spielstand, wenn sie noch auf keinem liegt. Ein laufendes Spiel vorher beenden:
   Neben ihm sichert das zweite nichts. `F5` macht sie zum Spielstand, der davor kommt ins Menü.
