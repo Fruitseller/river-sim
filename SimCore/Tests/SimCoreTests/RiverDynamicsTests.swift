@@ -394,14 +394,25 @@ final class RiverDynamicsTests: XCTestCase {
 
     /// Alle 10.000 Jahre gabelt der Wächter die Welt ohne Pass (10k, 20k, 30k).
     private static let braidForkEveryYears = 10_000
-    /// Zahl der Gabeln; die letzte liegt bei `braidForkCount × braidForkEveryYears`,
-    /// bis dorthin läuft auch die Welt mit Pass.
+    /// Zahl der Gabeln; die letzte liegt bei `braidForkCount × braidForkEveryYears`.
     private static let braidForkCount = 3
     private static var braidLastForkYears: Double { Double(braidForkCount * braidForkEveryYears) }
     /// Länge eines Gabel-Arms in Schritten à 500 J. (8000 J.). Die Wirkung des
     /// Passes baut sich über die Arm-Länge auf: gemessen (16 Seeds, Produktion)
     /// Insel-Summe an/aus 1.41× nach 4 Schritten, 1.63× nach 8, 1.87× nach 16.
+    /// 500 J. statt 1000 (Issue #2): bei dt = 1000 verlandet der Arm ohne Pass
+    /// deutlich mehr Pfützen zu trockenen, umschlossenen Flächen, und genau die
+    /// zählt `braidMetrics` als Bank (docs/dt-invariance-measurements.md §7).
     private static let braidForkSteps = 16
+
+    /// Ergebnis der Gabel-Messung eines Seeds: die Summen beider Arme, die
+    /// Insel-Zahl nach jedem Schritt mit Pass (je Gabel eine Reihe) und die
+    /// Welt am Ende der letzten Gabel mit Pass.
+    private struct BraidForkResult {
+        var on = BraidTally(), off = BraidTally()
+        var islandSeries: [[Int]] = []
+        var lastArm: Terrain!
+    }
 
     /// Gabel-Messung eines Seeds. Die Welt läuft OHNE Pass (`config` mit
     /// `braidingEnabled = false`). Alle `braidForkEveryYears` wird ihr Zustand
@@ -413,11 +424,11 @@ final class RiverDynamicsTests: XCTestCase {
     /// Laden wäre dieselbe Rechnung noch einmal. Der erste Schritt zählt in
     /// beiden Armen gleich (die Kennzahlen lesen das Abflussfeld vom
     /// Schrittanfang), der Pass zeigt sich ab dem zweiten.
-    private func braidForks(seed: UInt32, config: SimConfig) -> (on: BraidTally, off: BraidTally) {
+    private func braidForks(seed: UInt32, config: SimConfig) -> BraidForkResult {
         var cOn = config; cOn.braidingEnabled = true
         var cOff = config; cOff.braidingEnabled = false
         let world = Terrain(config: cOff, seed: seed)
-        var result = (on: BraidTally(), off: BraidTally())
+        var result = BraidForkResult()
         // Beide Arme zählen nur dann gleich viele Schritte, wenn ein Arm fertig
         // ist, bevor die nächste Gabel `controlStepsLeft` neu setzt; sonst
         // zählte der Arm ohne Pass weniger und die Summen kippten still zum Pass.
@@ -432,10 +443,15 @@ final class RiverDynamicsTests: XCTestCase {
             if world.years < lastFork + 1e-6 && Int(world.years) % Self.braidForkEveryYears == 0 {
                 let arm = Terrain(allocating: cOn, seed: seed)
                 arm.restore(world.state)
+                var islands: [Int] = []
                 for _ in 0..<Self.braidForkSteps {
                     arm.step(dtYears: 500)
-                    result.on.add(braidMetrics(arm))
+                    let m = braidMetrics(arm)
+                    result.on.add(m)
+                    islands.append(m.islands)
                 }
+                result.islandSeries.append(islands)
+                result.lastArm = arm
                 controlStepsLeft = Self.braidForkSteps
             }
         }
@@ -464,26 +480,12 @@ final class RiverDynamicsTests: XCTestCase {
         var everFormed = false, everClosed = false
         for seed in Self.braidSeeds {
             let cOn = braidGuardConfig()
-            let (seedOn, seedOff) = braidForks(seed: seed, config: cOn)
-            // Langlauf MIT Pass: Terrain-Gesundheit und transiente Dynamik (unten).
-            //
-            // Bänke sind TRANSIENT (Arme bilden und schließen sich) — deshalb über
-            // die Zeit gesammelt messen, nicht als Schnappschuss.
-            //
-            // SCHRITTWEITE 500 statt 1000 (Issue #2), hier wie in der Gabel: bei
-            // dt = 1000 verlandet der Arm ohne Pass deutlich mehr Pfützen zu
-            // trockenen, umschlossenen Flächen, und genau die zählt
-            // `braidMetrics` als „Bank" (gemessen Bank-Fläche aus 94 → 212, der
-            // Arm mit Pass blieb bei ~180; docs/dt-invariance-measurements.md §7).
-            let tOn = Terrain(config: cOn, seed: seed)
-            var prevIslands = 0
-            while tOn.years < Self.braidLastForkYears - 1e-6 {
-                tOn.step(dtYears: 500)
-                if Int(tOn.years) % 2000 == 0 {
-                    let islands = braidMetrics(tOn).islands
-                    if islands > prevIslands { everFormed = true }
-                    if islands < prevIslands { everClosed = true }
-                    prevIslands = islands
+            let fork = braidForks(seed: seed, config: cOn)
+            let seedOn = fork.on, seedOff = fork.off
+            for islands in fork.islandSeries {
+                for (before, after) in zip(islands, islands.dropFirst()) {
+                    if after > before { everFormed = true }
+                    if after < before { everClosed = true }
                 }
             }
             forkOn.add(seedOn); forkOff.add(seedOff)
@@ -491,14 +493,15 @@ final class RiverDynamicsTests: XCTestCase {
             else if seedOn.islands < seedOff.islands { islandSeedsAgainst += 1 }
             if seedOn.splits > seedOff.splits { splitSeedsFor += 1 }
             else if seedOn.splits < seedOff.splits { splitSeedsAgainst += 1 }
+            let arm = fork.lastArm!
             // Terrain bleibt je Seed gesund (dieselben Schwellen wie LongRunCollapse).
-            XCTAssertLessThan(tOn.maxHeight(), 1.0, "Terrain-Runaway unter Braiding (seed \(seed))")
+            XCTAssertLessThan(arm.maxHeight(), 1.0, "Terrain-Runaway unter Braiding (seed \(seed))")
             // „Eingeebnet" wird über das ROBUSTE Relief geprüft (p95 − Median der
             // Landhöhen), nicht über max − min: das hinge an der einen höchsten
-            // Zelle. Schwächster der 16 Seeds bei 30k: 0.0674 (8675309). Die
-            // Schwelle 0.05 liegt ~26 % darunter und ist `reliefTarget`: darunter
-            // griffe ohnehin die Relief-Untergrenze ein.
-            XCTAssertGreaterThan(tOn.landReliefRobust(), 0.05,
+            // Zelle. Schwächster der 16 Seeds im 30k-Lauf mit Pass: 0.0674
+            // (8675309). Die Schwelle 0.05 liegt ~26 % darunter und ist
+            // `reliefTarget`: darunter griffe ohnehin die Relief-Untergrenze ein.
+            XCTAssertGreaterThan(arm.landReliefRobust(), 0.05,
                                  "Terrain eingeebnet unter Braiding (seed \(seed))")
         }
         let seedCount = Self.braidSeeds.count
