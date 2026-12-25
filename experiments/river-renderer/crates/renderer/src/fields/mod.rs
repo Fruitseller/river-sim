@@ -215,6 +215,17 @@ impl Field {
     }
 }
 
+/// Nächste Mip-Stufe eines Bilds aus `size`² Texeln: das Mittel über je 2×2.
+pub(crate) fn halve<const C: usize>(level: &[[f32; C]], size: usize) -> Vec<[f32; C]> {
+    let half = size / 2;
+    let mean = |k: usize| -> [f32; C] {
+        let at = 2 * (k / half) * size + 2 * (k % half);
+        let [a, b, c, d] = [at, at + 1, at + size, at + size + 1].map(|q| level[q]);
+        std::array::from_fn(|k| 0.25 * (a[k] + b[k] + c[k] + d[k]))
+    };
+    (0..half * half).map(mean).collect()
+}
+
 /// Abdeckung der Sim-Raster: Zelle k ist Texel k mit Mitte (k + ½)/n, die
 /// Texturkante liegt also eine halbe Zelle VOR `grid_origin`. Jedes Feld mit
 /// dieser Abdeckung (auch `height`) liest man über `sim_uv`.

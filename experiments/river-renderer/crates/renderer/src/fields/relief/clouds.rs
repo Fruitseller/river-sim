@@ -3,6 +3,7 @@
 //! braucht rund ein Dutzend solcher Masken; gerechnet kostete das im Fragment
 //! mehr als alle Scans zusammen. Die Mips filtern nebenbei.
 
+use crate::fields::halve;
 use crate::memory::Tracked;
 use std::sync::OnceLock;
 
@@ -57,19 +58,7 @@ fn pixels() -> &'static [u8] {
             if s == 1 {
                 return out;
             }
-            let h = s / 2;
-            level = (0..h * h)
-                .map(|k| {
-                    let (x, y) = (2 * (k % h), 2 * (k / h));
-                    [0, 1].map(|c| {
-                        0.25 * (level[y * s + x][c]
-                            + level[y * s + x + 1][c]
-                            + level[(y + 1) * s + x][c]
-                            + level[(y + 1) * s + x + 1][c])
-                    })
-                })
-                .collect();
-            s = h;
+            (level, s) = (halve(&level, s), s / 2);
         }
     })
 }

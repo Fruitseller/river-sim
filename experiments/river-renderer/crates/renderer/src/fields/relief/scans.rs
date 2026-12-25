@@ -10,6 +10,7 @@ use std::sync::OnceLock;
 
 use anyhow::Context;
 
+use crate::fields::halve;
 use crate::frame::PassInit;
 
 /// Ebenen der Arrays (Gegenstück `SCAN_*` in material.wgsl und terrain.wgsl).
@@ -126,15 +127,7 @@ fn mip_chain(level0: &[u8], size: u32, srgb: bool, out: &mut Vec<u8>) -> [f32; 4
     out.extend_from_slice(level0);
     let mut s = size as usize;
     while s > 1 {
-        let h = s / 2;
-        cur = (0..h * h)
-            .map(|k| {
-                let (x, y) = (2 * (k % h), 2 * (k / h));
-                let p = [cur[y * s + x], cur[y * s + x + 1], cur[(y + 1) * s + x], cur[(y + 1) * s + x + 1]];
-                [0, 1, 2, 3].map(|c| 0.25 * (p[0][c] + p[1][c] + p[2][c] + p[3][c]))
-            })
-            .collect();
-        s = h;
+        (cur, s) = (halve(&cur, s), s / 2);
         for p in &cur {
             for (k, &v) in p.iter().enumerate() {
                 let v = if srgb && k < 3 { to_srgb(v) } else { v };

@@ -9,7 +9,7 @@ mod spray;
 
 use std::cell::RefCell;
 
-use crate::fields::{Dirty, Field};
+use crate::fields::{Dirty, Field, halve};
 use crate::frame::{self, FrameCtx, PassInit, tex_entry};
 use crate::fresh::Fresh;
 use crate::memory::Tracked;
@@ -714,19 +714,7 @@ fn noise_tile(init: &PassInit) -> wgpu::Texture {
         if size == 1 {
             break;
         }
-        let h = size / 2;
-        level = (0..h * h)
-            .map(|k| {
-                let (i, j) = (2 * (k % h), 2 * (k / h));
-                std::array::from_fn(|c| {
-                    0.25 * (level[j * size + i][c]
-                        + level[j * size + i + 1][c]
-                        + level[(j + 1) * size + i][c]
-                        + level[(j + 1) * size + i + 1][c])
-                })
-            })
-            .collect();
-        size = h;
+        (level, size) = (halve(&level, size), size / 2);
     }
     tile_texture(init, "water noise", &bytes)
 }
@@ -816,15 +804,7 @@ fn foam_bytes() -> Vec<u8> {
         if size == 1 {
             return bytes;
         }
-        let half = size / 2;
-        level = (0..half * half)
-            .map(|k| {
-                let (i, j) = (2 * (k % half), 2 * (k / half));
-                let four = [j * size + i, j * size + i + 1, (j + 1) * size + i, (j + 1) * size + i + 1];
-                std::array::from_fn(|c| four.iter().map(|&q| level[q][c]).sum::<f32>() * 0.25)
-            })
-            .collect();
-        size = half;
+        (level, size) = (halve(&level, size), size / 2);
     }
 }
 
