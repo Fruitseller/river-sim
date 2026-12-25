@@ -235,7 +235,7 @@ Das WGSL ist hier nur gelesen, nicht übersetzt: das Crate kennt kein wgpu.
 
 ```sh
 cargo test --release -p lithos                        # etwa 90 s
-cargo clippy -p lithos --all-targets --features preview
+cargo clippy --release -p lithos --all-targets --features preview
 cargo run --release -p lithos --features preview --bin lithos-preview   # alle Bögen, etwa 50 s
 cargo run --release -p lithos --features preview --bin lithos-preview -- /tmp/aus szene
 ```

@@ -22,9 +22,3 @@ serde_json = "1.0.157"
 pollster = "1.0.3"
 anyhow = "1.0.105"
 egui = { version = "0.38.1", default-features = false, features = ["bytemuck"] }
-
-[profile.dev]
-opt-level = 1
-
-[profile.dev.package."*"]
-opt-level = 3

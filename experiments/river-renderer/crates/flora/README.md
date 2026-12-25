@@ -287,7 +287,7 @@ let leaf = in.color_leaf.a;
 
 ```sh
 cargo test --release                                  # etwa 35 s
-cargo clippy --all-targets --features preview
+cargo clippy --release --all-targets --features preview
 cargo run --release --features preview --bin flora-preview   # Bilder nach preview/, Tabelle
 ```
 

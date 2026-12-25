@@ -1,4 +1,4 @@
-//! Stützpunkte aller Gerinne nahe einem Weltpunkt: `cargo run --example stations -- <export> x z radius`.
+//! Stützpunkte aller Gerinne nahe einem Weltpunkt: `cargo run --release -p scene --example stations -- <export> x z radius`.
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let scene = scene::Scene::load(&a[0]).expect("Export");
