@@ -131,6 +131,33 @@ fn full_packets_carry_the_birth_years_of_new_arms() {
     assert!(born.iter().all(|b| [f32::NEG_INFINITY, 0.0, 2000.0].contains(b)));
 }
 
+/// Das Ende eines langen Sprungs, durchgelaufen: Die echte Simulation hat ihre Mäander 15 Jahre davor abgeglichen,
+/// nicht am Anfang des letzten Stücks, und es ist dieselbe Welt wie mit denselben Schritten an der Brücke.
+#[test]
+fn a_long_jump_ends_with_fresh_meanders() {
+    let path = scratch("sprungende").join("welt.rsworld");
+    let mut live = small();
+    full(&mut live);
+    live.send(Command::Jump(2000.0));
+    while !matches!(next(&mut live), Packet::Fast { trigger: Trigger::JumpEnd, .. }) {}
+    live.send(Command::RequestFull);
+    let (stamp, scene) = full(&mut live);
+    let born = scene.buffers["sim_meander_born"].f32s().unwrap();
+    let newest = born.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+    assert_eq!((stamp.year, newest), (2000.0, 1985.0));
+    live.send(Command::Save(path.clone()));
+    assert!(matches!(next(&mut live), Packet::Saved { .. }));
+
+    let mut direct = World::with_grid(SEED, 128, Some(400.0)).unwrap();
+    direct.recompute_flow().unwrap();
+    for years in [1985.0, 15.0] {
+        direct.step(years).unwrap();
+    }
+    let mut saved = World::with_grid(1, 64, Some(0.0)).unwrap();
+    saved.load(&path).unwrap();
+    assert_eq!(saved.fingerprint().unwrap(), direct.fingerprint().unwrap());
+}
+
 /// Ein Graben aus einem See den Abfluss hinab: das `Fast` am Strichende trägt den
 /// gesunkenen Spiegel und den neuen Fließweg, bitgleich dem vollen Paket danach und mit
 /// demselben Stempel.

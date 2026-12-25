@@ -98,7 +98,8 @@ fn check(n: i32, settle: Option<f64>, tools: &[Tool], strikes: u32) -> usize {
                     live.send(Command::Rate(0.0));
                     live.send(Command::Load(after.clone()));
                     live.send(Command::Save(again.clone()));
-                    live.send(Command::Jump(600.0));
+                    // Kürzer als 500 Jahre: Ein langer Sprung hätte am Ende einen Schritt mehr als die Kontrolle.
+                    live.send(Command::Jump(400.0));
                     saved(&mut live, &again);
                     wait(&mut live, "das Ende des Sprungs", |p| {
                         matches!(p, Packet::Fast { trigger: Trigger::JumpEnd, .. })
@@ -123,12 +124,12 @@ fn check(n: i32, settle: Option<f64>, tools: &[Tool], strikes: u32) -> usize {
                     dabs.iter().chain(dabs.last()).for_each(|d| brush(&mut more, d));
                     more.recompute_flow().unwrap();
                     let counted = print(&more) != print(&f9);
-                    control.step(600.0).unwrap();
+                    control.step(400.0).unwrap();
                     let onward = print(&control) == print(&load(n, &later));
                     let ok = shaped && kept && back && onward && counted;
                     wrong += usize::from(!ok);
                     println!(
-                        "H\t{n}\t{k} {tool:?}\t{}\t{}\tHiebe wirken {shaped}\tF5 = Kontrolle {kept}\tF9 = F5 {back}\t600 Jahre weiter gleich {onward}\teiner mehr fiele auf {counted}\tHiebe {strikes}",
+                        "H\t{n}\t{k} {tool:?}\t{}\t{}\tHiebe wirken {shaped}\tF5 = Kontrolle {kept}\tF9 = F5 {back}\t400 Jahre weiter gleich {onward}\teiner mehr fiele auf {counted}\tHiebe {strikes}",
                         if running { "Zeitraffer" } else { "Pause" },
                         if ended { "losgelassen" } else { "Taste noch gedrückt" }
                     );

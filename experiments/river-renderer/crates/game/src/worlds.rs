@@ -243,7 +243,7 @@ struct Going {
 pub struct Jump {
     pub from: f64,
     pub years: f64,
-    /// Abgebrochen; das laufende Stück rechnet noch zu Ende.
+    /// Abgebrochen; das laufende Stück rechnet noch zu Ende, danach höchstens 15 Jahre.
     pub cancelled: bool,
     /// Vor ihn führt kein Weg.
     pub bare: bool,

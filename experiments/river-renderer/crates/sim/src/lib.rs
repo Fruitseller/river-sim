@@ -63,7 +63,8 @@ pub enum Command {
     /// meldet ein `Fast` mit [`Trigger::JumpChunk`], das letzte [`Trigger::JumpEnd`].
     /// Ein weiterer Sprung verfällt, solange einer läuft (Doppelklick).
     Jump(f64),
-    /// Beendet den Sprung nach dem laufenden Stück mit einem [`Trigger::JumpEnd`].
+    /// Beendet den Sprung nach dem laufenden Stück mit einem [`Trigger::JumpEnd`]. Ist schon ein Stück gerechnet,
+    /// vergehen davor noch höchstens 15 Jahre, außer im Strich.
     CancelJump,
 }
 

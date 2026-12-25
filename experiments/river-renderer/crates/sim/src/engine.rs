@@ -15,6 +15,14 @@ const TICK: Duration = Duration::from_millis(250);
 const MAX_STEP_YEARS: f64 = 240.0;
 /// Stück eines Sprungs, dazwischen kommen Befehle an die Reihe.
 const JUMP_CHUNK_YEARS: f64 = 2000.0;
+/// So viele Jahre rechnet ein langer Sprung am Ende für sich. Die Sim gleicht ihre Mäander nur zu Beginn eines Schritts
+/// mit dem Abfluss ab, sonst zeigte das Sprungende Läufe, die bis zu 2000 Jahre alt sind. Eine Ausnahme bleibt: Wer
+/// nach „Neue Insel“ immer nur +1000 springt, bei dem fällt der Abgleich (alle 1000 Jahre) stets an den Anfang des
+/// Sprungs.
+const JUMP_TAIL_YEARS: f64 = 15.0;
+/// Ab dieser Länge des letzten Stücks. Darunter ist der Abfluss höchstens so viele Jahre alt, wie das Stück lang ist,
+/// die Läufe bis zu 1000 Jahre mehr: Öfter gleicht die Sim sie nicht ab, auch im Zeitraffer nicht.
+const JUMP_TAIL_FROM: f64 = 500.0;
 /// Holt das Spiel nichts ab (verdecktes Fenster), wartet die Sim nach so vielen Paketen,
 /// statt je Takt 2 MB aufzustauen. Befehle führt sie weiter aus, und deren Antworten
 /// gehen auch dann hinaus: es sind höchstens so viele, wie das Spiel Befehle schickt.
@@ -190,6 +198,8 @@ struct Engine<B> {
     /// Beginn des letzten Zeitrafferschritts oder Ende der letzten Pause.
     tick: Instant,
     jump: f64,
+    /// Vom laufenden Sprung ist schon ein Stück gerechnet.
+    chunked: bool,
     stroking: bool,
     /// Hiebe seit dem letzten Paket bzw. seit dem letzten Abfluss-Nachzug.
     unsent: bool,
@@ -215,6 +225,7 @@ impl<B: Backend> Engine<B> {
             since: now,
             tick: now,
             jump: 0.0,
+            chunked: false,
             stroking: false,
             unsent: false,
             stale: false,
@@ -302,6 +313,7 @@ impl<B: Backend> Engine<B> {
             let years = self.jump.min(JUMP_CHUNK_YEARS);
             self.jump -= years;
             let done = self.jump <= 0.0;
+            self.chunked = true;
             if done {
                 self.rest();
             }
@@ -367,17 +379,24 @@ impl<B: Backend> Engine<B> {
             Command::Save(path) => self.save(path)?,
             Command::Jump(years) if years.is_finite() && years > 0.0 => {
                 if self.jump <= 0.0 {
-                    self.jump = years;
+                    (self.jump, self.chunked) = (years, false);
                 }
             }
             Command::Jump(years) => self.fail(Failed::Part, format!("Sprung um {years} Jahre geht nicht"))?,
             Command::CancelJump => {
-                if std::mem::take(&mut self.jump) > 0.0 {
+                let left = std::mem::take(&mut self.jump);
+                if left > 0.0 {
                     self.rest();
                     if self.unsent {
                         self.changed(Trigger::Stroke)?;
                     }
-                    self.changed(Trigger::JumpEnd)?;
+                    // Nach einem Stück endet auch der Abbruch mit dem kleinen Schritt, außer im Strich: Dort steht die
+                    // Welt, oder der Zeitraffer rechnet gleich weiter.
+                    return if self.chunked && !self.stroking {
+                        self.step(left.min(JUMP_TAIL_YEARS), Trigger::JumpEnd)
+                    } else {
+                        self.changed(Trigger::JumpEnd)
+                    };
                 }
             }
         }
@@ -413,7 +432,11 @@ impl<B: Backend> Engine<B> {
     }
 
     fn step(&mut self, years: f64, trigger: Trigger) -> Sent {
-        let done = self.backend.step(years);
+        let tail = if trigger == Trigger::JumpEnd && years >= JUMP_TAIL_FROM { JUMP_TAIL_YEARS } else { 0.0 };
+        let mut done = self.backend.step(years - tail);
+        if tail > 0.0 && done.is_ok() {
+            done = self.backend.step(tail);
+        }
         let lapses = trigger == Trigger::Timelapse;
         if self.check(if lapses { Failed::Step } else { Failed::Jump }, done)?.is_none() {
             // Sonst scheiterte er in jeder Runde neu.

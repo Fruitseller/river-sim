@@ -405,6 +405,71 @@ fn dabs_leave_before_the_step_when_the_outbox_clears() {
     assert_eq!(sent, [true, false]);
 }
 
+/// Ein langer Sprung rechnet sein Ende als eigenen kleinen Schritt, der die Mäander der Sim abgleicht, und zeigt nur
+/// das Ergebnis. Ein kurzer hat das nicht nötig.
+#[test]
+fn a_long_jump_ends_with_a_small_step() {
+    let jumps = [(5000.0, vec![2000.0, 2000.0, 985.0, 15.0]), (500.0, vec![485.0, 15.0]), (499.0, vec![499.0])];
+    for (jump, expected) in jumps {
+        let (mut worker, log, gate) = start(Duration::ZERO);
+        worker.send(Command::Jump(jump));
+        drop(gate);
+        let mut seen = 0;
+        while !short(&next(&mut worker)).starts_with("fast JumpEnd") {
+            seen += 1;
+        }
+        let taken: Vec<String> = log.lock().unwrap().iter().filter(|l| l.starts_with("step")).cloned().collect();
+        assert_eq!(taken, expected.iter().map(|y| format!("step {y}")).collect::<Vec<_>>());
+        // Das erste volle Paket, dann je Stück eines.
+        assert_eq!(seen, 1 + (jump / 2000.0) as usize);
+    }
+}
+
+/// Auch ein abgebrochener Sprung zeigt am Ende frisches Wasser, sofern schon ein Stück gerechnet ist: ebenso, wenn der
+/// Abbruch einen Strich beendet („Speichern und beenden“), nicht aber mitten im Strich, und nie über das Ziel hinaus.
+#[test]
+fn a_cancelled_jump_ends_with_a_small_step_too() {
+    use Command::{CancelJump, StrokeBegin, StrokeEnd};
+    let cases: [(f64, &[Command], &str); 4] = [
+        (1e5, &[CancelJump], "fast JumpEnd 2015"),
+        (1e5, &[StrokeBegin, StrokeEnd, CancelJump], "fast JumpEnd 2015"),
+        (1e5, &[StrokeBegin, CancelJump], "fast JumpEnd 2000"),
+        (2001.0, &[CancelJump], "fast JumpEnd 2001"),
+    ];
+    for (jump, commands, expected) in cases {
+        let (outbox, out) = mpsc::channel();
+        let mut engine = Engine::new(Fake::default(), Outbox { packets: outbox, waiting: Arc::default() });
+        assert!(engine.apply(Command::Jump(jump)).is_ok() && engine.work().is_ok());
+        for command in commands {
+            assert!(engine.apply(command.clone()).is_ok());
+        }
+        // Danach steht die Welt, und der nächste Sprung beginnt von vorn.
+        assert!(engine.work().is_ok());
+        let sent: Vec<String> = out.try_iter().map(|r| short(&r.packet)).collect();
+        assert_eq!((&*sent[0], &**sent.last().unwrap()), ("fast JumpChunk 2000", expected));
+        assert!([Command::Jump(1e5), StrokeEnd, CancelJump].into_iter().all(|c| engine.apply(c).is_ok()));
+        let sent: Vec<String> = out.try_iter().map(|r| short(&r.packet)).collect();
+        assert_eq!(sent.last().unwrap(), expected);
+    }
+}
+
+/// Scheitert nur dieser kleine Schritt, endet der Sprung mit genau einem Fehler, und Speichern geht wieder.
+#[test]
+fn a_failed_small_step_ends_the_jump() {
+    let cases: [(f64, f64, &[&str]); 2] =
+        [(990.0, 1000.0, &["error Jump Schritt"]), (2010.0, 1e5, &["fast JumpChunk 999990", "error Jump Schritt"])];
+    for (left, jump, expected) in cases {
+        let (packets, out) = mpsc::channel();
+        let fake = Fake { year: LAST_YEAR - left, ..Fake::default() };
+        let mut engine = Engine::new(fake, Outbox { packets, waiting: Arc::default() });
+        assert!(engine.apply(Command::Jump(jump)).is_ok() && engine.work().is_ok());
+        assert!(engine.apply(Command::CancelJump).is_ok());
+        assert_eq!(out.try_iter().map(|r| short(&r.packet)).collect::<Vec<_>>(), expected);
+        assert!(engine.apply(Command::Save("welt".into())).is_ok());
+        assert_eq!(out.try_iter().map(|r| short(&r.packet)).collect::<Vec<_>>(), ["saved 7"]);
+    }
+}
+
 /// Ein Sprung ruht im Strich, auch wenn darunter der Zeitraffer läuft.
 #[test]
 fn a_jump_waits_for_the_end_of_a_stroke() {
@@ -438,7 +503,8 @@ fn jump_runs_in_chunks_and_can_be_cancelled() {
     }
     assert!(short(&last).starts_with("fast JumpEnd"), "{}", short(&last));
     quiet(&mut worker);
-    assert!(steps(&log) < 8);
+    // 4 im ersten Sprung, 3 bis 5 im abgebrochenen, je nachdem, wie schnell der Abbruch ankommt.
+    assert!(steps(&log) < 10);
     // Ohne Sprung ist der Abbruch still.
     worker.send(Command::CancelJump);
     quiet(&mut worker);
@@ -493,7 +559,7 @@ fn a_running_jump_locks_jump_save_and_load() {
     ];
     assert_eq!(take(&mut worker, 5), expected);
     quiet(&mut worker);
-    assert_eq!(log.lock().unwrap()[..], ["scene", "step 2000", "step 1000"]);
+    assert_eq!(log.lock().unwrap()[..], ["scene", "step 2000", "step 985", "step 15"]);
 }
 
 /// „Neue Insel" lässt den Zeitraffer laufen, Laden hält ihn an.
