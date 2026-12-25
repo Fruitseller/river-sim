@@ -68,7 +68,7 @@ public enum WaterRender {
     // `SimRender.WaterProtectMask` sperrt an Wasser den Wald und den Abtrag der
     // Synthese im Renderer (`crates/renderer/src/fields/synth.rs`). Die beiden
     // Wasser-Schwellen SIND die unteren smoothstep-Kanten oben, keine eigene
-    // Kalibrierung. Gepinnt in `WaterRenderTests`.
+    // Kalibrierung.
 
     /// Fluss sichtbar ab der Unterkante von `riverMask` (R-Kanal).
     public static let protectRiverThreshold = riverMaskLo

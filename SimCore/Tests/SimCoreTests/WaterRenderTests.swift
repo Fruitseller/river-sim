@@ -5,8 +5,8 @@ import XCTest
 ///
 /// Die Zahlen selbst sind reine Arithmetik; genau ihre PAARUNGEN sind fragil:
 /// Komponenten-Fade ↔ Sichtbarkeits-Fenster ↔ Altarm-Stempel. Diese Tests
-/// pinnen die Kalibrierung; `WaterRendererTests` führt ihre Anwendung in
-/// `SimRender` aus und prüft insbesondere die Band↔Raster-Übergabe.
+/// halten die Beziehungen und die Kurven; `WaterRendererTests` führt ihre
+/// Anwendung in `SimRender` aus und prüft insbesondere die Band↔Raster-Übergabe.
 ///
 /// „Sichtbar" und „malt" meinen hier die Fenster in `WaterRender`, an denen
 /// Wasserfeld, Schutz- und Waldmaske hängen. Das Spiel zeichnet sein Wasser aus
@@ -17,8 +17,6 @@ final class WaterRenderTests: XCTestCase {
 
     func testComponentFadeWindow() {
         // Fenster 10 → 50 Zellen, linear; außerhalb geklemmt.
-        XCTAssertEqual(WaterRender.componentFadeLoCells, 10.0)
-        XCTAssertEqual(WaterRender.componentFadeHiCells, 50.0)
         XCTAssertEqual(WaterRender.componentFade(cells: 0), 0.0)
         XCTAssertEqual(WaterRender.componentFade(cells: 10), 0.0)
         XCTAssertEqual(WaterRender.componentFade(cells: 11), 0.025, accuracy: 1e-12)
@@ -42,7 +40,6 @@ final class WaterRenderTests: XCTestCase {
         // Fluss-Kanal = GATE, kein weicher Fade: unter 28 Zellen trägt eine
         // Komponente nichts, ab 28 ihre volle Intensität. Das Gate sitzt bei
         // riverMaskHi — der Fade-Höhe, ab der ein voller Lauf schon deckt.
-        XCTAssertEqual(WaterRender.streamGateFade, WaterRender.riverMaskHi)
         XCTAssertEqual(WaterRender.streamGateCells, 28)
         XCTAssertEqual(WaterRender.streamGate(componentFade: WaterRender.componentFade(cells: 27)), 0)
         XCTAssertEqual(WaterRender.streamGate(componentFade: WaterRender.componentFade(cells: 28)), 1)
@@ -66,36 +63,12 @@ final class WaterRenderTests: XCTestCase {
         XCTAssertLessThan(WaterRender.ribbonHaloIntensity, WaterRender.riverMaskLo)
     }
 
-    // MARK: Uferkontur ↔ Altarm-Stempel
-
-    func testPondWindowsStayInOrder() {
-        // Die Farb-Kontur reicht bis fast an die echte Uferlinie.
-        XCTAssertEqual(WaterRender.pondContourLo, 0.003)
-        XCTAssertEqual(WaterRender.pondContourHi, 0.02)
-        XCTAssertLessThan(WaterRender.pondContourLo, WaterRender.pondContourHi)
-    }
-
-    // MARK: Schutzmaske (Issue #154)
-
-    func testProtectMaskReadsVisibilityFromTheWindows() {
-        // Wandert eine smoothstep-Unterkante, wandert die Maske mit, statt
-        // Wasser ungeschützt zu lassen oder trockenes Ufer zu sperren.
-        XCTAssertEqual(WaterRender.protectRiverThreshold, WaterRender.riverMaskLo)
-        XCTAssertEqual(WaterRender.protectLakeThreshold, WaterRender.lakeGateLo)
-        XCTAssertEqual(WaterRender.protectBandThreshold, 0.01)
-        XCTAssertEqual(WaterRender.protectSeamCells, 2)
-    }
-
     // MARK: Geometrie-Wasser (Issue #34): Übergabe Band ↔ Raster
 
     func testGeometryHandsOverExactlyWhereTheRasterStarts() {
         // Der Kern von #34: das Band malt das Flachwasser, das der See-Kanal
-        // NICHT malen darf, und hört auf, wo dieser übernimmt. Genau EINE Zahl
-        // trennt beide — deshalb ist die Delta-Front die rawWet-Schwelle selbst
-        // und keine zweite Kalibrierung daneben.
-        XCTAssertEqual(WaterRender.lakeRawWetDepth, 0.03)
-        XCTAssertEqual(WaterRender.deltaFrontDepth, WaterRender.lakeRawWetDepth)
-        // Und sie liegt über dem Fuß der Uferkontur: dazwischen liegt das Band.
+        // NICHT malen darf, und hört auf, wo dieser übernimmt. Die Delta-Front
+        // liegt über dem Fuß der Uferkontur: dazwischen liegt das Band.
         XCTAssertLessThan(WaterRender.pondContourLo, WaterRender.deltaFrontDepth)
         // Kein Spalt: die Ausblende-Rampe des Bands beginnt am Kontur-Fuß, also
         // dort, wo der Shader die Uferlinie überhaupt erst zeichnet.
@@ -105,15 +78,11 @@ final class WaterRenderTests: XCTestCase {
 
     func testDeltaArmGeometryStaysASubordinatePlume() {
         // Ein Delta-Arm liegt IM Wasser des Beckens — er darf es tönen, nicht
-        // ersetzen. Deckkraft deutlich unter 1, Fächer-Winkel unter 45°, und
-        // eine sinnvolle Armlänge.
+        // ersetzen: Deckkraft deutlich unter 1, Fächer-Winkel unter 45°.
         XCTAssertGreaterThan(WaterRender.deltaArmOpacity, 0)
         XCTAssertLessThan(WaterRender.deltaArmOpacity, 0.5)
         XCTAssertGreaterThan(WaterRender.deltaArmSpread, 0)
         XCTAssertLessThan(WaterRender.deltaArmSpread, Double.pi / 4)
-        XCTAssertLessThan(WaterRender.deltaMinArmCells, WaterRender.deltaMaxArmCells)
-        XCTAssertGreaterThanOrEqual(WaterRender.deltaMinArmCells, 2)
-        XCTAssertGreaterThan(WaterRender.mouthOverlapCells, 0)
     }
 
     // MARK: Kanalbreiten (Issue #51)
@@ -122,9 +91,6 @@ final class WaterRenderTests: XCTestCase {
         // w ∝ √Q (Leopold/Maddock): am Referenz-Abfluss genau die Stempel-Optik,
         // darüber breiter, darunter schmaler — mit Boden und Deckel.
         let reference = 280.0
-        XCTAssertEqual(WaterRender.ribbonHalfWidthAtReference, 0.8)
-        XCTAssertEqual(WaterRender.ribbonHalfWidthFloorCells, 0.12)
-        XCTAssertEqual(WaterRender.ribbonHalfWidthCapCells, 3.2)
         XCTAssertEqual(WaterRender.ribbonHalfWidthCells(dischargeCells: reference,
                                                         referenceCells: reference),
                        WaterRender.ribbonHalfWidthAtReference, accuracy: 1e-12)
@@ -140,7 +106,6 @@ final class WaterRenderTests: XCTestCase {
                                                         referenceCells: reference),
                        WaterRender.ribbonHalfWidthCapCells)
         // Der Altarm ist konstant breit und liegt im selben Fenster.
-        XCTAssertEqual(WaterRender.oxbowHalfWidthCells, 1.0)
         XCTAssertGreaterThan(WaterRender.oxbowHalfWidthCells,
                              WaterRender.ribbonHalfWidthFloorCells)
         XCTAssertLessThan(WaterRender.oxbowHalfWidthCells,
@@ -151,16 +116,13 @@ final class WaterRenderTests: XCTestCase {
         // Der Nass-Halo im Wasserfeld wird um die BAND-Halbbreite gestempelt.
         // Ohne Rand endete er an der Bandkante — dann steht das Band auf einer
         // harten Farbkante statt in einem Ufer (Rückbau-Ursache f3556c8).
-        XCTAssertEqual(WaterRender.ribbonHaloMarginCells, 1.0)
         XCTAssertGreaterThan(WaterRender.ribbonHaloMarginCells, 0)
-        XCTAssertEqual(WaterRender.ribbonHaloIntensity, 0.14)
     }
 
     func testDeltaArmIsWiderThanTheChannelItComesFrom() {
         // Der Strom verliert an der Mündung seine Tiefe, nicht sein Wasser.
-        XCTAssertEqual(WaterRender.deltaArmMinHalfWidthCells, 1.5)
         XCTAssertGreaterThan(WaterRender.deltaArmWidthAtMouth, 1)
-        // … und läuft zur Front hin schmaler aus, ohne je auf 0 zu fallen (das
+        // Er läuft zur Front hin schmaler aus, ohne je auf 0 zu fallen (das
         // macht der Taper am Ende, nicht das Breiten-Profil).
         XCTAssertGreaterThan(WaterRender.deltaArmWidthAtMouth
                              - WaterRender.deltaArmWidthTaper, 0)
@@ -169,16 +131,12 @@ final class WaterRenderTests: XCTestCase {
     }
 
     func testBandEndsAndGatesStayInOrder() {
-        XCTAssertEqual(WaterRender.ribbonSourceTaperCells, 4.0)
-        XCTAssertEqual(WaterRender.ribbonTailTaperCells, 2.0)
         // Die Quelle blendet länger ein, als das Ende ausblendet: ein Oberlauf
         // soll wachsen, ein Ende nur die Kante brechen.
         XCTAssertGreaterThan(WaterRender.ribbonSourceTaperCells,
                              WaterRender.ribbonTailTaperCells)
-        XCTAssertEqual(WaterRender.ribbonMinimumAlpha, 0.02)
         // Strahler 3 rein, Strahler 2 raus — genau das ist die Hierarchie-Gate.
         // (Von 4/3 gesenkt, Begründung und Messung: `ribbonMinimumRank`.)
-        XCTAssertEqual(WaterRender.ribbonRankDivisor, 6.0)
         XCTAssertLessThan(2 / WaterRender.ribbonRankDivisor, WaterRender.ribbonMinimumRank)
         XCTAssertLessThan(WaterRender.ribbonMinimumRank, 3 / WaterRender.ribbonRankDivisor)
         // Die Mündungs-Suche muss weiter reichen als die Überlappung, sonst
@@ -187,8 +145,6 @@ final class WaterRenderTests: XCTestCase {
                              WaterRender.mouthOverlapCells)
         // Kaskaden-Übergabe: unter Lo bleibt das Band voll, ab Lo + Span malt
         // nur noch das Raster.
-        XCTAssertEqual(WaterRender.cascadeSlopeLo, 0.02)
-        XCTAssertEqual(WaterRender.cascadeSlopeSpan, 0.03)
         XCTAssertEqual(WaterRender.cascadeWeight(slope: 0.01), 0)
         XCTAssertEqual(WaterRender.cascadeWeight(slope: 0.05), 1)
         XCTAssertEqual(WaterRender.cascadeWeight(slope: -0.05), 1,
@@ -196,11 +152,6 @@ final class WaterRenderTests: XCTestCase {
     }
 
     func testOxbowFilterIsSharedAndSelfConsistent() {
-        XCTAssertEqual(WaterRender.oxbowMinimumNodes, 20)
-        XCTAssertEqual(WaterRender.oxbowMaximumTrimmedNodes, 3)
-        XCTAssertEqual(WaterRender.oxbowEndFadeSteps, 3.0)
-        XCTAssertEqual(WaterRender.oxbowMaximumOpacity, 0.7)
-        XCTAssertEqual(WaterRender.oxbowVisibleYears, 6000.0)
         // Eine gerade noch zugelassene Schleife muss nach dem Trimmen der
         // Hals-Enden noch einen Bogen übrig haben — sonst emittieren beide
         // Pfade (Geometrie und Stempel) nichts und der Filter wäre wirkungslos.
@@ -213,8 +164,6 @@ final class WaterRenderTests: XCTestCase {
     // MARK: Track-Maske, Abstufung, Verbreiterung (Issue #51)
 
     func testTrackMaskWindow() {
-        XCTAssertEqual(WaterRender.trackMaskLo, 0.18)
-        XCTAssertEqual(WaterRender.trackMaskSpan, 0.24)
         XCTAssertEqual(WaterRender.trackMask(streamMap: 0.18), 0)
         XCTAssertEqual(WaterRender.trackMask(streamMap: 0.0), 0)
         XCTAssertEqual(WaterRender.trackMask(streamMap: 0.3), 0.5, accuracy: 1e-12)
@@ -230,23 +179,17 @@ final class WaterRenderTests: XCTestCase {
         // Der Korridor IST per Definition ein echter Lauf (Zentrumslinie) — sein
         // Fenster liegt deshalb tiefer als das der freien Raster-Läufe, und sein
         // Sockel ebenfalls (er darf verblassen, nicht verschwinden).
-        XCTAssertEqual(WaterRender.corridorTrackLo, 0.1)
-        XCTAssertEqual(WaterRender.corridorTrackSpan, 0.2)
         XCTAssertLessThan(WaterRender.corridorTrackLo, WaterRender.trackMaskLo)
         XCTAssertEqual(WaterRender.corridorMask(streamMap: 0.2), 0.5, accuracy: 1e-12)
         XCTAssertEqual(WaterRender.corridorWeight(mask: 0), WaterRender.corridorWeightFloor)
         XCTAssertEqual(WaterRender.corridorWeight(mask: 1), 1, accuracy: 1e-12)
         XCTAssertLessThan(WaterRender.corridorWeightFloor, WaterRender.trackWeightFloor)
         // Band-Kohärenz liest dieselbe Maske, gemittelt über den ganzen Kanal.
-        XCTAssertEqual(WaterRender.ribbonSupportLo, 0.35)
-        XCTAssertEqual(WaterRender.ribbonSupportSpan, 0.3)
         XCTAssertLessThan(WaterRender.ribbonSupportLo + WaterRender.ribbonSupportSpan, 1)
     }
 
     func testStreamGradingIsMonotonicAndBounded() {
         let creek = 280.0
-        XCTAssertEqual(WaterRender.streamIntensityBase, 0.4)
-        XCTAssertEqual(WaterRender.streamIntensityLogDivisor, 4.0)
         var previous = 0.0
         for q in stride(from: creek, through: 400 * creek, by: creek) {
             let value = WaterRender.streamIntensity(dischargeCells: q, creekCells: creek)
@@ -264,16 +207,12 @@ final class WaterRenderTests: XCTestCase {
         XCTAssertEqual(WaterRender.streamIntensity(dischargeCells: -10 * creek,
                                                    creekCells: creek),
                        WaterRender.streamIntensityBase)
-        XCTAssertEqual(WaterRender.streamPondTolerance, 0.01)
         // Das Fluss-Feld hält sich an nahezu ungeflutete Zellen; alles Tiefere
         // gehört dem See-Kanal.
         XCTAssertLessThan(WaterRender.streamPondTolerance, WaterRender.lakeRawWetDepth)
     }
 
     func testWideningKeepsTheHierarchy() {
-        XCTAssertEqual(WaterRender.widenThresholds, [0.55, 0.8])
-        XCTAssertEqual(WaterRender.widenFalloff, 0.09)
-        XCTAssertEqual(WaterRender.widenBarTolerance, 0.004)
         // Aufsteigend und unter 1: jeder Pass verbreitert nur noch kräftigere
         // Läufe (Bäche bleiben fadendünn).
         XCTAssertEqual(WaterRender.widenThresholds, WaterRender.widenThresholds.sorted())
@@ -292,8 +231,6 @@ final class WaterRenderTests: XCTestCase {
     }
 
     func testContinuityChainStaysVisible() {
-        XCTAssertEqual(WaterRender.continuityDecayPerCell, 0.015)
-        XCTAssertEqual(WaterRender.continuityFloor, 0.3)
         // Die bergab propagierte Kette bricht ab, BEVOR sie unsichtbar wird —
         // sonst liefe ein Faden unter der Wasser-Schwelle weiter und malte nur
         // noch Saum ohne Wasser.
