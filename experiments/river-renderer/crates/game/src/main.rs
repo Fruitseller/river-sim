@@ -781,8 +781,11 @@ impl State {
             return;
         }
         // Zeichen statt Lage: `[`, `+` und `,` liegen je Tastatur woanders. Auf der deutschen am
-        // Mac sind `[` und `]` Option mit 5 und 6: Das wählt kein Werkzeug.
-        if let Key::Character(c) = &event.logical_key {
+        // Mac sind `[` und `]` Option mit 5 und 6: Das wählt kein Werkzeug. Mit Cmd gelten nur die
+        // Befehle unten: Cmd+, heißt auf dem Mac „Einstellungen“ und soll nicht das Tempo ändern.
+        if let Key::Character(c) = &event.logical_key
+            && !command
+        {
             match c.as_str() {
                 "+" | "=" => return g.camera.zoom(-12.0, 1.0),
                 "-" => return g.camera.zoom(12.0, 1.0),
