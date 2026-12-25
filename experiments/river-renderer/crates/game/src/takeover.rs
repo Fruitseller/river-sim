@@ -127,7 +127,7 @@ impl Worker {
                         continue;
                     };
                     if world.replace(stamp.world) != Some(stamp.world) {
-                        pool.forget();
+                        pool.forget_world();
                         memory = Default::default();
                     }
                     let started = Instant::now();

@@ -732,9 +732,9 @@ impl LightField {
         let cloud_shape = volume(device, "cloud_shape", CLOUD_SHAPE, single);
         let tower_shape = volume(device, "tower_shape", TOWER_SHAPE, single);
         let timeless = [
-            ("fields/noise", crate::pool::filled(&noise)),
-            ("fields/cloud-shape", crate::pool::filled(&cloud_shape)),
-            ("fields/tower-shape", crate::pool::filled(&tower_shape)),
+            ("fields/noise", crate::pool::timeless(&noise)),
+            ("fields/cloud-shape", crate::pool::timeless(&cloud_shape)),
+            ("fields/tower-shape", crate::pool::timeless(&tower_shape)),
         ];
         let tower_od = ["tower_od (in Arbeit)", "tower_od"].map(|l| volume(device, l, TOWER_OD, single));
         let cloud_od = ["cloud_od (in Arbeit)", "cloud_od"].map(|l| volume(device, l, CLOUD_OD, single));

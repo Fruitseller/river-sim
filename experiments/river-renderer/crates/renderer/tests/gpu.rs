@@ -156,6 +156,60 @@ fn a_shared_successor_draws_like_a_fresh_renderer() {
     assert_eq!(gpu.programs.made(), programs, "der zweite Lauf übersetzt nichts neu");
 }
 
+/// Eine andere Welt übernimmt aus dem Vorrat nur, was für jede gilt: Rauschen und Wolkenformen rechnet ihr erstes Bild
+/// nicht noch einmal, und trotzdem gleicht es bitgenau dem eines Renderers, der allein entstand. Nach einem
+/// gescheiterten Bau rechnet es auch sie neu.
+#[test]
+fn another_world_keeps_only_what_fits_every_world() {
+    if std::env::var_os("RR_GPU_TESTS").is_none() {
+        return;
+    }
+    // Pflanzen und Blöcke zeichnen bei gleicher Tiefe in wechselnder Reihenfolge, s. `assert_same`.
+    let sets = ["vegetation=0", "boulders=0"];
+    let mut t = small_rig(raised("welt", 0.4), &sets);
+    let camera = t.camera;
+    let expected = [t.frame(&camera), t.frame(&camera)];
+    let pool = renderer::pool::Pool::default();
+    let build = |t: &Rig, raise| {
+        let (switches, dir) = (t.r.switches.clone(), renderer::resources::shaders());
+        pool.scope(|| Renderer::new(&t.gpu, raised("welt", raise), switches, &dir, Offscreen::FORMAT, SIZE)).unwrap()
+    };
+    for failed in [false, true] {
+        t.r = build(&t, 0.0);
+        assert_ne!(t.frame(&camera), expected[0], "die andere Welt sieht gleich aus");
+        if failed {
+            pool.forget();
+        } else {
+            pool.forget_world();
+        }
+        let mut next = build(&t, 0.4);
+        next.fields_aside(&t.gpu, || camera);
+        t.r = next;
+        let timer = renderer::timer::GpuTimer::new(&t.gpu.device, &t.gpu.queue);
+        t.r.timer = Some(timer.expect("GPU ohne Zeitstempel"));
+        for (k, want) in expected.iter().enumerate() {
+            let got = t.frame(&camera);
+            let off = got.iter().zip(want).filter(|(a, b)| a != b).count();
+            assert_eq!(off, 0, "Bytes anders in Bild {k}, nach einem gescheiterten Bau: {failed}");
+        }
+        let timer = t.r.timer.as_ref().expect("eben gesetzt");
+        let mut first = Vec::new();
+        for _ in 0..200 {
+            for (n, times) in timer.collect_numbered(&t.gpu.device, &t.gpu.queue) {
+                if n == 1 {
+                    first.extend(times.into_iter().map(|(name, _)| name));
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert!(first.contains(&"fields/cloud-od"), "ohne Licht der neuen Welt: {first:?}");
+        for name in ["fields/noise", "fields/cloud-shape", "fields/tower-shape"] {
+            assert_eq!(first.contains(&name), failed, "{name} nach einem gescheiterten Bau: {failed}");
+        }
+    }
+    renderer::gpu::check_errors().unwrap();
+}
+
 /// Nach der Übernahme eines Weltstands steht erst das geerbte Licht da: Die Schattenhöhen sind
 /// schon vorher gerechnet, der Rest folgt in Stücken und endet beim Licht eines frischen
 /// Renderers.

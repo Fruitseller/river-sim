@@ -45,6 +45,8 @@ struct Slot<K, T> {
     used: bool,
     /// Was der Nachfolger über den Inhalt wissen muss, s. [`filled`].
     filled: Arc<AtomicU32>,
+    /// Gilt der Inhalt für jede Welt, s. [`timeless`]?
+    timeless: bool,
 }
 
 #[derive(Default)]
@@ -62,7 +64,14 @@ thread_local! {
 }
 
 impl Pool {
-    /// Andere Welt: Der nächste Bau übernimmt keinen Inhalt.
+    /// Andere Welt: Der nächste Bau übernimmt nur, was für jede gilt.
+    pub fn forget_world(&self) {
+        let mut slots = self.0.lock().unwrap();
+        slots.textures.iter_mut().filter(|s| !s.timeless).for_each(|s| s.filled = Default::default());
+    }
+
+    /// Ein Bau ist gescheitert: Der nächste übernimmt keinen Inhalt. Eine Marke kann stehen, ohne dass die GPU die
+    /// Textur je gefüllt hat.
     pub fn forget(&self) {
         let mut slots = self.0.lock().unwrap();
         slots.textures.iter_mut().for_each(|s| s.filled = Default::default());
@@ -87,7 +96,7 @@ fn take<K: PartialEq, T: Clone>(slots: &mut Vec<Slot<K, T>>, key: K, make: impl 
         return s.object.clone();
     }
     let object = make();
-    slots.push(Slot { key, object: object.clone(), used: true, filled: Default::default() });
+    slots.push(Slot { key, object: object.clone(), used: true, filled: Default::default(), timeless: false });
     object
 }
 
@@ -113,11 +122,22 @@ pub(crate) fn texture(
 
 /// Marke einer Textur, deren Inhalt der Nachfolger weiter benutzt: 0 = leer, sonst ein Wert
 /// des Erzeugers. Wer die Textur füllt, setzt sie. Außerhalb eines geteilten Baus ist sie
-/// immer neu, nach [`Pool::forget`] auch.
+/// immer neu, nach [`Pool::forget_world`] auch.
 pub(crate) fn filled(texture: &wgpu::Texture) -> Arc<AtomicU32> {
+    mark(texture, false)
+}
+
+/// Dasselbe für Inhalt, der an keiner Welt und keinem Schalter hängt: Die Marke übersteht den Wechsel der Welt.
+pub(crate) fn timeless(texture: &wgpu::Texture) -> Arc<AtomicU32> {
+    mark(texture, true)
+}
+
+fn mark(texture: &wgpu::Texture, timeless: bool) -> Arc<AtomicU32> {
     let Some(pool) = ACTIVE.with_borrow(Clone::clone) else { return Default::default() };
-    let slots = pool.0.lock().unwrap();
-    slots.textures.iter().find(|s| s.object == *texture).map_or_else(Default::default, |s| s.filled.clone())
+    let mut slots = pool.0.lock().unwrap();
+    let Some(slot) = slots.textures.iter_mut().find(|s| s.object == *texture) else { return Default::default() };
+    slot.timeless = timeless;
+    slot.filled.clone()
 }
 
 /// Unveränderlicher Puffer aus Daten des Programms.
