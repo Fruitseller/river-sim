@@ -538,6 +538,11 @@ impl<D: Disk> Worlds<D> {
         self.going.as_ref().map(|going| going.wish).filter(|wish| !wish.leaps())
     }
 
+    /// Entsteht in der Simulation gerade eine andere Welt? Solange die im Bild erst gesichert wird, läuft sie weiter.
+    pub fn coming(&self) -> bool {
+        self.change().is_some() && self.sent()
+    }
+
     /// Kein Zeitsprung und kein Weltwechsel?
     pub fn free(&self) -> bool {
         self.going.is_none()

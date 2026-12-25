@@ -480,7 +480,8 @@ mod tests {
     /// Insel die alte. Das erste Bild danach rechnet Höhe, Relief und Bewuchs nicht mehr, auch wo die Kamera erst nach
     /// der Bestellung hinkam. Einen Nachfolger rechnet er nicht, das tut der Hauptfaden neben seinen Bildern.
     ///
-    /// Braucht die GPU allein. Gemessen wartete das Ladebild höchstens 44 ms, mit den Feldern am Stück 405 ms (M4 Max).
+    /// Braucht die GPU allein. Gemessen wartete das Ladebild höchstens 44 ms, mit den Feldern am Stück 405 ms. Die
+    /// Schranke von 70 ms gilt für diese Maschine, einen M4 Max.
     #[test]
     fn a_world_without_a_predecessor_stops_no_picture() {
         let Some(_turn) = crate::gpu_turn() else { return };

@@ -1575,7 +1575,9 @@ impl Game {
         let resting = self.rolling() || (self.stroke.is_none() && calm);
         // Im Zeitraffer in gleichen Abständen, sonst sofort.
         let due = !self.running || self.shown.as_ref().is_none_or(|s| s.clock.due(SPEEDS[self.speed]));
-        if self.behind() && due && resting && !self.busy() && self.failed.is_none() {
+        // Entsteht eine andere Welt, kommt ihr erster Stand von selbst. Bestellt käme er ein zweites Mal, ohne den ersten
+        // zu kennen.
+        if self.behind() && due && resting && !self.worlds.coming() && !self.busy() && self.failed.is_none() {
             (self.requested, self.ordered) = (true, Instant::now());
             if let Some(s) = &mut self.shown {
                 s.clock.order();
@@ -2217,6 +2219,39 @@ pub(crate) mod tests {
         shown.follow(false);
         assert_eq!((shown.clock.now(), &shown.heights), (120.0, &heights), "Bild und Simulation stehen verschieden");
         let _ = std::fs::remove_file(log);
+    }
+
+    /// Entsteht eine neue Insel, während der Zeitraffer läuft, bestellt das Spiel keinen Stand mehr. Er käme als zweiter
+    /// der neuen Welt, gebaut ohne den ersten zu kennen. Kam sie ohne ihren Stand an, bestellt es ihn. Solange die alte
+    /// Welt noch gesichert wird, läuft sie weiter und das Bild mit ihr.
+    #[test]
+    fn a_coming_world_is_not_ordered_twice() {
+        let Some(_turn) = crate::gpu_turn() else { return };
+        let mut s = Stage::new("doppelt");
+        let orders = |s: &Stage| {
+            let sent = std::mem::take(&mut *s.sent.lock().unwrap());
+            sent.iter().filter(|c| matches!(c, Command::RequestFull)).count()
+        };
+        let leaves = |s: &mut Stage| {
+            s.game.set_running(true);
+            s.game.act(Action::NewIsland);
+            let [Command::Save(file)] = &s.took()[..] else { panic!("die Welt im Bild wird erst gesichert") };
+            file.clone()
+        };
+        let file = leaves(&mut s);
+        s.saved(&file);
+        assert!(matches!(s.took()[..], [Command::Generate { .. }]));
+        // Weit genug, dass der Zeitraffer sonst bestellte (`Clock::due`).
+        s.fast(Trigger::Timelapse, 200.0);
+        assert_eq!(orders(&s), 0, "bestellt neben der entstehenden Insel");
+        s.stamp.world += 1;
+        s.fast(Trigger::Settled, 0.0);
+        assert_eq!(orders(&s), 1, "die neue Insel kam ohne ihren Stand");
+
+        let mut s = Stage::new("doppelt-gesichert");
+        leaves(&mut s);
+        s.fast(Trigger::Timelapse, 200.0);
+        assert_eq!(orders(&s), 1, "das Bild steht, während die alte Welt gesichert wird");
     }
 
     /// Pause, sofort F5, sofort F9, vor dem allerersten Spielstand: Zeitkarte, Meldung und geladene Welt
