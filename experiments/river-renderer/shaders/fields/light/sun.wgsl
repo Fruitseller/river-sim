@@ -9,7 +9,6 @@
 @group(3) @binding(1) var sun_src: texture_2d<f32>;
 
 const THREADS: u32 = 256u;
-const FLOOR: f32 = SUN_H_LOW;    // außerhalb des Felds: kein Werfer
 
 struct Op {
     a: vec4<f32>,
@@ -28,7 +27,7 @@ fn caster(texel: vec2<u32>, size: f32) -> f32 {
     let xz = light_info.sun_map.xy + light_info.sun_axes.xy * p.x + light_info.sun_axes.zw * p.y;
     let uv = sim_uv(xz);
     if (any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0))) {
-        return FLOOR;
+        return SUN_H_LOW;   // außerhalb des Felds: kein Werfer
     }
     return hull_height(xz, 0.5);
 }
@@ -59,13 +58,13 @@ fn cs_scan(@builtin(workgroup_id) row: vec3<u32>, @builtin(local_invocation_inde
         }
         workgroupBarrier();
     }
-    var h = vec4<f32>(FLOOR);
+    var h = vec4<f32>(SUN_H_LOW);
     if (t > 0u) {
         h = wg[t - 1u].a;
     }
     for (var i = 0u; i < chunk; i++) {
         let texel = vec2<u32>(base + i, row.y);
-        textureStore(sun_out, texel, (max(h, vec4<f32>(FLOOR)) - SUN_H_LOW) / SUN_H_SPAN);
+        textureStore(sun_out, texel, (max(h, vec4<f32>(SUN_H_LOW)) - SUN_H_LOW) / SUN_H_SPAN);
         h = max(vec4<f32>(caster(texel, size)), h) - drop;
     }
 }

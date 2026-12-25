@@ -59,9 +59,9 @@ struct Tap {
     normal: vec4<f32>,
 }
 
-fn hex_tap(layer: i32, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, vertex: vec2<i32>, spin: f32) -> Tap {
+fn hex_tap(layer: i32, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, vertex: vec2<i32>) -> Tap {
     let h = hash23(vertex, 911 + layer);
-    let a = (h.z - 0.5) * spin;
+    let a = (h.z - 0.5) * 6.28;
     let c = cos(a);
     let s = sin(a);
     let r = mat2x2<f32>(c, s, -s, c);
@@ -75,7 +75,7 @@ fn hex_tap(layer: i32, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, vertex: vec2
 }
 
 // Ergebnis: rgb Struktur um 1, a Höhe; normal xy Neigung (v bildabwärts), z Rauheit.
-fn scan_hex(layer: i32, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, spin: f32) -> Tap {
+fn scan_hex(layer: i32, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> Tap {
     // Dreiecksgitter, Zellen etwas größer als eine Kachel.
     let st = mat2x2<f32>(1.0, 0.0, -0.57735027, 1.15470054) * uv * 0.85;
     let base = floor(st);
@@ -95,7 +95,7 @@ fn scan_hex(layer: i32, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, spin: f32) 
             continue;
         }
         let corner = select(vec2<i32>(fl, fl), select(vec2<i32>(fl, 1 - fl), vec2<i32>(1 - fl, fl), k == 2), k > 0);
-        let t = hex_tap(layer, uv, dx, dy, v + corner, spin);
+        let t = hex_tap(layer, uv, dx, dy, v + corner);
         let wk = w[k] * (0.15 + t.albedo.a);
         o.albedo += wk * t.albedo;
         o.normal += wk * t.normal;
@@ -108,15 +108,15 @@ fn scan_hex(layer: i32, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, spin: f32) 
 }
 
 // Nur Draufsicht (ebene Böden: Kies, Sand). Kachel `tile` Welteinheiten.
-fn scan_top(layer: i32, g: GroundPoint, tile: f32, spin: f32) -> Layer {
+fn scan_top(layer: i32, g: GroundPoint, tile: f32) -> Layer {
     let s = 1.0 / tile;
-    let t = scan_hex(layer, g.at.xz * s, g.dx.xz * s, g.dy.xz * s, spin);
+    let t = scan_hex(layer, g.at.xz * s, g.dx.xz * s, g.dy.xz * s);
     // OpenGL-Normale: Grün zeigt bildaufwärts, also nach −z.
     return Layer(t.albedo.rgb, vec3<f32>(t.normal.x, 0.0, -t.normal.y), t.normal.z, t.albedo.a);
 }
 
 // Hänge und Wände: zwei Projektionen (Quilez, „Biplanar Mapping"), aufrecht.
-fn scan_wall(layer: i32, g: GroundPoint, tile: f32, spin: f32) -> Layer {
+fn scan_wall(layer: i32, g: GroundPoint, tile: f32) -> Layer {
     let s = 1.0 / tile;
     let w3 = pow(abs(g.n), vec3<f32>(5.0));
     var w = w3 / (w3.x + w3.y + w3.z);
@@ -127,21 +127,21 @@ fn scan_wall(layer: i32, g: GroundPoint, tile: f32, spin: f32) -> Layer {
     var o = Layer(vec3<f32>(0.0), vec3<f32>(0.0), 0.0, 0.0);
     let f = vec2<f32>(s, -s);
     if (w.x > 0.02) {
-        let t = scan_hex(layer, g.at.zy * f, g.dx.zy * f, g.dy.zy * f, spin);
+        let t = scan_hex(layer, g.at.zy * f, g.dx.zy * f, g.dy.zy * f);
         o.albedo += w.x * t.albedo.rgb;
         o.bump += w.x * vec3<f32>(0.0, t.normal.y, t.normal.x);
         o.rough += w.x * t.normal.z;
         o.height += w.x * t.albedo.a;
     }
     if (w.y > 0.02) {
-        let t = scan_hex(layer, g.at.xz * s, g.dx.xz * s, g.dy.xz * s, spin);
+        let t = scan_hex(layer, g.at.xz * s, g.dx.xz * s, g.dy.xz * s);
         o.albedo += w.y * t.albedo.rgb;
         o.bump += w.y * vec3<f32>(t.normal.x, 0.0, -t.normal.y);
         o.rough += w.y * t.normal.z;
         o.height += w.y * t.albedo.a;
     }
     if (w.z > 0.02) {
-        let t = scan_hex(layer, g.at.xy * f, g.dx.xy * f, g.dy.xy * f, spin);
+        let t = scan_hex(layer, g.at.xy * f, g.dx.xy * f, g.dy.xy * f);
         o.albedo += w.z * t.albedo.rgb;
         o.bump += w.z * vec3<f32>(t.normal.x, t.normal.y, 0.0);
         o.rough += w.z * t.normal.z;
@@ -173,7 +173,7 @@ fn over(a: Layer, b: Layer, w: f32, sharp: f32) -> Layer {
 // Sonnenhängen und Rücken, darüber alpine Matte. Dazu Formen des Hangs:
 // Lawinenstriche in den Runsen, Fließerde-Loben in der Höhe.
 // In der Aue legen Senken und Kämme (`aue`) die Feuchte fest.
-fn meadow(g: GroundPoint, maps: vec4<f32>, surf: vec4<f32>, cov: vec4<f32>, aue: AueGround) -> Layer {
+fn meadow(g: GroundPoint, maps: vec4<f32>, aue: AueGround) -> Layer {
     let xz = g.base.xz;
     let uv = sim_uv(xz);
     let rain = field(f_rain, uv).r;
@@ -210,8 +210,8 @@ fn meadow(g: GroundPoint, maps: vec4<f32>, surf: vec4<f32>, cov: vec4<f32>, aue:
     }
     var l = Layer(c, vec3<f32>(0.0), 0.92, 0.45 + 0.2 * (patchy - 0.5));
     if (sw_on(SW_SURFACE_MICRO)) {
-        let a = scan_wall(SCAN_MEADOW, g, 0.40, 6.28);
-        let b = scan_wall(SCAN_HILLSIDE, g, 1.3, 6.28);
+        let a = scan_wall(SCAN_MEADOW, g, 0.40);
+        let b = scan_wall(SCAN_HILLSIDE, g, 1.3);
         l.albedo *= tame(a.albedo, 0.25, 0.95) * tame(b.albedo, 0.25, 0.50 * smoothstep(0.15, 0.8, g.slope) + 0.12);
         l.bump = a.bump * 0.45 + b.bump * 0.5 * smoothstep(0.1, 0.7, g.slope);
         l.height = clamp(0.55 * a.height + 0.45 * b.height, 0.0, 1.0);
@@ -308,9 +308,8 @@ fn rock(g: GroundPoint, maps: vec4<f32>) -> Layer {
     let lichen = smoothstep(0.35, 0.8, g.n.y) * smoothstep(0.42, 0.66, cloud(p.xz * 6.0 + p.y * 3.0, 6.0));
     c = mix(c, vec3<f32>(0.140, 0.144, 0.108), 0.6 * lichen);
     c *= mix(1.0, 0.62, g.crack);
-    var l = Layer(c, vec3<f32>(0.0), 0.82, 0.6);
     // Struktur bringt das Bild (terrain.wgsl, `rock_scan`, `rock_fracture`).
-    return l;
+    return Layer(c, vec3<f32>(0.0), 0.82, 0.6);
 }
 
 // Schutt: oben am Wandfuß fein, unten grob (große Blöcke rollen am weitesten).
@@ -321,8 +320,8 @@ fn scree(g: GroundPoint, coarse: f32, lift: f32) -> Layer {
     c *= mix(0.85, 1.12, cloud(g.base.xz * 2.6, 2.6));
     var l = Layer(c, vec3<f32>(0.0), 0.9, 0.5);
     if (sw_on(SW_SURFACE_MICRO)) {
-        let fine = scan_wall(SCAN_SCREE, g, 0.42, 6.28);
-        let big = scan_wall(SCAN_SCREE, g, 1.25, 6.28);
+        let fine = scan_wall(SCAN_SCREE, g, 0.42);
+        let big = scan_wall(SCAN_SCREE, g, 1.25);
         let t = smoothstep(0.2, 0.8, coarse);
         l.albedo *= tame(mix(fine.albedo, big.albedo, t), 0.25, 1.0);
         l.bump = mix(fine.bump, big.bump * 1.3, t);
@@ -355,11 +354,11 @@ fn gravel(g: GroundPoint, grain: f32) -> Layer {
     var sand = Layer(sand_c, vec3<f32>(0.0), 0.9, 0.35);
     var stone = Layer(stone_c, vec3<f32>(0.0), 0.8, 0.6);
     if (sw_on(SW_SURFACE_MICRO)) {
-        let s = scan_top(SCAN_SAND, g, 0.9, 6.28);
+        let s = scan_top(SCAN_SAND, g, 0.9);
         sand.albedo *= tame(s.albedo, 0.3, 0.8);
         sand.bump = s.bump * 0.5;
-        let a = scan_top(SCAN_GRAVEL, g, 0.26, 6.28);
-        let b = scan_top(SCAN_GRAVEL, g, 0.85, 6.28);
+        let a = scan_top(SCAN_GRAVEL, g, 0.26);
+        let b = scan_top(SCAN_GRAVEL, g, 0.85);
         let t = smoothstep(0.55, 0.95, k);
         stone.albedo *= tame(mix(a.albedo, b.albedo, t), 0.7, 1.1);
         stone.bump = mix(a.bump, b.bump * 1.2, t);
@@ -383,7 +382,7 @@ fn snow(g: GroundPoint, ice: f32, depth: f32, thin: f32) -> Layer {
     let ripple = vnoise_d(vec2<f32>(xz.x * 7.0 + 2.0 * cloud(xz * 0.9, 0.9), xz.y * 2.4));
     l.bump = -vec3<f32>(ripple.y * 7.0, 0.0, ripple.z * 2.4) * 0.022 * fade;
     if (sw_on(SW_SURFACE_MICRO)) {
-        let s = scan_wall(SCAN_SNOW_FIELD, g, 1.7, 6.28);
+        let s = scan_wall(SCAN_SNOW_FIELD, g, 1.7);
         l.albedo *= mix(vec3<f32>(1.0), min(s.albedo, vec3<f32>(1.2)), 0.25);
         l.bump += s.bump * 0.35;
     }
@@ -497,8 +496,7 @@ fn rock_apron(xz: vec2<f32>, slope: f32) -> f32 {
     return smoothstep(0.52, 0.74, 0.62 * near + 0.75 * (cloud(xz * 3.6 + 41.0, 3.6) - 0.5) + 0.35 * (cloud(xz * 13.0, 13.0) - 0.5) + 0.12);
 }
 
-fn ground_material(g_in: GroundPoint) -> Material {
-    var g = g_in;
+fn ground_material(g: GroundPoint) -> Material {
     let xz = g.base.xz;
     let uv = sim_uv(xz);
     let col = field(f_color, uv);
@@ -606,7 +604,7 @@ fn ground_material(g_in: GroundPoint) -> Material {
     let over_soil = max(over_scree, loose);
     var l = Layer(vec3<f32>(0.1), vec3<f32>(0.0), 0.9, 0.5);
     if (over_soil < HIDDEN) {
-        l = meadow(g, maps, surf, cov, aue);
+        l = meadow(g, maps, aue);
         let wood = field(f_forest, uv).r;
         if (wood > 0.02) {
             l = over(l, forest_floor(g, l), 0.85 * smoothstep(0.0, 1.0, wood + 0.7 * (cloud(xz * 3.0, 3.0) - 0.5)), 1.0);
