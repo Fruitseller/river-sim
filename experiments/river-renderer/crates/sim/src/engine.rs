@@ -505,8 +505,7 @@ impl<B: Backend> Engine<B> {
     }
 }
 
-/// Sonst rechnet macOS den Thread womöglich auf
-/// den sparsamen Kernen. Auf macOS UNGETESTET.
+/// Sonst rechnet macOS den Thread womöglich auf den sparsamen Kernen.
 fn raise_priority() {
     #[cfg(target_os = "macos")]
     {

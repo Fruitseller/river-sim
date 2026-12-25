@@ -224,7 +224,7 @@ Fingerabdruck automatisch (als `sim_<name>`). Der Renderer sieht es erst, wenn e
 
 **Die C-ABI ändern.** Header, `Bridge.swift` und `ffi.rs` zusammen, bei einem Bruch auch die
 ABI-Version in allen dreien (Wächter: `crates/simbridge/tests/header.rs`). Ebenso sind die Rohwerte
-von `BrushTool` ein Vertrag mit den `Tool`-Typen in `crates/simbridge` und `crates/sim`.
+von `BrushTool` ein Vertrag mit `Tool` in `crates/simbridge`.
 
 ### SimRender-Aufbau
 

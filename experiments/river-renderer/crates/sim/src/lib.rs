@@ -90,15 +90,15 @@ pub struct Dab {
     pub target: f32,
 }
 
-/// Werte wie `SimCore.BrushTool`.
+/// Die Werkzeuge der Simulation; ihre Nummern kennt nur `simbridge`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tool {
-    Raise = 0,
-    Lower = 1,
-    Smooth = 2,
-    Flatten = 3,
-    Roughen = 4,
-    Pickaxe = 5,
+    Raise,
+    Lower,
+    Smooth,
+    Flatten,
+    Roughen,
+    Pickaxe,
 }
 
 /// Welcher Weltstand.
@@ -115,15 +115,15 @@ pub struct Stamp {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Trigger {
     /// Ende eines Strichs samt seinen letzten Hieben, oder eine neue Welt.
-    Settled = 0,
-    JumpChunk = 1,
-    Timelapse = 2,
+    Settled,
+    JumpChunk,
+    Timelapse,
     /// Nur Hiebe, keine Jahre. Umgekehrt trägt kein Schritt und kein volles Paket Hiebe, die nicht
     /// schon in einem `Fast` davor steckten: Der Unterschied zum vorigen Paket ist Handarbeit.
-    Stroke = 3,
+    Stroke,
     /// Ein Zeitsprung ist zu Ende, durchgelaufen oder abgebrochen. Für sich, weil auch im Sprung ein
     /// Strich enden kann: Dessen `Settled` darf nicht als Ende des Sprungs gelten.
-    JumpEnd = 4,
+    JumpEnd,
 }
 
 /// Was mit einem [`Packet::Error`] endet. Alles andere läuft weiter.

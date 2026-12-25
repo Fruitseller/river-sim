@@ -1,7 +1,7 @@
 /// Werkzeug-Modi des Pinsels: der EINE Vertrag „Zahl → Terrain-Operation"
 /// zwischen Spiel und Sim (Issue #53). Die Rohwerte stehen auch in der
 /// C-Schnittstelle (`experiments/river-renderer/simbridge/include/river_sim_bridge.h`)
-/// und in den Rust-Kisten: ein neues Werkzeug kommt hinten an, vorhandene
+/// und in `crates/simbridge` (`World::brush`): ein neues Werkzeug kommt hinten an, vorhandene
 /// Zahlen bleiben. Das Routing jedes `case` prüft `ToolContractTests` auf einem
 /// echten Terrain.
 public enum BrushTool: Int, CaseIterable {

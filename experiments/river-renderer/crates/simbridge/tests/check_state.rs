@@ -1,4 +1,4 @@
-//! Unabhängige Prüfung: was am Weltstand hängt und was nicht.
+//! Was am Weltstand hängt und was nicht.
 
 use std::path::Path;
 

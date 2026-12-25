@@ -1,4 +1,4 @@
-//! Unabhängige Prüfung des Sim-Threads mit der echten Welt.
+//! Der Sim-Thread mit der echten Welt: zufällige Befehle, und kein Ergebnis hängt an der Uhr.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};

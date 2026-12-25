@@ -1,4 +1,4 @@
-//! Unabhängige Prüfung der FFI-Grenze: rohe C-ABI mit unsinnigen Argumenten, kaputte
+//! Die FFI-Grenze: rohe C-ABI mit unsinnigen Argumenten, kaputte
 //! Dateien, Abbrüche.
 
 use std::ffi::{CStr, CString};
