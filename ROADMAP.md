@@ -6,6 +6,8 @@ Architektur und Entscheidungen: `PLAN.md`. Erledigtes fällt hier heraus.
 - **Pinsel im Zeitraffer.** Die Simulation ist dem Bild voraus, bei 60 Jahren je Sekunde um
   rund 340 bis 430 Jahre. Ein Strich kann deshalb neben dem sichtbaren Fluss landen.
 - **Flüsse im Übergang zweier Weltstände:** letzte Abrisse an Seitenarmen und Bächen (#364).
+- **Flüsse ohne Wasser im Zeitraffer:** In flachem Gelände bleibt ein Fluss bis zu 1000 Jahre im
+  trockenen Bett (`LEFT_DRY` in `channel/network.rs`, #436).
 - **Zurückgestellte Review-Befunde:** #359.
 - **Wächter „kein Wald im sichtbaren Wasser" fehlt in Rust.** `CanopyWaterline`
   (`CanopyTests`) misst die Waldmaske gegen die Bänder aus SimRender. Das Spiel zeichnet sein

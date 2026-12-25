@@ -55,7 +55,7 @@ fn a_mountain_dropped_on_a_river_is_not_cut_through() {
     for (name, scene) in scenes() {
         let mut input = Input::new(&scene).unwrap();
         let quality = quality::Quality::new(&scene, &input);
-        let lines = network::lines(&scene, &input, &Params::default()).unwrap();
+        let lines = network::lines(&scene, &input, &Params::default(), &mut Default::default()).unwrap();
         let before = station::build(&input, &quality, &lines, &mut Default::default());
         // So viel ragt das Gelände auf der Mittellinie höchstens über den Spiegel.
         let shaft = |input: &Input, rivers: &[Vec<Station>]| {
@@ -318,6 +318,27 @@ fn built(input: &Input, lines: &[network::Line]) -> Vec<Vec<Station>> {
     station::build(input, &quality::Quality::clear(input.n), lines, &mut Default::default())
 }
 
+/// Export, in dem diese Welt mit EINEM Mäander der Sim steht.
+pub(super) fn exported(input: &Input, line: &network::Line) -> Scene {
+    let mut scene = crate::synth::with_delta(input.n);
+    let (height, cell) = (scene.manifest.world.height_scale, scene.manifest.world.cell);
+    let mut put = |name: &str, shape: &[usize], bytes: &[u8]| {
+        let buffer = scene.buffers.get_mut(name).unwrap();
+        (buffer.shape, buffer.bytes) = (shape.to_vec(), bytes.to_vec());
+    };
+    let grid = |v: &[f32], unit: f32| v.iter().map(|v| v * unit).collect::<Vec<f32>>();
+    let (n, m) = (input.n, line.pts.len());
+    for (name, v) in [("heights", grid(&input.h, 1.0 / height)), ("sim_area", grid(&input.area, cell * cell))] {
+        put(name, &[n, n, 1], bytemuck::cast_slice(&v));
+    }
+    put("filled", &[n, n], bytemuck::cast_slice(&grid(&input.h, 1.0 / height)));
+    put("sim_receiver", &[n, n], bytemuck::cast_slice(&input.receiver));
+    put("sim_meander_cell", &[m, 2], bytemuck::cast_slice(&line.pts));
+    put("sim_meander_discharge", &[m], bytemuck::cast_slice(&line.q));
+    put("sim_meander_strip_starts", &[2], bytemuck::cast_slice(&[0u32, m as u32]));
+    scene
+}
+
 /// Größter Abfluss, der an (x, z) (Zellen) vorbeikommt, 0 ohne Fluss.
 fn flows(rivers: &[Vec<Station>], [x, z]: [f32; 2]) -> f32 {
     let near = |s: &&Station| (s.pos[0] - x * CELL).hypot(s.pos[1] - z * CELL) < 0.3;
@@ -336,6 +357,28 @@ fn a_river_that_takes_in_a_larger_one_flows_on() {
         let [before, after] = [flows(&rivers, [48.0, 64.0]), flows(&rivers, [75.0, 64.0])];
         assert!((before - 4000.0).abs() < 1.0 && (after - 13_000.0).abs() < 1.0, "{x:?}: {before} {after}");
     }
+}
+
+/// Speist die Sim den Lauf dort, führt er danach so viel wie sie. Ein Arm aus ihrem D8-Netz enthält das Wasser des
+/// Flusses schon, der in ihm endet: Zusammengezählt war er im Spiel um die Hälfte zu groß.
+#[test]
+fn a_river_never_carries_more_than_the_simulation_sends() {
+    let input = slope(&(5..127).map(|i| [i, 64]).collect::<Vec<_>>());
+    for own in [12_000.0, 4000.0] {
+        let lines = [line([60.0, 10.0], [60.0, 64.0], 9000.0), line([5.0, 64.0], [124.0, 64.0], own)];
+        let rivers = built(&input, &lines);
+        let [before, after] = [flows(&rivers, [48.0, 64.0]), flows(&rivers, [75.0, 64.0])];
+        assert!((before - own).abs() < 1.0 && (after - 12_000.0).abs() < 1.0, "{own}: {before} {after}");
+    }
+    // Es zählt, was er an der Einmündung selbst führt, nicht, was er weiter unten noch aufnimmt.
+    let growing = [[5.0, 64.0], [90.0, 64.0], [91.0, 64.0], [124.0, 64.0]];
+    let growing = network::resample(&growing, &[4000.0, 4000.0, 8000.0, 8000.0], 0);
+    let after = flows(&built(&input, &[line([60.0, 10.0], [60.0, 64.0], 9000.0), growing]), [75.0, 64.0]);
+    assert!((after - 12_000.0).abs() < 1.0, "wächst stromab: {after}");
+    // Auch zwei Flüsse, die am selben Ort enden, bringen zusammen nicht mehr.
+    let both = [line([60.0, 10.0], [60.0, 64.0], 9000.0), line([60.0, 118.0], [60.0, 64.0], 9000.0)];
+    let after = flows(&built(&input, &[&both[..], &[line([5.0, 64.0], [124.0, 64.0], 4000.0)]].concat()), [75.0, 64.0]);
+    assert!((after - 12_000.0).abs() < 1.0, "zwei Zuflüsse: {after}");
 }
 
 /// Endet ein Fluss an Land, folgt er dem Abfluss der Sim bis in den nächsten.
@@ -439,6 +482,36 @@ fn two_rivers_that_meet_on_their_way_flow_on_together() {
     }
 }
 
+/// Enden ein Fluss und sein Zubringer am selben Ort, führt der Weg beide in den nächsten Fluss, nicht in den Zubringer
+/// zurück: Im Spiel fehlte sonst das letzte Stück vor der Mündung.
+#[test]
+fn a_river_does_not_flow_back_into_a_tributary_that_ends_with_it() {
+    let mut way: Vec<[usize; 2]> = (10..=90).map(|j| [60, j]).collect();
+    way.extend((61..127).map(|i| [i, 90]));
+    let [river, brook] = [line([60.0, 10.0], [60.0, 40.0], 9000.0), line([75.0, 55.0], [60.0, 40.0], 2000.0)];
+    let next = line([5.0, 90.0], [124.0, 90.0], 12_000.0);
+    for lines in [[next.clone(), river.clone(), brook.clone()], [next, brook, river]] {
+        let rivers = built(&slope(&way), &lines);
+        assert_eq!([flows(&rivers, [60.0, 60.0]), flows(&rivers, [60.0, 80.0])], [11_000.0; 2]);
+    }
+}
+
+/// Mündet der Zubringer etwas oberhalb des Endes in den Fluss, gilt dasselbe: Ihr Wasser liefe im Kreis.
+#[test]
+fn a_river_does_not_flow_back_into_its_own_tributary() {
+    // Das Wasser geht vom Ende des Flusses schräg über den Zubringer hinweg.
+    let mut way: Vec<[usize; 2]> = (10..=42).map(|j| [60, j]).collect();
+    way.extend((1..=6).map(|i| [60 + i, 42 + i]));
+    way.extend((49..=90).map(|j| [66, j]));
+    way.extend((67..127).map(|i| [i, 90]));
+    let [river, brook] = [line([60.0, 10.0], [60.0, 40.0], 9000.0), line([75.0, 55.0], [60.0, 36.5], 2000.0)];
+    let next = line([5.0, 90.0], [124.0, 90.0], 12_000.0);
+    for lines in [[next.clone(), river.clone(), brook.clone()], [next, brook, river]] {
+        let rivers = built(&slope(&way), &lines);
+        assert!(flows(&rivers, [66.0, 70.0]) >= 9000.0, "hinter der Mündung fehlt der Fluss");
+    }
+}
+
 /// D8-Weg entlang `z` = 30 bis `x`, dann hinab und auf `z` = 90 ins Meer, dazu ein Fluss, der im alten Bett geradeaus
 /// weiterläuft und bei `end` auf der Wiese endet.
 fn left_behind(x: usize, end: f32) -> (Input, network::Line) {
@@ -509,6 +582,20 @@ fn a_stroke_elsewhere_does_not_turn_a_waiting_river() {
             assert_eq!(turns(old, &[(600.0, &[]), (600.0, &[(at, 1.0)])]), [false, true], "{what}, alte Spur {old}");
         }
     }
+}
+
+/// Dasselbe Warten durch den ganzen Weg vom Export bis zum gezeichneten Fluss.
+#[test]
+fn a_river_waits_at_its_old_end_in_the_game() {
+    let (input, river) = left_behind(50, 90.0);
+    let scene = exported(&input, &river);
+    let mut past = station::Left::default();
+    past.next(500.0, &[]);
+    let there = [600.0, 760.0].map(|year| {
+        past.next(year, &[]);
+        flows(&running(&scene, &input, &Params::default(), &mut past).unwrap().1, [86.0, 30.0]) > 0.0
+    });
+    assert_eq!(there, [true, false]);
 }
 
 /// Führt die Sim noch ein Drittel seines Wassers, bleibt der Fluss in seinem Bett.
@@ -605,6 +692,92 @@ fn a_river_crosses_its_beach_to_the_sea() {
     let end = rivers[0].last().unwrap();
     let h = input.sample(&input.h, end.pos[0] / CELL, end.pos[1] / CELL);
     assert!(h < input.sea, "endet {:.1} Zellen vor dem Meer", (h - input.sea) / 0.025);
+}
+
+/// Ist das flache Land davor breit, führt ihn der D8-Weg der Sim darüber. Im Spiel endete ein großer Fluss sonst
+/// dreißig Zellen vor dem Meer in der Wiese.
+#[test]
+fn a_river_crosses_a_wide_plain_to_the_sea() {
+    let way: Vec<[usize; 2]> = (5..127).map(|i| [i, 64]).collect();
+    let mut input = Input { sea: 0.2, ..slope(&way) };
+    // Ab 70 steht das Land nur noch 0,1 über dem Meer, das bei 112 beginnt.
+    for k in (0..input.h.len()).filter(|k| (70..112).contains(&(k % input.n))) {
+        input.h[k] = 0.3;
+        input.filled[k] = 0.3;
+    }
+    let rivers = built(&input, &[line([5.0, 64.0], [76.0, 64.0], 9000.0)]);
+    let missing: Vec<usize> = (70..112).filter(|&i| flows(&rivers, [i as f32, 64.0]) < 9000.0).collect();
+    assert!(missing.is_empty(), "kein Fluss bei {missing:?}");
+}
+
+/// Mündet er in eine schmale Bucht, reicht er im Bild bis an ihr anderes Ufer. Von dort läuft keiner zurück.
+#[test]
+fn a_river_that_crosses_an_inlet_does_not_turn_back() {
+    // Die Rinne der Sim liegt zwei Zellen neben dem Fluss.
+    let way: Vec<[usize; 2]> = (5..=82).map(|i| [i, 62]).collect();
+    let mut input = Input { sea: 0.2, ..slope(&way) };
+    for k in 0..input.h.len() {
+        match k % input.n {
+            80 => input.h[k] = 0.1,
+            70..112 => input.h[k] = 0.3,
+            _ => continue,
+        }
+        input.filled[k] = input.h[k];
+    }
+    let ends = |input: &Input, q: f32| -> Vec<_> {
+        let rivers = built(input, &[line([5.0, 64.0], [80.0, 64.0], q)]);
+        rivers.iter().map(|r| [r[0].pos[0] / CELL, r[r.len() - 1].pos[0] / CELL]).collect()
+    };
+    let across = |rivers: &[[f32; 2]], bank: usize| rivers.len() == 1 && rivers[0][1] > bank as f32;
+    let rivers = ends(&input, 2250.0);
+    assert!(across(&rivers, 83), "{rivers:?}");
+    // Die Rinne des Flusses endet an seinem Ufer.
+    (76..=82).for_each(|x| input.area[62 * input.n + x] = 1.0);
+    // Auch nicht mit einem Bach, der drüben neben ihm oder ein Stück weiter in die Bucht mündet. Ein großer Fluss reicht
+    // weiter hinüber.
+    for (q, bank) in [(2250.0, 83), (9000.0, 86)] {
+        for mouth in [64, 67] {
+            let mut input = input.clone();
+            let mut brook: Vec<[usize; 2]> = (mouth + 1..90).rev().map(|z| [bank, z]).collect();
+            brook.extend((80..bank).rev().map(|x| [x, mouth]));
+            for w in brook.windows(2) {
+                let [from, to] = [w[0], w[1]].map(|[x, z]| z * input.n + x);
+                (input.area[from], input.receiver[from]) = (4000.0, to as i32);
+            }
+            let rivers = ends(&input, q);
+            assert!(across(&rivers, bank), "Abfluss {q}, Mündung bei {mouth}: {rivers:?}");
+        }
+    }
+}
+
+/// Endet er kurz vor einer steilen Küste, läuft er die letzten Zellen bis ins Meer.
+#[test]
+fn a_river_reaches_the_sea_below_a_steep_shore() {
+    let way: Vec<[usize; 2]> = (5..127).map(|i| [i, 64]).collect();
+    let mut input = Input { sea: 0.2, ..slope(&way) };
+    for k in 0..input.h.len() {
+        input.h[k] = if k % input.n < 100 { input.h[k].max(0.6) } else { 0.0 };
+        input.filled[k] = input.h[k].max(input.sea);
+    }
+    for end in [95.5, 96.0, 97.0] {
+        let rivers = built(&input, &[line([5.0, 64.0], [end, 64.0], 9000.0)]);
+        // Kein Stück läuft zurück, und das letzte endet im Meer, das bei 100 beginnt.
+        assert!(rivers.iter().all(|r| r.is_sorted_by(|a, b| a.pos[0] < b.pos[0])), "von {end}: läuft zurück");
+        let last = rivers.iter().map(|r| r[r.len() - 1].pos[0] / CELL).fold(0.0, f32::max);
+        assert!(last > 100.0, "von {end}: endet bei {last}");
+    }
+}
+
+/// Zweigt mitten aus einem Fluss ein größerer Arm ab, bleibt der Oberlauf, der ihn speist, auch wenn unterhalb das
+/// längere Stück liegt.
+#[test]
+fn a_river_keeps_its_upper_part_above_a_larger_arm() {
+    let river = line([5.0, 64.0], [120.0, 64.0], 3000.0);
+    let arm = line([40.0, 64.0], [60.0, 110.0], 9000.0);
+    let rivers = built(&slope(&[]), &[arm, river]);
+    for x in [10.0, 20.0, 30.0, 80.0, 110.0] {
+        assert!(flows(&rivers, [x, 64.0]) >= 3000.0, "kein Fluss bei {x}");
+    }
 }
 
 /// Auch ein kurzer Anschluss führt weiter: Ein Bach, der über das Ende des Flusses läuft, trägt dessen Wasser nicht noch

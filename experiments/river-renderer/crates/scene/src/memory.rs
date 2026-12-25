@@ -5,7 +5,8 @@
 //! zurück (`Renderer::following`). Gleiches Gedächtnis und gleicher Stand ergeben gleiche
 //! Felder. Leer (`Default`) heißt: alles ausgewachsen, wie bei einem einzelnen Export. Geleert
 //! wird es bei „Neu" und Laden, nicht nach einem Pinselstrich. Im Spielstand steht es nicht:
-//! wer kurz nach einer Kopplung lädt, sieht ausgewachsene Arme.
+//! wer kurz nach einer Kopplung lädt, sieht ausgewachsene Arme, und ein Fluss, der seinem Durchbruch
+//! schon gefolgt ist, liegt nach dem Laden wieder im alten Bett, bis es noch einmal 150 Jahre trocken war.
 
 #[derive(Clone, Default)]
 pub struct Memory {

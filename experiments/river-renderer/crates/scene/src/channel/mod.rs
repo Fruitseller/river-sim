@@ -199,7 +199,14 @@ pub fn rivers(scene: &Scene, params: &Params) -> Result<Vec<Vec<Station>>, Scene
 
 /// Nur was fließt: Grundlage der Auengeschichte, die ihrerseits die Altarme bestimmt.
 pub(crate) fn flowing(scene: &Scene, input: &Input) -> Result<Vec<Vec<Station>>, SceneError> {
-    Ok(running(scene, input, &Params::default(), &mut Default::default())?.1)
+    Ok(running(scene, input, &Params::default(), &mut first(scene, input))?.1)
+}
+
+/// Gedächtnis eines einzelnen Stands: wie der erste im Spiel, damit beide Wege dieselben Flüsse zeigen.
+fn first(scene: &Scene, input: &Input) -> station::Left {
+    let mut left = station::Left::default();
+    left.next(scene.manifest.world.year, &input.disturb);
+    left
 }
 
 /// Die Flüsse und, was ihr Wasser färbt.
@@ -214,7 +221,7 @@ fn running(
             crate::step_back();
             quality::Quality::new(scene, input)
         });
-        let lines = network::lines(scene, input, params);
+        let lines = network::lines(scene, input, params, left);
         (quality.join().expect("Wassergüte"), lines)
     });
     let mut rivers = station::build(input, &quality, &lines?, left);
@@ -228,7 +235,7 @@ fn build(
     input: &mut Input,
     params: &Params,
 ) -> Result<(quality::Quality, Vec<Vec<Station>>), SceneError> {
-    let (quality, mut rivers) = running(scene, input, params, &mut Default::default())?;
+    let (quality, mut rivers) = running(scene, input, params, &mut first(scene, input))?;
     let arms = crate::floodplain::visible_arms(scene, input, &rivers)?;
     add_arms(input, &quality, &mut rivers, &arms);
     Ok((quality, rivers))
@@ -242,7 +249,7 @@ fn add_arms(input: &mut Input, quality: &quality::Quality, rivers: &mut Vec<Vec<
 /// Alle Wasserfelder (`WaterFields`).
 pub fn fields(scene: &Scene, params: &Params) -> Result<WaterFields, SceneError> {
     let mut input = Input::new(scene)?;
-    let (quality, mut rivers) = running(scene, &input, params, &mut Default::default())?;
+    let (quality, mut rivers) = running(scene, &input, params, &mut first(scene, &input))?;
     let mut fans = delta::Memory::default();
     fans.step(&input, scene.manifest.world.year, &rivers);
     fans.open(&input, &mut rivers);

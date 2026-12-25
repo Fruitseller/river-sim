@@ -12,7 +12,7 @@ use std::cell::LazyCell;
 
 use super::network::dist;
 use super::raster::parallel;
-use super::station::{Station, WIDTH_CAP_CELLS};
+use super::station::{LEAP, Station, WIDTH_CAP_CELLS};
 use super::{Input, lerp, smoothstep};
 use crate::floodplain::par_map;
 
@@ -274,7 +274,9 @@ impl Memory {
             }
             // Wohin sie ausgewachsen und angekommen reichen.
             let goal = rivers.clone();
-            let fresh: Vec<_> = born.iter().filter(|b| b.1.is_finite() && b.1 > before).copied().collect();
+            // Nach einem großen Sprung sind alle Arme ausgewachsen: Wachsen sehen hat sie niemand.
+            let seen = year - before <= LEAP;
+            let fresh: Vec<_> = born.iter().filter(|b| seen && b.1.is_finite() && b.1 > before).copied().collect();
             // Jeder wächst für sich.
             let runs: Vec<_> = rivers.iter_mut().zip(&mut lag).collect();
             parallel(runs, || (), |_, (r, lag)| *lag = grow(r, input, &old, &fresh, (before, year)));
@@ -885,6 +887,22 @@ mod tests {
         assert!(level(5.0) > 0.23, "{}", level(5.0));
         assert!((0.05..0.15).contains(&level(60.0)), "{}", level(60.0));
         assert!(level(400.0) < 0.001);
+    }
+
+    /// Ein langer Sprung endet mit einem kleinen Schritt, seine jüngsten Arme sind 15 Jahre alt. Sie stehen voll da, im
+    /// Zeitraffer wächst derselbe Arm weiter als Faden.
+    #[test]
+    fn a_young_arm_is_full_grown_after_a_long_jump() {
+        let half = |before| {
+            let mut memory = Memory::default();
+            memory.step(&input(), before, &[], &mut vec![run(60.0, 0.3)]);
+            let mut rivers = vec![run(100.0, 0.3)];
+            let born: Vec<_> = (0..120).map(|i| ([20.0 + 0.5 * i as f32, 100.0], 985.0)).collect();
+            memory.step(&input(), 1000.0, &born, &mut rivers);
+            rivers[0][60].half[0]
+        };
+        assert!(half(0.0) > 0.299, "{}", half(0.0));
+        assert!((0.001..0.05).contains(&half(900.0)), "{}", half(900.0));
     }
 
     #[test]
