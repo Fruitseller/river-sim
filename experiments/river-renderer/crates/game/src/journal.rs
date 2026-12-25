@@ -243,14 +243,20 @@ impl Journal {
     }
 
     /// Eine Zeile mit Zeitpunkt (UTC und Sekunden seit dem Start).
-    pub fn write(&mut self, line: &str) {
+    pub fn write(&self, line: &str) {
         let at = self.started.elapsed().as_secs_f64();
         self.write_at(at, line);
     }
 
-    fn write_at(&mut self, at: f64, line: &str) {
+    fn write_at(&self, at: f64, line: &str) {
         let ago = Duration::from_secs_f64((self.started.elapsed().as_secs_f64() - at).max(0.0));
         self.note(Note::File(format!("{} +{at:.3} s {line}\n", utc(SystemTime::now() - ago))));
+    }
+
+    /// Ein Fehler, im Protokoll und nach stderr.
+    pub fn error(&self, what: impl std::fmt::Display) {
+        self.write(&format!("FEHLER {what}"));
+        self.say(format!("Fehler: {what}"));
     }
 
     /// Eine Zeile nach stderr, aus dem Bildtakt.
@@ -695,7 +701,7 @@ mod tests {
         let (done, frame) = channel();
         let to = path.clone();
         std::thread::spawn(move || {
-            let mut j = Journal::open(to);
+            let j = Journal::open(to);
             for k in 0..LINES {
                 j.write(&format!("Zeile {k} {}", "x".repeat(2000)));
             }

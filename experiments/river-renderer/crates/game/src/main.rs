@@ -319,7 +319,7 @@ impl Options {
         size: [u32; 2],
         scale: f32,
     ) -> Game {
-        let mut journal = Journal::open(self.log());
+        let journal = Journal::open(self.log());
         journal.write(&format!(
             "START {} | Fenster {}×{} | {} | {}",
             gpu.describe(),

@@ -241,7 +241,7 @@ impl StrokeWater {
     /// `time`: dieselbe Uhr wie bei `Renderer::render`.
     fn show(&self, renderer: &mut Renderer, time: f32, journal: &Journal) {
         if let Err(e) = renderer.set_water(time, &self.heights, &self.filled, &self.fields) {
-            journal.say(format!("Wasser nach dem Strich: {e:#}"));
+            journal.error(format_args!("Wasser nach dem Strich: {e:#}"));
         }
     }
 }
@@ -824,7 +824,7 @@ impl Game {
         let Some(s) = &self.shown else { return };
         let aspect = self.size[0] as f32 / self.size[1] as f32;
         if let Err(e) = self.camera.preset(&PRESETS[index], s.renderer.scene(), &s.ground, aspect, jump) {
-            self.journal.say(format!("Ansicht F{}: {e:#}", index + 1));
+            self.tell(format!("Ansicht F{}: {e:#}", index + 1), true);
         }
     }
 
@@ -980,7 +980,6 @@ impl Game {
 
     pub fn reload_shaders(&mut self) {
         let Some(s) = &mut self.shown else { return };
-        self.journal.event("Shader neu geladen");
         // Auch hier entscheidet der Start, ob der Regen in die Shader kommt (`set_weather`).
         let switches = &mut s.renderer.switches;
         let rain = switches.get("shower");
@@ -988,8 +987,14 @@ impl Game {
         let done = s.renderer.reload_shaders(&self.gpu);
         s.renderer.switches.set("shower", rain).expect("Schalter des Schauers");
         match done {
-            Ok(()) => self.journal.say("Shader neu geladen"),
-            Err(e) => self.journal.say(format!("Shader-Fehler (alter Stand bleibt):\n{e:#}")),
+            Ok(()) => {
+                self.journal.event("Shader neu geladen");
+                self.journal.say("Shader neu geladen");
+            }
+            Err(e) => {
+                self.journal.error(format_args!("Shader: {e:#}"));
+                self.tell("Shader fehlerhaft, die alten bleiben", true);
+            }
         }
     }
 
@@ -1687,10 +1692,7 @@ impl Game {
         self.worlds.finish(&self.facts());
         self.carry_out();
         let failed = self.source.quit();
-        for e in &failed {
-            self.journal.say(format!("Fehler: {e}"));
-            self.journal.write(&format!("FEHLER {e}"));
-        }
+        failed.iter().for_each(|e| self.journal.error(e));
         self.worlds.ended(failed.is_empty() && self.failed.is_none());
         let report = renderer::memory::report(&self.gpu.device);
         self.journal.write(&report);
@@ -1708,8 +1710,7 @@ impl Game {
 
     /// Meldung zeigen; der alte Stand bleibt stehen, neue werden nicht mehr angefordert.
     fn fail(&mut self, e: String) {
-        self.journal.say(format!("Fehler: {e}"));
-        self.journal.write(&format!("FEHLER {e}"));
+        self.journal.error(&e);
         self.failed.get_or_insert(e);
     }
 }
@@ -1962,6 +1963,10 @@ pub(crate) mod tests {
 
     /// Spiel, das zeigt, was von dort kommt, und sein Protokoll.
     fn showing(source: Box<dyn WorldSource>, name: &str, sets: &[&str]) -> (Game, PathBuf) {
+        shading(source, name, sets, renderer::resources::shaders())
+    }
+
+    fn shading(source: Box<dyn WorldSource>, name: &str, sets: &[&str], shaders: PathBuf) -> (Game, PathBuf) {
         const SIZE: [u32; 2] = [64, 36];
         let format = renderer::Offscreen::FORMAT;
         let gpu = Arc::new(Gpu::headless().unwrap());
@@ -1970,7 +1975,7 @@ pub(crate) mod tests {
         for s in small.iter().chain(&["water_sim_warmup=0", "vegetation=0", "clouds=0"]).chain(sets) {
             switches.set_from_arg(s).unwrap();
         }
-        let worker = Worker::start(gpu.clone(), switches, renderer::resources::shaders(), format);
+        let worker = Worker::start(gpu.clone(), switches, shaders, format);
         let log = std::env::temp_dir().join(format!("riversim-{name}-{}.log", std::process::id()));
         (Game::new(gpu, source, worker, format, SIZE, 1.0, Journal::open(log.clone())), log)
     }
@@ -2901,6 +2906,41 @@ pub(crate) mod tests {
         assert_eq!((game.between(), said(&game)), (0.0, None));
         game.toggle_between();
         assert_eq!(game.between(), 1.0, "`I` schaltet sie trotzdem an");
+        let _ = std::fs::remove_file(log);
+    }
+
+    /// Aus dem Bundle gestartet liest niemand stderr: Fehlt nach dem Strich das Wasser oder laden die Shader nicht, steht
+    /// der Grund im Protokoll, und kein Erfolg.
+    #[test]
+    #[cfg(unix)]
+    fn what_fails_in_the_picture_is_in_the_log() {
+        let Some(_turn) = crate::gpu_turn() else { return };
+        let link = std::env::temp_dir().join(format!("riversim-shader-{}", std::process::id()));
+        std::os::unix::fs::symlink(renderer::resources::shaders(), &link).unwrap();
+        let scene = island("stumm");
+        let heights: Arc<[f32]> = scene.buffer("heights").unwrap().f32s().unwrap().into();
+        let (packets, from) = std::sync::mpsc::channel();
+        let (mut game, log) = shading(Box::new(Fed(from)), "stumm", &[], link.clone());
+        let (stamp, trigger) = (Stamp { world: 1, state: 0, year: 0.0 }, Trigger::Settled);
+        packets.send(Packet::Full { stamp, scene }).unwrap();
+        show(&mut game);
+        // Dem Wasser fehlt der Abfluss.
+        let (stamp, filled) = (Stamp { state: 1, ..stamp }, Some(heights.clone()));
+        packets.send(Packet::Fast { stamp, trigger, heights, filled, fields: Vec::new() }).unwrap();
+        game.receive();
+        std::fs::remove_file(link).unwrap();
+        game.told = None;
+        game.reload_shaders();
+        assert!(game.told.as_ref().is_some_and(|t| t.notice.error), "im Bild steht nichts davon");
+        for k in 0..2 {
+            game.journal.begin(Instant::now() + Duration::from_millis(60 * k));
+        }
+        game.journal.close();
+        let noted = std::fs::read_to_string(&log).unwrap();
+        for what in ["FEHLER Wasser nach dem Strich: ", "FEHLER Shader: "] {
+            assert!(noted.contains(what), "{what}: {noted}");
+        }
+        assert!(noted.contains("LANGSAM") && !noted.contains("Shader neu geladen"), "{noted}");
         let _ = std::fs::remove_file(log);
     }
 
