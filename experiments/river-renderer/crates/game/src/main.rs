@@ -966,8 +966,9 @@ mod tests {
         f.focus(true, at(0));
         assert!(!f.fetched(), "der zweite Klick formt");
 
-        // Erst der Fokus, dann der Druck; dazwischen auch ein Bild, das 300 ms braucht.
-        for frame in [None, Some(5)] {
+        // Erst der Fokus, dann der Druck, auch nach einem Bild, das noch in der Frist begann. Wie lange es dauerte, zählt
+        // nicht: `fetched` fragt keine Uhr, die Frist läuft nur in `frame` ab.
+        for frame in [None, Some(99)] {
             let mut f = away();
             f.focus(true, at(0));
             frame.into_iter().for_each(|t| f.frame(at(t)));
