@@ -2046,9 +2046,8 @@ Ein instrumentierter Lauf misst zusätzlich verlorene explizite Bewegung am
 CFL-Deckel: bei dt 15/100/1000 sind es 0,0010/0,0876/1,1263 % der angeforderten
 Weglänge (Kern 0,9, Rate 0,03). Das ist ein weiterer diskreter Effekt;
 der Versuch mit höchstens 15-jährigen Teilschritten schloss die Form-Lücke
-allerdings nicht. Die Instrumentierung ist nur mit
-`-Xswiftc -DRS_BELT_CLAMP_DIAGNOSTIC` und `RS_MEASURE=1` aktiv
-(`testMigrationClippingDiagnostic`), ohne Kosten im normalen Build.
+allerdings nicht. Die Instrumentierung (`RS_BELT_CLAMP_DIAGNOSTIC`,
+`testMigrationClippingDiagnostic`) steht zuletzt in `9b200936`.
 
 Auch eine durchgehende Rinne wurde gemessen. Eine schmale Talweg-Verbindung
 steigerte die Sinuosität, verfehlte aber die Auen-Schranke (Seed 20:

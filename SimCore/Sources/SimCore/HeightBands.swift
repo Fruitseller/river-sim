@@ -26,7 +26,7 @@ import Foundation
 /// verschwindet die Schneezone, statt auf die dann höchsten Grate zu wandern.
 /// `bandSnowPercentile`/`bandSnowFullPercentile` sind der Rückfall für
 /// `climateEnabled = false`. Wächter:
-/// `HeightBandTests.testSnowZoneFollowsTheClimateNotAFixedLandFraction`.
+/// `HeightBandTests.testBandsFollowFlatteningTerrain`.
 ///
 /// **Eine Quelle für Sim und Färbung.** `updateVegetation` (SimCore) und die
 /// Biom-Färbung (`SimRender.TerrainColorRenderer`) lesen beide

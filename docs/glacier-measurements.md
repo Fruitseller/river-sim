@@ -1047,7 +1047,8 @@ sind per-Maschine und mit anderen Ständen nicht vergleichbar.
 * Die Mechanik-Wächter der alten Großform pinnen `iceFirnTemp = 0`
   (`calibrationIceFirnTemp`): Glacier, `renderConfig`, Lithology,
   `testBraidingBuildsBars`, `testAgingTrajectoryOver100k`; dazu die Schranke in
-  `testSnowZoneFollowsTheClimateNotAFixedLandFraction` von 0,85 auf 0,90 (gemessen
+  `testSnowZoneFollowsTheClimateNotAFixedLandFraction` (heute Teil von
+  `HeightBandTests.testBandsFollowFlatteningTerrain`) von 0,85 auf 0,90 (gemessen
   0,864: die Schnee-Fläche schrumpft mit weniger Eis etwas weniger). Alle übrigen
   Wächter laufen unverändert.
 * Die Reihen in §A/§B/§D stammen von `iceFirnTemp = 0` und gelten dafür.

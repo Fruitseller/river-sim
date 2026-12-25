@@ -5,9 +5,7 @@ import XCTest
 /// Hochfels- und Vegetationsgrenze folgen der AKTUELLEN Landhöhenverteilung,
 /// statt als absolute Werte aus dem erreichbaren Höhenband herauszualtern.
 ///
-/// Gemessen wird auf Produktions-Defaults (nur `n` gesenkt, wo die Laufzeit es
-/// verlangt); eine große Auflösung (n=832) läuft in
-/// `testSnowZoneFollowsTheClimateNotAFixedLandFraction`. Rohdaten:
+/// Gemessen wird auf Produktions-Defaults mit kleinerem `n`. Rohdaten:
 /// `docs/height-band-measurements.md`.
 ///
 /// **Stand Issue #33:** der SCHNEE ist kein Perzentil mehr — seine Grenze wird
@@ -18,110 +16,44 @@ import XCTest
 /// Messreihen dazu: `docs/climate-snow-measurements.md`.
 final class HeightBandTests: XCTestCase {
 
-    /// Anteil der Landzellen mit Schnee-Anteil > 0 bzw. voll weiß.
-    private func snowFractions(_ t: Terrain) -> (ramp: Double, full: Double) {
-        let b = t.heightBands
-        var land = 0, ramp = 0, full = 0
-        for v in t.h where v > t.cfg.sea {
-            land += 1
-            let s = b.snowAmount(v)
-            if s > 0 { ramp += 1 }
-            if s >= 1 { full += 1 }
-        }
-        guard land > 0 else { return (0, 0) }
-        return (Double(ramp) / Double(land), Double(full) / Double(land))
+    /// Anteil der Landzellen mit Schnee-Anteil > 0.
+    private func snowRamp(_ t: Terrain) -> Double {
+        let land = t.h.filter { $0 > t.cfg.sea }
+        return Double(land.filter { t.heightBands.snowAmount($0) > 0 }.count) / Double(max(1, land.count))
     }
 
-    /// **Abnahmekriterium 3 von Issue #33 — bewusst umgeschriebener Wächter.**
-    ///
-    /// Bis #33 hieß die Zusicherung hier: „die Schneezone ist nie leer und bleibt
-    /// in einem engen FLÄCHENBAND" (Rampe/voll gemessen 0.0151/0.0015 bei Jahr 0
-    /// und 0.0149/0.0015 nach 30k — per Konstruktion konstant, weil
-    /// `bandSnowPercentile` einen Flächenanteil festschreibt). Genau das ist
-    /// jetzt FALSCH: die Schneegrenze kommt aus der Massenbilanz, also aus einer
-    /// Temperatur — und eine Temperatur ist eine HÖHE, keine Fläche. Die
-    /// umgekehrte Zusicherung ist die richtige:
-    ///
-    /// 1. `snowStart` bleibt über den Lauf praktisch KONSTANT (klima-gepinnt),
-    /// 2. der Flächenanteil SCHRUMPFT dafür, während die Insel abgetragen wird.
-    ///
-    /// Gemessen (n=832, Seed 1337, Produktionspfad; Rampe = Landanteil mit
-    /// Schnee-Anteil > 0, Rohdaten `docs/climate-snow-measurements.md` §3):
-    ///   Jahr 0  Rampe 0.0139  snowStart 0.5721  maxH 0.7457  T(Gipfel) −4.49 °C
-    ///   10k     0.0115        0.5716            0.6726       −2.59 °C
-    ///   30k     0.0090        0.5716            0.6359       −1.63 °C
-    /// Die 0-°C-Isotherme liegt rechnerisch bei `sea + T₀/Γ` = 0.5730 — genau
-    /// dort, wo `snowStart` steht.
-    func testSnowZoneFollowsTheClimateNotAFixedLandFraction() {
-        var c = SimConfig(); c.n = 832; c.world = calibrationWorld
-        // Ohne Lawinen-Abgang: mit ihm bleiben die Gipfel über der Firn-Grenze
-        // stehen (Maximum nach 30k Jahren 0.726 statt unter 0.70), die
-        // Vorbedingung „Insel trägt ab" und die Schranke unten sind an den
-        // Stand davor gemessen (`TestCalibration`).
-        c.pinIceBeforeAvalanche()
-        let t = Terrain(config: c, seed: 1337)
-        let atGen = snowFractions(t)
-        let startGen = t.heightBands.snowStart
-        XCTAssertGreaterThan(atGen.ramp, 0, "Schneezone bei der Generierung leer")
-        while t.years < 30_000 { t.step(dtYears: 500) }
-        let at30k = snowFractions(t)
-        let start30k = t.heightBands.snowStart
-
-        // 1) Die Grenze ist eine Temperatur, also eine Höhe: sie darf über 30k
-        //    Jahre praktisch nicht wandern (die Rest-Bewegung ist die
-        //    Histogramm-Quantisierung von 0.000488 plus die Luv/Lee-Streuung der
-        //    Akkumulation). Die Schranke ist bewusst eng — vor #33 fiel
-        //    `snowStart` im selben Lauf um über 0.01.
-        XCTAssertEqual(start30k, startGen, accuracy: 0.005,
-            "Schneegrenze ist nicht klima-gepinnt (\(startGen) → \(start30k))")
-        let isotherm = c.sea + c.climateSeaLevelTemp / c.climateLapseRate
-        XCTAssertEqual(startGen, isotherm, accuracy: 0.02,
-            "Schneegrenze liegt nicht auf der 0-°C-Isotherme (\(startGen) gegen \(isotherm))")
-
-        // 2) Dafür schrumpft die FLÄCHE, während die Gipfel abgetragen werden —
-        //    das ist die Ablösung des fixen Landanteils.
-        XCTAssertLessThan(t.maxHeight(), 0.70, "Vorbedingung: Insel trägt nicht ab")
-        // Schranke 0.90 (vorher 0.85): gemessen 0.864 (0.0610 → 0.0527). Seit der
-        // Entkopplung der Eis-Firn-Grenze (#174, `iceFirnTemp`) schleift das Eis
-        // den Gipfel nicht mehr so früh unter die Isotherme, die Fläche schrumpft
-        // dadurch etwas weniger — kein fester Landanteil (der wäre 1.0).
-        XCTAssertLessThan(at30k.ramp, atGen.ramp * 0.90,
-            "Schneefläche folgt der abtragenden Insel nicht (\(atGen.ramp) → \(at30k.ramp))")
-        // …und verschwindet dabei nicht: die Gipfel bleiben über der Isotherme.
-        XCTAssertGreaterThan(at30k.ramp, 0.002,
-            "Schneezone nach 30k Jahren praktisch leer: \(at30k.ramp)")
-    }
-
-    /// Die PERZENTIL-Bänder ziehen mit: sinkt das Terrain über einen langen Lauf,
-    /// sinkt die Vegetationsgrenze mit — genau das, was absolute Schwellen nicht
-    /// können. Nachgemessen (n=160, Seed 1337, 60k Jahre, Stand #33):
-    /// vegFull 0.4945 → 0.4378, während maxH von 0.6864 auf 0.5762 fällt. (Die
-    /// Trajektorie in docs/height-band-measurements.md stammt aus der #4-Zeit
-    /// und liegt bei 0.4383 / 0.5807 — die Differenz ist die Physik-Entwicklung
-    /// seit #11/#12/#13.)
-    ///
-    /// **Der Schnee macht das seit Issue #33 bewusst NICHT mit** und ist deshalb
-    /// die Gegenprobe im selben Test: seine Grenze ist eine Temperatur und bleibt
-    /// stehen, wo sie ist — die Zone dünnt stattdessen aus. Vor #33 wanderte
-    /// `snowStart` hier von 0.5658 auf 0.5072 mit, weil sie ein Perzentil war;
-    /// jetzt gemessen 0.5702 → 0.5687.
+    /// Das Terrain sinkt über einen langen Lauf (n = 160, Seed 1337, 60k Jahre).
+    /// Die PERZENTIL-Bänder ziehen mit: Die Vegetationsgrenze sinkt, was absolute
+    /// Schwellen nicht könnten. Der SCHNEE zieht bewusst NICHT mit (Issue #33):
+    /// Seine Grenze kommt aus der Massenbilanz, ist also eine Temperatur und damit
+    /// eine HÖHE. Sie steht auf der 0-°C-Isotherme `sea + T₀/Γ` = 0.5730, dafür
+    /// schrumpft die FLÄCHE. Dieselbe Messung bei n = 832:
+    /// `docs/climate-snow-measurements.md` §3.
     func testBandsFollowFlatteningTerrain() {
         var c = SimConfig(); c.n = 160; c.world = calibrationWorld
         let t = Terrain(config: c, seed: 1337)
-        let b0 = t.heightBands
+        let b0 = t.heightBands, snow0 = snowRamp(t)
         let max0 = t.maxHeight()
         while t.years < 60_000 { t.step(dtYears: 500) }
-        let b1 = t.heightBands
+        let b1 = t.heightBands, snow1 = snowRamp(t)
         XCTAssertLessThan(t.maxHeight(), max0, "Vorbedingung: Terrain flacht ab")
         XCTAssertLessThan(b1.vegFull, b0.vegFull,
             "Vegetationsgrenze folgt nicht (\(b0.vegFull) → \(b1.vegFull))")
-        // Gegenprobe: die Klima-Grenze wandert nicht mit. Entweder sie steht
-        // (Gipfel noch über der Isotherme) oder die Zone ist leer und das Band
-        // liegt sauber ÜBER dem Land — beides ist „folgt dem Klima, nicht der
-        // Verteilung", und beides schließt ein Mitwandern nach unten aus.
-        XCTAssertGreaterThanOrEqual(b1.snowStart, b0.snowStart - 0.005,
+
+        // 1) Die Schneegrenze steht: auf der Isotherme, und über den Lauf. Die
+        //    Rest-Bewegung ist die Histogramm-Quantisierung von 0.000488 plus die
+        //    Luv/Lee-Streuung der Akkumulation.
+        let isotherm = c.sea + c.climateSeaLevelTemp / c.climateLapseRate
+        XCTAssertEqual(b0.snowStart, isotherm, accuracy: 0.02,
+            "Schneegrenze liegt nicht auf der 0-°C-Isotherme (\(b0.snowStart) gegen \(isotherm))")
+        XCTAssertEqual(b1.snowStart, b0.snowStart, accuracy: 0.005,
             "Schneegrenze wandert mit dem Terrain statt mit dem Klima "
             + "(\(b0.snowStart) → \(b1.snowStart))")
+        // 2) Dafür schrumpft die Fläche (ein fester Landanteil wäre 1.0), und sie
+        //    verschwindet nicht: Die Gipfel bleiben über der Isotherme.
+        XCTAssertLessThan(snow1, snow0 * 0.90,
+            "Schneefläche folgt der abtragenden Insel nicht (\(snow0) → \(snow1))")
+        XCTAssertGreaterThan(snow1, 0.002, "Schneezone praktisch leer: \(snow1)")
     }
 
     /// Ordnung und Wohlgeformtheit der Bänder: monoton und mit echter Rampenbreite

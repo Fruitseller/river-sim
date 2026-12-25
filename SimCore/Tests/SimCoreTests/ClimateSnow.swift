@@ -11,7 +11,7 @@ import XCTest
 ///    `testSnowBalanceIsDeterministic`
 /// 2. Färbung und Waldgrenze lesen das Schneefeld →
 ///    `testSnowCoverIsTheSingleSourceForColouring`,
-///    `HeightBandTests.testSnowZoneFollowsTheClimateNotAFixedLandFraction`
+///    `HeightBandTests.testBandsFollowFlatteningTerrain`
 /// 3. abgeschaltet bit-identisch → `testDisabledClimateIsBitIdenticalPhysics`,
 ///    `testDisabledClimateFallsBackToThePercentileBands`
 /// 4. Snapshot → `WorldSnapshotTests` (die Feldtabellen iterieren das Inventar)
