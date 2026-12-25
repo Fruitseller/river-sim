@@ -885,8 +885,8 @@ fn water_sun(e: vec3<f32>, uv: vec2<f32>, from_coast: f32) -> f32 {
 }
 
 // Bergschatten im Meer, weich über `SEA_SHADE` Höhe. Stufe 4 mittelt Schattenhöhen, vor der Küste auch die
-// des Landes selbst. Hart verglichen stünde dort rings um die Insel ein Schatten, den nichts wirft, mit einer
-// Kante je Abgriff.
+// des Landes selbst. Hart verglichen lief dort rings um die Insel eine dunkle Linie, eine Kante je Abgriff. Weich
+// bleibt nur eine leichte Abdunklung.
 const SEA_SHADE: f32 = 0.5;
 
 fn soft_land_sun(p: vec3<f32>) -> f32 {
