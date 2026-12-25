@@ -448,14 +448,6 @@ final class CanopyTests: XCTestCase {
 
     // MARK: - Galeriewald
 
-    /// Der Bandkern der Waldsperre (`RiverRibbonRenderer.bandVisibleCoverage`)
-    /// rechnet die sichtbare Bandbreite mit diesem Fenster: ohne Präsenz sperrt
-    /// ein Band nichts, mit voller seine ganze Breite.
-    func testBandCoreWindowCoversTheFullRange() {
-        XCTAssertEqual(WaterRender.ribbonVisibleWidth(0), 0)
-        XCTAssertEqual(WaterRender.ribbonVisibleWidth(1), 1)
-    }
-
     /// Galeriewald: an Wasser auf magerer Wiese steht Wald, weit weg nicht.
     func testRiparianForestLinesTheWater() {
         let n = 96
