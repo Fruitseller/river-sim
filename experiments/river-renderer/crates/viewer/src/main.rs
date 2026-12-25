@@ -63,9 +63,9 @@ impl Args {
         self.opts.iter().rev().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
     }
 
-    /// Angegeben und nicht mit `0` abgeschaltet?
+    /// Angegeben und nicht mit `0` (auch `0.0`) abgeschaltet?
     pub fn on(&self, key: &str) -> bool {
-        self.opt(key).is_some_and(|v| v != "0")
+        self.opt(key).is_some_and(|v| v.parse() != Ok(0.0f32))
     }
 
     pub fn num<T: std::str::FromStr>(&self, key: &str, default: T) -> anyhow::Result<T> {
@@ -444,6 +444,7 @@ mod tests {
             ("flicker a --path kamera --from 1 --to 2", "--from verträgt sich nicht mit --path kamera"),
             ("steady a --path kamera --from 1 --to 2 b=c", "--from verträgt sich nicht mit --path kamera"),
             ("bench a --path kamera --seconds 10", "--path kamera braucht --to"),
+            ("bench a --path kamera --to 0.0", "--path kamera braucht --to"),
             ("bench a --orbit 1,2,3,4,5 --eye 1,2,3 --look 4,5,6", "--orbit verträgt sich nicht mit --eye"),
             ("path a --out b --crf 18", "--crf braucht --mp4"),
             ("path a --out b --mp4-width 640", "--mp4-width braucht --mp4"),

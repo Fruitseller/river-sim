@@ -27,7 +27,7 @@ pub const SWITCHES: &[Switch] = &[
         doc: "Staucht die Lichter bei gleichem Farbton (Himmel um die Sonne, Glitzern), 0 = aus",
     },
     Switch { name: "gold_lights", default: 0.8, doc: "Gestauchte warme Lichter von Zitronengelb nach Gold (Faktor)" },
-    Switch { name: "tonemap", default: 1.0, doc: "1 AgX, 0 nur Begrenzung" },
+    Switch { name: "tonemap", default: 1.0, doc: "AgX, 0 = nur Begrenzung" },
     Switch { name: "agx_contrast", default: 2.1, doc: "AgX-Look: Exponent" },
     Switch { name: "agx_toe", default: 0.1, doc: "Kontrast in den Schatten relativ zu den Lichtern" },
     Switch { name: "agx_hue", default: 0.7, doc: "Anteil des Kontrasts, der die Buntheit stehen lässt" },
