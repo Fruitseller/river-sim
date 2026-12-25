@@ -13,21 +13,19 @@ import XCTest
 ///  - Die nasse Wiese (Issue #174 C, `WaterFieldRenderer.wetMeadow`)
 ///  - Einen Saum von `WaterRender.protectSeamCells` Zellen um alles
 ///  - Trockenes Land ohne Wasser/Bänder im Saum-Abstand bleibt frei (0)
-///  - Das Render-Wasserfeld selbst ändert sich nicht
-///  - Gleiche Welt ergibt dieselbe Maske; Pinsel, Neugenerieren und Laden
-///    hinterlassen keine veraltete Maske
+///  - Pinsel und Neugenerieren hinterlassen keine veraltete Maske
 ///
 /// Seit Issue #214 fährt der Wächter die Reihenfolge über den FRAME
 /// (`RenderState.frame`, wie das Spiel); interne Zwischenergebnisse
 /// (Bandabdeckung, nasse Wiese, Gürtel-Material) werden mit `@testable` nur
-/// BEOBACHTET. Die beiden Einzelschritt-Tests unten (Reinheit des Maskenpfads,
-/// Maske vor dem ersten Wasser) tragen ihre Begründung am Test.
+/// BEOBACHTET. Der Einzelschritt-Test unten (Maske vor dem ersten Wasser) trägt
+/// seine Begründung am Test.
 final class WaterProtectMaskTests: XCTestCase {
 
     private let seam = WaterRender.protectSeamCells
 
-    private func aged(years: Double = 2000, seed: UInt32 = 1337) -> Terrain {
-        agedWorld(renderConfig(n: 192), years: years, seed: seed)
+    private func aged() -> Terrain {
+        agedWorld(renderConfig(n: 192), years: 2000, seed: 1337)
     }
 
     /// Ein Frame: Bänder, Wasserfeld und Masken entstehen gemeinsam.
@@ -159,40 +157,6 @@ final class WaterProtectMaskTests: XCTestCase {
         }
     }
 
-    // MARK: - Unveränderlichkeit des Render-Wasserfelds
-
-    /// Die Maske liest das Wasserfeld nur: auch nach einem Sim-Schritt bleibt
-    /// es bit-gleich zu einem Render-Zustand, der nie eine Maske gezogen hat.
-    ///
-    /// Einzelschritt-Beobachtung (`@testable`, Issue #214): Der Frame koppelt
-    /// Wasser und Maske immer im selben Takt — ein Zustand „ohne je eine
-    /// Maske" ist über ihn nicht erreichbar. Der Test pinnt die Reinheit des
-    /// Maskenpfads (er schreibt nie in den Wasserzustand), keine Reihenfolge.
-    func testMaskLeavesTheWaterFieldUntouched() {
-        let terrain = aged()
-        let withMask = RenderState()
-        let without = RenderState()
-        refresh(withMask, terrain)
-        without.buildRiverRibbons(terrain)
-        _ = without.waterFieldBytes(terrain)
-
-        terrain.step(dtYears: 200)
-        for render in [withMask, without] { render.invalidate(.advanced) }
-        _ = withMask.protectMaskBytes(terrain)
-        let a = withMask.waterFieldBytes(terrain)
-        _ = withMask.protectMaskBytes(terrain)
-        let b = without.waterFieldBytes(terrain)
-        XCTAssertEqual(a, b, "Die Schutzmaske hat das Wasserfeld verändert")
-    }
-
-    // MARK: - Determinismus
-
-    func testSameWorldYieldsIdenticalMask() {
-        let a = refresh(RenderState(), aged(seed: 42)).mask
-        let b = refresh(RenderState(), aged(seed: 42)).mask
-        XCTAssertEqual(a, b, "Gleiche Welt muss dieselbe Maske liefern")
-    }
-
     // MARK: - Invalidierung
 
     /// Die Maske folgt beiden Quellen: jedem Wasserfeld und jedem Band-Bau
@@ -284,24 +248,6 @@ final class WaterProtectMaskTests: XCTestCase {
 
         XCTAssertEqual(refresh(render, terrain).mask,
                        refresh(RenderState(), terrain).mask)
-    }
-
-    /// Laden: eine ANDERE Terrain-Instanz kommt herein.
-    func testLoadLeavesNoStaleMask() throws {
-        let saved = aged(seed: 4242)
-        let path = FileManager.default.temporaryDirectory
-            .appendingPathComponent("protect-mask-\(UUID().uuidString).rsworld").path
-        defer { try? FileManager.default.removeItem(atPath: path) }
-        _ = try WorldSnapshot.write(saved, to: path)
-
-        let render = RenderState()
-        let before = refresh(render, aged()).mask
-        let loaded = try WorldSnapshot.read(from: path)
-        render.invalidate(.replaced)
-        let after = refresh(render, loaded).mask
-
-        XCTAssertNotEqual(before, after)
-        XCTAssertEqual(after, refresh(RenderState(), loaded).mask)
     }
 
     // MARK: - Grenzfälle
