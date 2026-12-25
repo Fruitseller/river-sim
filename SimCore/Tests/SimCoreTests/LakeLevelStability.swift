@@ -54,8 +54,8 @@ final class LakeLevelStability: XCTestCase {
             maxWLJump = max(maxWLJump, mwl - prevWL)
             prevHF = mhf; prevWL = mwl
         }
-        // Ohne Sägezahn im Füllstand gibt es nichts zu dämpfen (wäre sogar gut).
-        guard maxHFJump > 0.0005 else { return }
+        XCTAssertGreaterThan(maxHFJump, 0.0005,
+                             "Testaufbau: ohne Sprung im Füllstand gibt es nichts zu dämpfen")
         // Mathematisch springt waterLevel je Schritt höchstens um den Anteil
         // lam = 1−exp(−20/250) ≈ 0.08 der hf-Abweichung; 0.35 lässt Marge für
         // echte (langsame) Pegeländerungen, die sich auf den Sprung addieren.
