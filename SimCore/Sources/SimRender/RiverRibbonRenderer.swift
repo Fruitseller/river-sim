@@ -1026,9 +1026,7 @@ final class RiverRibbonRenderer {
     private func bandJoinPath(fromX: Double, fromZ: Double, terrain: Terrain) -> [(x: Double, z: Double)]? {
         // Bis ins sichtbare Wasser des Hauptlaufs (s. Verdeckung in `emitRibbon`).
         RiverRibbonRenderer.joinPath(fromX: fromX, fromZ: fromZ,
-                                     coverage: bandVisibleCoverage.count == bands.bandCoverage.count
-                                         ? bandVisibleCoverage : bands.bandCoverage,
-                                     terrain: terrain)
+                                     coverage: bandVisibleCoverage, terrain: terrain)
     }
 
     /// s. `bandJoinPath`; statisch, damit der Wächter es mit einer
@@ -1076,7 +1074,6 @@ final class RiverRibbonRenderer {
         // Blöcken und Stößen an Zusammenflüssen, Delta-Fächern und Stummel-
         // Kanälen auf demselben Bett.
         var samples = samples
-        let occluder = bandVisibleCoverage.count == n * n ? bandVisibleCoverage : bands.bandCoverage
         var occludedMature: [Int] = []
         for a in samples.indices {
             // Verdeckt wird vom SICHTBAREN Wasser früherer Bänder, nicht von
@@ -1086,7 +1083,7 @@ final class RiverRibbonRenderer {
             // Über der Böschung des früheren Bands (Deckung ohne Wasser) nur
             // halb (`ribbonBankOcclusion`): der Zubringer läuft dort blasser bis
             // ans Wasser, statt auf einer Zelle stumpf zu enden.
-            let occ = max(bilinearGrid(occluder, samples[a].x, samples[a].z, n: n),
+            let occ = max(bilinearGrid(bandVisibleCoverage, samples[a].x, samples[a].z, n: n),
                           WaterRender.ribbonBankOcclusion * bilinearGrid(bands.bandCoverage, samples[a].x, samples[a].z, n: n))
             let before = samples[a].alpha
             samples[a].alpha *= 1 - smoothstep(WaterRender.ribbonOcclusionLo,
@@ -1100,7 +1097,7 @@ final class RiverRibbonRenderer {
         // schon Fluss (`matureCoverage`). Sonst zählte ein Knoten, den die
         // Kopplung dort einsetzt, als neu, und seine Deckkraft 0 zöge über die
         // Längs-Glättung die sichtbaren Nachbarn mit herunter.
-        if !occludedMature.isEmpty, matureCoverage.count == n * n {
+        if !occludedMature.isEmpty {
             matureCoverage.withUnsafeMutableBufferPointer { mb in
                 let pm = mb.baseAddress!
                 for a in occludedMature {
@@ -1226,8 +1223,7 @@ final class RiverRibbonRenderer {
                                toX: Double, toZ: Double,
                                toHalfWidthCells: Double, toAlpha: Double,
                                openStart: Bool, openEnd: Bool,
-                               mature: Bool = false,
-                               n: Int) {
+                               mature: Bool, n: Int) {
         guard fromAlpha > 0 || toAlpha > 0 else { return }
         let hw0 = max(0, fromHalfWidthCells), hw1 = max(0, toHalfWidthCells)
         let reach = max(hw0, hw1) + 0.5
@@ -1245,16 +1241,14 @@ final class RiverRibbonRenderer {
         let overhang = len2 > 1e-12 ? 0.5 / len2.squareRoot() : 0
         // Roh-Zeiger je Segment: ein Klassen-Property je Zelle (mit
         // Exklusivitätsprüfung) kostete den Band-Bau gemessen ~5 ms.
-        let stampMature = mature && matureCoverage.count == n * n
         let owner = stampOwner
-        let hasVisible = bandVisibleCoverage.count == n * n
         bands.bandCoverage.withUnsafeMutableBufferPointer { cb in
         owners.withUnsafeMutableBufferPointer { ob in
         matureCoverage.withUnsafeMutableBufferPointer { mb in
         bandVisibleCoverage.withUnsafeMutableBufferPointer { vb in
             guard let pc = cb.baseAddress, let po = ob.baseAddress else { return }
             let pm = mb.baseAddress
-            let pv = hasVisible ? vb.baseAddress : nil
+            let pv = vb.baseAddress
             for j in j0...j1 {
                 for i in i0...i1 {
                     // Fußpunkt auf der Strecke (geklemmt: die Nähte sind Kappen).
@@ -1279,7 +1273,7 @@ final class RiverRibbonRenderer {
                     }
                     // Ausgewachsen deckt jedes sichtbare Stück voll: auch ein
                     // schwach deckender Bach war schon Fluss.
-                    if stampMature, value > 0 { pm![k] = 1 }
+                    if mature, value > 0 { pm![k] = 1 }
                 }
             }
         }}}}

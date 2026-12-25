@@ -25,35 +25,17 @@ final class WaterFieldRenderer {
     /// Wassersäule dort 0 ist.
     static let lakeBlurPasses = 2
 
-    /// Baut die Diagnose-Meldung für einen Feldgrößen-Mismatch (Bug: Feld-Korruption).
-    /// Bewusst REIN (kein Trap, keine Assertion): Der Mismatch-Pfad ist unter
-    /// `swift test` (Debug-Build) sonst nicht testbar — ein Guard mit `assertionFailure`
-    /// würde den Test-Runner mitten im Frame trappen. Nur `internal` (Tests kommen
-    /// über `@testable` herein): reines Diagnose-Format für einen Pfad, der im
-    /// Betrieb eigentlich nie erreicht wird.
+    /// Prüft die Längen der Felder, die `flowDetailField` und `bytes` über rohe Zeiger
+    /// lesen: nil = alle stimmig, sonst die Meldung. Bei einem Fehler bricht der
+    /// Debug-Build ab (`assertionFailure`), der Release-Build liefert ein leeres Feld:
+    /// ein Absturz mitten im Frame wäre der größere Schaden. Die Prüfung selbst trappt
+    /// nicht, damit ein Test sie fahren kann.
     static func fieldSizeMismatchDetail(n: Int, cnt: Int,
                                         fieldCounts: [(name: String, count: Int)]) -> String? {
         guard fieldCounts.contains(where: { $0.count != cnt }) else { return nil }
         let fields = fieldCounts.map { "\($0.name)=\($0.count)" }.joined(separator: ", ")
         return "Feldgrößen-Mismatch: n=\(n), cnt=\(cnt), \(fields)"
     }
-
-    /// Prüft die Feldgrößen der direkt gelesenen Felder gegen `cnt`, um
-    /// Out-of-Bounds-Zugriffe und Traps auf 0-zähligen Pufferzeigern sicher
-    /// auszuschließen. Rückgabe nil = alle stimmig, sonst die Diagnose-Meldung
-    /// aus `fieldSizeMismatchDetail`.
-    ///
-    /// Die Entscheidung steht HIER an EINER Stelle, weil sie beide Guards
-    /// (`flowDetailField` und `bytes`) betrifft: DEBUG bricht bewusst LAUT ab
-    /// (`assertionFailure` ist genau dort aktiv); der RELEASE-Pfad liefert still
-    /// einen leeren Puffer zurück statt laut zu scheitern (preconditionFailure):
-    /// ein harter Crash mitten im Frame ist ein größerer Schaden als ein leeres
-    /// Render-Ergebnis.
-    private static func validateFields(n: Int, cnt: Int,
-                                       fields: [(name: String, count: Int)]) -> String? {
-        fieldSizeMismatchDetail(n: n, cnt: cnt, fieldCounts: fields)
-    }
-
 
     // Die Wasseraufbereitung läuft über viele Vollbild-Pässe. Diese temporären
     // Felder gehören deshalb zum Renderer statt bei jedem Render-Tick neu zu
@@ -105,13 +87,8 @@ final class WaterFieldRenderer {
         guard n > 0 else { return [] }
         let cnt = n * n
         let h = terrain.h, area = terrain.areaMFD
-        // Begründung der Entscheidung (Debug laut / Release still `[]`) steht am
-        // gemeinsamen Helfer `validateFields` — EINE Stelle statt driftender
-        // Doppel-Pflege. Der Guard selbst würde unter `swift test` (Debug) den
-        // Runner trappen, die Diagnose ist deshalb über den trap-freien Helfer
-        // `fieldSizeMismatchDetail` headless testbar.
-        if let mismatch = Self.validateFields(
-            n: n, cnt: cnt, fields: [("h", h.count), ("areaMFD", area.count)]) {
+        if let mismatch = Self.fieldSizeMismatchDetail(
+            n: n, cnt: cnt, fieldCounts: [("h", h.count), ("areaMFD", area.count)]) {
             assertionFailure(mismatch)
             return []
         }
@@ -167,11 +144,9 @@ final class WaterFieldRenderer {
         guard n > 0 else { return [] }
         let cnt = n * n
         let h = terrain.h, hf = terrain.waterLevel, area = terrain.areaMFD, rec = terrain.receiver
-        // Derselbe gemeinsame Helfer wie in `flowDetailField` (Begründung und
-        // Diagnose an EINER Stelle, s. dort).
-        if let mismatch = Self.validateFields(
+        if let mismatch = Self.fieldSizeMismatchDetail(
             n: n, cnt: cnt,
-            fields: [("h", h.count), ("waterLevel", hf.count),
+            fieldCounts: [("h", h.count), ("waterLevel", hf.count),
                      ("areaMFD", area.count), ("receiver", rec.count),
                      ("streamMap", terrain.streamMap.count)]) {
             assertionFailure(mismatch)
