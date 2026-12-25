@@ -1422,7 +1422,6 @@ public enum WaterRender {
     /// `RiverRibbonRenderer.bandVisibleCoverage` (Look-Iteration 12).
     @inline(__always)
     public static func ribbonVisibleWidth(_ alpha: Double) -> Double {
-        let t = min(1, max(0, (alpha - ribbonVisibleLo) / (ribbonVisibleHi - ribbonVisibleLo)))
-        return t * t * (3 - 2 * t)
+        smoothstep(ribbonVisibleLo, ribbonVisibleHi, alpha)
     }
 }
