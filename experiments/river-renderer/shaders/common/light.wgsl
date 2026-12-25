@@ -752,8 +752,8 @@ fn scene_cone(heights: texture_2d<f32>, bounds: texture_2d<f32>, origin: vec3<f3
     // Überstrichenes Land der unteren und oberen Hälfte: x Steigung, y Steigung · Strecke.
     var under = vec2<f32>(0.0);
     var over = vec2<f32>(0.0);
-    // Weiter weg als `peak / slope` reicht kein Gipfel mehr an ihn heran. Im Mittel sind es rund 40 Schritte, auf
-    // glatter See mit engem Kegel über 100: Ein knapper Deckel ließe dort Land weg.
+    // Weiter weg als `peak / slope` reicht kein Gipfel mehr an ihn heran. Im Mittel sind es 20 bis 40 Schritte, auf
+    // glatter See mit engem Kegel vereinzelt über 100: Ein knapper Deckel ließe dort Land weg.
     for (var k = 0; k < 160 && slope < high && slope * r < peak && r * stretch < 160.0; k++) {
         let at = sim_uv(origin.xz + go * r);
         if (any(at < vec2<f32>(0.0)) || any(at > vec2<f32>(1.0))) {

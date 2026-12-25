@@ -1722,9 +1722,9 @@ fn fs_main(in: FullscreenOut) -> Out {
                 let spread = max(wavy.spread, 0.45 * at_sea * se.on);
                 // Die offene See nimmt dafür den Abstand zur Küste: `se.on` endet, wo die Simulation nicht mehr rechnet,
                 // und dieser Rand wandert mit der Kamera. Auch Tümpel auf Meereshöhe sind `at_sea`, aber nicht offen.
-                let open_sea_share = at_sea * smoothstep(0.05, 0.30, mix(4.0, coast.x, inside));
+                let open_sea_share = at_sea * smoothstep(0.0, 0.05, mix(4.0, coast.x, inside));
                 // Der Verlauf ist breit: Wo die Öffnung auf kurzer Strecke enger wird, steht das als heller Ring um die Mündungen.
-                let sea_spread = max(wavy.spread, 0.36 * at_sea * inside * smoothstep(6.0, 0.7, coast.x));
+                let sea_spread = max(wavy.spread, 0.36 * at_sea * inside * smoothstep(12.0, 0.7, coast.x));
                 let worth = select(1.0, 1.0 - at_sea * smoothstep(0.17, 0.10, f), sw_on(SW_WATER_LEAN));
                 if (worth < 1.0) {
                     mirror = shower_sky(e, r, sky_radiance(r), spread) * (1.0 - worth);
