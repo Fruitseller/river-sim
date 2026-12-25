@@ -1,6 +1,6 @@
 //! Verträge der Einzelsteine, der Haufen und des gepackten Formats.
 
-use glam::{Vec2, Vec3, Vec3Swizzles};
+use glam::{Vec2, Vec3};
 use lithos::*;
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -222,42 +222,6 @@ fn lods_keep_silhouette_and_light() {
         check(format!("{:?}/{}", a.kind, a.variant), &a.lods, &a.bounds);
     }
     println!("größte Abweichung je LOD (Fläche, Licht): {worst:?}");
-}
-
-/// Wasserlinie und Kolk stehen nur dort, wo der Körper dafür gemacht ist, und
-/// liegen am Körper: eine Uferlinie schneidet den Haufen, der Kolk liegt
-/// stromab (+X) vom Riegel.
-#[test]
-fn water_metadata_fits_the_body() {
-    let check = |tag: String, line: &Waterline, near: &Mesh| {
-        let top = near.vertices.iter().map(|v| v.position[1]).fold(0.0, f32::max);
-        assert!(0.0 <= line.level && line.level < line.splash && line.splash < 1.05 * top, "{tag}: {line:?}, {top}");
-        assert!((Vec2::from(line.toward).length() - 1.0).abs() < 1e-4, "{tag}: {line:?}");
-    };
-    for r in rocks() {
-        assert_eq!(r.waterline.is_some(), r.kind == RockKind::Coast, "{}", tag(r));
-        if let Some(line) = &r.waterline {
-            check(tag(r), line, &r.lods[0]);
-        }
-    }
-    for a in heaps() {
-        let tag = format!("{:?}/{}", a.kind, a.variant);
-        assert_eq!(a.scour.is_some(), a.kind == AggregateKind::BoulderStep, "{tag}");
-        let dry = matches!(a.kind, AggregateKind::Talus | AggregateKind::FanTongue);
-        assert_eq!(a.waterline.is_none(), dry, "{tag}");
-        let points = || a.lods[0].vertices.iter().map(|v| Vec3::from(v.position));
-        if let Some(line) = &a.waterline {
-            check(tag.clone(), line, &a.lods[0]);
-            let wet = points().filter(|p| p.xz().dot(line.toward.into()) >= line.shore).count();
-            let cut = 0 < wet && wet < points().count();
-            assert!(cut || line.shore == -1.0, "{tag}: Ufer am Haufen vorbei, {wet} Punkte im Wasser, {line:?}");
-        }
-        if let Some(s) = a.scour {
-            let crest = points().max_by(|a, b| a.y.total_cmp(&b.y)).unwrap();
-            assert!(crest.x < s.center[0], "{tag}: Kolk stromauf vom Riegel, Krone {crest}, {s:?}");
-            assert!(s.depth > 0.0 && s.half.iter().all(|h| *h > 0.0), "{tag}: Kolk ohne Mulde, {s:?}");
-        }
-    }
 }
 
 /// Der Farbfaktor verschiebt die Gesteinsfarbe des Geländes nicht.

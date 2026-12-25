@@ -551,3 +551,27 @@ pub(crate) fn default_size(kind: RockKind, seed: u64) -> SizeClass {
 pub(crate) fn body_tone(seed: u32, k: u32) -> f32 {
     1.0 + 0.07 * noise(Vec3::new(k as f32 * 1.7, 0.4, 0.9), seed)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::solid::Solid;
+
+    /// Die Hohlkehle des Küstenblocks liegt über dem Boden und unter der Krone. Zur See hin (+X)
+    /// springt der Block dort hinter Fuß und Überhang zurück.
+    #[test]
+    fn coast_blocks_are_undercut_above_the_ground() {
+        for (r, seed) in [0.05, 0.60].into_iter().flat_map(|r| (0..6).map(move |seed| (r, seed))) {
+            let (body, pose) = build(RockKind::Coast, r, SizeClass::Boulder, seed);
+            let notch = body.notch.expect("Hohlkehle");
+            let mut solid = Solid::rest(body, pose);
+            let points = solid.polygonise(0.03).points;
+            let top = points.iter().map(|p| p.y).fold(0.0, f32::max);
+            let [low, mid, high] = [-0.5, 0.0, 1.6].map(|k| solid.to_mesh(Vec3::Y * (notch.y + k * notch.half)).y);
+            assert!(0.0 < low && low < high && high < top, "r={r} seed={seed}: {low} … {high}, Krone {top}");
+            let reach = |y: f32| points.iter().filter(|p| (p.y - y).abs() < 0.03).map(|p| p.x).fold(f32::MIN, f32::max);
+            let (foot, throat, brow) = (reach(0.03), reach(mid), reach(high));
+            assert!(throat + 0.015 < foot.min(brow), "r={r} seed={seed}: {foot} / {throat} / {brow}");
+        }
+    }
+}

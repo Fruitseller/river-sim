@@ -17,7 +17,7 @@ mod skin;
 mod solid;
 mod surface;
 
-pub use aggregate::{AGGREGATE_VARIANTS, Aggregate, AggregateKind, Scour, aggregate_library, generate_aggregate};
+pub use aggregate::{AGGREGATE_VARIANTS, Aggregate, AggregateKind, aggregate_library, generate_aggregate};
 pub use cache::{Library, library_cached};
 pub use pack::{PackedMesh, PackedVertex, pack};
 
@@ -124,22 +124,6 @@ pub(crate) enum SizeClass {
 /// Geschlossene Fläche: Backface-Culling ist erlaubt.
 pub type Mesh = bake::Mesh<Vertex>;
 
-/// Empfohlene Wasserlinie im Mesh-Raum, für Körper und Haufen am Wasser.
-/// Nass ist, was unter `level` liegt; zwischen `level` und `splash` wird der
-/// Stein überspült (dunkel, blank, ohne Moos und Schnee).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Waterline {
-    /// Höhe des Wasserspiegels über y = 0.
-    pub level: f32,
-    /// Bis zu dieser Höhe spült oder spritzt das Wasser.
-    pub splash: f32,
-    /// Einheitsvektor (x, z) vom Land zum Wasser.
-    pub toward: [f32; 2],
-    /// Uferlinie: Wasser steht, wo `dot(p.xz, toward) >= shore`. −1 heißt:
-    /// der ganze Körper steht im Wasser.
-    pub shore: f32,
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct Rock {
     pub kind: RockKind,
@@ -149,8 +133,6 @@ pub struct Rock {
     pub lods: Vec<Mesh>,
     /// Umschließt alle LOD-Stufen.
     pub bounds: Sphere,
-    /// Nur Küstenblöcke.
-    pub waterline: Option<Waterline>,
 }
 
 /// Dreiecksbudget je Stufe.
@@ -182,16 +164,9 @@ fn grid_step(kind: RockKind) -> f32 {
 pub fn generate(kind: RockKind, rounding: f32, seed: u64) -> Rock {
     let size = kinds::default_size(kind, seed);
     let (body, pose) = kinds::build(kind, rounding, size, seed);
-    let notch = body.notch;
-    let (solid, lods) = solidify(body, pose, budgets(kind, size), grid_step(kind));
+    let (_, lods) = solidify(body, pose, budgets(kind, size), grid_step(kind));
     let bounds = bounds(&lods);
-    // Die Hohlkehle sitzt knapp über dem mittleren Wasserspiegel.
-    let waterline = notch.map(|n| {
-        let height = |y: f32| solid.to_mesh(Vec3::new(0.0, y, 0.0)).y;
-        let (level, splash) = (height(n.y - 0.5 * n.half), height(n.y + 1.6 * n.half));
-        Waterline { level, splash, toward: [1.0, 0.0], shore: -1.0 }
-    });
-    Rock { kind, rounding, seed, lods, bounds, waterline }
+    Rock { kind, rounding, seed, lods, bounds }
 }
 
 /// Feld → Standlage → Rohnetz → LOD-Kette, geeicht auf LOD0.

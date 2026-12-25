@@ -11,7 +11,7 @@ use crate::kinds::{self, body_tone};
 use crate::noise::{mix2, smooth};
 use crate::skin::{self, Shape};
 use crate::solid::{Pose, Solid};
-use crate::{LODS, Mesh, RockKind, SizeClass, Sphere, Surface, Waterline, match_look, solidify};
+use crate::{LODS, Mesh, RockKind, SizeClass, Sphere, Surface, match_look, solidify};
 use bake::{Rng, bounds, on_all_cores};
 use glam::{Quat, Vec3};
 use std::f32::consts::TAU;
@@ -36,7 +36,7 @@ pub enum AggregateKind {
     /// Strandgeröll-Saum längs Z: flache Scheiben, seewärts (+X) einfallend,
     /// grob am Strandwall (−X), fein am Wasser.
     ShingleBeach = 5,
-    /// Blockstufe einer Stromschnelle quer zum Fluss (+X), dahinter der Kolk.
+    /// Blockstufe einer Stromschnelle quer zum Fluss (+X), dahinter ein Kranz kleiner Steine.
     BoulderStep = 6,
     /// Sturzmasse eines Uferanbruchs: frische Blöcke auf einem Fächer aus
     /// Feinmaterial; Prallhang bei −X, Fluss bei +X.
@@ -55,35 +55,6 @@ impl AggregateKind {
         AggregateKind::BankSlump,
         AggregateKind::FanTongue,
     ];
-
-    /// Wasserlinie bei einem Haufen dieser Höhe; `None` abseits vom Wasser.
-    fn waterline(self, height: f32) -> Option<Waterline> {
-        let line = |level: f32, splash: f32, toward: [f32; 2], shore: f32| {
-            Some(Waterline { level: level * height, splash: splash * height, toward, shore })
-        };
-        match self {
-            AggregateKind::Talus | AggregateKind::FanTongue => None,
-            // Nur bei Hochwasser überströmt.
-            AggregateKind::GravelPatch => line(0.0, 0.50, [0.0, 1.0], 0.20),
-            AggregateKind::SurfBlocks => line(0.18, 0.55, [1.0, 0.0], -0.35),
-            AggregateKind::ShingleBeach => line(0.0, 0.60, [1.0, 0.0], 0.10),
-            // `level` ist das Unterwasser, über die Krone schießt es bis `splash`.
-            AggregateKind::BoulderStep => line(0.12, 0.70, [1.0, 0.0], -1.0),
-            AggregateKind::BankSlump => line(0.05, 0.30, [1.0, 0.0], 0.18),
-        }
-    }
-}
-
-/// Kolk hinter einer Blockstufe: Vorschlag für eine Mulde im Flussbett
-/// (Ellipse in der Ebene y = 0, Mesh-Maßstab).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Scour {
-    /// Mitte (x, z).
-    pub center: [f32; 2],
-    /// Halbachsen (längs, quer zum Fluss).
-    pub half: [f32; 2],
-    /// Tiefe unter y = 0.
-    pub depth: f32,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -94,8 +65,6 @@ pub struct Aggregate {
     /// Buckeln zusammen.
     pub lods: Vec<Mesh>,
     pub bounds: Sphere,
-    pub waterline: Option<Waterline>,
-    pub scour: Option<Scour>,
 }
 
 /// Körper der Haufen sind im Bild klein und bekommen eine knappere Kette.
@@ -433,7 +402,7 @@ fn wishes(kind: AggregateKind, stones: usize, rng: &mut Rng) -> Vec<Wish> {
                 let x = arch(z) - rng.range(0.0, 0.08);
                 out.push(Wish { stone: rng.count(0, 5), size, x, z, turn, lean: 0.7, slide: 0.25, sink: 0.30 });
             }
-            // Oberwasser: Kleines staut sich an. Unterwasser: Kranz um den Kolk.
+            // Oberwasser: Kleines staut sich an. Unterwasser: Kranz um eine freie Stelle.
             for k in 0..rng.count(16, 20) {
                 let turn = Quat::from_axis_angle(rng.dir(), 0.4 * rng.unit()) * yaw(rng);
                 let (x, z, size) = if k % 3 < 2 {
@@ -605,14 +574,7 @@ fn assemble(pool: &[Stone], kind: AggregateKind, variant: usize, seed: u64) -> A
     let mut lods: Vec<Mesh> = (0..LODS - 1).map(|l| merge(&pile, l)).collect();
     lods.push(lumps(&pile));
     match_look(&mut lods);
-    let height = lods[0].vertices.iter().map(|v| v.position[1]).fold(0.0, f32::max);
-    // Der Wasserstrahl trifft gleich hinter dem Riegel auf.
-    let scour = (kind == AggregateKind::BoulderStep).then(|| {
-        let at = (Vec3::new(0.18, 0.0, 0.0) + shift) * scale;
-        Scour { center: [at.x, at.z], half: [0.20 * scale, 0.34 * scale], depth: 0.45 * height }
-    });
-    let waterline = kind.waterline(height);
-    Aggregate { kind, variant, bounds: bounds(&lods), lods, waterline, scour }
+    Aggregate { kind, variant, bounds: bounds(&lods), lods }
 }
 
 /// Baut einen Haufen; `variant` wählt bei der Halde auch das Gestein.

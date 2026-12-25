@@ -69,11 +69,6 @@ Die Meshes sind geschlossen, Backface-Culling ist erlaubt.
 
 - Lose Steine liegen in ihrer stabilsten Lage, die längste waagerechte Achse zeigt
   nach +X. Bei Schiefer ist +X die Einfallsrichtung.
-- `waterline` (nur Körper und Haufen am Wasser): Wasserspiegel auf `level` legen,
-  zwischen `level` und `splash` ist der Stein überspült, also dunkel und ohne Moos.
-  `toward` zeigt vom Land zum Wasser. Wasser steht, wo `dot(p.xz, toward) >= shore`;
-  `shore` = −1 heißt, der ganze Körper steht im Wasser.
-- `scour` (nur Blockstufe): Mulde für den Kolk im Flussbett, als Ellipse mit Tiefe.
 - **Dachziegellagerung:** Einzelnes Geröll am Fluss legt sich flach und fällt
   stromauf ein. Fluss nach +X heißt: die Hochachse um 15 bis 30° nach −X kippen, die
   lange Achse quer zur Strömung (also um Y um 90° drehen). Der Kies-Haufen hat das
@@ -87,7 +82,7 @@ Die Meshes sind geschlossen, Backface-Culling ist erlaubt.
 | `GravelPatch` | Kies, stromauf geneigt, Bankkopf grob, Ende fein | Fluss nach +X |
 | `SurfBlocks` | Küstenblöcke mit Hohlkehle, rundes Geröll am Fuß | See bei +X |
 | `ShingleBeach` | flache Scheiben, seewärts einfallend, grob am Strandwall, fein am Wasser | See bei +X, Saum längs Z |
-| `BoulderStep` | große Blöcke quer im Lauf, verkeilt, Kolk dahinter | Fluss nach +X; breite Flüsse brauchen zwei nebeneinander |
+| `BoulderStep` | große Blöcke quer im Lauf, verkeilt, dahinter ein Kranz kleiner Steine | Fluss nach +X; breite Flüsse brauchen zwei nebeneinander |
 | `BankSlump` | frische Blöcke auf einem Fächer aus Feinmaterial | Prallhang bei −X, Fluss bei +X |
 | `FanTongue` | Geröllzunge, Stirn und Ränder grob | talab nach +X |
 
