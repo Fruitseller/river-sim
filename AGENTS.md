@@ -67,8 +67,9 @@ swift test -c release --package-path SimCore --filter testBraidingBuildsBars   #
 ```
 
 - **Die volle Suite läuft in der CI** (Check `test`, bei jedem Push auf einen PR). Lokal reichen die
-  Tests zur Änderung (`--filter`), bei der Physik dazu `simperf --hash`. Lokal voll nur, wenn der
-  Nachweis macOS selbst braucht oder ein Release ansteht.
+  Tests zur Änderung (`--filter`), dazu `simperf --hash`, wenn sie die Physik nicht ändern soll
+  (§ Laufzeit messen). Lokal voll nur, wenn der Nachweis macOS selbst braucht oder ein Release
+  ansteht.
 - `-c release` ist Pflicht: Debug ist bei diesen Grids zu langsam.
 - `--filter` am besten mit dem **Methodennamen**. Datei- und Klassennamen weichen voneinander ab
   (`BedFunnel.swift` enthält `BedFunnelTests`), und ein Muster ohne Treffer führt still 0 Tests aus.
@@ -127,7 +128,14 @@ Zeit**, und eigene Artefakte danach löschen. Regeln und Aufräum-Skript:
 
 - **Allein (`RR_MESSUNG=1`) läuft nur, was es braucht:** Zeitmessungen, GPU-Tests und Bildvergleiche
   mit Toleranz. Builds, clippy und Tests ohne GPU melden sich mit `RR_PARALLEL=1` an, auch die
-  SimCore-Suite: Sie nie als Messung anmelden, sonst wartet der ganze Rechner auf sie.
+  SimCore-Suite: Sie nie als Messung anmelden, sonst wartet der ganze Rechner auf sie. Aus der
+  Repo-Wurzel (`RR_GATE` und `RR_WER`: README ebenda, `2` ist der Schreibbedarf in GiB):
+
+  ```sh
+  . experiments/river-renderer/scripts/gate.sh
+  RR_PARALLEL=1 heavy 2 swift test -c release --package-path SimCore --filter <methode>
+  ```
+
 - **Jeder parallele Job hat seinen eigenen Build-Ordner und Arbeitsbaum.** Gegenproben ändern
   Quellen, und ein zweiter Lauf daneben prüfte dann den falschen Stand.
 - **Im Hintergrund warten:** Lange Läufe im Hintergrund starten, weiterarbeiten und sich vom Ende
