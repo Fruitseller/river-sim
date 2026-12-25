@@ -67,7 +67,9 @@ Achse), `post` rechnet in Ausgabegröße (README § Bild über die Zeit).
 Im Spiel (und im Viewer-Fenster mit VSync) regelt `renderer/src/pace.rs` diese Auflösung nach
 der GPU-Zeit und hält den Abstand der Bilder fest: 60 Bilder/s, wo die GPU das schafft, sonst
 ruhig 40. `dyn_scale=0` schaltet das ab, `dyn_min` ist die kleinste Auflösung. Ein Wechsel
-behält den Verlauf von TAAU und Wolken und lässt die Detailstufen stehen.
+behält den Verlauf von TAAU und Wolken und lässt die Detailstufen stehen. Bis kurz vor dem Beginn des
+nächsten Bilds schläft im Spiel die Ereignisschleife (`Pace::spare`, `about_to_wait`), damit Eingaben aus
+dieser Zeit noch ins Bild kommen.
 
 | Ziel | Format | Inhalt |
 | --- | --- | --- |

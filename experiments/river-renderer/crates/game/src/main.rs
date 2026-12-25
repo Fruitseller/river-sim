@@ -37,7 +37,7 @@ use glam::Vec2;
 use renderer::{Gpu, Offscreen, Screen};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition};
-use winit::event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, StartCause, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key, KeyCode, ModifiersState, PhysicalKey};
 use winit::window::{Window, WindowId};
@@ -509,6 +509,11 @@ struct State {
     presence: presence::Presence,
     /// Seit wann niemand das Fenster sieht.
     hidden: Option<Instant>,
+    /// Seit dem letzten Aufruf von `about_to_wait` entstand ein Bild.
+    drawn: bool,
+    /// Die Ereignisschleife schläft bis kurz vor dem nächsten Bild: seit wann, und wie lange davor schon.
+    asleep: Option<Instant>,
+    slept: Duration,
     /// Bilder und Zeit seit der letzten Anzeige der Bildzeit.
     counted: (u32, Instant),
     /// Jetzt beenden.
@@ -529,6 +534,12 @@ impl ApplicationHandler for App {
         }
     }
 
+    fn new_events(&mut self, _: &ActiveEventLoop, _: StartCause) {
+        if let Some(s) = &mut self.state {
+            s.slept += s.asleep.take().map_or(Duration::ZERO, |t| t.elapsed());
+        }
+    }
+
     fn window_event(&mut self, el: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         let Some(s) = self.state.as_mut() else { return };
         match event {
@@ -538,8 +549,9 @@ impl ApplicationHandler for App {
                 if let Some(pace) = &mut s.game.pace {
                     let since = Instant::now();
                     pace.wait();
-                    s.game.journal.stage("Takt", since.elapsed());
+                    s.game.journal.stage("Takt", std::mem::take(&mut s.slept) + since.elapsed());
                 }
+                s.drawn = true;
                 let now = Instant::now();
                 if let Some(script) = &mut self.script
                     && let Step::Done = script.step(&mut s.game, s.screen.size(), now)
@@ -580,14 +592,26 @@ impl ApplicationHandler for App {
 
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
         if let Some(s) = &mut self.state {
-            s.game.receive();
             let seen = s.presence.seen();
+            // Im Warten weckt jede Eingabe. Abgeholt wird trotzdem nur einmal je Bild, gleich danach: Der nächste Hieb
+            // zielt auf den Boden, der zu sehen ist, und ein großes Paket verzögert keinen Bildbeginn.
+            if std::mem::take(&mut s.drawn) || !seen {
+                s.game.receive();
+            }
             if s.presence.watch(seen && s.game.active()) {
                 s.game.journal.event("Tätigkeit an- oder abgemeldet");
             }
             if seen {
                 if s.hidden.take().is_some() {
                     s.game.hide(false);
+                }
+                // Geschlafen wird hier statt in `Pace::wait`: Was bis zum Beginn des nächsten Bilds getippt und gezogen
+                // wird, kommt noch hinein.
+                if let Some(left) = s.game.pace.as_mut().and_then(|p| p.spare()) {
+                    let now = Instant::now();
+                    s.asleep = Some(now);
+                    el.set_control_flow(ControlFlow::WaitUntil(now + left));
+                    return;
                 }
                 s.window.request_redraw();
             } else {
@@ -649,6 +673,9 @@ impl State {
             turning: false,
             front,
             hidden: None,
+            drawn: false,
+            asleep: None,
+            slept: Duration::ZERO,
             counted: (0, Instant::now()),
             quit: false,
         })

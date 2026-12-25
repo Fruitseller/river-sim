@@ -10,6 +10,9 @@
 //! Ende jedes Bilds auf der GPU, beides auf derselben Uhr. Ohne diese Uhr bleibt ein fester
 //! Abstand der Bildanfänge.
 //!
+//! Wer Eingaben annimmt, wartet nicht hier, sondern in seiner Ereignisschleife, so lange `spare` es nennt: Was bis zum
+//! Beginn des Bilds ankommt, zeigt es dann schon. `wait` nimmt nur den Rest.
+//!
 //! Aufruf je Bild: `wait` (vor dem Holen der Fläche) → `Renderer::set_scale(scale())` →
 //! zeichnen → `begun` → `measured` mit dem, was der `GpuTimer` inzwischen weiß.
 
@@ -265,8 +268,9 @@ pub struct Pace {
     /// Takt des Schirms (ns).
     period: f64,
     on: bool,
-    /// Bildwechsel, für den das laufende Bild gedacht ist (ns).
+    /// Bildwechsel, für den das laufende Bild gedacht ist (ns), nach `aim` schon der des nächsten.
     goal: f64,
+    aimed: bool,
     /// Beginn des laufenden Bilds (ns).
     start: f64,
     /// Bilder unterwegs: Nummer im `GpuTimer`, Beginn.
@@ -290,6 +294,7 @@ impl Pace {
             period,
             on,
             goal: 0.0,
+            aimed: false,
             start: 0.0,
             sent: VecDeque::new(),
             lead: 0.0,
@@ -317,6 +322,16 @@ impl Pace {
         self.on && self.governor.rest(still, clock::now() * 1e-9)
     }
 
+    /// So lange kann die Ereignisschleife noch schlafen, bevor `wait` an der Reihe ist. `None` = jetzt.
+    pub fn spare(&mut self) -> Option<Duration> {
+        if !self.on {
+            return None;
+        }
+        let now = clock::now();
+        let left = self.aim(now, self.clock.last()) - now - SPIN.as_nanos() as f64;
+        (left > 0.0).then(|| Duration::from_nanos(left as u64))
+    }
+
     /// Wartet auf den Beginn des nächsten Bilds.
     pub fn wait(&mut self) {
         let now = clock::now();
@@ -324,18 +339,28 @@ impl Pace {
         if !self.on {
             return;
         }
+        let at = self.aim(now, self.clock.last());
+        self.aimed = false;
+        clock::sleep_until(at);
+        self.start = clock::now();
+    }
+
+    /// Beginn des nächsten Bilds (ns), dazu sein Bildwechsel in `goal`. Bis `wait` rückt er nur weiter, wenn er nicht
+    /// mehr zu erreichen ist. `phase` = ein Bildwechsel des Schirms.
+    fn aim(&mut self, now: f64, phase: Option<f64>) -> f64 {
         let interval = self.governor.interval() * 1e6;
         let before = self.lead + MARGIN * self.period;
-        self.goal += interval;
+        if !std::mem::replace(&mut self.aimed, true) {
+            self.goal += interval;
+        }
         // Zu spät dran oder noch kein Takt: auf den nächsten erreichbaren Bildwechsel.
         if self.goal - before < now - 0.25 * self.period || self.goal - before > now + 2.0 * interval {
             self.goal = now + before;
         }
-        if let Some(phase) = self.clock.last() {
+        if let Some(phase) = phase {
             self.goal = phase + ((self.goal - phase) / self.period - 0.25).ceil() * self.period;
         }
-        clock::sleep_until(self.goal - before);
-        self.start = clock::now();
+        self.goal - before
     }
 
     /// Das Bild `serial` (Nummer im `GpuTimer`) ist eingereicht.
@@ -692,6 +717,46 @@ mod tests {
         let mut g = Governor::new(HZ120, 0.5);
         run(&mut g, 60.0, gpu(18.8));
         assert!((g.interval() - 2.0 * HZ120).abs() < 1e-9 && g.scale() < 0.58);
+    }
+
+    /// Wie oft die Ereignisschleife im Warten nachfragt, ändert keinen Bildbeginn. Der Schirm meldet seine Wechsel
+    /// dabei nur ungefähr. Kommt sie zu spät zurück, gilt der nächste erreichbare Bildwechsel.
+    #[test]
+    fn asking_while_waiting_moves_no_frame() {
+        const T: f64 = 1e9 / 120.0;
+        let run = |asked: u32| {
+            let mut p = Pace::new(None, 120.0, true, 0.5);
+            p.lead = 14e6;
+            let (mut now, mut starts) = (1e9, Vec::new());
+            for n in 0..200 {
+                // Letzter gemeldeter Bildwechsel, bis 0,1 ms daneben.
+                let phase = |t: f64| Some((t / T).floor() * T + (t % 200.0 - 100.0) * 1e3);
+                let at = p.aim(now, phase(now));
+                for k in 1..=asked {
+                    let t = now + (at - now).max(0.0) * k as f64 / asked as f64;
+                    assert!((p.aim(t, phase(t)) - at).abs() < 3e5, "Bild {n}");
+                }
+                // Jedes 50. Mal hielt etwas die Schleife auf.
+                let woke = at.max(now) + if n % 50 == 49 { 0.6 * T } else { 0.0 };
+                let start = p.aim(woke, phase(woke)).max(woke);
+                p.aimed = false;
+                starts.push(start);
+                now = start + 5e6;
+            }
+            starts
+        };
+        let [never, often] = [0, 9].map(run);
+        assert!(never.iter().zip(&often).all(|(a, b)| (a - b).abs() < 3e5));
+        for (n, gap) in often.windows(2).map(|w| w[1] - w[0]).enumerate().skip(1) {
+            let ticks = if n % 50 == 48 { 3.0 } else { 2.0 };
+            assert!((gap - ticks * T).abs() < 3e5, "Bild {n}: {} ms", gap * 1e-6);
+        }
+    }
+
+    /// Fest eingestellt gibt der Schirm den Takt vor, niemand schläft davor.
+    #[test]
+    fn a_fixed_pace_never_sleeps() {
+        assert_eq!(Pace::new(None, 120.0, false, 0.5).spare(), None);
     }
 
     #[test]
