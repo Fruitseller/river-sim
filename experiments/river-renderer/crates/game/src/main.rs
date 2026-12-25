@@ -465,8 +465,9 @@ struct App {
     error: Option<anyhow::Error>,
 }
 
-/// Erkennt den Klick, der das Fenster nach vorn holt. Er gilt der Oberfläche, formt aber nicht: Solange ein anderes
-/// Fenster vorn ist, folgt der Ring dem Zeiger nicht, niemand sieht also, wo und wie groß er träfe.
+/// Erkennt den Klick, der das Fenster nach vorn holt. Er gilt der Oberfläche, formt aber auf keinem System: Wer nur
+/// zurück ins Spiel will, soll dabei keinen Hieb setzen. Auf dem Mac folgt der Ring dem Zeiger auch nicht, solange ein
+/// anderes Fenster vorn ist, niemand sähe also, wo und wie groß er träfe.
 #[derive(Default)]
 struct Front {
     /// Ein anderes Fenster ist vorn.
