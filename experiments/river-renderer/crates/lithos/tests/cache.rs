@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 #[test]
 fn cache_is_transparent_and_keyed_by_selection() {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("lithos-cache");
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("lithos-cache-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let rows = [(RockKind::River, 1.0), (RockKind::Slate, 0.0)];
     let heaps = [AggregateKind::GravelPatch];
@@ -27,4 +27,5 @@ fn cache_is_transparent_and_keyed_by_selection() {
     // Andere Auswahl, gleicher Seed: nicht die alte Datei.
     let other = library_cached(&rows[..1], &[], 1, &dir);
     assert!(other.rocks[..] == cold.rocks[..LIBRARY_VARIANTS] && other.aggregates.is_empty());
+    std::fs::remove_dir_all(&dir).unwrap();
 }

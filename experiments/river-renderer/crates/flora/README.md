@@ -196,7 +196,7 @@ Wer ihn weglässt, ändert die Vertices im Spiel.
 ## Befehle
 
 ```sh
-cargo test --release -p flora                         # etwa 12 s auf 8 Kernen
+cargo test --release -p flora                         # etwa 14 s auf 8 Kernen
 cargo clippy --release -p flora --all-targets
 ```
 

@@ -140,7 +140,7 @@ Den Rückweg im Shader rechnet `vs_main` in `shaders/passes/boulders/boulders.wg
 ## Befehle
 
 ```sh
-cargo test --release -p lithos                        # etwa 25 s auf 8 Kernen
+cargo test --release -p lithos                        # etwa 17 s auf 8 Kernen
 cargo clippy --release -p lithos --all-targets
 ```
 
