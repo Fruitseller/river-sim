@@ -21,7 +21,7 @@ use crate::journal::Journal;
 use crate::notice::{self, About, Notice, Now, Told, way_back};
 use crate::outlook::Cells;
 use crate::takeover::{Built, Log, Worker};
-use crate::tasks::{Change, Exit, Jump, Saving, Tasks, Way, World};
+use crate::tasks::{Change, Exit, Jump, Saving, Tasks, Way, World, Worth};
 use crate::tools::{self, Setting, TOOLS};
 
 /// Jahre je Sekunde.
@@ -331,7 +331,7 @@ pub struct Game {
     /// Hält den Ordner für dieses Spiel, s. [`crate::saves::claim`].
     folder: Option<std::fs::File>,
     /// Dieser Rang der Sicherungen steht in ihrer Dateizeit.
-    ranked: Option<Vec<usize>>,
+    ranked: Option<Vec<(usize, bool)>>,
     /// Ein Ablauf spielt (`--demo`, `--lapse`): Seine Welt braucht niemand wieder.
     scripted: bool,
     /// Niemand sieht das Bild: Die Simulation wartet, s. `hide`.
@@ -583,7 +583,7 @@ impl Game {
         if let (false, Some(l)) = (self.hindered(self.tasks.fixed()), self.latest) {
             self.end_stroke();
             self.unsaved = None;
-            if self.tasks.worth_keeping(self.fresh()) {
+            if self.tasks.worth_keeping(self.worth(), true) {
                 // Erst sichern, dann springen: Die Simulation arbeitet der Reihe nach.
                 match crate::saves::prepare(&self.saves) {
                     Ok(()) => self.back_up(),
@@ -595,9 +595,9 @@ impl Game {
         }
     }
 
-    /// Ist die Insel noch, wie ihr Seed sie macht? Ein Strich zählt schon, bevor die Simulation ihn meldet.
-    fn fresh(&self) -> bool {
-        self.last_stroke.is_none() && self.latest.is_some_and(|here| self.tasks.fresh(here))
+    /// Was an der Welt im Bild hängt.
+    fn worth(&self) -> Worth {
+        self.latest.map_or(Worth::Built, |here| self.tasks.worth(here))
     }
 
     fn ways(&self) -> Vec<(Way, String)> {
@@ -607,7 +607,7 @@ impl Game {
     /// Sichert die Welt, bevor sie springt oder einer anderen weicht.
     fn back_up(&mut self) {
         // Die Datei von vorhin bleibt, bis die neue ganz dasteht: Vielleicht ist es die letzte automatische Sicherung.
-        let file = crate::saves::back(&self.saves, self.tasks.begin_backup());
+        let file = crate::saves::back(&self.saves, self.tasks.begin_backup(self.worth()));
         self.source.send(Command::Save(file));
     }
 
@@ -632,7 +632,10 @@ impl Game {
         if self.folder.is_none() {
             return self.tasks.skip_autosave(Instant::now());
         }
-        let file = crate::saves::back(&self.saves, self.tasks.begin_autosave());
+        let Some(slot) = self.tasks.begin_autosave(self.worth()) else {
+            return self.tasks.skip_autosave(Instant::now());
+        };
+        let file = crate::saves::back(&self.saves, slot);
         self.journal.event("Automatische Sicherung");
         self.source.send(Command::Save(file));
     }
@@ -643,7 +646,7 @@ impl Game {
         if self.folder.is_none() || self.tasks.saving_backup() {
             return;
         }
-        let order = self.tasks.order(self.fresh());
+        let order = self.tasks.order();
         if self.ranked.as_ref() != Some(&order) {
             crate::saves::rank(&self.saves, &order);
             self.ranked = Some(order);
@@ -702,7 +705,7 @@ impl Game {
         if !matches!(change, Change::Island(_)) {
             self.set_running(false);
         }
-        if self.tasks.worth_keeping(self.fresh()) { self.back_up() } else { self.exchange() }
+        if self.tasks.worth_keeping(self.worth(), false) { self.back_up() } else { self.exchange() }
     }
 
     /// Schickt den Tausch ab, sobald alles Speichern davor beantwortet ist.
@@ -1031,6 +1034,7 @@ impl Game {
         let dabs = stroke.dabs(set, Vec2::new(p.x, p.z), cell, dt);
         for command in stroke.commands(dabs) {
             if command == Command::StrokeBegin {
+                self.tasks.touch();
                 let begun = Instant::now();
                 self.waiting.get_or_insert(Pending { begun, ended: None, height: false, state: None });
             }
@@ -1348,16 +1352,15 @@ impl Game {
                     if let Some(here) = self.latest {
                         self.tasks.secured(here, Instant::now());
                     }
-                    if let Some(Saving::Backup(slot)) = saved {
-                        let (island, from_file, fresh) = (self.island(), self.from_file, self.fresh());
-                        let world = World { island, year, from_file, fresh, filed };
-                        self.tasks.backed_up(slot, world);
+                    if let Some(Saving::Backup(slot, worth)) = saved {
+                        let world = World { island: self.island(), year, from_file: self.from_file, filed };
+                        self.tasks.backed_up(slot, worth, world);
                     }
                     let aside = matches!(saved, Some(Saving::Game(_))) && crate::saves::settle(&self.saves, true);
                     self.tasks.set_aside(aside);
                     self.exchange();
                     let seen = match saved {
-                        Some(Saving::Backup(_) | Saving::Auto(_)) => continue,
+                        Some(Saving::Backup(..) | Saving::Auto(..)) => continue,
                         Some(Saving::Game(seen)) => seen,
                         None => year,
                     };
@@ -1638,9 +1641,9 @@ impl Game {
         // Je rund 100 MB. Scheiterte ein Speichern oder fiel die Simulation aus, liegt dort vielleicht die einzige Fassung.
         let written = failed.is_empty() && self.failed.is_none() && self.folder.is_some();
         if written {
-            let order = self.tasks.order(self.fresh());
+            let order = self.tasks.order();
             crate::saves::rank(&self.saves, &order);
-            for slot in (0..crate::saves::SLOTS).filter(|slot| !order.contains(slot)) {
+            for slot in (0..crate::saves::SLOTS).filter(|slot| order.iter().all(|(kept, _)| kept != slot)) {
                 let _ = std::fs::remove_file(crate::saves::back(&self.saves, slot));
             }
         }
@@ -2301,6 +2304,10 @@ mod tests {
         ];
         for (k, (action, year, seed, says, back)) in steps.into_iter().enumerate() {
             let (to, other) = if k % 2 == 0 { (&b, &a) } else { (&a, &b) };
+            if action == Action::NewIsland {
+                // Nur eine geformte Insel bekommt den Weg, der bleibt.
+                game.tasks.touch();
+            }
             game.act(action);
             assert_eq!(took(), [Command::Save(to.clone())], "{k}");
             reply(&mut game, saved(to));
@@ -2343,6 +2350,7 @@ mod tests {
         (game.tasks, game.folder) = (Tasks::default(), None);
         game.begin_with(0, false, false);
         assert_eq!(ways(&game), ["Zur Sicherung davor", "Zur Sicherung vom letzten Mal"]);
+        game.tasks.touch();
         game.act(Action::Rewind(Way::Other));
         let c = crate::saves::back(&game.saves, 2);
         assert_eq!(took(), [Command::Save(c.clone())]);
@@ -2399,7 +2407,7 @@ mod tests {
         game.saves = folder.join("welt.rsworld");
         game.folder = crate::saves::claim(&game.saves);
         let [a, b] = [0, 1].map(|slot| crate::saves::back(&game.saves, slot));
-        game.tasks.adopt(&[0], false);
+        game.tasks.adopt(&[(0, true)], false);
         let took = || -> Vec<Command> {
             let all = std::mem::take(&mut *sent.lock().unwrap());
             all.into_iter().filter(|c| matches!(c, Command::Save(_))).collect()

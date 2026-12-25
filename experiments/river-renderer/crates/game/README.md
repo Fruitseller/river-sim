@@ -55,15 +55,16 @@ neben dem Spielstand. Unten im Menü Zeitsprung stehen die Wege zurück, höchst
 - „Zurück ins Jahr 1.200“ führt vor den letzten Sprung oder vor ein `F9` auf derselben Insel. Auch dieser Weg sichert
   zuerst, deshalb führt er danach wieder her („Vor ins Jahr 2.200“), samt allem, was dort gebaut ist. Er gilt bis zum
   nächsten Sprung oder Wechsel, und das sagen Meldung und Menü.
-- „Insel 1337, Jahr 1.200“ führt auf eine andere Insel und bleibt, bis man ihn geht. Verlässt man inzwischen noch eine
-  Insel, gilt für sie der erste Weg.
+- „Insel 1337, Jahr 1.200“ führt auf eine andere Insel, die man geformt hat, und bleibt, bis man ihn geht. Verlässt man
+  inzwischen noch eine Insel, gilt für sie der erste Weg.
 - „Zum aufgehobenen Spielstand“: Das Spiel beginnt immer mit einer Insel, auch wenn ein Spielstand daliegt. Das erste
   `F5` ersetzt ihn also vielleicht ungesehen, darum hebt das Spiel ihn auf (`welt-davor.rsworld`). Dort liegt immer nur
   der letzte, den ein `F5` so ersetzte, und der kann einige Sitzungen alt sein.
 
-Eine Insel, auf der noch kein Strich und kein Jahr geschah, verdrängt keinen dieser Wege. Ein Klick in den Himmel ist
-kein Strich. Wer das Fenster ohne `F5` schließt, findet die Welt beim nächsten Start dort wieder („Zur Sicherung vom
-letzten Mal“), und nach einem Absturz ihre letzte Sicherung.
+Eine Insel ohne einen einzigen Strich verdrängt keine geformte, auch wenn auf ihr die Zeit lief: Dreimal „Neue Insel“ im
+Zeitraffer, und der Weg zur gebauten steht noch da, auch in der nächsten Sitzung. Ein Klick in den Himmel ist kein
+Strich, eine Welt mit `F5` gilt als geformt. Wer das Fenster ohne `F5` schließt, findet die Welt beim nächsten
+Start dort wieder („Zur Sicherung vom letzten Mal“), und nach einem Absturz ihre letzte Sicherung.
 
 Das Eis unter dem Pinsel stammt aus dem letzten vollen Weltstand und ist im Zeitraffer etwas älter als
 die Höhen im Bild. Umgekehrt trifft ein Hieb die Simulation, die dem Bild etwas voraus ist.
@@ -138,8 +139,8 @@ Druck auf F5 zurück, nennt die Meldung auch dessen Jahr.
 ## Sicherungen
 
 Vor jedem Tausch der Welt und vor jedem Zeitsprung schreibt das Spiel eine Sicherung, rund 100 MB und eine halbe
-Sekunde. Es gibt drei Plätze (`zurueck-a.rsworld` bis `-c`): zwei, zu denen ein Weg führt, und einen für die Welt im
-Bild. Die Regeln stehen in `tasks.rs`:
+Sekunde. Es gibt vier Plätze (`zurueck-a.rsworld` bis `-d`): zwei, zu denen ein Weg führt, einen für die Welt im Bild und
+einen für eine, die wartet. Die Regeln stehen in `tasks.rs`:
 
 - Ein Tausch geht erst hinaus, wenn die Sicherung und ein F5 davor geschrieben sind (`Tasks::change_due`). Scheitert
   eins davon, etwa an einer vollen Platte, bleibt die Welt. Ein Zeitsprung läuft trotzdem, die Meldung an seinem Ende
@@ -147,23 +148,30 @@ Bild. Die Regeln stehen in `tasks.rs`:
 - Geschrieben wird nie auf einen Platz, zu dem ein Weg führt. Ein Weg wird eine Sicherung erst, wenn die andere Welt im
   Bild oder die Zeit vergangen ist. Fehlt deren Datei, ist sie beschädigt oder bricht der Sprung vor dem ersten Jahr
   ab, bleibt alles, wie es war.
-- Mit dem Spielstand und dem davor liegen höchstens fünf Dateien da, rund 540 MB, während des Schreibens eine sechste:
+- Jede Welt zählt nach dem, was mit ihr verloren ginge (`Worth`): nichts, wenn sie ist, wie ihr Seed sie macht, dann die
+  vergangene Zeit, dann die Striche. Das Geringere überschreibt nie das Größere. Eine geformte Insel, die aus dem Menü
+  weicht, wartet und rückt später nach. Vier geformte haben Platz, erst die fünfte verdrängt die, die am längsten wartet.
+- Mit dem Spielstand und dem davor liegen höchstens sechs Dateien da, rund 650 MB, während des Schreibens eine siebte:
   Die alte Fassung weicht erst, wenn die neue ganz dasteht. Auch der Spielstand davor weicht erst nach dem F5, das ihn
   ersetzt (`saves::settle`).
 - Beim Beenden schreibt das Spiel, was noch in keiner Datei steht, auch nach „Beenden“ im Dock und beim Abmelden, wo es
   nicht fragt. Ein bestätigtes „Speichern und beenden“, das noch auf das Ende eines Sprungs wartet, holt es nach. Mitten
   in Sprung oder Tausch zählt die Sicherung davor, und nur wenn sie scheiterte, der Stand mitten daraus.
 - `Tasks::order` sagt, welche Sicherungen danach zählen: zuerst die Welt im Bild, wenn F5 sie nicht hat, dann die, aus
-  der man zuletzt kam, dann die andere Insel. Gelöscht wird beim Beenden nur, was dort fehlt: eine unberührte Insel, ein
-  Stand, den der Spielstand auch hat, und das Jahr vor dem letzten Sprung, wenn die Welt im Bild selbst dabei ist.
-  Scheitert dabei ein Speichern oder war die Simulation ausgefallen, bleiben alle.
+  der man zuletzt kam, dann die andere Insel, dann die wartenden, und die geformten vor allen übrigen. Gelöscht wird
+  beim Beenden nur, was dort fehlt: eine unberührte Insel, ein Stand, den der Spielstand auch hat, und das Jahr vor dem
+  letzten Sprung, wenn die Welt im Bild selbst dabei ist. Scheitert dabei ein Speichern oder war die Simulation
+  ausgefallen, bleiben alle.
 - Dieselbe Reihenfolge steht schon während der Sitzung im Datum der Dateien (`saves::rank`). Deshalb bietet der Start
-  nach einem Absturz dieselben Wege an wie nach dem Beenden. Was nicht zählt, trägt das Datum 1970.
-- Die nächste Sitzung bietet die ersten beiden an. Eine dritte wartet und rückt nach, sobald ein Weg gegangen ist.
-  Überschrieben wird sie nur, wenn sonst kein Platz frei ist. Abläufe wie `--demo` sichern sich nicht von selbst.
+  nach einem Absturz dieselben Wege an wie nach dem Beenden. Eine Insel, auf der nur Zeit verging, trägt ein Datum Ende
+  1970, was gar nicht zählt, den 1. Januar 1970.
+- Die nächste Sitzung bietet die ersten beiden an. Die übrigen warten und rücken nach, sobald ein Weg gegangen ist.
+  Abläufe wie `--demo` sichern sich nicht von selbst.
 
 Gegen Absturz und Stromausfall sichert sich eine veränderte Welt außerdem von selbst, wenn die letzte Datei fünf Minuten
-alt ist (`Tasks::autosave_due`). Sie nimmt den Platz, zu dem kein Weg führt.
+alt ist (`Tasks::autosave_due`). Sie nimmt den Platz, zu dem kein Weg führt. Stirbt das Spiel beim Schreiben, bleibt ein
+Bruchstück neben der heilen Datei liegen, der nächste Start räumt es weg (`saves::sweep`).
+
 Gemessen mit der echten Simulation auf der agentbox (Gitter 720, 2026-12-24, Median und Maximum):
 
 | | ohne | mit Speichern |

@@ -45,11 +45,23 @@ pub enum Way {
     Former,
 }
 
+/// Was verloren geht, wenn eine Welt ihren Platz verliert. Das Geringere verdrängt nie das Größere.
+#[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
+pub enum Worth {
+    /// Nichts: Sie ist, wie ihr Seed sie macht, kein Strich und kein Jahr.
+    Fresh,
+    /// Nur Zeit verging.
+    Aged,
+    /// Ein Strich hat sie geformt, oder der Spieler hat sie mit F5 gespeichert.
+    Built,
+}
+
 /// Eine Welt, aus der man kam, als Datei ([`crate::saves::back`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Left {
     /// Platz der Datei, unter [`SLOTS`].
     pub slot: usize,
+    pub worth: Worth,
     /// `None`: Sie lag beim Start schon da ([`Tasks::adopt`]).
     pub world: Option<World>,
     /// Ist sie die Vergangenheit der Welt im Bild, vor einem Sprung oder weil F9 genau sie wieder lud?
@@ -60,6 +72,8 @@ impl Left {
     /// Ihr Eintrag im Menü, von dieser Insel und diesem Jahr aus gesehen.
     fn label(&self, way: Way, island: i64, year: f64) -> String {
         match self.world {
+            None if self.worth < Worth::Built && way == Way::Last => "Zur unberührten Insel".into(),
+            None if self.worth < Worth::Built => "Zur Insel vom letzten Mal".into(),
             None if way == Way::Last => "Zur Sicherung davor".into(),
             None => "Zur Sicherung vom letzten Mal".into(),
             Some(w) if w.island != island => format!("Insel {}, Jahr {}", w.island, years(w.year)),
@@ -67,13 +81,9 @@ impl Left {
         }
     }
 
-    fn fresh(&self) -> bool {
-        self.world.is_some_and(|w| w.fresh)
-    }
-
     /// Wäre ohne ihre Datei etwas verloren?
     fn counts(&self) -> bool {
-        !self.world.is_some_and(|w| w.fresh || w.filed)
+        self.worth > Worth::Fresh && !self.world.is_some_and(|w| w.filed)
     }
 }
 
@@ -84,8 +94,6 @@ pub struct World {
     pub year: f64,
     /// Aus dem Spielstand geladen?
     pub from_file: bool,
-    /// Wie ihr Seed sie macht ([`Tasks::fresh`])?
-    pub fresh: bool,
     /// Hat der Spielstand genau diesen Stand ([`Tasks::filed`])?
     pub filed: bool,
 }
@@ -104,10 +112,10 @@ pub struct Arrived {
 pub enum Saving {
     /// F5, mit dem Jahr, das beim Druck im Bild war.
     Game(f64),
-    /// Sicherung vor einem Zeitsprung oder Tausch, auf diesen Platz.
-    Backup(usize),
+    /// Sicherung einer solchen Welt vor einem Zeitsprung oder Tausch, auf diesen Platz.
+    Backup(usize, Worth),
     /// Von selbst, für den Fall eines Absturzes, auf diesen Platz. „Zurück“ führt nie dorthin.
-    Auto(usize),
+    Auto(usize, Worth),
 }
 
 /// „Speichern und beenden“.
@@ -142,8 +150,9 @@ pub struct Tasks {
     /// Dorthin führen [`Way::Last`] und [`Way::Other`].
     last: Option<Left>,
     other: Option<Left>,
-    /// Die dritte vom letzten Mal. Sie rückt nach, sobald einer der beiden Wege frei wird.
-    rest: Option<Left>,
+    /// Für diese ist im Menü kein Weg frei, die wichtigste zuerst: die dritte und vierte vom letzten Mal, und was einem
+    /// Weg wich ([`Tasks::shelve`]). Sie rücken nach. Geschrieben wird hierher erst, wenn sonst kein Platz frei ist.
+    rest: Vec<Left>,
     /// Führt [`Way::Former`] irgendwohin?
     former: bool,
     /// Den Spielstand lud oder schrieb diese Sitzung, oder der davor ist aufgehoben.
@@ -151,14 +160,17 @@ pub struct Tasks {
     /// Die Welt vor dem laufenden Sprung oder Tausch. Ein Weg wird sie erst, wenn die Zeit vergangen oder die andere
     /// Welt da ist.
     kept: Option<Left>,
-    /// Der Platz mit der jüngsten Fassung der Welt im Bild, wenn der Spielstand sie nicht hat.
-    own: Option<usize>,
+    /// Der Platz mit der jüngsten Fassung der Welt im Bild, wenn der Spielstand sie nicht hat, und was an der hängt. Bis
+    /// zum Ende eines Tauschs ist es die davor, auch wenn die neue schon da ist.
+    own: Option<(usize, Worth)>,
     /// Der Sim-Thread ist tot: Auf Befehle kommt keine Antwort mehr.
     gone: bool,
     /// Dieser Weltstand geht nicht verloren, und seit wann das gilt.
     safe: Option<(Stamp, Instant)>,
     /// So kam die Welt im Bild aus ihrem Seed.
     seeded: Option<u64>,
+    /// Hat ein Strich sie geformt oder ein F5 sie gespeichert?
+    built: bool,
     /// Dass die automatische Sicherung scheitert, hat der Spieler schon gelesen.
     told: bool,
 }
@@ -216,7 +228,10 @@ impl Tasks {
     pub fn end_jump(&mut self, year: f64) -> bool {
         let kept = self.jump.take().and_then(|_| self.kept.take());
         let Some(left) = kept.filter(|l| l.world.is_some_and(|w| w.year < year)) else { return false };
-        (self.last, self.own) = (Some(Left { past: true, ..left }), None);
+        self.own = None;
+        if let Some(old) = self.last.replace(Left { past: true, ..left }) {
+            self.shelve(old, left);
+        }
         true
     }
 
@@ -242,20 +257,33 @@ impl Tasks {
             Change::Rewind { way: Way::Former, .. } | Change::Island(_) | Change::Load { .. } => None,
         };
         self.known |= matches!(change, Change::Load { .. });
-        self.own = from.filter(Left::counts).map(|l| l.slot);
+        self.own = from.filter(Left::counts).map(|l| (l.slot, l.worth));
         let back = self.kept.take().map(|mut left| {
             left.past = matches!(change, Change::Load { .. }) && left.world.is_some_and(|w| w.filed);
-            // Eine andere Insel bekommt den Weg, der bleibt. Führt der schon anderswohin, endet auch ihrer bald.
-            let far = left.world.is_some_and(|w| !w.fresh && w.island != island);
-            self.last = None;
-            let (way, place) =
-                if far && self.other.is_none() { (Way::Other, &mut self.other) } else { (Way::Last, &mut self.last) };
-            *place = Some(left);
-            way
+            // Eine andere geformte Insel bekommt den Weg, der bleibt. Führt der schon zu einer, endet auch ihrer bald.
+            let far = left.worth == Worth::Built && left.world.is_some_and(|w| w.island != island);
+            let stays = far && self.other.is_none_or(|l| l.worth < Worth::Built);
+            let old = self.last.take();
+            self.last = if stays { self.other.replace(left) } else { Some(left) };
+            old.into_iter().for_each(|old| self.shelve(old, left));
+            if stays { Way::Other } else { Way::Last }
         });
-        let free = if self.other.is_none() { &mut self.other } else { &mut self.last };
-        *free = free.or_else(|| self.rest.take());
+        for way in [&mut self.other, &mut self.last] {
+            if way.is_none() && !self.rest.is_empty() {
+                *way = Some(self.rest.remove(0));
+            }
+        }
         Some(Arrived { change, from, back })
+    }
+
+    /// `old` weicht aus dem Menü, `new` nimmt den Weg. Eine geformte Welt wartet dann ab, statt verloren zu gehen. Nur wer
+    /// auf derselben Insel weiterbaut, lässt den Versuch davor hinter sich.
+    fn shelve(&mut self, old: Left, new: Left) {
+        let same = old.world.zip(new.world).is_some_and(|(a, b)| a.island == b.island) && new.worth == Worth::Built;
+        if old.worth < Worth::Built || old.past || same || !old.counts() {
+            return;
+        }
+        if self.other.is_none() { self.other = Some(old) } else { self.rest.insert(0, old) }
     }
 
     /// `None` auch für [`Way::Former`], der hat keinen Platz.
@@ -274,11 +302,13 @@ impl Tasks {
         [Way::Last, Way::Other].into_iter().filter_map(entry).chain(former).collect()
     }
 
-    /// Auf diesen Plätzen liegen noch Sicherungen früherer Sitzungen, die jüngste zuerst. Nach einem Absturz ist sie oft
-    /// jünger als der Spielstand. `former` = dazu der Spielstand vor dem jetzigen.
-    pub fn adopt(&mut self, slots: &[usize], former: bool) {
-        let left = |k: usize| slots.get(k).map(|&slot| Left { slot, world: None, past: false });
-        (self.other, self.last, self.rest, self.former) = (left(0), left(1), left(2), former);
+    /// Auf diesen Plätzen liegen noch Sicherungen früherer Sitzungen, die wichtigste zuerst ([`Tasks::order`]). Nach einem
+    /// Absturz ist sie oft jünger als der Spielstand. `former` = dazu der Spielstand vor dem jetzigen.
+    pub fn adopt(&mut self, slots: &[(usize, bool)], former: bool) {
+        let worth = |built| if built { Worth::Built } else { Worth::Aged };
+        let mut all = slots.iter().map(|&(slot, built)| Left { slot, worth: worth(built), world: None, past: false });
+        (self.other, self.last) = (all.next(), all.next());
+        (self.rest, self.former) = (all.collect(), former);
     }
 
     /// Ersetzte ein F5 jetzt einen Spielstand, den diese Sitzung nicht kennt? Dann ist er vorher aufzuheben: Sie
@@ -292,46 +322,64 @@ impl Tasks {
         self.former |= there;
     }
 
-    /// Ist sie noch, wie ihr Seed sie macht: kein Strich, kein Jahr?
-    pub fn fresh(&self, here: Stamp) -> bool {
-        self.seeded == Some(here.state)
+    /// Ein Strich trifft die Welt im Bild, auch wenn die Simulation ihn noch nicht meldet.
+    pub fn touch(&mut self) {
+        self.built = true;
     }
 
-    /// Lohnt vor Sprung oder Tausch eine Sicherung? Eine unberührte Insel (`fresh`) verdrängt nur ihresgleichen.
-    pub fn worth_keeping(&self, fresh: bool) -> bool {
-        !fresh || self.last.is_none_or(|l| l.fresh())
+    /// Was an der Welt im Bild hängt.
+    pub fn worth(&self, here: Stamp) -> Worth {
+        match self.seeded == Some(here.state) {
+            _ if self.built => Worth::Built,
+            true => Worth::Fresh,
+            false => Worth::Aged,
+        }
     }
 
-    /// Platz für die nächste Sicherung, nie einer, zu dem ein Weg führt: Dessen Welt wird vielleicht gleich geladen, und
-    /// scheitert der Tausch, führt er weiter dorthin. Die dritte vom letzten Mal weicht nur, wenn sonst keiner frei ist.
-    fn spare(&mut self) -> usize {
-        let taken = |slot: &usize| [self.last, self.other].iter().flatten().any(|l| l.slot == *slot);
-        let rest = |slot: &usize| self.rest.is_some_and(|l| l.slot == *slot);
-        let slot = self.own.or_else(|| (0..SLOTS).filter(|slot| !taken(slot)).min_by_key(rest)).unwrap_or_default();
-        self.rest = self.rest.filter(|l| l.slot != slot);
-        slot
+    /// Lohnt vor einem Sprung (`leaps`) oder Tausch eine Sicherung? Wer eine Insel verlässt, die weniger zählt als die, zu
+    /// der [`Way::Last`] führt, braucht keinen Weg zurück. Vor einen Sprung will er immer zurück, die andere wartet dann.
+    pub fn worth_keeping(&self, worth: Worth, leaps: bool) -> bool {
+        self.room(worth) && (leaps || self.last.is_none_or(|l| l.worth <= worth))
+    }
+
+    /// Ein Platz, auf dem nichts liegt, was zählt, zuerst der mit der vorigen Fassung der Welt im Bild. Nie einer, zu dem
+    /// ein Weg führt: Dessen Welt wird vielleicht gleich geladen, und scheitert der Tausch, führt er weiter dorthin.
+    fn empty(&self) -> Option<usize> {
+        let taken = |slot| self.last.iter().chain(&self.other).chain(&self.rest).any(|l| l.slot == slot);
+        self.own.map(|(slot, _)| slot).or_else(|| (0..SLOTS).find(|slot| !taken(*slot)))
+    }
+
+    fn room(&self, worth: Worth) -> bool {
+        self.empty().is_some() || self.rest.last().is_some_and(|l| l.worth <= worth)
+    }
+
+    /// Platz für die nächste Sicherung. Von denen, die warten, weicht die unwichtigste, aber keine, die mehr zählt.
+    fn spare(&mut self, worth: Worth) -> Option<usize> {
+        self.empty().or_else(|| Some(self.rest.pop_if(|l| l.worth <= worth)?.slot))
     }
 
     /// Der Befehl ist unterwegs; `seen` = das Jahr im Bild.
     pub fn begin_save(&mut self, seen: f64) {
         self.saving.push_back(Saving::Game(seen));
+        self.built = true;
         // Es ersetzt die Datei, in der sie auch stehen. Gleich wie es ausgeht: Lieber liegt eine Welt doppelt da.
         let left = [&mut self.last, &mut self.other, &mut self.kept].into_iter().flatten();
         left.filter_map(|l| l.world.as_mut()).for_each(|w| w.filed = false);
     }
 
-    /// Vor einem Zeitsprung oder Tausch ist die Sicherung unterwegs, auf den Platz, den das liefert.
-    pub fn begin_backup(&mut self) -> usize {
-        let slot = self.spare();
-        self.saving.push_back(Saving::Backup(slot));
+    /// Vor einem Zeitsprung oder Tausch ist die Sicherung unterwegs, auf den Platz, den das liefert. Nur nach
+    /// [`Tasks::worth_keeping`], sonst ist vielleicht keiner frei.
+    pub fn begin_backup(&mut self, worth: Worth) -> usize {
+        let slot = self.spare(worth).unwrap_or_default();
+        self.saving.push_back(Saving::Backup(slot, worth));
         slot
     }
 
     /// `world` ist gesichert. Ein Weg zurück wird daraus erst mit der vergangenen Zeit ([`Tasks::end_jump`]) oder der
     /// anderen Welt ([`Tasks::end_change`]). Nach einem abgesagten Tausch gar nicht: Der Spieler ist ja noch in ihr.
-    pub fn backed_up(&mut self, slot: usize, world: World) {
-        let left = Left { slot, world: Some(world), past: false };
-        self.own = left.counts().then_some(slot);
+    pub fn backed_up(&mut self, slot: usize, worth: Worth, world: World) {
+        let left = Left { slot, worth, world: Some(world), past: false };
+        self.own = left.counts().then_some((slot, worth));
         if !self.free() {
             self.kept = Some(left);
         }
@@ -359,15 +407,15 @@ impl Tasks {
         }
         match ended.filter(|_| done) {
             Some(Saving::Game(_)) => (self.own, self.known) = (None, true),
-            Some(Saving::Auto(slot)) => self.own = Some(slot),
-            Some(Saving::Backup(_)) | None => {}
+            Some(Saving::Auto(slot, worth)) => self.own = Some((slot, worth)),
+            Some(Saving::Backup(..)) | None => {}
         }
         ended
     }
 
     /// Steht dieser Stand im Spielstand oder in dem davor? Zu fragen, bevor eine Sicherung ihn auch hat.
     pub fn filed(&self, here: Stamp) -> bool {
-        self.own.is_none() && self.safe.is_some_and(|(safe, _)| safe == here) && !self.fresh(here)
+        self.own.is_none() && self.safe.is_some_and(|(safe, _)| safe == here) && self.seeded != Some(here.state)
     }
 
     /// Dieser Stand beendet einen Sprung. Verging keine Zeit, und geschah seit dem letzten sicheren Stand nichts, ist es
@@ -393,13 +441,20 @@ impl Tasks {
         if self.safe.is_some_and(|(safe, _)| safe.world == here.world) {
             return;
         }
-        let seeded = match self.change {
-            Some(Change::Island(_)) => true,
-            Some(Change::Rewind { way, .. }) => self.left(way).is_some_and(|l| l.fresh()),
-            Some(Change::Load { .. }) => false,
-            None => !loaded,
+        let worth = match self.change {
+            Some(Change::Island(_)) => Worth::Fresh,
+            Some(Change::Rewind { way, .. }) => self.left(way).map_or(Worth::Built, |l| l.worth),
+            Some(Change::Load { .. }) => Worth::Built,
+            None => {
+                if loaded {
+                    Worth::Built
+                } else {
+                    Worth::Fresh
+                }
+            }
         };
-        (self.safe, self.seeded) = (Some((here, now)), seeded.then_some(here.state));
+        (self.safe, self.built) = (Some((here, now)), worth == Worth::Built);
+        self.seeded = (worth == Worth::Fresh).then_some(here.state);
     }
 
     /// Soll das Spiel die Welt jetzt von selbst sichern?
@@ -415,16 +470,17 @@ impl Tasks {
         !known && self.obstacle().is_none() && self.leaving != Leaving::Done
     }
 
-    /// Sie ist unterwegs, auf den Platz, den das liefert: nie der Rückweg, der bleibt, wie er war.
-    pub fn begin_autosave(&mut self) -> usize {
-        let slot = self.spare();
-        self.saving.push_back(Saving::Auto(slot));
-        slot
+    /// Sie ist unterwegs, auf den Platz, den das liefert: nie der Rückweg, der bleibt, wie er war. `None`: Auf allen
+    /// anderen liegt, was mehr zählt.
+    pub fn begin_autosave(&mut self, worth: Worth) -> Option<usize> {
+        let slot = self.spare(worth)?;
+        self.saving.push_back(Saving::Auto(slot, worth));
+        Some(slot)
     }
 
     /// Gehört die nächste Antwort zu ihr?
     pub fn autosaving(&self) -> bool {
-        matches!(self.saving.front(), Some(Saving::Auto(_)))
+        matches!(self.saving.front(), Some(Saving::Auto(..)))
     }
 
     /// Sie fällt aus. Der nächste Versuch kommt nach der üblichen Zeit.
@@ -440,27 +496,30 @@ impl Tasks {
         !std::mem::replace(&mut self.told, true)
     }
 
-    /// Die Plätze, deren Welten nach dieser Sitzung zählen, die wichtigste zuerst; die ersten beiden bietet der nächste
-    /// Start an. Erst die im Bild, soweit F5 sie nicht hat, dann die, aus der man zuletzt kam, dann die andere Insel. Auf
-    /// den übrigen liegt nur, was eine andere Datei auch hat, oder eine unberührte Insel. `fresh`: Ist es die im Bild?
-    pub fn order(&self, fresh: bool) -> Vec<usize> {
-        let slot = |s: &Saving| match *s {
+    /// Die Plätze, deren Welten nach dieser Sitzung zählen, die wichtigste zuerst, und ob sie geformt sind; die ersten
+    /// beiden bietet der nächste Start an. Erst die im Bild, soweit F5 sie nicht hat, dann die, aus der man zuletzt kam,
+    /// dann die andere Insel, dann die wartenden. Geformte gehen allen vor, auf denen nur Zeit verging. Auf den
+    /// übrigen liegt nur, was eine andere Datei auch hat, oder eine Insel, wie ihr Seed sie macht.
+    pub fn order(&self) -> Vec<(usize, bool)> {
+        let written = |s: &Saving| match *s {
+            Saving::Backup(slot, worth) | Saving::Auto(slot, worth) => (worth > Worth::Fresh).then_some((slot, worth)),
             Saving::Game(_) => None,
-            Saving::Backup(slot) => (!fresh).then_some(slot),
-            Saving::Auto(slot) => Some(slot),
         };
-        let own = self.saving.iter().rev().find_map(slot).or(self.own);
+        let own = self.saving.iter().rev().find_map(written).or(self.own);
         let counts = |l: &Left| l.counts() && !(l.past && own.is_some());
         // Von denen, die beim Start dalagen, ist die andere die jüngere ([`Tasks::adopt`]).
         let adopted = self.last.is_some_and(|l| l.world.is_none());
         let ways = if adopted { [self.other, self.last] } else { [self.last, self.other] };
-        let ways = ways.into_iter().flatten().filter(counts).chain(self.rest);
-        own.into_iter().chain(ways.map(|l| l.slot)).collect()
+        let ways = ways.into_iter().flatten().filter(counts).chain(self.rest.iter().copied());
+        let all = own.into_iter().chain(ways.map(|l| (l.slot, l.worth)));
+        let mut all: Vec<_> = all.map(|(slot, worth)| (slot, worth == Worth::Built)).collect();
+        all.sort_by_key(|(_, built)| !built);
+        all
     }
 
     /// Gehört die nächste Antwort zur Sicherung vor einem Zeitsprung?
     pub fn backing_up(&self) -> bool {
-        self.jump.is_some() && matches!(self.saving.front(), Some(Saving::Backup(_)))
+        self.jump.is_some() && matches!(self.saving.front(), Some(Saving::Backup(..)))
     }
 
     /// Die alte Welt bleibt. Laden hatte sie angehalten, sie läuft weiter.
@@ -603,17 +662,25 @@ mod tests {
     fn a_backup_is_told_from_a_save() {
         let mut t = Tasks::default();
         t.begin_save(100.0);
-        t.begin_backup();
+        t.begin_backup(Worth::Built);
         t.begin_jump(100.0, 1000.0);
         assert!(!t.backing_up());
         assert_eq!(t.end_save(true), Some(Saving::Game(100.0)));
         assert!(t.backing_up() && t.saving());
-        assert_eq!(t.end_save(true), Some(Saving::Backup(0)));
+        assert_eq!(t.end_save(true), Some(Saving::Backup(0, Worth::Built)));
         assert!(!t.backing_up() && !t.saving());
     }
 
     fn world(number: u32) -> World {
-        World { island: 1337, year: number.into(), from_file: false, fresh: false, filed: false }
+        World { island: 1337, year: number.into(), from_file: false, filed: false }
+    }
+
+    fn shaped(slots: &[usize]) -> Vec<(usize, bool)> {
+        slots.iter().map(|&slot| (slot, true)).collect()
+    }
+
+    fn kept(t: &Tasks) -> Vec<usize> {
+        t.order().into_iter().map(|(slot, _)| slot).collect()
     }
 
     fn stand(world: u32, state: u64) -> Stamp {
@@ -623,68 +690,98 @@ mod tests {
     /// Eine Welt im Modell: Insel und Zustand. Das Jahr zählt hier die Zustände, keiner kommt zweimal vor.
     type Place = (i64, u32);
 
-    /// Tauscht: `from` = die Sicherung, `to` = die neue Welt. `keep` = es gibt vorher etwas zu sichern.
+    /// Tauscht eine geformte Welt gegen `to`.
     fn exchange(t: &mut Tasks, change: Change, here: Place, to: (i64, Stamp), now: Instant) -> Option<Way> {
         t.begin_change(change);
-        if t.worth_keeping(false) {
-            let slot = t.begin_backup();
+        if t.worth_keeping(Worth::Built, false) {
+            let slot = t.begin_backup(Worth::Built);
             t.end_save(true);
-            t.backed_up(slot, World { island: here.0, ..world(here.1) });
+            t.backed_up(slot, Worth::Built, World { island: here.0, ..world(here.1) });
         }
         assert_eq!(t.change_due(), Some(change));
         t.meet(to.1, false, now);
         t.end_change(to.0).unwrap().back
     }
 
-    /// Alle Folgen von drei Schritten, vom ersten Start und nach zwei oder drei liegengebliebenen Sicherungen. Vor jedem Weg aus
-    /// der Welt geschieht dort nichts, etwas, oder etwas samt gelungener oder gescheiterter Sicherung oder F5, und jede
-    /// Sicherung und jeder Tausch kann scheitern. `disk` ist, was auf den Plätzen liegt. Nach jedem Schritt endet das
-    /// Spiel einmal, sauber und mit einem Absturz.
+    /// Alle Folgen von drei Schritten, vom ersten Start und nach zwei oder vier liegengebliebenen Sicherungen. Vor jedem Weg
+    /// aus der Welt geschieht dort nichts, etwas, oder etwas samt gelungener oder gescheiterter Sicherung oder F5: ein Strich
+    /// oder nur Zeit. Jede Sicherung und jeder Tausch kann scheitern. `disk` ist, was auf den Plätzen liegt. Nach jedem
+    /// Schritt endet das Spiel einmal, sauber und mit einem Absturz.
     #[test]
     fn every_way_out_has_a_way_back() {
         const WAYS: usize = 5 * 6 * 2 * 2;
+        // Vom letzten Mal, und in welchem Schritt nur Zeit vergeht.
+        const STARTS: [&[(usize, bool)]; 4] = [
+            &[],
+            &[(0, true), (2, false)],
+            &[(0, true), (2, true), (1, true), (3, false)],
+            &[(3, true), (0, true), (2, true), (1, true)],
+        ];
+        const IDLE: [[bool; 3]; 3] = [[false; 3], [true; 3], [false, true, true]];
         let now = Instant::now();
         let ways = [Way::Last, Way::Other];
-        for run in 0..3 * WAYS.pow(3) {
-            let what = |step: usize| format!("Lauf {run}, Schritt {step}");
+        let walk = |start: &[(usize, bool)], idle: [bool; 3], run: usize| {
+            let codes = [0, 1, 2].map(|step| run / WAYS.pow(step) % WAYS);
+            if codes.iter().any(|code| code / 5 % 6 < 2 && code / 60 == 1) {
+                // Ein Sprung bringt keine andere Welt: Das spielt schon ein anderer Lauf.
+                return;
+            }
+            let what = |step: usize| format!("{start:?}, {idle:?}, Lauf {run}, Schritt {step}");
             let mut t = Tasks::default();
             let mut disk: [Option<Place>; SLOTS] = [None; SLOTS];
-            if run % 3 > 0 {
-                disk = [Some((7, 1)), (run % 3 == 2).then_some((9, 9)), Some((8, 2))];
-                t.adopt(&[0, 2, 1][..1 + run % 3], false);
-            }
             let (mut here, mut game, mut count, mut number) = ((1337, 10), (9, 3), 10, 1);
-            // Die unberührten Inseln, und die früheren Stände der Welt im Bild.
-            let (mut untouched, mut past) = (vec![here], Vec::new());
+            // Die geformten Stände, die unberührten Inseln, und die früheren der Welt im Bild.
+            let (mut built, mut untouched, mut past) = (vec![game], vec![here], Vec::new());
+            for &(slot, shaped) in start {
+                let place = (20 + slot as i64, 1);
+                disk[slot] = Some(place);
+                built.extend(shaped.then_some(place));
+            }
+            t.adopt(start, false);
             t.meet(stand(1, 10), false, now);
             'steps: for step in 0..3 {
-                let code = run / 3 / WAYS.pow(step as u32) % WAYS;
+                let code = codes[step];
                 let (before, action, saves, comes) = (code % 5, code / 5 % 6, code / 30 % 2 == 1, code / 60 == 1);
                 let mut next = || {
                     count += 1;
                     count
                 };
                 let stamp = |place: Place, number: u32| stand(number, place.1.into());
+                let all =
+                    |t: &Tasks| -> Vec<Left> { t.last.into_iter().chain(t.other).chain(t.rest.clone()).collect() };
+                let was_all = all(&t);
                 if before > 0 {
+                    let shaped = !idle[step] || built.contains(&here);
                     here.1 = next();
+                    if !idle[step] {
+                        t.touch();
+                    }
+                    built.extend(shaped.then_some(here));
                     assert!(t.unsaved(stamp(here, number)), "{}: ungesichert, und das Spiel weiß es nicht", what(step));
                 }
+                let worth = t.worth(stamp(here, number));
+                assert_eq!(worth == Worth::Built, built.contains(&here), "{}", what(step));
                 if before > 1 {
-                    let slot = if before < 4 { Some(t.begin_autosave()) } else { None };
-                    if slot.is_none() {
+                    let slot = if before < 4 { t.begin_autosave(worth) } else { None };
+                    if before == 4 {
                         t.begin_save(0.0);
                     }
                     assert!(ways.iter().all(|&w| t.left(w).map(|l| l.slot) != slot || slot.is_none()));
-                    t.end_save(before != 3);
-                    if before != 3 {
-                        t.secured(stamp(here, number), now);
-                        *slot.map_or(&mut game, |slot| disk[slot].get_or_insert(here)) = here;
+                    if before == 4 || slot.is_some() {
+                        t.end_save(before != 3);
+                        if before != 3 {
+                            t.secured(stamp(here, number), now);
+                            *slot.map_or(&mut game, |slot| disk[slot].get_or_insert(here)) = here;
+                        }
+                    }
+                    if before == 4 {
+                        built.push(here);
                     }
                 }
+                let worth = t.worth(stamp(here, number));
 
                 // Der Weg hinaus.
                 let was = ways.map(|w| t.left(w));
-                let fresh = t.fresh(stamp(here, number));
                 let running = false;
                 let change = match action {
                     0 | 1 => None,
@@ -706,9 +803,11 @@ mod tests {
                     },
                 };
                 change.into_iter().for_each(|c| t.begin_change(c));
-                let kept = t.worth_keeping(fresh);
+                let kept = t.worth_keeping(worth, change.is_none());
+                let less = change.is_some() && was[0].is_some_and(|l| l.worth > worth);
+                assert!(kept || less || worth < Worth::Built, "{}: eine geformte Welt weicht ungesichert", what(step));
                 if kept {
-                    let slot = t.begin_backup();
+                    let slot = t.begin_backup(worth);
                     if change.is_none() {
                         t.begin_jump(0.0, 100.0);
                     }
@@ -720,7 +819,7 @@ mod tests {
                         disk[slot] = Some(here);
                         t.end_save(true);
                         t.secured(stamp(here, number), now);
-                        t.backed_up(slot, World { island: here.0, fresh, filed, ..world(here.1) });
+                        t.backed_up(slot, worth, World { island: here.0, filed, ..world(here.1) });
                     } else {
                         t.lost(Failed::Save);
                         // Vor einem Sprung nimmt `game.rs` nur die Antwort an.
@@ -736,6 +835,7 @@ mod tests {
                     goes = action == 0;
                     if goes {
                         here.1 = next();
+                        built.extend(built.contains(&left).then_some(here));
                         past.push(left);
                     }
                     assert_eq!(t.end_jump(here.1.into()), goes && kept && saves, "{}", what(step));
@@ -744,6 +844,11 @@ mod tests {
                     if comes {
                         (goes, number, here) = (true, number + 1, to);
                         t.meet(stamp(here, number), false, now);
+                        // Endet das Spiel jetzt, ist die andere Welt noch nicht im Bild.
+                        let rank = t.order().into_iter().find(|&(slot, _)| disk[slot] == Some(left));
+                        let rank = rank.map(|(_, shaped)| shaped);
+                        let stays = kept && worth > Worth::Fresh && game != left;
+                        assert!(!stays || rank == Some(built.contains(&left)), "{}: {rank:?}", what(step));
                         t.end_change(here.0);
                         let same = matches!(change, Some(Change::Load { .. })) && to == left;
                         if same { past.push(left) } else { past.clear() }
@@ -753,53 +858,137 @@ mod tests {
                 }
                 let is = ways.map(|w| t.left(w));
 
-                // Jeder Weg führt, wohin er sagt.
-                for l in is.iter().flatten() {
+                // Jeder Weg führt, wohin er sagt, und auf jedem Platz liegt höchstens eine Welt.
+                for (k, l) in all(&t).iter().enumerate() {
                     let place = disk[l.slot].unwrap();
                     let says = l.world.map_or(place, |w| (w.island, w.year as u32));
-                    assert_eq!(place, says, "{}", what(step));
+                    assert_eq!((place, l.worth == Worth::Built), (says, built.contains(&place)), "{}", what(step));
+                    assert!(all(&t)[..k].iter().all(|o| o.slot != l.slot), "{}: ein Platz, zwei Welten", what(step));
                 }
-                // Der eine bleibt, bis er gegangen wird, der andere bis zum nächsten Sprung oder Wechsel. Eine unberührte
-                // Insel verdrängt niemanden.
+                // Der eine bleibt, bis er gegangen wird, und weicht nur einer geformten Insel, der andere bis zum nächsten
+                // Sprung oder Wechsel. Geht dort etwas schief, bleibt auch er.
                 let took = |way| goes && matches!(change, Some(Change::Rewind { way: w, .. }) if w == way);
-                assert!(was[1].is_none() || is[1] == was[1] || took(Way::Other), "{}", what(step));
-                let stays = !goes || fresh && was[0].is_some_and(|l| !l.fresh());
+                let gives = |l: Left| l.worth < Worth::Built && worth == Worth::Built;
+                assert!(was[1].is_none_or(|l| is[1] == was[1] || took(Way::Other) || gives(l)), "{}", what(step));
+                let stays = !goes || !kept;
                 assert!(!stays || is[0] == was[0] || took(Way::Last), "{}: {was:?} {is:?}", what(step));
                 // Wer ging, kommt zurück.
                 let found = is.iter().flatten().any(|l| disk[l.slot] == Some(left));
-                assert!(!goes || fresh || !saves || found, "{}: {left:?} ist fort", what(step));
+                assert!(!goes || !kept || !saves || found, "{}: {left:?} ist fort", what(step));
+                // Wer nichts formt, verdrängt keine geformte Welt, weder im Menü noch auf der Platte.
+                if worth < Worth::Built && before != 4 {
+                    let shaped = was_all.iter().filter(|l| l.worth == Worth::Built && !l.past);
+                    let gone = |l: &&Left| !all(&t).iter().any(|o| o.slot == l.slot) && disk[l.slot] != Some(here);
+                    let gone: Vec<_> = shaped.filter(gone).filter(|l| l.counts()).collect();
+                    assert!(gone.is_empty(), "{}: {gone:?} ist fort", what(step));
+                }
 
                 // Was der nächste Start nach einem Absturz anbietet, und was nach dem Beenden.
-                let fresh = untouched.contains(&here);
-                assert_eq!(t.fresh(stamp(here, number)), fresh, "{}", what(step));
-                let offers = |t: &Tasks, disk: [Option<Place>; SLOTS]| -> Vec<Place> {
-                    t.order(fresh).iter().take(2).map(|&slot| disk[slot].unwrap()).chain([game]).collect()
-                };
-                let own = t.own.is_some();
-                let mut ends = vec![(offers(&t, disk), own)];
-                let slot = t.unsaved(stamp(here, number)).then(|| t.begin_autosave());
-                let mut closed = disk;
-                slot.into_iter().for_each(|slot| closed[slot] = Some(here));
-                ends.push((offers(&t, closed), own || slot.is_some()));
-                if slot.is_some() {
-                    t.end_save(false);
-                }
-                assert!(fresh || ends[1].0.contains(&here), "{}: die Welt im Bild ist fort", what(step));
-                // Die andere Welt, die zuletzt im Bild war, und eine davor. Für drei ist kein Platz.
-                let place =
-                    |l: Left| disk[l.slot].filter(|p| !untouched.contains(p) && !past.contains(p) && *p != game);
-                let (last, other) = (is[0].and_then(place), is[1].and_then(place));
-                let adopted = is[0].is_some_and(|l| l.world.is_none());
-                let [first, then] = if adopted && other.is_some() { [other, last] } else { [last, other] };
-                for (offers, own) in ends {
-                    assert!(first.is_none_or(|p| offers.contains(&p)), "{}: {first:?} ist fort", what(step));
-                    let full = own && first.is_some();
-                    assert!(full || then.is_none_or(|p| offers.contains(&p)), "{}: {then:?} ist fort", what(step));
+                let worth = t.worth(stamp(here, number));
+                assert_eq!(worth == Worth::Fresh, untouched.contains(&here), "{}", what(step));
+                let ends = [false, true].map(|quits| {
+                    let mut t =
+                        Tasks { last: t.last, other: t.other, rest: t.rest.clone(), own: t.own, ..Tasks::default() };
+                    let mut disk = disk;
+                    if quits && here.1 != 0 && t.own.is_none_or(|(slot, _)| disk[slot] != Some(here)) && game != here {
+                        let slot = if worth > Worth::Fresh { t.begin_autosave(worth) } else { None };
+                        assert!(slot.is_some() || worth < Worth::Built, "{}: die Welt im Bild ist fort", what(step));
+                        slot.into_iter().for_each(|slot| disk[slot] = Some(here));
+                    }
+                    t.order().iter().map(|&(slot, _)| disk[slot].unwrap()).collect::<Vec<_>>()
+                });
+                for (offers, quits) in ends.iter().zip([false, true]) {
                     assert!(offers.iter().all(|p| !untouched.contains(p)), "{}: bietet Unberührtes an", what(step));
+                    let first = offers.iter().position(|p| !built.contains(p)).unwrap_or(offers.len());
+                    assert!(offers[first..].iter().all(|p| !built.contains(p)), "{}: {offers:?}", what(step));
+                    if quits && worth == Worth::Built && game != here {
+                        assert_eq!(offers[0], here, "{}: die Welt im Bild steht nicht vorn", what(step));
+                    }
+                    // Von den geformten fehlt eine nur, wenn die vier Plätze voll davon sind.
+                    let shaped = is.iter().flatten().filter_map(|l| disk[l.slot]);
+                    let mut shaped = shaped.filter(|p| built.contains(p) && !past.contains(p) && *p != game);
+                    assert!(shaped.all(|p| offers.contains(&p)), "{}: {offers:?}", what(step));
                 }
                 assert!(t.free() && !t.saving());
             }
+        };
+        std::thread::scope(|s| {
+            for (start, idle) in STARTS.iter().flat_map(|start| IDLE.map(|idle| (start, idle))) {
+                let walk = &walk;
+                s.spawn(move || (0..WAYS.pow(3)).for_each(|run| walk(start, idle, run)));
+            }
+        });
+    }
+
+    /// Eine gebaute Insel, dann dreimal „Neue Insel“ im Zeitraffer, ohne dort etwas zu bauen, und das Spiel endet. Beim
+    /// nächsten Mal läuft auch die Startinsel nur. Der erste Weg im Menü führt jedes Mal zur gebauten.
+    #[test]
+    fn islands_that_only_aged_displace_no_built_one() {
+        let now = Instant::now();
+        let mut t = Tasks::default();
+        t.meet(stand(1, 1), false, now);
+        t.touch();
+        let (mut slots, mut home) = (Vec::new(), None);
+        for session in 0..3 {
+            if session > 0 {
+                t = Tasks::default();
+                t.adopt(&slots, false);
+                t.meet(stand(1, 1), false, now);
+            }
+            for number in 1..4 {
+                let here = stand(number, u64::from(number) * 10);
+                let worth = t.worth(here);
+                assert_eq!(worth, if home.is_none() { Worth::Built } else { Worth::Aged });
+                if let Some(slot) = t.begin_autosave(worth) {
+                    assert_ne!(Some(slot), home);
+                    t.end_save(true);
+                }
+                t.begin_change(Change::Island(number + 1));
+                if t.worth_keeping(worth, false) {
+                    let slot = t.begin_backup(worth);
+                    assert_ne!(Some(slot), home);
+                    t.end_save(true);
+                    t.backed_up(slot, worth, World { island: number.into(), ..world(1) });
+                    home = home.or(Some(slot));
+                }
+                t.meet(stand(number + 1, u64::from(number + 1) * 10 - 1), false, now);
+                t.end_change((number + 1).into());
+                assert_eq!(t.left(Way::Other).map(|l| l.slot), home, "Sitzung {session}, Insel {number}");
+            }
+            let worth = t.worth(stand(4, 40));
+            assert!(t.begin_autosave(worth).is_some_and(|slot| Some(slot) != home));
+            t.end_save(true);
+            slots = t.order();
+            assert_eq!(slots[0], (home.unwrap(), true), "Sitzung {session}: {slots:?}");
+            assert!(slots.len() > 1 && slots[1..].iter().all(|(_, built)| !built));
         }
+        assert_eq!(t.ways(4, 0.0)[1], (Way::Other, "Zur Sicherung vom letzten Mal".into()));
+    }
+
+    /// Zwei gebaute Inseln vom letzten Mal, und auf der Startinsel springt nur die Zeit: Es geht jedes Mal davor zurück, und
+    /// beide liegen noch da, bis auf der dritten gebaut wird und darüber hinaus.
+    #[test]
+    fn a_jump_leaves_a_way_back_and_both_built_islands() {
+        let mut t = Tasks::default();
+        t.adopt(&[(1, true), (0, true)], false);
+        t.meet(stand(1, 0), false, Instant::now());
+        for year in 0..4 {
+            if year == 3 {
+                t.touch();
+            }
+            let worth = t.worth(stand(1, year));
+            assert!(t.worth_keeping(worth, true), "Jahr {year}");
+            let slot = t.begin_backup(worth);
+            assert!(slot > 1, "Jahr {year}");
+            t.begin_jump(year as f64, 1.0);
+            t.end_save(true);
+            t.backed_up(slot, worth, world(year as u32));
+            assert!(t.end_jump(year as f64 + 1.0));
+            assert_eq!(t.ways(1337, year as f64 + 1.0)[0].1, format!("Zurück ins Jahr {year}"));
+            let order = t.order();
+            assert!([(0, true), (1, true)].iter().all(|left| order.contains(left)), "Jahr {year}: {order:?}");
+        }
+        assert_eq!(t.begin_autosave(Worth::Built), Some(5 - t.left(Way::Last).unwrap().slot));
     }
 
     /// Nach einem Absturz ist die erste Taste F9: Die unberührte Startinsel wird nicht gesichert, und der Weg zur
@@ -810,15 +999,15 @@ mod tests {
         let load = Change::Load { running: false };
         for slots in [&[1][..], &[1, 0]] {
             let mut t = Tasks::default();
-            t.adopt(slots, false);
+            t.adopt(&shaped(slots), false);
             t.meet(stand(1, 1), false, now);
-            assert!(t.fresh(stand(1, 1)) && !t.unsaved(stand(1, 1)));
+            assert!(t.worth(stand(1, 1)) == Worth::Fresh && !t.unsaved(stand(1, 1)));
             let labels = t.ways(1337, 0.0);
-            if t.worth_keeping(true) {
-                let slot = t.begin_backup();
+            if t.worth_keeping(Worth::Fresh, false) {
+                let slot = t.begin_backup(Worth::Fresh);
                 t.begin_change(load);
                 t.end_save(true);
-                t.backed_up(slot, World { fresh: true, ..world(0) });
+                t.backed_up(slot, Worth::Fresh, world(0));
             } else {
                 t.begin_change(load);
             }
@@ -826,8 +1015,8 @@ mod tests {
             t.meet(stand(2, 2), false, now);
             t.end_change(1337);
             assert!(labels.iter().all(|entry| t.ways(1337, 0.0).contains(entry)), "{:?}", t.ways(1337, 0.0));
-            assert!(slots.iter().all(|slot| t.order(false).contains(slot)), "das Beenden löscht sie");
-            assert!(!t.fresh(stand(2, 2)), "aus einer Datei");
+            assert!(slots.iter().all(|slot| kept(&t).contains(slot)), "das Beenden löscht sie");
+            assert_eq!(t.worth(stand(2, 2)), Worth::Built, "aus einer Datei");
         }
     }
 
@@ -842,10 +1031,10 @@ mod tests {
         assert_eq!(back, Some(Way::Other));
         let home = t.left(Way::Other);
         for year in [100, 200] {
-            let slot = t.begin_backup();
+            let slot = t.begin_backup(Worth::Built);
             t.begin_jump(year.into(), 100.0);
             t.end_save(true);
-            t.backed_up(slot, World { island: 3, ..world(year) });
+            t.backed_up(slot, Worth::Built, World { island: 3, ..world(year) });
             assert!(t.end_jump(f64::from(year) + 100.0));
             let ways = t.ways(3, f64::from(year) + 100.0);
             let says: Vec<_> = ways.iter().map(|(_, entry)| entry.as_str()).collect();
@@ -856,7 +1045,7 @@ mod tests {
         assert_eq!(exchange(&mut t, last, (3, 300), (3, stand(3, 12)), now), Some(Way::Last));
         assert_eq!(t.ways(3, 200.0)[0].1, "Vor ins Jahr 300");
         assert_eq!(t.left(Way::Other), home);
-        assert!(t.order(false).contains(&home.unwrap().slot));
+        assert!(kept(&t).contains(&home.unwrap().slot));
         // Die dritte Insel: Der Weg, der bleibt, ist vergeben, also sagt das Spiel, dass dieser bald endet.
         assert_eq!(exchange(&mut t, Change::Island(4), (3, 200), (4, stand(4, 13)), now), Some(Way::Last));
         assert_eq!(t.left(Way::Other), home);
@@ -867,10 +1056,10 @@ mod tests {
     fn a_jump_that_went_nowhere_leaves_the_way_back() {
         let mut t = Tasks::default();
         for (from, to, back) in [(100, 200.0, 100), (200, 200.0, 100), (200, 201.0, 200)] {
-            let slot = t.begin_backup();
+            let slot = t.begin_backup(Worth::Built);
             t.begin_jump(from.into(), 1000.0);
             t.end_save(true);
-            t.backed_up(slot, world(from));
+            t.backed_up(slot, Worth::Built, world(from));
             assert_eq!(t.end_jump(to), to > f64::from(from));
             assert_eq!(t.left(Way::Last).and_then(|l| l.world), Some(world(back)), "{from} bis {to}");
         }
@@ -888,7 +1077,7 @@ mod tests {
             t.begin_jump(0.0, 1000.0);
             t.unmoved(end);
             t.end_jump(year);
-            assert_eq!((t.fresh(end), t.unsaved(end)), (same, !same), "Stand {state}, Jahr {year}");
+            assert_eq!((t.worth(end) == Worth::Fresh, t.unsaved(end)), (same, !same), "Stand {state}, Jahr {year}");
 
             let mut t = Tasks::default();
             t.meet(stand(1, 0), true, now);
@@ -896,7 +1085,7 @@ mod tests {
             t.begin_jump(0.0, 1000.0);
             t.unmoved(end);
             t.end_jump(year);
-            assert_eq!((t.fresh(end), t.unsaved(end)), (false, !same), "Stand {state}, Jahr {year}");
+            assert_eq!((t.worth(end), t.unsaved(end)), (Worth::Built, !same), "Stand {state}, Jahr {year}");
         }
     }
 
@@ -920,7 +1109,7 @@ mod tests {
                 0 => t.begin_jump(0.0, 100.0),
                 1 => t.begin_change(Change::Island(3)),
                 2 => t.begin_save(0.0),
-                3 => assert_eq!(t.begin_autosave(), 0),
+                3 => assert_eq!(t.begin_autosave(Worth::Built), Some(0)),
                 _ => t.leave(),
             }
             assert!(!t.autosave_due(stand(1, 3), at(20.0)), "neben etwas anderem: {what}");
@@ -950,7 +1139,7 @@ mod tests {
         t.meet(stand(1, 1), false, start);
         for k in 1..5 {
             assert!(t.autosave_due(stand(1, 2), at(k)));
-            t.begin_autosave();
+            t.begin_autosave(Worth::Built);
             assert!(t.autosaving());
             t.end_save(false);
             assert_eq!(t.autosave_failed(at(k)), k == 1);
@@ -1018,35 +1207,38 @@ mod tests {
     #[test]
     fn quitting_keeps_what_f5_does_not_have() {
         let mut t = Tasks::default();
-        assert!(t.order(false).is_empty());
-        t.begin_autosave();
-        assert_eq!(t.order(false), [0], "schreibt noch");
+        assert!(kept(&t).is_empty());
+        t.begin_autosave(Worth::Built);
+        assert_eq!(kept(&t), [0], "schreibt noch");
         t.begin_save(0.0);
         t.end_save(true);
-        assert_eq!(t.order(false), [0]);
+        assert_eq!(kept(&t), [0]);
         t.end_save(true);
-        assert!(t.order(false).is_empty(), "F5 ist jünger");
+        assert!(kept(&t).is_empty(), "F5 ist jünger");
         t.begin_save(0.0);
-        t.begin_autosave();
+        t.begin_autosave(Worth::Built);
         t.end_save(true);
         t.end_save(true);
-        assert_eq!(t.order(false), [0], "die Sicherung ist jünger");
+        assert_eq!(kept(&t), [0], "die Sicherung ist jünger");
         t.begin_save(0.0);
         t.lost(Failed::Save);
-        assert_eq!(t.order(false), [0], "F5 scheiterte");
+        assert_eq!(kept(&t), [0], "F5 scheiterte");
         // Ein Sprung sichert auf denselben Platz und macht ihn zum Rückweg.
-        assert_eq!(t.begin_backup(), 0);
+        assert_eq!(t.begin_backup(Worth::Built), 0);
         t.begin_jump(0.0, 100.0);
         t.end_save(true);
-        t.backed_up(0, world(1));
-        assert_eq!(t.order(false), [0], "mitten im Sprung");
+        t.backed_up(0, Worth::Built, world(1));
+        assert_eq!(kept(&t), [0], "mitten im Sprung");
         t.end_jump(100.0);
-        assert_eq!((t.left(Way::Last).map(|l| l.slot), t.order(false)), (Some(0), vec![0]));
-        assert_eq!(t.begin_autosave(), 1);
-        assert_eq!(t.order(false), [1], "die Welt nach dem Sprung enthält die davor");
-        let mut t = Tasks::default();
-        t.begin_backup();
-        assert_eq!((t.order(false), t.order(true)), (vec![0], vec![]), "von einer unberührten Insel");
+        assert_eq!((t.left(Way::Last).map(|l| l.slot), kept(&t)), (Some(0), vec![0]));
+        assert_eq!(t.begin_autosave(Worth::Built), Some(1));
+        assert_eq!(kept(&t), [1], "die Welt nach dem Sprung enthält die davor");
+        for (worth, stays) in [(Worth::Built, vec![(0, true)]), (Worth::Aged, vec![(0, false)]), (Worth::Fresh, vec![])]
+        {
+            let mut t = Tasks::default();
+            t.begin_backup(worth);
+            assert_eq!(t.order(), stays, "{worth:?}");
+        }
     }
 
     /// Drei offene Welten vom letzten Mal, zwei Wege: Die dritte wird nicht angeboten, aber auch nicht weggeräumt. Sie rückt
@@ -1056,13 +1248,13 @@ mod tests {
         let now = Instant::now();
         let start = || {
             let mut t = Tasks::default();
-            t.adopt(&[2, 0, 1], false);
+            t.adopt(&shaped(&[2, 0, 1]), false);
             t.meet(stand(1, 1), false, now);
             t
         };
         let slots = |t: &Tasks| [Way::Other, Way::Last].map(|way| t.left(way).map(|l| l.slot));
         let t = start();
-        assert_eq!((slots(&t), t.order(true)), ([Some(2), Some(0)], vec![2, 0, 1]), "wer nur hineinsieht");
+        assert_eq!((slots(&t), kept(&t)), ([Some(2), Some(0)], vec![2, 0, 1]), "wer nur hineinsieht");
         for (way, after) in [(Way::Other, [Some(1), Some(0)]), (Way::Last, [Some(2), Some(1)])] {
             let mut t = start();
             t.begin_change(Change::Rewind { way, running: false });
@@ -1071,23 +1263,23 @@ mod tests {
             assert_eq!(slots(&t), after, "{way:?}");
             // Gleich, was in der Welt noch geschieht: Dieser Weg bleibt, und niemand überschreibt ihn.
             for year in [100, 200] {
-                let slot = t.begin_backup();
+                let slot = t.begin_backup(Worth::Built);
                 t.begin_jump(year.into(), 100.0);
                 t.end_save(true);
-                t.backed_up(slot, World { island: 7, ..world(year) });
+                t.backed_up(slot, Worth::Built, World { island: 7, ..world(year) });
                 t.end_jump(f64::from(year) + 100.0);
                 assert_eq!(slots(&t)[0], after[0], "{way:?}");
-                assert!(t.order(false).contains(&after[0].unwrap()) && Some(slot) != after[0]);
+                assert!(kept(&t).contains(&after[0].unwrap()) && Some(slot) != after[0]);
             }
         }
-        let mut t = start();
-        assert_eq!(t.begin_autosave(), 1, "die Startinsel braucht einen Platz");
-        assert_eq!(t.order(false), [1, 2, 0]);
-        // Ein freier Platz geht vor.
+        // Ein freier Platz geht vor, dann weicht die letzte, aber keiner Insel, auf der nur Zeit verging.
         let mut t = Tasks::default();
-        t.adopt(&[2, 1, 0], false);
-        t.last = None;
-        assert_eq!((t.begin_autosave(), t.order(false)), (1, vec![1, 2, 0]));
+        t.adopt(&shaped(&[2, 0, 1]), false);
+        assert_eq!((t.begin_autosave(Worth::Built), kept(&t)), (Some(3), vec![3, 2, 0, 1]));
+        let mut t = Tasks::default();
+        t.adopt(&shaped(&[2, 0, 1, 3]), false);
+        assert_eq!((t.begin_autosave(Worth::Aged), t.worth_keeping(Worth::Aged, true)), (None, false));
+        assert_eq!((t.begin_autosave(Worth::Built), kept(&t)), (Some(3), vec![3, 2, 0, 1]));
     }
 
     /// Bauen, springen, weiterbauen, „Zurück ins Jahr …“, und das Fenster schließt: Die Welt nach dem Sprung ist die
@@ -1102,22 +1294,22 @@ mod tests {
             if island {
                 exchange(&mut t, Change::Island(3), (1337, 1), (3, stand(2, 2)), now);
             }
-            let before = t.begin_backup();
+            let before = t.begin_backup(Worth::Built);
             t.begin_jump(1.0, 1000.0);
             t.end_save(true);
-            t.backed_up(before, World { island: 3, ..world(1) });
+            t.backed_up(before, Worth::Built, World { island: 3, ..world(1) });
             assert!(t.end_jump(1001.0));
             exchange(&mut t, last, (3, 1001), (3, stand(3, 9)), now);
             let after = t.left(Way::Last).unwrap().slot;
             let far = t.left(Way::Other).map(|l| l.slot);
-            assert_eq!((far.is_some(), t.order(false)), (island, [before, after].into_iter().chain(far).collect()));
+            assert_eq!((far.is_some(), kept(&t)), (island, [before, after].into_iter().chain(far).collect()));
         }
         // Wer nur hineinsieht, verliert keine der beiden vom letzten Mal, und die jüngere bleibt die erste.
         let mut t = Tasks::default();
-        t.adopt(&[1, 2], false);
-        assert_eq!(t.order(true), [1, 2]);
-        t.begin_autosave();
-        assert_eq!(t.order(false), [0, 1, 2]);
+        t.adopt(&shaped(&[1, 2]), false);
+        assert_eq!(kept(&t), [1, 2]);
+        t.begin_autosave(Worth::Built);
+        assert_eq!(kept(&t), [0, 1, 2]);
     }
 
     /// Eine Welt, die der Spielstand auch hat, nimmt keiner anderen den Platz. Das gilt nur, bis das nächste F5 hinausgeht:
@@ -1132,16 +1324,16 @@ mod tests {
         t.secured(stand(1, 2), now);
         assert!(t.filed(stand(1, 2)) && !t.filed(stand(1, 3)));
         t.begin_change(Change::Island(3));
-        let slot = t.begin_backup();
+        let slot = t.begin_backup(Worth::Built);
         t.end_save(true);
-        t.backed_up(slot, World { filed: true, ..world(2) });
+        t.backed_up(slot, Worth::Built, World { filed: true, ..world(2) });
         t.meet(stand(2, 4), false, now);
         assert_eq!(t.end_change(3).unwrap().back, Some(Way::Other));
-        assert!(t.order(false).is_empty());
+        assert!(kept(&t).is_empty());
         t.begin_save(0.0);
-        assert_eq!(t.order(false), [slot], "das F5 der neuen Insel ersetzt sie gerade");
+        assert_eq!(kept(&t), [slot], "das F5 der neuen Insel ersetzt sie gerade");
         assert!(!t.saving_backup(), "ihr Rang muss auf die Platte, bevor der Spielstand ersetzt ist");
-        t.begin_autosave();
+        t.begin_autosave(Worth::Built);
         assert!(t.saving_backup());
     }
 
@@ -1151,9 +1343,9 @@ mod tests {
         for done in [true, false] {
             let load = Change::Load { running: true };
             let mut t = Tasks::default();
-            let slot = t.begin_autosave();
+            let slot = t.begin_autosave(Worth::Built).unwrap();
             t.begin_change(load);
-            assert_eq!(t.begin_backup(), slot);
+            assert_eq!(t.begin_backup(Worth::Built), slot);
             assert!(t.autosaving() && !t.backing_up() && !t.saving_game());
             t.end_save(done);
             assert_eq!(
@@ -1162,12 +1354,12 @@ mod tests {
                 "die eigene Sicherung zählt"
             );
             t.end_save(true);
-            t.backed_up(slot, world(1));
+            t.backed_up(slot, Worth::Built, world(1));
             assert_eq!(t.change_due(), Some(load));
 
             let mut t = Tasks::default();
-            t.begin_autosave();
-            t.begin_backup();
+            t.begin_autosave(Worth::Built);
+            t.begin_backup(Worth::Built);
             t.begin_jump(0.0, 100.0);
             assert!(!t.backing_up(), "die Antwort gehört nicht zum Sprung");
             t.end_save(done);
@@ -1178,7 +1370,7 @@ mod tests {
     /// Der Eintrag nennt, wohin es geht, und die Sicherungen der letzten Sitzungen überschreibt niemand.
     #[test]
     fn the_way_back_says_where_it_leads() {
-        let left = Left { slot: 0, world: Some(world(1200)), past: true };
+        let left = Left { slot: 0, worth: Worth::Built, world: Some(world(1200)), past: true };
         for (island, year, label) in [
             (1337, 2200.0, "Zurück ins Jahr 1.200"),
             (1337, 1200.0, "Zurück ins Jahr 1.200"),
@@ -1188,10 +1380,10 @@ mod tests {
             assert_eq!(left.label(Way::Last, island, year), label);
         }
         let mut t = Tasks::default();
-        t.adopt(&[2, 0, 1], false);
+        t.adopt(&shaped(&[2, 0, 1]), false);
         let ways = [(Way::Last, "Zur Sicherung davor".into()), (Way::Other, "Zur Sicherung vom letzten Mal".into())];
         assert_eq!(t.ways(1337, 0.0), ways);
-        assert_eq!(t.begin_backup(), 1);
+        assert_eq!(t.begin_backup(Worth::Built), 3);
     }
 
     /// Die Sitzung beginnt mit einer Insel, auch wenn ein Spielstand daliegt. Den kennt sie erst, wenn sie ihn lud oder
@@ -1239,18 +1431,18 @@ mod tests {
         let mut t = Tasks::default();
         t.begin_save(0.0);
         t.begin_change(load);
-        let slot = t.begin_backup();
+        let slot = t.begin_backup(Worth::Built);
         assert_eq!((t.lost(Failed::Save), t.change()), (Some(true), None));
         t.begin_change(load);
-        assert_eq!(t.begin_backup(), slot);
+        assert_eq!(t.begin_backup(Worth::Built), slot);
         t.end_save(true);
-        t.backed_up(slot, world(1));
+        t.backed_up(slot, Worth::Built, world(1));
         assert_eq!((t.change_due(), t.left(Way::Last)), (None, None), "die eigene Sicherung steht noch aus");
         t.lost(Failed::Save);
         assert!(t.free() && t.left(Way::Last).is_none());
-        t.begin_backup();
+        t.begin_backup(Worth::Built);
         t.end_save(true);
-        t.backed_up(slot, world(1));
+        t.backed_up(slot, Worth::Built, world(1));
         assert_eq!((t.left(Way::Last), t.left(Way::Other)), (None, None), "„Zurück“ führt in die Welt, in der man ist");
     }
 
@@ -1361,7 +1553,7 @@ mod tests {
             t.leave();
             assert_eq!(t.exit(), Exit::Save);
             t.begin_save(0.0);
-            t.begin_backup();
+            t.begin_backup(Worth::Built);
             t.end_save(game);
             t.end_save(!game);
             assert_eq!(t.exit(), exit, "Spielstand geschrieben: {game}");

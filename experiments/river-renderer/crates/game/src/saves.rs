@@ -11,12 +11,12 @@ pub fn file() -> PathBuf {
     folder(|v| std::env::var_os(v).filter(|v| !v.is_empty())).join("welt.rsworld")
 }
 
-/// Plätze für Sicherungen: zwei, zu denen es zurückgeht, und einer für die Welt im Bild.
-pub const SLOTS: usize = 3;
+/// Plätze für Sicherungen: zwei, zu denen es zurückgeht, einer für die Welt im Bild und einer für eine, die wartet.
+pub const SLOTS: usize = 4;
 
 /// Eine Sicherung neben dem Spielstand und im selben Format. Was auf welchem Platz liegt, weiß `Tasks`.
 pub fn back(file: &Path, slot: usize) -> PathBuf {
-    file.with_file_name(["zurueck-a.rsworld", "zurueck-b.rsworld", "zurueck-c.rsworld"][slot])
+    file.with_file_name(["zurueck-a.rsworld", "zurueck-b.rsworld", "zurueck-c.rsworld", "zurueck-d.rsworld"][slot])
 }
 
 /// Der Spielstand, den das letzte F5 über einen fremden ersetzte.
@@ -55,24 +55,30 @@ pub fn settle(file: &Path, done: bool) -> bool {
     std::fs::rename(aside(file), former(file)).is_ok()
 }
 
-/// Die Plätze, auf denen frühere Sitzungen Sicherungen ließen, die jüngste zuerst: Sie entstand aus der Welt, in der der
-/// Spieler zuletzt war. Was dort keinen Rang mehr hatte ([`rank`]), fehlt.
-pub fn left(file: &Path) -> Vec<usize> {
+/// Die Plätze, auf denen frühere Sitzungen Sicherungen ließen, die wichtigste zuerst, und ob ein Strich sie formte
+/// ([`rank`]). Eine ohne Rang entstand gerade erst, aus der Welt im Bild. Was keinen mehr hatte, fehlt.
+pub fn left(file: &Path) -> Vec<(usize, bool)> {
     let written = |slot| Some((std::fs::metadata(back(file, slot)).ok()?.modified().ok()?, slot));
     let mut all: Vec<_> = (0..SLOTS).filter_map(written).filter(|(at, _)| *at > UNIX_EPOCH).collect();
     all.sort_by(|a, b| b.cmp(a));
-    all.into_iter().map(|(_, slot)| slot).collect()
+    all.into_iter().map(|(at, slot)| (slot, at > UNIX_EPOCH + UNTOUCHED)).collect()
 }
+
+/// Sicherungen von Inseln, auf denen nur Zeit verging, tragen ein Datum vor diesem, die geformten die Uhrzeit.
+const UNTOUCHED: Duration = Duration::from_secs(365 * 24 * 3600);
 
 /// Hält den Rang der Plätze (`Tasks::order`) in der Dateizeit fest. So findet der nächste Start nach einem Absturz
 /// dasselbe vor wie nach dem Beenden, auch wenn die wichtigere Datei die ältere ist. Eine Sicherung, die danach kommt,
 /// ist von selbst die jüngste.
-pub fn rank(file: &Path, order: &[usize]) {
+pub fn rank(file: &Path, order: &[(usize, bool)]) {
     // Auch der erste liegt etwas zurück: Die Uhr der Dateien geht einige Millisekunden nach.
     let now = SystemTime::now();
     for slot in 0..SLOTS {
-        let place = order.iter().position(|s| *s == slot);
-        let at = place.map_or(UNIX_EPOCH, |k| now - Duration::from_secs(10 * (k as u64 + 1)));
+        let place = order.iter().position(|(s, _)| *s == slot);
+        let at = place.map_or(UNIX_EPOCH, |k| {
+            let youngest = if order[k].1 { now } else { UNIX_EPOCH + UNTOUCHED };
+            youngest - Duration::from_secs(10 * (k as u64 + 1))
+        });
         // Auf manchen Plätzen liegt nichts.
         let _ = File::options().write(true).open(back(file, slot)).and_then(|f| f.set_modified(at));
     }
@@ -94,14 +100,19 @@ pub fn claim(file: &Path) -> Option<File> {
 }
 
 /// Geschrieben wird neben das Ziel, erst ganz am Ende umbenannt (`WorldSnapshot.write`). Stirbt das Spiel dabei, bleibt
-/// das Bruchstück liegen, bis zu 100 MB und unsichtbar. Nur aufrufen, wem der Ordner gehört ([`claim`]).
+/// das Bruchstück liegen, bis zu 100 MB: unter Linux als `.dat.nosync…`, unter macOS als `welt.rsworld.sb-…`. Nur
+/// aufrufen, wem der Ordner gehört ([`claim`]).
 pub fn sweep(file: &Path) {
+    let targets = (0..SLOTS).map(|slot| back(file, slot)).chain([file.into()]);
+    let mac: Vec<_> = targets.filter_map(|f| Some(format!("{}.sb-", f.file_name()?.display()))).collect();
     let ours = |path: &Path| {
         let mut start = [0; 8];
         File::open(path).and_then(|mut f| f.read_exact(&mut start)).is_ok() && start == *b"RIVERSIM"
     };
     for entry in file.parent().and_then(|dir| dir.read_dir().ok()).into_iter().flatten().flatten() {
-        if entry.file_name().as_encoded_bytes().starts_with(b".dat.nosync") && ours(&entry.path()) {
+        let name = entry.file_name();
+        let begins = |with: &str| name.to_string_lossy().starts_with(with);
+        if mac.iter().any(|start| begins(start)) || begins(".dat.nosync") && ours(&entry.path()) {
             let _ = std::fs::remove_file(entry.path());
         }
     }
@@ -144,24 +155,26 @@ mod tests {
         std::fs::write(&file, "Spielstand").unwrap();
         assert!(left(&file).is_empty());
         let now = SystemTime::now();
+        let slots = || left(&file).into_iter().map(|(slot, _)| slot).collect::<Vec<_>>();
         let cases: [(_, _, &[usize]); 4] = [(1, 60, &[1]), (0, 30, &[0, 1]), (2, 40, &[0, 2, 1]), (1, 10, &[1, 0, 2])];
         for (slot, ago, all) in cases {
             let written = std::fs::File::create(back(&file, slot)).unwrap();
             written.set_modified(now - Duration::from_secs(ago)).unwrap();
-            assert_eq!(left(&file), all);
+            assert_eq!(slots(), all);
         }
         // Der Rang zählt mehr als das Alter, und wer keinen hat, wird nicht mehr angeboten.
-        for order in [&[2, 0, 1][..], &[0, 2], &[1], &[]] {
+        for order in [&[(2, true), (0, true), (1, false)][..], &[(0, true), (2, false)], &[(1, false), (2, false)], &[]]
+        {
             rank(&file, order);
             assert_eq!(left(&file), order);
         }
         // Eine neue Sicherung steht vorn, auch bevor sie einen Rang bekommt.
-        rank(&file, &[0, 2]);
+        rank(&file, &[(0, true), (2, false)]);
         std::fs::write(back(&file, 1), "neu").unwrap();
-        assert_eq!(left(&file), [1, 0, 2]);
+        assert_eq!(left(&file), [(1, true), (0, true), (2, false)]);
         std::fs::remove_file(back(&file, 0)).unwrap();
-        rank(&file, &[0, 2, 1]);
-        assert_eq!(left(&file), [2, 1], "eine fehlt");
+        rank(&file, &[(0, true), (2, true), (1, true)]);
+        assert_eq!(slots(), [2, 1], "eine fehlt");
         assert_eq!(std::fs::read_to_string(back(&file, 1)).unwrap(), "neu");
         std::fs::remove_dir_all(folder).unwrap();
     }
@@ -232,13 +245,17 @@ mod tests {
             ("zurueck-a.rsworld", world),
             (".dat.nosync3CFFEB.mpl6Pd", world),
             (".dat.nosync3D0019.RUA3gi", "etwas Fremdes"),
+            ("welt.rsworld.sb-5f0c1a2b-Xq7", world),
+            ("zurueck-d.rsworld.sb-5f0c1a2b-Zz1", ""),
+            ("notizen.txt.sb-5f0c1a2b-Aa2", world),
         ] {
             std::fs::write(folder.join(name), text).unwrap();
         }
         sweep(&file);
         let mut left: Vec<_> = folder.read_dir().unwrap().map(|e| e.unwrap().file_name()).collect();
         left.sort();
-        assert_eq!(left, [".dat.nosync3D0019.RUA3gi", "welt.rsworld", "zurueck-a.rsworld"]);
+        let stays = [".dat.nosync3D0019.RUA3gi", "notizen.txt.sb-5f0c1a2b-Aa2", "welt.rsworld", "zurueck-a.rsworld"];
+        assert_eq!(left, stays);
         std::fs::remove_dir_all(folder).unwrap();
     }
 
