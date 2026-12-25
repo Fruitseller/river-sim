@@ -691,8 +691,8 @@ Wächter: `RibbonUphillTests` (Kunstwelt mit Rücken quer zur Linie; vor dem
 Fix 23 Kantenpaare bis 0,0275 über dem Spiegel stromauf sichtbar).
 
 Der Fix versteckt nur das Band. Das Erben des Abflusses in
-`refreshBeltDischarge` gibt es seit #187 nicht mehr (§ Gürtel und Entwässerung:
-Avulsion). Rohe Bänder steigen stellenweise weiter an, `fadeUphill` bleibt nötig.
+`refreshBeltDischarge` läuft in der Produktion seit #187 nicht mehr (§ Gürtel und
+Entwässerung: Avulsion). Rohe Bänder steigen stellenweise weiter an, `fadeUphill` bleibt nötig.
 
 Nachtrag 2026-11-06 (Befund des Eigners, Seed 1337 / Jahr 532: „die Arme
 breiten sich aus, aber teilweise wird kein Wasser gerendert"): das
@@ -769,6 +769,9 @@ gräbt den Bezug auf den tiefsten Bezug stromauf, wenn der Anstieg höchstens
 35 → 47 %, ≤ 6 Zellen 58 → 71 %) und hält die Kennzahlen am ehesten
 (verfehlt: λ 1337 im zweiten Fenster 7,4, Altarme 42 im zweiten Fenster 1,9,
 Asymmetrie 20 im ersten 1,77).
+
+Seit 2026-11-06 läuft ein Schwellen-Schnitt in anderer Bauform: Er misst am
+Wasserspiegel statt an der Sohle stromauf (`meanderBeltSillCutDepths`, Nachtrag oben).
 
 Folgerung: die Ursache war die fehlende Kopplung von Gürtel und
 D8-Entwässerung, nicht die Abfluss-Regel allein. Gelöst in § Gürtel und
@@ -1899,8 +1902,9 @@ Der Eigner hat den Stand `442eed1` abgenommen. Zwei Messwerte von damals:
 
 - Der Sim-Schritt kostete 1,125-mal so viel wie vor #174 (Grenze 1,15, zehn Paare, M4 Max).
 - Die Aue war mit Gürtel 3 bis 8 % rauer als ohne (Punkt 14, Tieflandzellen abseits von Gerinne und
-  offenem Wasser). Die Schwellen-Kappung hebt den Wert seither etwas (Nachtrag 2026-11-07). Das sind die Bänke und Scroll-Rippen, die
-  Punkt 20 verlangt; der Eigner hat sie so angenommen.
+  offenem Wasser). Das sind die Bänke und Scroll-Rippen, die Punkt 20 verlangt; der Eigner hat sie
+  so angenommen. Die Kennzahl des Wächters (Tiefland mit Gerinne) stieg mit der Schwellen-Kappung
+  meist um 1 bis 10 % (Nachtrag 2026-11-07).
 
 Die Tabelle je Abnahmepunkt steht in `9b200936`.
 
