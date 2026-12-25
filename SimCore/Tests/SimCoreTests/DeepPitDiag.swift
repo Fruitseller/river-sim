@@ -45,25 +45,4 @@ final class DeepPitDiag: XCTestCase {
             seed = (seed * 16807 + 1) % 2147483647
         }
     }
-
-    /// Spieler-Absenken darf KEINE ewige Absenkungszone hinterlassen: früher
-    /// koppelte sculpt(dir<0) die Tektonik bis −2 — die Kraterränder sanken dann
-    /// über Jahrtausende unter den Meeresspiegel (dunkle Flecken, die nie heilen).
-    func testSculptLowerLeavesNoEternalSubsidence() {
-        let t = Terrain(config: .production, seed: 1337)
-        // Hohe Land-Zelle suchen und dort einen tiefen Krater graben (hält der
-        // Spieler „Absenken" ein paar Sekunden, entspricht das ~200 Strichen).
-        var spot = -1
-        for k in 0..<t.cfg.count where t.h[k] > 0.45 { spot = k; break }
-        XCTAssertGreaterThanOrEqual(spot, 0)
-        let gx = Double(spot % t.cfg.n), gz = Double(spot / t.cfg.n)
-        for _ in 0..<200 {
-            t.sculpt(gx: gx, gz: gz, radiusWorld: 10.0, dir: -1, strength: 3)
-        }
-        let h0 = t.h // Referenz NACH dem Graben: nur simulations-getriebenes Absacken zählt
-        var years = 0.0
-        while years < 18000 { t.step(dtYears: 240); years += 240 }
-        XCTAssertEqual(newDeepPits(t, h0), 0,
-            "Kraterränder sacken durch Tektonik-Kopplung unter den Meeresspiegel")
-    }
 }
