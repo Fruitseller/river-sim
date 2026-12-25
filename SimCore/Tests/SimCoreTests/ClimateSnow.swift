@@ -140,7 +140,7 @@ final class ClimateSnow: XCTestCase {
     ///
     /// **Seit dem Gletscher (Issue #35) ist die geerbte Drift rund doppelt so
     /// groß**, deshalb steht die Schranke auf 30 %. Derselbe Lauf, Eis an gegen
-    /// Eis aus (`docs/glacier-measurements.md` §H):
+    /// Eis aus:
     ///   Eis an : 0.00185/0.00218/0.00173 · Rampe 0.00367/0.00466/0.00353
     ///   Eis aus: 0.00224/0.00251/0.00226 · Rampe 0.00457/0.00515/0.00456
     /// also 20.6 % / 24.2 % gegen 10.8 % / 11.5 %. Drei Gründe, warum das eine
@@ -153,7 +153,7 @@ final class ClimateSnow: XCTestCase {
     ///    ist Streuung um die Maske herum — eine Zelle fällt über oder unter die
     ///    Firn-Grenze —, kein Trend über die Schrittweite.
     /// 3. Der Gletscher hat seinen eigenen Framerate-Wächter mit eigenen
-    ///    Schranken (`Glacier.testIceIsFramerateIndependent`: Eismasse 15 %).
+    ///    Schranken (`Glacier.testIceIsFramerateIndependent`: Eismasse 3 %).
     /// Die GRENZE (`snowStart`) driftet weiterhin gar nicht — sie steht mit Eis
     /// über alle drei Schrittweiten bit-gleich auf 0.5697.
     func testSnowThroughFullStepsIsDtInvariant() {

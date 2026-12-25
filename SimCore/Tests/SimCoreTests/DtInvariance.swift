@@ -7,7 +7,7 @@ import XCTest
 /// Ergebnis liefern: der Echtzeit-Zeitraffer (viele winzige Schritte je Frame)
 /// und der `+10.000 Jahre`-Sprung sind derselbe Vorgang. Vier Ursachen liefen
 /// dem zuwider; alle sind behoben, jede hat unten ihren eigenen, engen Wächter
-/// (Messreihen: `docs/dt-invariance-measurements.md`):
+/// (nur die Überfüll-Zugabe in 4 nicht; Messreihen: `docs/dt-invariance-measurements.md`):
 ///
 /// 1. `wavePass` war eine ZÄHLSCHLEIFE (`max(1, min(24, dt/100))`) statt einer
 ///    Rate → `testWaveErosionIsFramerateIndependent`.
@@ -19,12 +19,15 @@ import XCTest
 ///    Schritt-Zähler statt an der Zahl emittierter Tropfen →
 ///    `testDropletStreamIsChunkingInvariant`.
 /// 4. Depositions-Deckel in `meanderStamp` (Carve, Prallhang/Gleithang) galten
-///    JE SCHRITT statt je Zeit → `testStepCapsAreRates`. Der Deckel in
-///    `braidPass` bleibt dagegen in seiner kalibrierten Form (s. unten).
+///    JE SCHRITT statt je Zeit → `testStepCapsAreRates`. Auch die
+///    Überfüll-Zugabe in `braidPass` (0.005 je Schritt) hing am Schritt: Seit
+///    2026-08-10 steht dort die feste Obergrenze `hf + SimConfig.braidDeltaCeiling`,
+///    ohne eigenen dt-Wächter; die Form prüft `BraidPassTests` (Messtabelle samt
+///    verworfenen Höhen in docs §2.4).
 ///
 /// **Was bewusst NICHT behoben ist** (und deshalb die weiten Schranken des
-/// Produktionspfad-Wächters erklärt) — beides in
-/// `docs/dt-invariance-measurements.md` §5 einzeln ausgemessen:
+/// Produktionspfad-Wächters erklärt), ausgemessen in
+/// `docs/dt-invariance-measurements.md` §5 und §6:
 ///
 /// - **Operator-Splitting-Drift** (laut Issue-Zuschnitt ausgenommen): das
 ///   Abflussfeld (`hf`, `receiver`, `streamMap`) wird nur EINMAL je Schritt
@@ -33,15 +36,9 @@ import XCTest
 ///   0.2 Tropfen/Jahr auf 2.3 %, bei den 2.0 der Produktion auf 29 %.
 /// - **See-Kern-Gate** der Pfützen-Verlandung (`puddleLakeCoreCells`): eine
 ///   binäre Klassifikation je Schritt (s. `testDrainageIsFramerateIndependent…`).
-/// - Die **beiden Deckel in `braidPass`** bleiben in ihrer kalibrierten Form:
-///   der Scour-Deckel bei festen 0.5 je Schritt (als Rate gräbt er den Boden
-///   abflussloser Becken tiefer — Playa-Fläche >100 → 35 Zellen) und die
-///   Überfüll-Zugabe bei 0.005 je Schritt. Für Letztere sind FÜNF
-///   dt-invariante Ersatzformen gemessen; jede kippt einen anderen
-///   kalibrierten #11/#12-Wächter, und keine der nötigen Höhen ist physikalisch
-///   begründet (Tabelle in docs §2.4). Die Becken reagieren so empfindlich,
-///   weil ihre Hypsometrie flach ist: ein Millimeter Bilanz-Pegel bewegt
-///   hunderte Zellen Wasserfläche.
+/// - Der **Scour-Deckel in `braidPass`** bleibt bei festen 0.5 je Schritt: Als
+///   Rate gräbt er den Boden abflussloser Becken tiefer (Playa-Fläche
+///   >100 → 35 Zellen).
 final class DtInvariance: XCTestCase {
 
     // MARK: - Kennzahlen

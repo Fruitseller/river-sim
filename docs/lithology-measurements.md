@@ -68,7 +68,7 @@ dieselbe Kennzahl geschickt wurde. Er *muss* 1.0 liefern; tat er zunächst nicht
 | lokal gepaart, geometrisch (**verwendet**) | **1.163** | **1.052** |
 
 (Die ersten drei Zeilen wurden während der Entwicklung gemessen, vor dem
-Bit-Identitäts-Fix in `Hydraulic.dig` — s. §E; der verschiebt den Referenzarm um
+Bit-Identitäts-Fix in `Hydraulic.dig` (Grund am Code); der verschiebt den Referenzarm um
 ~0.007. Die Reihenfolge und die Größenordnung der Verzerrung sind davon unberührt.)
 
 *Ursache 1 (räumliche Klumpung):* die Provinz-Komponente klumpt die Härteklassen
@@ -122,53 +122,18 @@ bit-identisch. Zusätzlich: `lithContrast = 0` ist **bit-identisch** zu
 `lithologyEnabled = false` (Generierung und nach 3000 Jahren, `h` und `rock`) — die
 Grundlage aller A/B-Messungen hier.
 
-## D. Rendering
-
-`SimNode.terrainColorBytes` färbt die Bänder großräumig; der A-Kanal von
-`terrainSurfaceBytes` reicht dieselbe Härte zusätzlich an `terrain.gdshader`.
-Freier Fels zeigt sie dort als höhengebundene Schichtflächen mit eigener Körnung
-und Rauheit. Biom, Schnee und Eis überdecken die Geologie weiterhin.
-
 ## E. Rückwirkung auf bestehende Wächter
 
 Das Feld ist in Produktion **an** — damit läuft jeder Wächter, der die
-Produktionsdefaults fährt, auf variablem Gestein. Vier Tests haben dabei angeschlagen;
-Diagnose und Behandlung:
+Produktionsdefaults fährt, auf variablem Gestein. Zwei Stellen haben dabei angeschlagen:
 
-**1. `Hydraulic.dig` war nicht bit-identisch (echter Bug, gefixt).** Der erste Entwurf
-rechnete `h -= take + bed` statt `h -= d`. Bei uniformem Gestein ist
-`take + (d − take)` in IEEE-754 **nicht** bit-genau `d` — der Braiding-A/B (30k Jahre,
-16 Seeds) driftete dadurch selbst mit abgeschaltetem Feld weg (Bank-Fläche 185/104
-statt 132/119). Der Faktor wird jetzt **vor** dem unveränderten Ablauf auf `amount`
-gerechnet und nur angefasst, wenn er ≠ 1 ist. Gegengeprüft gegen einen sauberen
-`main`-Worktree: mit ausgepinntem Feld liefert der Braiding-Wächter exakt die
-`main`-Zahlen (132/119, Seeds 8:2, Inseln 61/42, Splits 3379/3132).
+**`testBraidingBuildsBars`** riss an der Seed-Mehrheit (7 : 6 statt 8 : 2), obwohl der
+Pass nicht schwächer wurde: der Bank-Flächen-Kontrast stieg mit Feld von 1.11× auf 1.67×
+(16 Seeds, 30k Jahre, Stand #12; beim Umbau in #279 nachgemessen 1.33× und 1.48× bei 7 : 7 und
+10 : 4 Seeds). Seit Issue #279 vergleicht der Wächter eine Gabel statt zweier
+Langläufe und läuft mit Gesteinsfeld, s. `docs/endorheic-evaporation-measurements.md` §F.
 
-**2. `testBraidingBuildsBars` (Seed-Mehrheit 7:6 statt ≥ Abstand 3).** Gemessen, 16
-Seeds, 30k Jahre:
-
-| Arm | Bank-Fläche an/aus | Seeds dafür:dagegen | Inseln | Splits |
-| --- | --- | --- | --- | --- |
-| uniformes Gestein | 132 / 119 (1.11×) | 8 : 2 | 61 / 42 | 3379 / 3132 |
-| mit Lithologie | 177 / 106 (1.67×) | 7 : 6 | 61 / 51 | 3570 / 3064 |
-
-Der Pass wird also **nicht** schwächer — der Bank-Flächen-Kontrast steigt sogar. Was
-reißt, ist die geforderte Seed-Mehrheit: die Bank-Fläche hängt an der Bett-Tiefe des
-Reaches, und mit variablem Gestein liegen die Braid-Reaches je Seed in unterschiedlich
-hartem Fels. Behandlung wie beim Wasserhaushalt in #11: der Wächter **pinnt das Feld
-aus** (`cOn.lithologyEnabled = false`) und trägt die Messung im Kommentar.
-
-**Nachtrag Issue #279: der Pin ist weg.** Der Wächter vergleicht keine zwei
-Langläufe mehr, sondern gabelt die Welt ohne Pass und lässt beide Arme aus
-demselben Zustand 8000 Jahre laufen. Mit Gesteinsfeld und Verdunstung misst er
-auf den 16 Seeds Inseln 443 / 237 (1.87×, Seeds 12 : 1), Bank-Fläche 1172 / 656,
-Splits auf 16 von 16 Seeds. Die Tabelle oben ist auf dem heutigen Stand nicht
-mehr reproduzierbar: Bank-Fläche uniform 272 / 204 bei Seeds 7 : 7, mit Feld
-341 / 230 bei 10 : 4 (Inseln 94 / 64 bei 7 : 3 bzw. 117 / 70 bei 12 : 2).
-Tabellen, Schranken und Mutationsproben:
-`docs/endorheic-evaporation-measurements.md` §F.
-
-**3./4. `EndorheicEvaporation.testDriedBedIsRenderedAsPlaya` und
+**`EndorheicEvaporation.testDriedBedIsRenderedAsPlaya` und
 `testBasinLevelIsRateLimited` (inzwischen gelöscht).** Beide prüften die #11-Mechanik am *größten* abflusslosen
 Becken von Seed 1337 bei n=256 — und welches Becken das ist, entscheidet die Lithologie
 mit. Gemessen (κ=6, 10×200 Jahre, an gegen aus):
@@ -225,8 +190,6 @@ Kruste. `an ≥ aus` steht also auf beiden 1 gegen 1 und hängt an diesem einen 
   `lithDip`, `lithWarp`, `lithProvinceMix` und `lithContrast` (0.3/0.9). Die Werte
   kommen aus der Geometrie (Bankzahl über die Reliefspanne) und der Physik, nicht aus
   einer Messreihe.
-* **Screenshot:** Stand dieses PRs siehe PR-Beschreibung — die GDExtension musste dafür
-  aus leerem `.build` gebaut werden (auf diesem Linux-Host 20+ min).
 * **Schichtstufen-Rückverlegung nicht direkt gemessen.** Belegt ist der Steigungs-
   Kontrast; die *Wanderung* einer Stufenkante (Rückverlegungsrate in Zellen/10k Jahre)
   wäre die schärfere Kennzahl.

@@ -113,8 +113,7 @@ mit Zellen von 156 m. Festgelegt ist jetzt (Kommentar im Kopf von `SimConfig`):
 Gipfelhöhe (~2400 m) und Einzugsgebiete (bis ~1200 km²) zusammen. Mit 100 m je
 Welteinheit wäre ein Einzugsgebiet von 2000 Zellen 0,5 km² groß und trotzdem
 60 m breit gemalt. Die Darstellung (`heightScale` 24) ist im festgelegten Maßstab
-6-fach überhöht; die Render-Kommentare mit „1 Einheit ≈ 100 m" (`CanopyRender`,
-`ReliefRender`) beschreiben den Bildeindruck.
+6-fach überhöht.
 
 Für ω setzt die Messung zusätzlich eine Bankvoll-Spende von 1 m³/s je km² und
 D50 = 20 mm an (van-den-Berg-Schwelle ω_v = 900·D50^0,42 ≈ 174 W/m²). Vom Maßstab
@@ -158,11 +157,6 @@ P(S mäandrierend < S gerade) = 0,49, gegen „gewunden, fest" 0,28. Mobil gedec
 Gefälle 6,8 %. Je ω_v-Dekade (alle Seeds und Jahre): 1–10 W/m² 4 Abschnitte,
 10–100 W/m² 31, 100–1000 W/m² 200, ab 1000 W/m² 74, keiner davon verzweigt.
 
-Eine frühere Fassung dieser Tabelle (Review zu PR #301) meldete noch zwei
-verzweigte Abschnitte (Seed 1337 Zelle 267/336, Seed 42 282/270, Fadenzahl
-1,53/1,55). Die beiden waren Zubringer bzw.
-Nachbarläufe im Querschnitt, getrennt durch einen Talrücken; seit Fäden ein
-eigenes D8-Einzugsgebiet unter der Schwelle haben müssen, sind beide gerade.
 Zwei Zwischenstände der Sinuosität sind verworfen: das 10/90-%-Quantil der
 Knotenindizes (23 Mäander) schnitt bei acht Abschnitten echte Kreuzungen eines
 schlingenden Laufs ab, der größte lückenlose Knotenblock (10 Mäander) tat das
@@ -189,14 +183,10 @@ D8-Läufe auf flachem Boden, ohne Rücken dazwischen.
 
 ### Erste Fassung (ohne Bank-Kriterium)
 
-Die erste Fassung zählte jede Lücke als Trennung und rechnete ω noch mit der
-gemalten Breite (heute ω_sim). Sie fand 25 verzweigte Abschnitte mit Median
-S = 1,0 %, ω_sim = 16 W/m², D = 3,2 m gegen S = 1,6 %, ω_sim = 24 W/m²,
-D = 7,5 m bei den geraden. AUC verzweigt gegen den Rest, gepoolt: ω_sim 0,36,
-Leopold-Wolman 0,38, S 0,40, W/D 0,58, niedriger Bewuchs 0,45. Die maßstabsfreien
-Werte (S, Leopold-Wolman) zeigen die verkehrte Richtung auch ohne die Breite:
-`areaMFD` verteilt den Abfluss gerade auf flachen, seichten Strecken auf mehrere
-Nachbarn. Mit Bank- und Laufkriterium verschwinden alle 25 Fälle.
+Verworfen. Sie zählte jede Lücke als Trennung und fand 25 verzweigte Abschnitte, aber auf den
+flacheren Strecken (Median S 1,0 % gegen 1,6 % bei den geraden; AUC S 0,40, Leopold-Wolman 0,38,
+niedriger Bewuchs 0,45). Gerade dort verteilt `areaMFD` den Abfluss auf mehrere Nachbarn. Mit
+Bank- und Laufkriterium verschwinden alle 25.
 
 ## Wo Sim und Vorhersage auseinanderliegen
 
@@ -270,8 +260,8 @@ Bänke, oder hält ihn ein Gate oder ein Deckel auf? Reine Messung, keine
 Physik-Änderung: `simperf --hash` gibt auf `main` und auf dem Branch denselben
 Wert `95cf93ca1b40985c` (ein Fingerabdruck des Zustands, keine Commit-ID; auf
 dem M4-Max-Referenz-Mac, gemessen auf dem Branch vor und nach dem Umbau zu
-benannten Konstanten). Änderungen im Sim-Kern: die Fracht `qs` ist
-`internal` lesbar (`private(set)`), damit der Messlauf sie sieht, und Gate
+benannten Konstanten). Änderungen im Sim-Kern: die Fracht `qs` war
+dafür `internal` lesbar (`private(set)`), und Gate
 und Scour-Deckel von `braidPass` stehen als benannte Konstanten
 (`Terrain.braidShallowDepth` = 0,015, `Terrain.braidScourFraction` = 0,5,
 dieselben Werte wie vorher als Literale), die Pass und Messlauf beide lesen.
@@ -316,7 +306,7 @@ Auf dem Mac entstehen andere Welten als auf der agentbox (System-libm), daher
   als Bank, weil fast die Hälfte der aktiven Zellen schon vor dem Pass über
   `hf` liegt (Befund 6), vor allem durch den Gürtel-Stempel; gefragt ist, welche
   Bänke `braidPass` selbst baut. Zum Vergleich druckt der Lauf die Bänke auch
-  aus beiden Arten zusammen (so zählte die erste Fassung).
+  aus beiden Arten zusammen.
 - *Mittelbank*: eine Bank mit aktiven Zellen auf beiden Seiten. *Zwischen
   Fäden*: beide Nachbarn führen mindestens 15 % des D8-Abflusses (`areaMFD`, das
   Faden-Kriterium aus #289) und gehören wie dort zum eigenen Lauf: außerhalb
@@ -430,19 +420,6 @@ je Schritt an den aktiven Zellen:
    Fäden (0,6 % der Querschnitte gegen 0,2 %), und `braidPass` hebt dort mehr
    Zellen neu über den Spiegel (7,5 % gegen 3,2 %).
 
-**Korrektur gegenüber der ersten Fassung (Review zu #313).** Die erste Fassung
-zählte als „über Spiegel gehoben" jede Zelle, die nach dem Pass über `hf` lag
-und gewachsen war, auch aufgestockte; dort standen 12–18 % je Schritt, 4717
-Bänke und Bänke zwischen Fäden in 1,0 % der Querschnitte. Neu gehoben sind es
-3–10 %, 1282 Bänke und 0,5 %. Zellen ohne Empfänger liefen dort als
-„unverändert, Scour-Deckel 0" und in Fracht/Kapazität mit: daher stammten der
-Median 1,02 auf flachen Strecken (jetzt 0,88) und die Aussage, auf flachen
-Strecken sei ein Drittel der aktiven Zellen gegen Abtrag gesperrt. Richtig
-ist: ein Drittel hat keinen Empfänger, gesperrt durch einen Deckel sind nur
-wenige (unverändert 4 %). Die Richtung der Befunde bleibt: steil baut der
-Pass mehr neue Bänke als flach, der Abstand ist sogar größer (2,7 % gegen
-9,8 % statt 11,9 % gegen 17,7 %).
-
 **Gegenprobe 100-Jahr-Schritt** (`RS_BRAID_DT=100`, 338 Abschnitte). Der Lauf
 fährt bis zum Messschritt Schritte zu höchstens 1000 Jahren, also bis 19.900
 neunzehnmal 1000 und einmal 900 Jahre (vor 50k und 100k entsprechend); das
@@ -461,9 +438,8 @@ Vergleich 10 × 100 gegen 1 × 1000 Jahre aus demselben Startzustand fehlt.
 
 **Folgerung für Schritt 2.** Ein Energie-Gate, das `braidPass` nach ω
 freischaltet, hat keinen Hebel: der Pass läuft auf den energiereichen Strecken
-schon und hebt dort mehr Zellen neu über den Spiegel als auf flachen. Die
-Korrektur ändert daran nichts; sie halbiert die Bänke zwischen Fäden, die der
-Pass selbst baut (0,5 % der Querschnitte), und stützt damit dieselbe Lesart.
+schon und hebt dort mehr Zellen neu über den Spiegel als auf flachen. Bänke
+zwischen Fäden baut er aber nur in 0,5 % der Querschnitte.
 Was fehlt, ist der zweite Faden. Der Abfluss bleibt in einem 1–2 Zellen
 breiten Band, eine Bank füllt eine Zelle davon, und daneben führt fast nie eine
 zweite Rinne 15 % des Abflusses. Die Messung zeigt nicht, dass eine Bank

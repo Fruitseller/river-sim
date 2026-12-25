@@ -68,7 +68,7 @@ Dort stehen auch die Gegenprobe auf 24 weiteren Seeds und ihr Messcode.
 **Nachtrag #276 (Gletschertal-Wächter ohne den Arm bis Jahr 50.000).**
 `testGlaciatedValleysWidenTowardsU` prüft, dass Gletscher Täler von V nach U weiten, und läuft nur noch bis
 Jahr 30.000 (3,87 → 2,55 s, M4 Max). Die Schranke bei 50.000 schloss nur noch eine starke Umkehr aus
-(`docs/glacier-measurements.md` §M).
+(`docs/glacier-measurements.md` §L).
 
 **Produktionswelten im Test sind teuer.** `testProductionWorldRibbonsHoldGeometryAndHandover` (#258)
 erzeugt seine Welt einmal und klont sie über `WorldSnapshot` (12,8 s auf dem M4 Max). Mit zwei

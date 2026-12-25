@@ -5,9 +5,8 @@ Erkunden der Codebasis konsumieren sollen.
 
 ## Vor dem Erkunden lesen
 
-- **`CONTEXT.md`** an der Repo-Wurzel, oder
-- **`CONTEXT-MAP.md`** an der Repo-Wurzel, falls vorhanden — sie zeigt auf eine `CONTEXT.md` je Kontext. Jede für das Thema relevante lesen.
-- **`docs/adr/`** — die ADRs lesen, die den Bereich berühren, in dem gearbeitet wird. In Multi-Context-Repos zusätzlich `src/<kontext>/docs/adr/` für kontext-eigene Entscheidungen prüfen.
+- **`CONTEXT.md`** an der Repo-Wurzel
+- **`docs/adr/`** — die ADRs lesen, die den Bereich berühren, in dem gearbeitet wird.
 
 Fehlt eine dieser Dateien, **stillschweigend weitermachen**. Ihr Fehlen nicht
 anmerken und nicht vorab vorschlagen, sie anzulegen. Der Skill
@@ -17,30 +16,13 @@ Entscheidungen tatsächlich geklärt werden.
 
 ## Dateistruktur
 
-Single-Context-Repo (die meisten Repos, **auch dieses**):
+Dieses Repo hat genau einen Kontext. Sobald es die Dateien gibt, liegen sie so:
 
 ```
 /
 ├── CONTEXT.md
-├── docs/adr/
-│   ├── 0001-event-sourced-orders.md
-│   └── 0002-postgres-for-write-model.md
-└── src/
-```
-
-Multi-Context-Repo (erkennbar an `CONTEXT-MAP.md` an der Wurzel):
-
-```
-/
-├── CONTEXT-MAP.md
-├── docs/adr/                          ← systemweite Entscheidungen
-└── src/
-    ├── ordering/
-    │   ├── CONTEXT.md
-    │   └── docs/adr/                  ← kontext-eigene Entscheidungen
-    └── billing/
-        ├── CONTEXT.md
-        └── docs/adr/
+└── docs/adr/
+    └── NNNN-<titel>.md
 ```
 
 ## Das Vokabular des Glossars verwenden

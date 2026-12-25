@@ -90,7 +90,7 @@ public struct SimConfig: Sendable, Codable, Equatable {
     // kRock im PRODUKTIONSPFAD gar nicht wirkt: die Konstante steht nur in
     // `transportLimited`, dem Nicht-Droplet-Zweig (`hydraulicEnabled = false`),
     // den nur die Mäander-Kopplungstests fahren (die ihre eigene Konfiguration
-    // pinnen). Gegenprobe: kRock 3.5e-5 → 4.9e-5 (die aus #9 §D.2 gerechnete
+    // pinnen). Gegenprobe: kRock 3.5e-5 → 4.9e-5 (die aus #9 gerechnete
     // Kompensation ×1.4) ändert an n=832/Seed 1337 über 20k Jahre KEINE
     // Kennzahl — Kanalzellen 16329/25258/27184, Relief 0.5957/0.5312/0.4981
     // identisch mit dem Default-Lauf. Die fluviale Rate der Produktion ist
@@ -321,7 +321,7 @@ public struct SimConfig: Sendable, Codable, Equatable {
     // 16329 Zellen bei Jahr 0).
     public var renderMinCells: Double = 320  // ab so viel Einzugsgebiet (Zellen) wird ein Lauf GEMALT. Bewusst über dem Physik-Gate (User: „zu viele Flüsse"): Braiding wirkt ab 120 weiter, sichtbar sind nur substanzielle Flüsse. Auf der 832er-Map qualifizieren sich sonst absolut mehr Läufe über dieselbe Schwelle.
     public var braidExponent: Double = 2.5   // Partitions-Exponent m (>1 ist die Bänke-bauende Instabilität)
-    public var braidCapacity: Double = 5.0e-6 // Kb: weniger Kapazität lässt überlastete Reaches Bänke ablagern (n=256: Insel-Summe 9 vs. 4 ohne Pass)
+    public var braidCapacity: Double = 5.0e-6 // Kb: weniger Kapazität lässt überlastete Reaches Bänke ablagern (n=256: Insel-Summe 9 vs. 4 ohne Pass). Verworfen: 3e-5 (übertönte die Tropfen), 1e-5 (überlastete Strecken lagerten zu wenig ab), 3.5e-6/2.5e-6/1.5e-6 (nicht monoton, docs/dt-invariance-measurements.md §6)
     public var braidBarHeight: Double = 0.006 // Bänke dürfen so weit über den Wasserspiegel (hf) wachsen → Inseln
     // Obergrenze der Deposition an NICHT-aktiven Reaches (Delta/Seerand) in
     // `braidPass`, gemessen über dem Wasserspiegel `hf`. Vor Issue #2 stand dort
@@ -354,7 +354,7 @@ public struct SimConfig: Sendable, Codable, Equatable {
     // NEUTRALEN Wert 1.0 (= das Landmittel), deshalb landet exakt derselbe Anteil
     // der Tropfen-Starts auf Land wie ungewichtet — gemessen n=832 Jahr 0…50k:
     // Start-Anteil Land = Zell-Anteil Land auf 4 Stellen (0.6900/0.3277/0.4560).
-    // Der in #9 §D.3 gemessene Verlust von 21–28 % (rohes Gewicht: über dem Meer
+    // Der in #9 gemessene Verlust von 21–28 % (rohes Gewicht: über dem Meer
     // regnet es am meisten) ist damit gegenstandslos; die dort erwogene Anhebung
     // der Tropfenzahl ist verworfen (sie wäre land-anteils- und seed-abhängig).
     // Trotzdem gemessen: 2.8 Tropfen/Jahr (×1.4) an n=832/Seed 1337 gegen den
@@ -376,7 +376,7 @@ public struct SimConfig: Sendable, Codable, Equatable {
     /// Core-Default bleibt für bestehende Kalibrierungen unverändert `false`.
     public var hydraulicSkipWaterSpawns = false
     public var outletIncision = true        // Flächen-Stream-Power auf dem Entwässerungsnetz: carvt Täler/Auslässe → Becken entwässern zum Meer, dendritische Rinnen + diskrete Seen (nickmcd-Look) statt einer blassen Flach-Ebene
-    // #10: GEPRÜFT, unverändert. Die in #9 §D.2 gerechnete Kompensation (~×1.4
+    // #10: GEPRÜFT, unverändert. Die in #9 gerechnete Kompensation (~×1.4
     // gegen den halbierten Abfluss) hat ihre Grundlage verloren: normiert ist der
     // Gesamtabfluss identisch (totalOutletArea/Zellzahl = 1.0000 an wie aus).
     // VERWORFEN, weil trotzdem probiert: outletErode 4.2e-5 (×1.4), n=832,
@@ -392,11 +392,11 @@ public struct SimConfig: Sendable, Codable, Equatable {
     // (50k); Seeds 7 und 99 haben in BEIDEN Armen praktisch keine Seen
     // (≤ 0.0099). Der 50k-Ausreißer ist ein einzelnes noch nicht durchgeschnittenes
     // Becken (größter See 6698 gegen 45684 Zellen) — dieselbe Einzelereignis-
-    // Streuung, die #9 §A schon mit umgekehrtem Vorzeichen gemessen hat (dort lag
+    // Streuung, die #9 schon mit umgekehrtem Vorzeichen gemessen hat (dort lag
     // der AUS-Arm bei 20k höher: 0.1043 gegen 0.0441). Kein systematischer Effekt,
     // also keine Ratenänderung.
     public var outletErode: Double = 3.0e-5 // Rate der Auslass-Inzision. 3e-5 gibt feine dendritische Rinnen „über die ganze Oberfläche" ohne Überkämmen (6e-5 überkarvt bei 100k)
-    public var hillDiffusion: Double = 0.012 // Hangdiffusion-Basis (Bodenkriechen, D·∇²z) im Droplet-Pfad, RÄUMLICH VARIABEL (hillslopeDiffusion): rundet soil-mantled/sanfte Hänge, lässt hohen steilen Kahlfels scharf → gerundete Landschaft mit einzelnen spitzen Gipfeln (die Ausnahme). Der fehlende Alterungs-Prozess laut LEM-Recherche (docs/research-terrain-aging.md). Auf n=640 kalibriert (auflösungs-skaliert in step()).
+    public var hillDiffusion: Double = 0.012 // Hangdiffusion-Basis (Bodenkriechen, D·∇²z) im Droplet-Pfad, RÄUMLICH VARIABEL (hillslopeDiffusion): rundet soil-mantled/sanfte Hänge, lässt hohen steilen Kahlfels scharf → gerundete Landschaft mit einzelnen spitzen Gipfeln (die Ausnahme). Der fehlende Alterungs-Prozess laut LEM-Recherche (docs/research-terrain-aging.md). Auf n=640 kalibriert (auflösungs-skaliert in step()). Verworfen: 0.05 und 0.035, beide dem Eigner zu rund.
     // ---- Wasserführende Läufe: die EINE Schwelle (Issue #108) ----
     // Drei Pässe müssen wissen, ab wann eine Zelle ein wasserführender LAUF ist
     // und nicht mehr Hang: die Hangdiffusion (kriecht dort weniger ins Bett), die
@@ -589,8 +589,8 @@ public struct SimConfig: Sendable, Codable, Equatable {
     // Ratenbegrenzung des Bilanz-Spiegels (Zeitkonstante, 0 = instantan). Der
     // Zielstand springt, wenn ein Becken kippt (Sill zugeschüttet → andere
     // Seefläche → anderes Budget); ohne Begrenzung flackerte der Spiegel dieses
-    // Beckens zwischen Sill und Bilanzstand. 500 J.: doppelt so träge wie der
-    // DARSTELLUNGS-Spiegel (lakeLevelResponseYears 250) — der bleibt in Serie
+    // Beckens zwischen Sill und Bilanzstand. 500 J.: träger als der
+    // DARSTELLUNGS-Spiegel (lakeLevelResponseYears 350) — der bleibt in Serie
     // dahinter und dämpft den Rest (Wächter: LakeLevelStability,
     // EndorheicEvaporation.testBasinLevelFollowsTargetRateLimited). Physisch ist das die
     // Füll-/Leerzeit eines Sees; geologisch kurz, aber der Spielmaßstab sind
@@ -798,7 +798,8 @@ public struct SimConfig: Sendable, Codable, Equatable {
     // 100-Jahr-Relaxation, und ab dt > 2400 sättigte der Deckel. Gemessen
     // (n=192, 20k Jahre, Seed 1337, zeitgemittelt): Küstenzone 5529 Zellen bei
     // dt=10 gegen 4003 bei dt=240 und 4042 bei dt=2000 (Spanne 38 %) — nach dem
-    // Fix 4118 / 4095 / 4137 (Spanne 1.0 %). Der Wert 0.5 ist unverändert und
+    // Fix 4118 / 4095 / 4137 (Spanne 1.0 %, im Endstand von #2 3.9 %). Der Wert
+    // 0.5 ist unverändert und
     // bei dt = k·100 auch der Takt (k Teilschritte) — die Kalibrierung ist
     // gepinnt, nur die Schrittweiten-Abhängigkeit fällt weg.
     public var waveRelax: Double = 0.5
@@ -1043,7 +1044,7 @@ public struct SimConfig: Sendable, Codable, Equatable {
     ///    gebucht statt verworfen.
     /// 500 Jahre = die Antwortzeit eines Dauerschneefelds auf Klima-/Terrain-
     /// änderung. Dieselbe Größenordnung wie die übrigen trägen Relaxationen des
-    /// Repos (`endorheicResponseYears` 500, `lakeLevelResponseYears` 250).
+    /// Repos (`endorheicResponseYears` 500, `lakeLevelResponseYears` 350).
     public var snowTurnoverYears: Double = 500
     /// Zusätzliche Ablations-RATENKONSTANTE je K Jahresmittel über 0 °C
     /// (1/(Jahr·K)) — das degree-day-Modell (Hock 2003) in Relaxationsform.
@@ -1190,8 +1191,10 @@ public struct SimConfig: Sendable, Codable, Equatable {
     /// schneereichsten Einzugsgebieten SINKT (Verhältnis schneegespeist/schneefrei
     /// gepoolt über 5 alpine Seeds: 0.765 gegen 0.838 im Aus-Arm und 0.959
     /// renormiert), und die Kammlinien-Quellflüsse trocknen aus. Der Arm bleibt als
-    /// Stellschraube erhalten: mit #35 wandert das eingelagerte Wasser als Eis
-    /// talwärts und schmilzt am Gletschertor — dann ist er die richtige Buchung.
+    /// Stellschraube erhalten: Seit #35 fließt Eis talwärts und schmilzt am
+    /// Gletschertor, diese Schmelze kommt im Abfluss aber nicht an
+    /// (`updateRunoffWeight` liest nur `snow`). Erst wenn sie dort ankommt, lohnt
+    /// die Nachmessung (#252).
     public var meltRunoffWithholdSolid: Double = 0
     /// Deckel des Schmelzbeitrags als VIELFACHES des lokalen Niederschlags: das
     /// Gewicht einer Zelle kann damit höchstens `(1 + Deckel)·rainWeight` werden.
@@ -1316,6 +1319,11 @@ public struct SimConfig: Sendable, Codable, Equatable {
     /// Hälfte des Schnee-Grundumsatzes wird Gletschereis, die andere bleibt
     /// Sublimation/Windverfrachtung (die anderen zwei Aufgaben von
     /// `snowTurnoverYears`).
+    ///
+    /// VERWORFEN (#174): Zufuhr und Schliff (`iceErodeK`) gegeneinander zu
+    /// verstellen. Es verschiebt die Gipfelkappe nur (5e-4 mit 2e-4: flach
+    /// 6,6 / 4,8 / 8,4 %), stärkere Schritte kosten das V→U-Signal
+    /// (`docs/glacier-measurements.md` §L).
     public var iceFirnPerSnowYear: Double = 1e-3
     /// Temperaturspanne (K) unter der Gleichgewichtslinien-Temperatur
     /// `iceFirnTemp`, über die die Firn→Eis-Umwandlung hochrampt:
@@ -1538,6 +1546,7 @@ public struct SimConfig: Sendable, Codable, Equatable {
     /// (Grenze 3 %); 1.05e-4 gibt 2.93 % bei unverändertem V→U-Signal (15 von 18
     /// Δb positiv), 1.1e-4 2.86 % mit 3 weiteren negativen Werten, 1.25e-4 / 1.5e-4
     /// verlieren das Signal auf W 14 (Seed 20 −0.08 … −0.23).
+    /// Gegen die Zufuhr verstellt: verworfen, s. `iceFirnPerSnowYear`.
     public var iceErodeK: Double = 1.05e-4
     /// Fluss-Exponent m des glazialen Stream-Power-Gesetzes
     /// `E = K · q^m · S^n`. 0.5 wie bei Liebl et al. 2023 und wie `mExp` im
@@ -1624,8 +1633,8 @@ public struct SimConfig: Sendable, Codable, Equatable {
     // ein +2000-Jahre-Sprung setzte `veg` also instantan aufs geografische Ziel,
     // derselbe Zeitraum in 240-Jahr-Schritten dagegen relaxierte (gemessen:
     // Faktor 0.96 je Schritt linear gegen 0.62 exponentiell bei dt = 240).
-    // `veg` geht über `vegDamp` in JEDEN Erosionspass ein — der Unterschied
-    // wanderte damit direkt ins Relief. Der Wert selbst ist unverändert.
+    // `veg` geht über `vegDamp` in Auslass-Inzision und Braid-Scour ein — der
+    // Unterschied wanderte damit direkt ins Relief. Der Wert selbst ist unverändert.
     public var vegTimeConstant: Double = 250
 
     // ---- Vegetations-Typen (Stufe 2: Gras/Wald/Auwald) ----

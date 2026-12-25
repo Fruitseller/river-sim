@@ -201,7 +201,7 @@ final class Lithology: XCTestCase {
     /// jeder Prozess, der gezielt das HOCHLAND steiler macht, hebt deshalb auch
     /// den Referenzarm, in dem die Härte gar nicht wirkt. Genau das tun beide: die
     /// Schmelze sitzt im Ablationssaum, das Eis noch höher. Gemessen (n=192,
-    /// Seed 1337, 20k J., `docs/glacier-measurements.md` §J):
+    /// Seed 1337, 20k J.):
     ///
     /// | | Eis aus | Eis an |
     /// |---|---|---|

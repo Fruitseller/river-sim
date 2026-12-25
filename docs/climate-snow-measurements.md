@@ -127,8 +127,8 @@ n=192, Seed 1337, 20.000 Jahre, Servo und Hebungs-Sockel aus wie in
 | 500 | 0.00265 | 0.52 % | 0.5697 |
 | 2000 | 0.00243 | 0.50 % | 0.5702 |
 
-Spanne 8,3 % (Vorrat) bzw. 3,8 % (Fläche) gegen die 20-%-Schranke; die Grenze
-selbst bewegt sich um 0.0005, also eine Histogramm-Bin-Breite. Der Rest ist
+Spanne 8,3 % (Vorrat) bzw. 3,8 % (Fläche) gegen die 20-%-Schranke (Stand vor dem
+Gletscher; mit Eis 20,6 % / 24,2 %, die Schranke steht seitdem auf 30 %); die Grenze selbst bewegt sich um 0.0005, also eine Histogramm-Bin-Breite. Der Rest ist
 NICHT der Klimapass, sondern die bekannte Operator-Splitting-Drift des
 Tropfen-Passes, die über dieselben Schrittweiten schon das Relief um 9,8 %
 verschiebt (`DtInvariance`-Klassendoku) — der Schnee liest die Höhe und erbt
@@ -141,7 +141,7 @@ noch gegen frischen Schneefall verrechnet hätte. Dieselbe Fehlerklasse, die
 Issue #2 bei der Tropfenzahl (`max(1, …)`) behoben hat.
 
 `dt = 0` ist ein exakter No-Op auf der Bilanz (`e⁰ = 1`) — darauf verlässt sich
-der Sculpt-Pfad in `SimNode.recomputeFlow`, der nur die Temperatur nachziehen
+der Sculpt-Pfad in `Terrain.recomputeFlowAfterEdit`, der nur die Temperatur nachziehen
 will (`ClimateSnow.testZeroStepLeavesTheBalanceUntouched`).
 
 ---
@@ -162,23 +162,6 @@ Schnee wie der Regenschatten. Genau das ist der qualitative Unterschied zum
 Perzentil-Schnee: eine Höhenschwelle kann per Konstruktion kein horizontales
 Signal tragen. Die Zusicherung des Wächters liegt bei > 1.15 — bewusst weit
 unter dem Messwert, weil die Kennzahl an der Regenverteilung dieses Seeds hängt.
-
----
-
-## 6. Abgeschaltet ist bit-identisch
-
-`ClimateSnow.testDisabledClimateIsBitIdenticalPhysics` (n=128, Seed 1337):
-`climateEnabled = false` gegen `= true`, verglichen bei der Generierung und nach
-3000 Jahren über `h`, `rock`, `sed`, `veg`, `vegClass`, `hf`, `area`,
-`streamMap` — alle bit-gleich, weil das Klima in keinen Pass koppelt. Auch die
-Nicht-Schnee-Bänder (`vegFull`, `vegRamp`, `rockStart`, `rockFull`,
-`coniferLow/High`) sind identisch: die Umstellung rührt ausschließlich an
-`snowStart`/`snowFull`.
-
-Abgeschaltet sind `temperature`, `snow` und `ice` **leer** (nicht 0-gefüllt), und
-`Terrain.snowCover(k)` liefert exakt `HeightBands.snowAmount(h[k])`
-(`testDisabledClimateFallsBackToThePercentileBands`) — der „Faktor 1.0"-Fall des
-Tickets, dasselbe Muster wie `lithologyEnabled` und `rainWeightedFlow`.
 
 ---
 
@@ -207,9 +190,8 @@ Der zweite Posten ist der Schnee-Zählpass in `updateHeightBands`
 (`Terrain.snowAreaFractions`, ~0,9 ms) — ein SEQUENZIELLER Integer-Zählpass über
 alle Zellen. Sequenziell, weil das Ergebnis bit-genau reproduzierbar sein muss;
 Integer-Summen ließen sich zwar auch parallel exakt bilden (Teilsummen je
-Chunk), das wäre aber dieselbe Optimierung, die bei `landHeightQuantiles` schon
-als offener Punkt notiert ist (Histogramm-Fill je Thread) — sie gehört gemeinsam
-gemacht, nicht halb.
+Chunk). `landHeightQuantiles` rechnet seit #307 so (16 Blöcke,
+`docs/perf-measurements.md`), hier ist es noch offen.
 
 ---
 
@@ -221,14 +203,6 @@ gemacht, nicht halb.
   `SimConfig.upliftDecayStartPer100y`) haben womöglich gar keinen Schnee. Das
   wäre kein Fehler — genau dafür ist die Grenze eine Temperatur —, ist aber nicht
   gemessen.
-* **Kein visueller Abgleich.** Der Extension-Build kostet auf Linux 21–27 min;
-  die Schnee-Färbung ist headless über `snowCover` gepinnt
-  (`testSnowCoverIsTheSingleSourceForColouring`), aber nicht am Bild geprüft.
-* **Für #35 relevant:** die Insel ist mit T(Gipfel) = −4,5 °C (Jahr 0) am kalten
-  Ende nur knapp unter Frost, und nach 30k Jahren nur noch −1,6 °C. Ein
-  Eisfeld, das daraus wächst, bliebe klein. Wenn #35 sichtbare Trogtäler will,
-  ist `climateSeaLevelTemp` der Regler dafür (eine Kaltzeit senkt T₀, nicht Γ) —
-  und das ist dann eine eigene, eigens zu vermessende Kalibrier-Entscheidung.
 * **Kein Jahresgang.** Der Gradfaktor absorbiert Tageszahl und Saisonalität
   (`docs/research-climate-cryosphere.md` §2.2). Ein echter Jahresgang stünde im
   ROADMAP-Backlog („Klima-Jahreszeiten") und würde diese Kalibrierung neu

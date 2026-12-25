@@ -20,13 +20,6 @@ automatisch ab.
 **PRs als Request-Oberfläche: nein.** _(Auf `yes` stellen, wenn dieses Repo
 externe PRs als Feature-Requests behandelt; `/triage` liest dieses Flag.)_
 
-Steht das Flag auf `yes`, durchlaufen PRs dieselben Labels und Zustände wie
-Issues, mit den `gh pr`-Entsprechungen:
-
-- **PR lesen**: `gh pr view <nummer> --comments` und `gh pr diff <nummer>` für den Diff.
-- **Externe PRs für die Triage auflisten**: `gh pr list --state open --json number,title,body,labels,author,authorAssociation,comments`, dann nur `authorAssociation` von `CONTRIBUTOR`, `FIRST_TIME_CONTRIBUTOR` oder `NONE` behalten (`OWNER`/`MEMBER`/`COLLABORATOR` verwerfen).
-- **Kommentieren / labeln / schließen**: `gh pr comment`, `gh pr edit --add-label`/`--remove-label`, `gh pr close`.
-
 GitHub teilt einen Nummernraum zwischen Issues und PRs; ein nacktes `#42` kann
 also beides sein — mit `gh pr view 42` auflösen und auf `gh issue view 42`
 zurückfallen.

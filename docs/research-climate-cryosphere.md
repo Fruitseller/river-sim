@@ -12,7 +12,7 @@ Raymond 1994, ICAO/US Standard Atmosphere). Code-Bezüge auf
 
 ---
 
-## TL;DR — die vier Entscheidungen
+## TL;DR — die drei Entscheidungen
 
 1. **Temperatur = affine Funktion der Höhe.** `T = T₀ − Γ·(h − sea)`. Weil es
    keinen vertikalen Meter-Maßstab gibt, ist Γ eine **Kalibrier-Entscheidung**:
@@ -27,10 +27,8 @@ Raymond 1994, ICAO/US Standard Atmosphere). Code-Bezüge auf
    Das ist mit der getesteten Invariante dieses Projekts (`+10.000 Jahre` in EINEM
    Schritt == Zeitraffer) unvereinbar. Das Flux-Modell (Hergarten 2021 /
    Liebl et al. 2023, „stream power law for glacial erosion") läuft auf demselben
-   Akkumulations-Netz, das `computeFlow` ohnehin baut (§4).
-4. **Feldinventar für EINEN Versionssprung** (`WorldSnapshot.version` 2 → 3):
-   `temperature`, `snow`, `ice`. Mehr braucht auch #35 nicht — der Eisfluss des
-   Flux-Modells ist eine Ableitung je Schritt, kein Zustand (§6).
+   Akkumulations-Netz, das `computeFlow` ohnehin baut (§4). Gebaut ist davon nur
+   das Erosionsgesetz, den Transport rechnet ein sub-getakteter Diffusionspass (§4.3).
 
 ---
 
@@ -55,7 +53,7 @@ feuchtadiabatisch. **Γ_real = 6,5 K/km.**
 und die Landreliefspanne liegt gemessen bei ~0,60 Höheneinheiten
 (n=832, Seed 1337, Generierung: `maxH` 0.7457 gegen `sea` 0.15;
 `docs/height-band-measurements.md`). Es gibt **keine** Zahl im Repo, die eine
-Höheneinheit in Meter übersetzt — `world = 130` ist eine *horizontale* abstrakte
+Höheneinheit in Meter übersetzt — `world` (damals 130) ist eine *horizontale* abstrakte
 Einheit, und `cellSize` koppelt nur horizontal.
 
 Die Kopplung Höheneinheit → Temperatur ist damit eine **freie Kalibrier-Entscheidung**,
@@ -100,7 +98,7 @@ Verdunstungs-Kalibrierung annimmt.
 
 Kein Breitengrad-Gradient, keine Jahreszeit, keine Kontinentalität. Begründung:
 das Modell hat keine Zeitachse unterhalb von Jahren (`step(dtYears:)`), also auch
-keinen Jahresgang, und die Karte ist eine Insel von 130 Welteinheiten — ein
+keinen Jahresgang, und die Karte ist eine Insel von rund 110 Welteinheiten — ein
 Breitengradient darüber wäre eine erfundene zweite Klimaachse. Die einzige
 horizontale Klimavariation, die dieses Repo belegt hat, ist die **Orographie**
 (`computeRain`, Luv/Lee) — und die geht über die Akkumulation in den Schnee ein
@@ -289,7 +287,10 @@ Recheneffizienz neue Fragen erst möglich macht.
 
 ### 4.3 Entscheidung
 
-**Flux-Modell.** Begründung über das Benchmark hinaus:
+**Flux-Modell.** Umgesetzt ist davon nur das Erosionsgesetz (§5). Den Transport rechnet
+`updateIce` als linearen, sub-getakteten Diffusionspass mit eigenem Deckel, weil eine
+Akkumulation je Schritt Kare, aber keine Gletscherzungen ergibt (Kommentar vor
+`SimConfig.iceEnabled`). Begründung der Entscheidung über das Benchmark hinaus:
 
 - Es läuft auf **derselben Maschinerie**, die `computeFlow` ohnehin je Schritt
   baut: Priority-Flood → `order` (aufsteigende Füllhöhe) → Akkumulation in
@@ -309,6 +310,11 @@ Der Preis ist benannt: rechteckige statt parabolischer Tröge und eine zu starke
 Flanken-Erosion in der Frühphase. Falls sich das visuell rächt, ist die
 Gegenmaßnahme ein lateraler Ausstrich der Erosionsspur (Liebl et al. machen genau
 das: „artificially expanded erosion swath"), nicht der Wechsel auf SIA.
+
+**Als Zustand verworfen:** `firn` als eigener Vorrat (der Übergang ist der
+`1/τ₀`-Term aus §3, ein drittes Reservoir wäre eine Kalibrier-Achse ohne sichtbaren
+Unterschied) und eine `snowRate`-EWMA (die Bilanz ist mit τ = 1/μ schon ein
+Gedächtnis).
 
 ---
 
@@ -340,80 +346,6 @@ stabil). Damit ist die glaziale Rate ein *Faktor* auf einer schon kalibrierten
 Maschinerie statt einer zweiten Kalibrier-Achse; der überlineare Charakter kommt
 über `K_g > K_fluvial` herein (real erodieren Gletscher 1–2 Größenordnungen
 schneller als Flüsse).
-
----
-
-## 6. Feldinventar für den EINEN Versionssprung
-
-Das Speicherformat kennt bewusst keine Migration (`WorldSnapshot`-Doku: alte
-Dateien werden abgelehnt). Alle Kryo-Felder müssen deshalb **gemeinsam** hinein,
-auch die, die erst #35 beschreibt. `WorldSnapshot.version` **2 → 3**.
-
-| Feld | Typ | Rolle | Wer schreibt | Leer wenn |
-|---|---|---|---|---|
-| `temperature` | `[Double]` | °C je Zelle, `T₀ − Γ(h−sea)` | #33 `updateClimate` | `climateEnabled = false` |
-| `snow` | `[Double]` | SWE, echter Bilanz-Zustand | #33 `updateClimate` | `climateEnabled = false` |
-| `ice` | `[Double]` | Eisdicke in Höheneinheiten | **#35** (in #33 konstant 0) | `climateEnabled = false` |
-
-**Warum `temperature` mitreist, obwohl es eine reine Ableitung aus `h` ist.**
-Dieselbe Doktrin wie bei `rain`, `hf`, `area`, `lithHardness` (Inventar-Doku in
-`Terrain.swift`): „auch Felder, die der nächste Schritt neu ableitet, reisen mit
-— dann ist der erste gerenderte Frame korrekt, ohne einen Sim-Schritt zu
-erzwingen". Und: die Schneebilanz ist Zustand, ihr Eingang darf beim Laden nicht
-für einen Frame fehlen.
-
-**Warum `ice` schon jetzt.** Es ist der einzige Zustand, den das Flux-Modell aus
-§4 braucht — der Eisfluss `A_i` selbst wird je Schritt aus Massenbilanz und
-`order` akkumuliert und ist damit Arbeitsspeicher, kein Zustand (genau wie `area`
-… das zwar mitreist, aber nur fürs sofortige Rendering). Damit ist die Liste
-vollständig: **#35 braucht keinen weiteren Versionssprung.**
-
-**Geprüft und NICHT aufgenommen:**
-
-- `iceFlux`/`slidingVelocity` — Ableitung je Schritt aus `ice` + `h` + `order`.
-- `firn` als eigener Vorrat zwischen Schnee und Eis — der Übergang ist in §3 der
-  `1/τ₀`-Term; ein drittes Reservoir wäre eine Kalibrier-Achse ohne sichtbaren
-  Unterschied auf einer 130-Einheiten-Insel.
-- Eine `snowRate`-EWMA analog zu `streamRate` — die Bilanz ist bereits ein
-  Gedächtnis (τ = 1/μ), eine zweite Glättung wäre doppelt.
-- Der Gradient/Temperaturgradient selbst — steht in der Config, und die reist
-  vollständig mit (`SimConfig` ist Codable-synthetisiert).
-
----
-
-## 7. Eine Quelle der Wahrheit: was den Perzentil-Schnee ablöst
-
-> **Stand-Hinweis:** Dieser Abschnitt ist VOR der Umsetzung geschrieben und
-> beschreibt im Präsens den Zustand von damals. Umgesetzt ist er wie hier
-> entschieden — Färbung je Zelle, Waldgrenze über die zurückgerechnete Höhe;
-> Messwerte in `docs/climate-snow-measurements.md`.
-
-Heute gibt es zwei Konsumenten der Schneegrenze:
-
-1. `SimNode.terrainColorBytes` malt `bands.snowAmount(h)` weiß.
-2. `HeightBands.bearsTrees(h)` (Waldgrenze) schließt die Schneezone von der
-   Baum-Geometrie aus.
-
-Beide werden auf das Schneefeld umgezogen — auf **verschiedene Weise**, und das
-ist Absicht:
-
-- **Färbung liest das Feld direkt** (je Zelle). Nur so wird das Luv/Lee-Signal
-  der Akkumulation sichtbar; eine Höhenschwelle könnte es prinzipiell nicht
-  zeigen.
-- **Die Waldgrenze bleibt eine HÖHE** — `HeightBands.snowStart/snowFull` —, aber
-  diese Höhe wird nicht mehr aus einem Perzentil gesetzt, sondern **aus dem
-  Schneefeld zurückgerechnet**: der Landanteil mit Schneedeckung über der
-  Schwelle wird gemessen, und `snowStart` ist das Höhenquantil, das genau diesen
-  Anteil abschneidet. Damit gilt weiter „Schneezone == Flächenanteil X", aber X
-  ist jetzt **gemessen statt konfiguriert** und folgt dem Klima.
-
-Warum die Waldgrenze nicht auch je Zelle: `snowStart/snowFull` sind Teil des
-`HeightBands`-Vertrags, der über `SimNode.heightBands()` an Shader und
-Diagnose geht und im Spielstand mitreist. Eine Höhe bleibt die richtige
-Abstraktion für „ab wo hört der Wald auf" — sie ist stetig, monoton und ohne
-Feldzugriff auswertbar. Der Perzentil-Schnee ist damit **abgelöst**, nicht nur
-umgangen: `bandSnowPercentile`/`bandSnowFullPercentile` wirken nur noch als
-Rückfall, wenn das Klima abgeschaltet ist (dann ist alles bit-identisch zu heute).
 
 ---
 
@@ -461,10 +393,3 @@ Rückfall, wenn das Klima abgeschaltet ist (dann ist alles bit-identisch zu heut
   [arXiv:0810.3449](https://arxiv.org/pdf/0810.3449)
 - **ICAO / U.S. Standard Atmosphere** — Temperaturgradient 6,50 °C/km bis 11 km.
   [Lapse rate (Übersicht mit ISA/DALR/SALR)](https://en.wikipedia.org/wiki/Lapse_rate)
-
-Code-Bezüge: `SimCore/Sources/SimCore/Terrain.swift` (`computeRain`,
-`updateVegetation`, `updateHeightBands`, `step`),
-`SimCore/Sources/SimCore/HeightBands.swift`,
-`SimCore/Sources/SimCore/Config.swift` (Kalibrier-Logbuch),
-`SimCore/Sources/SimCore/WorldSnapshot.swift` (Feldinventar),
-`Extension/Sources/RiverSimGD/SimNode.swift` (`terrainColorBytes`).

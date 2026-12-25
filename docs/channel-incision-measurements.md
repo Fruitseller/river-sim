@@ -12,10 +12,7 @@ das Bett liegt auf Umgebungsniveau (der gemeldete Fehler). Angaben in **Welt-Y**
 (Sim-Höhe × `RenderContract.heightScale` = 24), weil der Nutzer eine sichtbare
 Rinne im Mesh meldet, keine Sim-Höhe.
 
-Implementierung: `SimCoreTests/ChannelIncision.swift`
-(`ChannelIncision.measure`) — die Formel ist 1:1 die des Issues, das dort als
-Godot-Skript stand. Sie liegt in SimCore, weil Agenten die GDExtension nicht
-bauen (AGENTS.md § Verifikation über CI) und die Aussage eine Sim-Aussage ist.
+Implementierung: `SimCoreTests/ChannelIncision.swift` (`ChannelIncision.measure`).
 
 Die Messläufe `testCrossIncisionOverTimeDiagnostic` und `testIncisionLeverSweepDiagnostic`
 sind beantwortet und stehen in
@@ -104,22 +101,7 @@ runder als vorher (−0.0380).
 Mehr Schutz kauft ab 320 Zellen fast nichts mehr, kostet aber Alterung (beide
 Krümmungs-Signale wachsen betragsmäßig): 320 / 0.15 ist der Arbeitspunkt.
 
-## D. Gegenproben (Kalibrier-Kaskade)
-
-Die komplette SimCore-Pflichtsuite ist grün (328 Tests). Die im Issue verlangten
-Wächter im Einzelnen:
-
-| Wächter | Ergebnis |
-| --- | --- |
-| `testBraidingBuildsBars` | grün, Bank-Fläche an 234 / aus 121 (Seeds 8:4) — **besser** als der auf `main` notierte Stand 132/119 bei 8:2 |
-| `testChannelBedSurvivesDroplets` | grün, Bett-Tiefe +0.0247 (vorher +0.0156 notiert), verlandete Betten 3.6 % gegen 4.9 % |
-| `LongRunCollapse` | grün |
-| `DtInvariance` | grün (nur mit dem geparkten Pfützen-Hebel riss sie, s. §E) |
-| Playa-Wächter (#11) | grün |
-| `Glacier.testNoFluvialErosionUnderIce…` | grün, nach einer Korrektur AM TEST (s. §E) |
-| `WaterRendererTests` Band↔Raster | grün, Schranke von 0.02 auf 0.045 angehoben (s. §E) |
-
-## E. Was NICHT ausgeliefert wird, und die zwei Test-Korrekturen
+## E. Was NICHT ausgeliefert wird
 
 **Pfützen-Ausschluss in Flussbetten** (`SimConfig.puddleFillSkipsFlowCells`,
 Default `false`): gemessen der stärkste Hebel (100k 0.086 → 0.158), aber die
@@ -136,42 +118,6 @@ Wassersäule, an der die Render-Übergabe Band ↔ Raster hängt
 
 Der Hebel taugt also, braucht aber vorher einen Pass, der die Pits im Bett
 ENTWÄSSERT statt sie nur nicht mehr zu füllen. Offener Punkt.
-
-**`Glacier.quietCfg()` schaltet jetzt auch `waveRelax = 0`.** `wavePass` ist kein
-fluvialer Pass und deshalb nicht `underIce`-gegatet (wie die Hangdiffusion, die
-`quietCfg` aus demselben Grund längst abschaltet) — er schiebt aber Material vom
-NACHBARN auf die Eiszelle. Mit dem Depositions-Dämpfer liegt das Sediment ein
-Stück weiter flussabwärts, und im Wellenband trafen 2 vergletscherte Zellen
-(h − sea = 0.044/0.047 < `waveBand` 0.06, Δh 9e-6 und 2e-4). Gegenprobe
-gemessen: mit `waveRelax = 0` sind es 0 Zellen, mit abgeschaltetem Dämpfer
-ebenfalls 0 — der Wächter hat den Wellenpass gemessen, nicht das Gate.
-
-**Die Doppelmalungs-Schranke steht auf 0.045 statt 0.02.** Die beiden Regeln der
-Übergabe lesen die Wassersäule unterschiedlich: der Raster-Pfad ZELLWEISE
-(`rawWet[k]`), der Band-Fade BILINEAR am Stützpunkt (bewusst so, s. Kommentar an
-`lakeHandoverFade`). Mit den tieferen Betten ist der Pond-Gradient über eine
-Zelle steiler. Die erste Messung ergab 0.0244; spätere Stände mit Bett-Carve
-lagen bei 0.024 bis 0.032. Die Obergrenze 0.045 lässt dafür Abstand.
-Ein echter Bruch liegt mit 0.243 deutlich darüber. Eine Unterschranke entfällt,
-weil weniger Rest-Deckkraft zulässig ist. `ChannelIncision` prüft die Bett-Tiefe
-separat über die Terrain-Höhen.
-
-## F. Abnahme
-
-Die Kennzahl ist die halbe Abnahme; die andere Hälfte ist der Blick ins Fenster
-(Issue #108: „die Läufe müssen in einer sichtbaren Boden-Rinne liegen, Krümmung
-im Mesh, nicht nur Wasser-Shader"). Auf diesem Host ist kein Godot-Fenster
-verfügbar (Agenten bauen die GDExtension nicht, AGENTS.md), die A/B-Screenshots
-macht deshalb der Nutzer:
-
-```sh
-RS_STEP=100000 RS_QUALITY=quality RS_SHOT=/tmp/nach.png "$GODOT" --path game --maximized
-```
-
-Zu prüfen ist die BODEN-Geometrie unter den Läufen (Wasser-Shader ausblenden
-hilft: `RS_FLATTEN` nicht, sondern schlicht flach über das Tal blicken) und ob
-die Rinne im 720er-Mesh sichtbar ist — mit `RS_QUALITY=balanced` als Gegenprobe,
-dass die Rinne nicht am Render-Grid hängt.
 
 ## G. Review-Nacharbeit zu PR #110
 
@@ -193,7 +139,7 @@ Die festen Werte im Pass sind jetzt benannt. Die Kalibrierung aus Commit
 Die bisherige Verzweigung für grobe Gitter hinter dem Auflösungs-Gate war
 unerreichbar und ist entfernt. Die Werte sind lokale Konstanten; das
 Spielstand-Format ändert sich nicht. Die Kalibrierung gilt bei
-`RenderContract.heightScale = 24` und `riverLift = 0.35`. Die Physik behält ihren
+`RenderContract.heightScale = 24` und 0.35 Welt-Y sichtbarer Tiefe. Die Physik behält ihren
 festen Wert auch bei Änderungen der Darstellung.
 
 Die See-Randtiefe bleibt bei 0.026. Die vorherige Kalibrierung maß für

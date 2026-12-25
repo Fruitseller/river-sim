@@ -59,9 +59,17 @@ Hauptthread schickt Befehle und holt Pakete ab, er wartet nie. Einen neuen Welts
 Worker im Hintergrund, der Renderer tauscht ihn am Stück ein, damit Bett, Wasserspiegel und
 Abfluss immer aus demselben Schritt stammen.
 
-**Sim-Zustand nur auf der CPU.** GPU-Floats sind zwischen Treibern nicht bit-gleich.
-Compute-Shader rechnen deshalb nur Ableitungen fürs Bild, nichts davon geht in die Simulation
-zurück (`docs/web-tech-refactor-evaluation.md` § 5).
+**Sim-Zustand nur auf der CPU.** GPU-Floats sind zwischen Treibern nicht bit-gleich. Die
+WGSL-Spezifikation legt keinen Rundungsmodus fest, erlaubt Umordnen, Verschmelzen (FMA) und
+Flush-to-Zero und lässt `atan2` 4096 ULP Fehler
+([§ 15.7](https://www.w3.org/TR/WGSL/#floating-point-evaluation)). Compute-Shader rechnen
+deshalb nur Ableitungen fürs Bild, nichts davon geht in die Simulation zurück (`areaMFD` gehört
+nicht dazu, es speist auch den `braidPass`). Auf der CPU gilt
+Bit-Gleichheit nur je Maschine: `sin`, `exp` und `pow` kommen aus der System-libm, und die
+rundet nicht korrekt, sondern auf einige ULP genau
+([GNU libc](https://www.gnu.org/software/libc/manual/html_node/Errors-in-Math-Functions.html)).
+Jede Bibliothek darf also andere letzte Stellen liefern; macOS und Linux rechnen verschiedene
+Welten.
 
 **Warum Tropfen statt eines reinen Gittermodells?** Geplant war Stream-Power allein
 (SPACE/FastScape, Braun & Willett 2013), die Tropfen des Prototyps sollten ein verspielter
@@ -84,6 +92,10 @@ der Zeit spitzer statt runder. Das ganze Modell: `SimCore/README.md` § Modell.
 - **Ein Release entsteht nur von Hand**, nie durch einen Push.
 - **Rust-Spiel statt Godot** (Dezember 2026): Zwei Oberflächen und zwei Renderer zu pflegen
   lohnt nicht. Die Swift-Simulation blieb beim Wechsel unverändert.
+- **Kein Web-Stack** (August 2026): Babylon.js mit WebAssembly ist geprüft und verworfen. Swift
+  für Wasm hat keine offiziellen Threads, und einfädig ist Wasm rund 1,5-mal langsamer als
+  nativer Code (Jangda et al., USENIX ATC '19). Neu zu bewerten, falls das Spiel per Link
+  verbreitet werden soll oder Swift Threads für Wasm offiziell unterstützt.
 
 ### Folge für die Invarianten
 Bei detachment-limited Stream-Power trägt der Fluss abgetragenes Material rechnerisch ins

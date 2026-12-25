@@ -5,7 +5,7 @@ Messreihe zu den Render-Werten in `SimCore/WaterRender.swift`
 der Produktions-Config (`SimConfig.production`, n 720, Einlauf
 `productionSettleYears`), danach 20.000 Jahre in 100-Jahr-Schritten, Seeds
 1337/42/20 (Matrix-Seeds). Messrechner: M4 Max (macOS), Swift 6.3.3,
-`-c release`.
+`-c release`. Reproduzieren in einem Checkout von `9b200936`:
 
 ```sh
 RS_MEASURE=1 swift test -c release --package-path SimCore \
@@ -28,11 +28,9 @@ und auf diesem Stand gleich, `615a48df5b50668c` (M4 Max).
 
 Folgen für die Kalibrierung:
 
-- **Sand-Horizont** (überholt, s. § F: Sand jetzt nur am Gerinne, 400/1500
-  Jahre UND ≤ 1–1,5 Kanalbreiten) `barSandYearsLo/Hi` = 800/3000. Mit 150/600 lag Sand nur
-  als 1-Zellen-Saum am Innenufer, fast ganz unter dem Band (Draufsicht
-  Seed 20); mit 800/3000 stehen an den Gleithängen Sichelbänke. Zellen mit
-  Sand > 0,25: 1040 / 801 / 1142.
+- **Sand-Horizont:** `barSandYearsLo/Hi` = 400/1500 Jahre, dazu eine Grenze für den Abstand zum
+  Gerinne (§ F, heutiger Wert an `WaterRender.barSandReachLo`). Verworfen: 150/600, da lag Sand nur als 1-Zellen-Saum am
+  Innenufer, fast ganz unter dem Band. Ebenso 800/3000, da wurden ganze Schlingen Sand (§ F).
 - **Sprenkel**: feste Läufe stempeln je Schritt einzelne Zellen frisch; ohne
   Filter lagen sie als helle Pünktchen über der ganzen Aue. Sand bleibt nur
   mit ≥ 2–4 Sand-Nachbarn (`barSandNeighboursLo/Hi`).
@@ -47,7 +45,7 @@ Folgen für die Kalibrierung:
 
 Vorzeichen-Probe gegen das Bett der Sim: über alle Laufknoten mit
 |Bogenstärke| > 0,3 die Bett-Höhe eine halbe Halbbreite neben der Mitte, auf
-der Seite, die `WaterRender.ribbonOutward` als Prallhang meldet, gegen die
+der Seite, die die Bogenstärke (`MeanderState.bendStrength`) als Prallhang meldet, gegen die
 andere.
 
 | Seed | Knoten | Bett außen − innen (Sim-Höhe, + = außen tiefer) |
@@ -56,10 +54,8 @@ andere.
 | 42 | 383 | +0,00029 |
 | 20 | 470 | +0,00020 |
 
-Auf allen drei Seeds ist die als „außen" gefärbte Seite die tiefere: die
-Bogenstärke in UV2.y (`MeanderState.bendStrength`, dieselbe Größe wie der
-Kolk in `Terrain.beltStamp`) und die Shader-Formel stimmen mit der Physik
-überein.
+Auf allen drei Seeds ist die als „außen" gemeldete Seite die tiefere. Die Bogenstärke, dieselbe
+Größe wie der Kolk in `Terrain.beltStamp`, passt also zum Bett.
 
 ## C. Hauptlauf durchgehend (`testMainStemBandDiagnostic`)
 
@@ -97,34 +93,22 @@ Läufe (Band-Zellen Seed 1337: 14.166 ohne, 18.123 mit 3×, ~19.900 mit 2×).
 Die Gegenprobe (Band-Zellen ohne großen D8-Lauf in 3 Zellen, ein Maß für
 Bänder neben dem eigentlichen Abfluss) steigt auf 42/20 um 2–3 Punkte.
 Eine Ausnahme vom Strahler-Gate für vertraute Läufe änderte keine einzige
-Lückenzelle und ist deshalb nicht drin (der Godot-Wächter
-`river_ribbons.gd` prüft das Gate).
+Lückenzelle und ist deshalb nicht drin.
 
 Was bleibt (Seed 42): 26 Zellen unter Läufen mit Q 280–980 im Oberlauf
 (unter dem Vertrauens-Fenster, ohne Stream-Map-Stütze) und 44 Zellen ohne
 Zentrumslinie in der Nähe, je zur Hälfte nahe Quelle und Mündung. Das ist
 die Stream-Map selbst, kein Render-Gate mehr.
 
-**Doppelwasser durch das Vertrauen (Review #181).** In der maximierten
-Abnahme (Seed 42, Jahr 20.000, `close`) lief der Hauptlauf stellenweise als
-blockige, versetzte Raster-Segmente in D8-Treppe unter und neben dem glatten
-Band. Zwei Ursachen, beide im Raster:
-
-1. Das Vertrauen galt im Raster überall. Es malte jeden großen D8-Lauf voll,
-   auch wo ein Band ihn schon trägt; D8-Pfad und Zentrumslinie liegen dort
-   einige Zellen auseinander.
-2. Der Raster-Deckel unter einem Band hatte eine eigene Kaskaden-Ausnahme
-   über das Max-Gefälle zur 8er-Nachbarschaft. Die sah auch das Quergefälle
-   an Talflanken und ließ das Raster unter einem voll deckenden Band stehen,
-   in Zellblöcken. Die Band-Deckung trägt die Kaskaden-Blende des Bands schon
-   (`alpha × (1 − cascadeWeight)`), die Ausnahme war daneben doppelt.
-
-Fix: das Vertrauen im Raster wird mit (1 − größte Band-Deckung im Quadrat
-±`ribbonTrustBandClearanceCells`) gewichtet, der Deckel folgt nur noch der
-Band-Deckung. Messung mit `testMainStemBandDiagnostic` (Zeilen „Deckung
-≥ 0,7" und „neben einem Band"); Lücke im Hauptlauf in %, Raster-Fluss unter
-Band-Deckung ≥ 0,7 in % dieser Band-Zellen, Raster-Fluss ohne Band mit einem
-kräftigen Band in ±3 Zellen (Zellen), Seeds 1337 / 42 / 20:
+**Doppelwasser durch das Vertrauen (Review #181).** Zwei Ursachen, beide im Raster: Das
+Vertrauen malte jeden großen D8-Lauf voll, auch wo ein Band ihn schon trägt, und D8-Pfad und
+Zentrumslinie liegen dort einige Zellen auseinander. Und eine eigene Kaskaden-Ausnahme des
+Raster-Deckels sah auch das Quergefälle an Talflanken und ließ das Raster unter einem voll
+deckenden Band stehen. Deshalb wird das Vertrauen mit (1 − größte Band-Deckung im Quadrat
+±`ribbonTrustBandClearanceCells`) gewichtet, und der Deckel folgt nur noch der Band-Deckung.
+Gemessen mit `testMainStemBandDiagnostic`: Lücke im Hauptlauf in %, Raster-Fluss unter
+Band-Deckung ≥ 0,7 in % dieser Band-Zellen, Raster-Fluss ohne Band mit einem kräftigen Band in
+±3 Zellen (Zellen), Seeds 1337 / 42 / 20:
 
 | Abstand | Lücke | Raster unter dem Band | Raster neben dem Band |
 | --- | --- | --- | --- |
@@ -140,33 +124,15 @@ Zentrumslinie 44 → 45 → 66). Den Großteil nimmt der Deckel ohne
 Kaskaden-Ausnahme (Zeile „0 Zellen"). Der Rest unter dem Band ist
 Track-Masken-Raster unter auslaufender Band-Deckung (Enden, Kaskaden), wie
 vor dem Vertrauen. Wächter: `BarMaterialTests.testTrustedRasterFillsOnlyTheBandGaps`
-und `testRasterUnderAFullBandIsCappedOnASteepCrossSlope` (beide auf dem alten
-Stand rot).
+und `testRasterUnderAFullBandIsCappedOnASteepCrossSlope`.
 
-Kosten: `WaterFieldRenderer.bytes` auf Seed 42, Jahr 20.000 (1000-Jahr-Schritte
-wie `RS_STEP`), alt 6,80 ms, neu 6,83 ms (Median aus 15, alt/neu interleaved
-im selben Prozess, M4 Max). Gemessen mit 1 Zelle Abstand; die Ausnahme fällt
-weg, die Dilatation kommt dazu, netto gleich.
-
-**Stumpfe Band-Enden und Breiten-Blöcke (Review #181, zweite Runde).** Nach
-dem Fix oben zeigte das Bild (Seed 42, Jahr 20.000, `close`) Bänder, die vor
-Steilstrecken rechtwinklig abbrachen, und blockig versetzte Bandstücke. Die
-Sim lässt Läufe dort enden, das Raster malt weiter. Zwei Ursachen im Band:
-
-1. Der Land-Taper am Ende war fest 2 Zellen (Quelle 4). Ein Hauptlauf am
-   Breitendeckel (Halbbreite 3,2) lief damit auf weniger als seiner halben
-   Breite von voll auf null aus, oft über nur zwei Stützpunkte, weil das
-   letzte Knotensegment 1,4–1,7 Zellen lang ist.
-2. Der Krümmungs-Deckel wirkt je Stützpunkt. Auf der Mündungs-Kette (D8,
-   ganze Zellen, dazwischen ein Mittelpunkt) wechselten gedeckelte
-   Knickpunkte und ungedeckelte Mittelpunkte ab: die Bandbreite sprang
-   zwischen 6,4 und 1,3 Zellen.
-
-Fix: Land-Taper an Quelle und Ende mindestens `ribbonLandTaperHalfWidths` = 3
-Halbbreiten lang (Mündungen bleiben bei `ribbonTailTaperCells`), und die
-gemalte Halbbreite ändert sich je Zelle Bogenlänge höchstens um
-`ribbonMaxHalfWidthSlope` = 1 (nur absenkend, der Krümmungs-Deckel bleibt
-eingehalten).
+**Stumpfe Band-Enden und Breitensprünge (Review #181).** Der feste Land-Taper (2 Zellen am Ende,
+4 an der Quelle) schnitt Hauptläufe am Breitendeckel (Halbbreite 3,2) stumpf ab. Und weil der
+Krümmungs-Deckel je Stützpunkt wirkt, sprang die Bandbreite zwischen 6,4 und 1,3 Zellen. Deshalb
+ist der Land-Taper an Quelle und Ende mindestens `ribbonLandTaperHalfWidths` = 3 Halbbreiten
+lang (Mündungen bleiben bei `ribbonTailTaperCells`), und die gemalte Halbbreite ändert sich je
+Zelle Bogenlänge höchstens um `ribbonMaxHalfWidthSlope` = 1 (nur absenkend, der
+Krümmungs-Deckel bleibt eingehalten).
 
 Gemessen auf Seed 42 (Bänder; „stumpf" = Deckkraft 0,5 liegt näher am
 Land-Ende als die Halbbreite dort):
@@ -176,21 +142,12 @@ Land-Ende als die Halbbreite dort):
 | stumpfe Land-Enden (von 101) | 10 | 0 |
 | Segmente mit Breitensprung > 0,75 Zellen (von ~1950) | 97 | 10 |
 
-Hauptlauf und Doppelwasser (`testMainStemBandDiagnostic`, Seeds 1337 / 42 / 20):
-
-| | vor dieser Runde | nachher |
-| --- | --- | --- |
-| Lücke im Hauptlauf | 3,0 / 19,6 / 6,9 % | 3,0 / 19,6 / 6,9 % |
-| Raster-Fluss unter Band-Deckung ≥ 0,7 | 11,6 / 8,8 / 10,0 % | 13,9 / 9,1 / 11,1 % |
-| Raster-Fluss neben einem Band (±3 Zellen) | 863 / 480 / 427 | 994 / 523 / 536 |
-
-Die beiden unteren Zeilen steigen, weil das Band über die längeren Taper
-ausblendet und das Raster dort einblendet. Das ist die gewollte Überblendung
-statt einer Kante, kein neuer Geisterlauf. Die Grenze 0,5 statt 1 nahm noch
-3 Breitensprünge mehr, verengte die Bänder um einen Knick aber über bis zu
-4 Zellen je Seite. Wächter: `BarMaterialTests.testRibbonEndsTaperToAPointAndKeepAContinuousWidth`
-(Breitenteil auf dem alten Stand rot; die Testwelt n = 192 hat keine stumpfen
-Enden, der End-Teil ist hier nur gemessen).
+Die Lücke im Hauptlauf blieb dabei gleich. Unter den längeren Tapern steht mehr Raster (13,9 /
+9,1 / 11,1 % statt 11,6 / 8,8 / 10,0 %, neben dem Band 994 / 523 / 536 statt 863 / 480 / 427
+Zellen), das ist die gewollte Überblendung. Verworfen: Grenze 0,5
+statt 1. Sie nahm noch 3 Breitensprünge mehr, verengte die Bänder um einen Knick aber über bis
+zu 4 Zellen je Seite. Wächter: `BarMaterialTests.testRibbonEndsTaperToAPointAndKeepAContinuousWidth`
+(nur die Breite; die Testwelt n = 192 hat keine stumpfen Enden).
 
 **Breite (`ribbonHalfWidthCapCells`)**: 52–82 % der Hauptlauf-Zellen liegen
 am Deckel 3,2 Zellen. Den Deckel anzuheben hieße die Sim-Kanalbreite
@@ -200,29 +157,17 @@ zu Paket B, nicht in diesen Render-Teil; der Deckel bleibt.
 
 ## D. Delta
 
-Delta-Arm-Bänder je Welt: 56 / 32 / 30. An Mündungen ins MEER liegen sie
-unter der opaken Meeresebene (`ocean.gdshader`, `ALPHA = 1.0`,
-`ribbonSeaSurfaceSink`) und sind nicht zu sehen; den flachen, türkisen
-Mündungsfächer malt dort der Schelf des Ozean-Shaders (#155) und die
-Sedimentfahne aus Paket C Teil 1 (PR #178). Mehrere Distributäre mit
-Sandinseln dazwischen müsste die Sim liefern (Verzweigung des Laufs auf dem
-Ablagerungskörper); die Bänke aus B liegen an Gleithängen, nicht auf dem
-Delta. Mit Render allein erfunden wären es Wasserläufe ohne Wasser in der
-Sim. Gelöst in der Sim (`Terrain.deltaDeposit`): Befund, Ursache, Lösung und
-Kennzahl in `docs/zielbild-measurements.md` § Delta (Abnahmepunkt 26). Die
-Band-Arme bleiben unter der Meeresebene; die Distributäre malt jetzt die
-Meeresebene selbst, weil sie echtes Meerwasser zwischen Sandinseln sind.
+Die Delta-Arm-Bänder (56 / 32 / 30 je Welt) lagen an Mündungen ins Meer unter der opaken
+Meeresebene und waren nicht zu sehen. Verworfen: Distributäre nur im Render. Das wären
+Wasserläufe ohne Wasser in der Sim. Seitdem schüttet die Sim das Delta selbst auf
+(`Terrain.deltaDeposit`, `docs/zielbild-measurements.md` § Delta).
 
 ## E. Kosten
 
-`BarMaterial.field` je Material-Update (Terrain-Änderung, im Zeitraffer
-höchstens alle 0,30 s): 0,54–0,76 ms; der Materialpass selbst 0,45–0,57 ms
+`BarMaterial.field` je Material-Update (Terrain-Änderung): 0,54–0,76 ms; der Materialpass selbst 0,45–0,57 ms
 mit gegen 0,43–0,53 ms ohne Gürtel-Feld (Median aus 7, interleaved, M4 Max,
 Jahr 20.000; parallel lief ein SimCore-Build, die Werte sind obere
-Schranken). Die Bogenstärke im Band-Bau (`MeanderState.bendStrength` je
-Lauf, 1-Hz-Deckel) ist nicht getrennt gemessen. Shader-Kosten (Sand-Zweig im
-Terrain-Shader, Querprofil im Wasser-Shader) sind ohne Bildschirm nicht
-messbar; sie gehören zu Abnahmepunkt 47 (maximiert, Referenz-Mac).
+Schranken).
 
 Nachtrag § F: das Feld rechnet seitdem zusätzlich den Abstand jeder Bankzelle
 zur nächsten Zentrumslinie. `BarMaterial.field` 0,75 → 1,55 ms (Seed 1337,
@@ -238,6 +183,8 @@ die Hänge. In der Natur ist nur die junge Gleithangbank direkt am Gerinne
 kahl (rund eine Kanalbreite, bis knapp unter bankfull); ältere Bankflächen
 tragen binnen Jahrzehnten Pionierweiden, dann Auwald, Scroll-Rücken zeigen
 sich als leise Vegetationsbänder.
+
+Messcode: `git show 9b200936:SimCore/Tests/SimCoreTests/RiverBeltRender.swift`.
 
 ```sh
 RS_MEASURE=1 RS_CACHE=/tmp/welten RS_SEEDS=1337 RS_YEARS_LIST=2300 \
@@ -296,7 +243,9 @@ J. 0,5–0,65 wie die übrige Aue. Der Stempel setzt den Bewuchs auf 0, er
 wächst mit `vegTimeConstant` (250 J.) nach. Ohne Ausgleich läse die junge
 Bank hinter dem Sand als heller Trockenrasen, also wieder fast als Sand.
 
-**Fix** (nur Render, `BarMaterial` + `WaterRender` § Mäandergürtel im Render):
+**Fix** (nur Render, `BarMaterial` + `WaterRender` § Mäandergürtel im Render). Zahlen auf dem
+Stand des Befunds. Heute zählt die Breite ab der Wasserlinie und voll nur am Gleithang, das
+Pionier-Grün ist stärker (`WaterRender.barSandReachLo`, `barSandInnerShare`, `barPioneerVeg`):
 
 - Sand = Alter (400/1500 J.) × Nähe zur aktuellen Zentrumslinie (voll bis
   1,0, weg ab 1,5 Kanalbreiten). Gewählt nach der Natur-Vorgabe „rund eine

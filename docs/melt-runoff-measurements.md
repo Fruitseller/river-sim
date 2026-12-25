@@ -48,7 +48,7 @@ Die vier Arme (`MeltRunoff.Arm`):
 | `B-zusatz` | `meltRunoffNormalized = false` | Zusatzwasser: Divisor bleibt das Landmittel des Regens |
 | `C-einlag` | `meltRunoffWithholdSolid = 1` | zusätzlich massenkonsistente Einlagerung des Festniederschlags |
 
-Kennzahlen (Ergänzung zu `docs/river-baseline-metrics.md`):
+Kennzahlen:
 
 | Kennzahl | Definition |
 |---|---|
@@ -56,7 +56,7 @@ Kennzahlen (Ergänzung zu `docs/river-baseline-metrics.md`):
 | schneegespeist / schneefrei | mittlere Schneedeckung des Einzugsgebiets ≥ 0.05 bzw. ≤ 0.002. Klassifiziert wird in ALLEN Armen über `snowCover` — das Schneefeld selbst koppelt nicht an die Gewichtung zurück, die Klassifikation ist also arm-unabhängig |
 | ΣAbfluss | `totalOutletArea() / Zellzahl` — die Erhaltungs-Invariante (1.0000 = Gesamtabfluss wie ungewichtet) |
 | Gewicht Mittel/max | Landmittel und Maximum von `flowWeight`; das Maximum steuert die Annahmequote der Tropfen-Ablehnungs-Stichprobe |
-| Kanalzellen | Landzelle mit `areaMFD / cellArea ≥ renderMinCells` (320) — die Render-Definition aus `SimNode.waterFieldBytes` |
+| Kanalzellen | Landzelle mit `areaMFD / cellArea ≥ renderMinCells` (320) — die Render-Definition aus `RenderState.waterFieldBytes` |
 
 ## A) Reichweite: welche Inseln haben überhaupt Schnee?
 
@@ -205,10 +205,9 @@ Kammlinien-Quellflüsse trocknen aus (Kanalzellen auf der alpinsten Insel −23 
 und der Abfluss unter den schneereichsten Gebieten sinkt um 8.7 % gegenüber dem
 Aus-Arm statt zu steigen.
 
-Der Arm bleibt als Stellschraube (Default 0) erhalten: **mit #35** wandert das
-eingelagerte Wasser als Eis talwärts und schmilzt am Gletschertor — dann ist die
-Einlagerung die richtige Buchung, und der Sockel wird dort in `Terrain.ice`
-gebucht statt verworfen (so steht es schon bei `snowTurnoverYears`).
+Der Arm bleibt als Stellschraube (Default 0) erhalten. Seit #35 wandert Eis
+talwärts und schmilzt am Gletschertor, im Abfluss kommt diese Schmelze aber nicht
+an (§K.5). Erst mit dieser Kopplung lohnt die Nachmessung (#252).
 
 Zwischenstand der Ehrlichkeit: der gewählte Arm A zählt den Festniederschlag
 einmal als Regen und einmal als Schmelze. Das ist die bewusste Vereinfachung
@@ -216,45 +215,7 @@ dieses Tickets — sie ist der Preis dafür, dass das Wasser ohne Eisdynamik
 überhaupt im Ablationssaum ankommt, und sie wird von der Renormierung wieder
 eingefangen (Σ bleibt die Zellzahl).
 
-## F) Abgeschaltet ist bit-identisch zum Stand vor #36
-
-Nicht argumentiert, sondern gemessen (dieselbe Methode wie §0 der
-`rain-weighted-flow-measurements.md`): ein temporärer Test hat in BEIDEN
-Arbeitsbäumen — `origin/main` und diesem Zweig mit `meltRunoffEnabled = false` —
-denselben FNV-Fingerabdruck über die Bitmuster von `h`, `area`, `areaMFD`,
-`streamMap`, `veg` und `snow` gezogen (n = 192, Seeds 1337 und 99, nach
-Generierung + 5 × 1000 Jahren, einmal Default-Config und einmal produktionsnah mit
-`hydraulicSkipWaterSpawns` + `meanderSpatialCutoffIndex`).
-
-Alle 24 Hashes stimmen exakt überein:
-
-```
-                    origin/main == dieser Zweig mit meltRunoffEnabled = false
-seed=1337 prod=0    h=747a4680d087e927 area=6195a0e639707c60 mfd=f5a2565b717c58e7
-                    stream=9fa5617b8597a6ab veg=051d10f1fc41b3fa snow=c314b02aa1aab7cc
-seed=1337 prod=1    h=6eacb99802f17e66 area=da20932d4f23a4f9 mfd=0fae27012ae1e55a
-                    stream=63b94aba1b7ccfc6 veg=981a3f7013186e4a snow=2f1746445f71fdd6
-seed=99   prod=0    h=1bf236032fe3e67c area=b6430d0258a96438 mfd=245f8545d8009eda
-                    stream=6204dc6e82d8c706 veg=b5e13fa30c7ca396 snow=495c59031ef7f9b3
-seed=99   prod=1    h=36d64bb1eaa8ab17 area=8772af0e046ab218 mfd=f035ecdea7563707
-                    stream=ddcc13559832dade veg=d6c8fed6c4dfc4eb snow=24252270910b9c71
-```
-
-(`prod=1` = produktionsnah mit `hydraulicSkipWaterSpawns` + `meanderSpatialCutoffIndex`.)
-
-Im Code gibt es genau vier Verzweigungen: `updateRunoffWeight` (leeres Feld →
-`flowWeight` IST `rainWeight`), `seedFlowAccumulator` und der `flowWeight:`-
-Parameter der beiden `Hydraulic.erode`-Aufrufe (beide lesen `flowWeight`) sowie
-das Leeren der Kryo-Felder am Anfang von `generate` (für ein frisches `Terrain`
-sind sie ohnehin leer — die Zeile greift nur beim `generate` auf einem BESTEHENDEN
-Terrain, und dort ist sie eine Determinismus-Korrektur, s. §I).
-
-In-Suite-Wächter dazu: `testDisabledMeltRunoffIsBitIdentical` (Aus-Arm gegen eine
-Welt, in der es nichts zu schmelzen gibt: `snowAccumPerYear = 0` → identische
-Felder), `testWithoutClimateThereIsNoRunoffWeight`,
-`testUnweightedFlowIgnoresTheMelt`.
-
-## G) Produktionsauflösung (n = 640, Seed 1337, 50.000 Jahre)
+## G) Damalige Produktionsauflösung (n = 640, Seed 1337, 50.000 Jahre)
 
 `RS_MEASURE=1 RS_MEAS_N=640 RS_MEAS_YEARS=50000 … --filter testMeltRunoffMeasurementDiagnostic`.
 Dieselbe Aussage wie §B, nur mit ~11× mehr Zellen und über den doppelten
@@ -293,7 +254,7 @@ die Kennzahl ist hier also viel besser aufgelöst:
 
 Im Lauf bindet er nie (§B/§G: das Gewichtsmaximum steigt um 5 … 30 %, die
 Obergrenze wäre +100 %). Er existiert für **einen** Fall, und der ist gemessen:
-der Spieler trägt eine beschneite Kuppe ab (`flatten` → `SimNode.recomputeFlow`).
+der Spieler trägt eine beschneite Kuppe ab (`flatten` → `Terrain.recomputeFlowAfterEdit`).
 Dann steht die Temperatur sofort im Warmen, die Schneebilanz aber noch auf dem
 alten Vorrat — `updateClimate(dt: 0)` zieht bewusst nur die Temperatur nach, damit
 ein zeitloser Sculpt-Schritt die persistierte Bilanz nicht um ein ULP verschiebt.
@@ -336,41 +297,14 @@ Wächter: `testMeltContributionStaysCappedWithSolidWithholding`.
 
 ## I) Rückwirkung auf bestehende Wächter
 
-Drei Wächter hat die Schmelze angefasst; keiner davon ist Mechanik, alle drei sind
-Kennzahlen, die an EINER konkreten Realisierung hängen (dieselbe Klasse von
-Rückwirkung wie bei #12, s. `docs/lithology-measurements.md` §E):
-
-1. **`ClimateSnow.testDisabledClimateIsBitIdenticalPhysics`** — die Aussage von
-   #33 „das Klima rührt keine Physik an" gilt jetzt nur noch ohne die
-   Schmelz-Kopplung. Beide Arme laufen deshalb mit `meltRunoffEnabled = false`;
-   die Aussage selbst (das Klima SELBST koppelt nicht) ist unverändert geprüft.
-2. **`EndorheicEvaporation`** (`cfg()`) — pinnt die Schmelze aus, wie schon
-   Lithologie und Höhenbänder. Die #11-Wächter messen an dem größten gedeckelten
-   Becken von Seed 1337 (n = 256), und die Schmelze verschiebt, welches Becken das
-   ist: mit Schmelze trägt es 0 statt 1098 Krustenzellen, weil es wieder ein
-   GESPEISTES Becken ist. Dass die Playa-Bildung intakt bleibt, zählt
-   `Lithology.testEndorheicMechanicsSurviveLithology` inselweit über 4 Seeds
-   (Arm „ohne Schmelze"):
-   ```
-   Seed 1337 — an: Kruste>0.5 2030 / >0.9 445 / Becken 5;  aus: 1253 / 1104 / 7
-   Seed 42   — an: 0 / 0 / 1                               aus: 0 / 0 / 1
-   Seed 2024 — an: 0 / 0 / 8                               aus: 30 / 0 / 8
-   Seed 7    — an: 0 / 0 / 6                               aus: 0 / 0 / 5
-   ```
-   Mit Schmelze crusten auf Seed 1337 also MEHR Zellen als ohne (2030 gegen 1253).
-3. **`Lithology.testHardnessContrastHoldsSlopeBreak`** — die Härte enthält die
-   stratigraphische Schichtwelle und hängt damit per Konstruktion an `h`; jeder
-   Prozess, der gezielt das Hochland steiler macht, hebt deshalb auch den
-   Referenzarm, in dem die Härte gar nicht wirkt. Gemessen mit Schmelze: an 1.1950
-   gegen aus 1.0995 — die inhaltlichen Zusicherungen (Signal > 1.10, Abstand
-   > 0.06) halten, die REINHEITS-Schranke des Referenzarms (|aus − 1| < 0.08)
-   nicht. Der Wächter läuft deshalb schmelzfrei, und
-   `Lithology.testSlopeBreakSurvivesMeltRunoff` prüft die Mechanik mit Schmelze.
-
-Grün geblieben sind insbesondere: `LongRunCollapse` (100k Jahre),
-`DtInvariance` (alle), `RiverDynamicsTests` (Braiding/Mäander),
-`WorldSnapshotTests`, `FlattenRegeneration`, `TerrainAging`, `VegetationTests`,
-`HeightBandTests`, `StrahlerTests`, `WaterRenderTests`.
+Drei Wächter laufen schmelzfrei und begründen den Pin am Test:
+`ClimateSnow.testDisabledClimateIsBitIdenticalPhysics`, `EndorheicEvaporation` (`cfg()`)
+und `Lithology.testHardnessContrastHoldsSlopeBreak` (mit Schmelze an 1.1950 gegen
+aus 1.0995, die Schranke des Referenzarms ist |aus − 1| < 0.08). Die Playa-Bildung
+bleibt mit Schmelze intakt: Seed 1337 trug damals inselweit 2030 Krustenzellen (445 voll,
+5 Becken), ohne Schmelze 1253 (1104 voll, 7 Becken). Seed 2024 fällt mit Schmelze
+von 30 auf 0 Krustenzellen, 42 und 7 haben in beiden Armen keine
+(gezählt heute von `Lithology.testEndorheicMechanicsSurviveLithology`, Arm „ohne Schmelze“).
 
 ## J) Kosten
 
@@ -397,14 +331,13 @@ Entscheidung über den Determinismus-Vertrag und nichts, was man beiläufig mitn
 Arbeitsspeicher: ein zusätzliches `[Double]` je Zelle, und nur solange die Welt
 etwas zu schmelzen hat (sonst bleibt das Feld leer). Der Spielstand wächst
 **nicht**: `runoffWeight` ist eine reine Ableitung aus `rain`/`temperature`/`snow`
-und steht deshalb nicht im Inventar (`TerrainState`) — das Snapshot-Format bleibt
-bei Version 3.
+und steht deshalb nicht im Inventar (`TerrainState`).
 
 ## K) Offene Punkte
 
-1. **Doppelzählung des Festniederschlags** (§E): ohne Eisdynamik unvermeidbar,
-   von der Renormierung eingefangen. Mit #35 wird `meltRunoffWithholdSolid = 1`
-   der richtige Arm — dann gehört diese Messreihe wiederholt.
+1. **Doppelzählung des Festniederschlags** (§E): von der Renormierung
+   eingefangen. Ob mit dem Eistransport aus #35 `meltRunoffWithholdSolid = 1` der
+   richtige Arm ist, lässt sich erst mit der Kopplung aus Punkt 5 messen (#252).
 2. **Operator-Splitting:** die Gewichtung liest das Schneefeld vom Ende des
    VORIGEN Schritts (`updateClimate` läuft am Schrittende, `computeRain` am
    Anfang). Bei τ ≥ 500 Jahren ist das über einen Schritt kohärent; der Rest ist
@@ -420,5 +353,5 @@ bei Version 3.
    ~2e-9 SWE (`updateClimate` relaxiert über 10.000 Jahre = 20 τ), mit #36 wäre
    es Physik geworden. Determinismus pro Seed ist eine getestete Invariante,
    deshalb die Zeile.
-5. **Nur Schnee, kein Eis:** `Terrain.ice` bleibt leer (#35 füllt es). Die
-   Formulierung „schnee-/eisreich" des Tickets ist damit heute „schneereich".
+5. **Eisschmelze fehlt im Abfluss:** `updateRunoffWeight` liest nur `snow`; was der
+   Gletscher-Pass schmilzt, kommt in `flowWeight` nicht an (gehört zu #252).

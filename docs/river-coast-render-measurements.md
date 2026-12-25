@@ -12,10 +12,8 @@ RS_MEASURE=1 swift test -c release --package-path SimCore \
 Messcode zuletzt: `git show 9b200936:SimCore/Tests/SimCoreTests/RiverCoastRender.swift`,
 für §E `CoastShape.swift` ebenda.
 
-Umfang dieses Pakets ist nur der von der Mäander-Physik unabhängige Teil von C:
-Tümpel-Teppich, Sedimentfahne, Strand und Felsküste. Die Bildpunkte 25, 27
-und 28 des Abnahmebogens nimmt der Projekteigner ab; hier stehen nur die
-Kennzahlen, auf denen die Kalibrierung beruht.
+Stand: Oktober 2026. Die Shader-Seite ist mit Godot entfernt, §C, §D und §H sind deshalb auf
+Ergebnis und verworfene Wege gekürzt.
 
 ## §A Tümpel-Teppich
 
@@ -66,9 +64,8 @@ ab `WaterRender.remnantMinBandCoverage` = 0,5 Banddeckung als Rest-Fleck,
 s. Nachtrag unten), Korridor-Zellen ohne Banddeckung (Band-Enden,
 Kohärenz-Fade: dort ist das Raster das einzige Wasser), Tümpel und Seen am
 Korridor (Mündungs-Überlappung). Die Übergabe Band ↔ Raster
-(`lakeRawWetDepth`) bleibt damit unverändert; die Wächter
-`WaterRendererTests.testBuiltBandsAndRasterHandOverWithoutGapOrDoubleWater`
-und die Godot-Verträge prüfen das weiter.
+(`lakeRawWetDepth`) bleibt damit unverändert; das prüft
+`WaterRendererTests.testBuiltBandsAndRasterHandOverWithoutGapOrDoubleWater`.
 
 Ehrlicher Rest: zwei Drittel bis vier Fünftel der kleinen Fragmente bleiben
 stehen, weil sie Teil größerer Komponenten sind oder an ungedeckten
@@ -98,7 +95,7 @@ Kaskaden-Stücke, die wieder Wasser zeigen.
 
 Nasse Wiese: Vegetationsgewicht mindestens `wetMeadowVegetation` (0,85),
 Makrofarbe zu 70 % `wetMeadowColor`, und die Zellen gehen in die Schutzmaske
-(kein Kronendach, keine Verschiebung).
+(kein Kronendach).
 
 ## §B Strand und Felsküste
 
@@ -122,47 +119,22 @@ Auch damit gibt es auf den heutigen Matrix-Welten kaum Felsküste (0…21
 Zellen), weil die Großform keine Steilküsten hat. Das ändert erst Paket A
 (Gebirgskamm, der bis ans Meer reicht).
 
-## §C Mündungen und Sedimentfahne
+## §C Mündungen und Sedimentfahne, erste Fassung
 
-(Stand der ersten Fassung; Schwelle und Stärke-Rampe stehen seit §F anders,
-die Mündungs-Zahlen gelten weiter.)
+D8-Mündungen ins Meer ab 2000 Zellen Einzugsgebiet: 9…13 je Welt, davon 1…4 über 20.000 Zellen,
+Relief der Einzugsgebiete 0,29…0,51. Erste Fassung: eine Fahne je Mündung (Abfluss-Rampe
+2000…40.000 Zellen, größte Mündung je Welt mit Stärke 0,85…0,96), im Shader über eine
+Mip-Kette aufgezogen. Verworfen, weil daraus breite Rauchfächer wurden (Ursache und Maße in
+§F). Die heutige Schwelle steht in `WaterRender`.
 
-D8-Mündungen ins Meer ab 2000 Zellen Einzugsgebiet: 9…13 je Welt, davon
-1…4 über 20.000 Zellen. Relief der Einzugsgebiete 0,29…0,51. Stärke
-(Abfluss-Rampe log 2000…40.000 × Fracht 0,3 + 0,7 · Relief/0,5) für die drei
-größten Mündungen je Welt:
+## §D Kosten, erste Fassung
 
-| Seed | Jahr | Stärken |
-| ---: | ---: | :--- |
-| 1337 | 2000 | 0,96 / 0,68 / 0,51 |
-| 42 | 20.000 | 0,89 / 0,67 / 0,40 |
-| 20 | 20.000 | 0,85 / 0,74 / 0,74 |
-
-Kleine Mündungen (2000…5000 Zellen) liegen bei 0,07…0,3: sichtbar schwach,
-der Hauptfluss deutlich.
-
-## §D Kosten
-
-Median über 15 Läufe, Seed 1337, Jahr 20.000, M4 Max, CPU-seitig:
-
-| Pass | ms |
-| :--- | ---: |
-| `CoastMaterial.seaDistance` (zuletzt in `9b200936`, heute `shoreSeeds(_:).distance`; in `TerrainColorRenderer.buffers` enthalten) | 1,07 |
-| `TerrainColorRenderer.buffers` gesamt | 1,72 |
-| `SedimentPlume.field` | 3,08 |
-| `WetMeadow.apply` | 0,25 |
-| `WaterFieldRenderer.bytes` gesamt (mit zweitem Flood-Fill) | 12,78 |
-
-Alle laufen nur bei Overlay-Frames (im Zeitraffer höchstens alle 0,30 s).
-Ein interleaved A/B gegen den Stand vor #174 für `WaterFieldRenderer.bytes`
-fehlt; die Zahl oben ist die absolute Laufzeit, keine Differenz. Die
-Shader-Kosten der Fahne (sechs `textureLod`-Abgriffe je Meeres-Pixel im
-Sim-Quadrat) und des Sand-Blocks sind NICHT gemessen: Agenten bauen die
-GDExtension nicht lokal, und CI misst keine Bildrate. (Seit §F liest der
-Ozean-Shader die Fahne mit einer Abfrage; die CPU-Kosten der neuen Küsten- und
-Fahnen-Ableitung stehen in §G.)
+Median über 15 Läufe, Seed 1337, Jahr 20.000, M4 Max, CPU-seitig: `WetMeadow.apply` 0,25 ms,
+`WaterFieldRenderer.bytes` 12,78 ms (mit zweitem Flood-Fill). Küste und Fahne: §G.
 
 ## §E Strand-Ring um die ganze Insel (Befund und Umbau)
+
+Zahlen auf dem Stand des Umbaus, heutige Werte in `WaterRender` § Strand und Felsküste.
 
 Reproduzieren (Welt-Cache `RS_CACHE`, Standard `/tmp/river-sim-coast-cache`, die
 Welt entsteht beim ersten Lauf; `RS_OUT` hängt die Ausgabe an eine Datei,
@@ -266,6 +238,8 @@ Offenheit und Zufuhr; die Kalibrier-Fenster überlappen nicht.
 
 ## §F Breite Rauchfächer der Sedimentfahnen (Befund und Umbau)
 
+Zahlen auf dem Stand des Umbaus, heutige Werte in `WaterRender` § Sedimentfahne im Meer.
+
 **Befund.** Im Diorama lagen an mehreren Mündungen breite, braun-orange Fächer,
 die weit ins Meer reichten. Die Vorlagen zeigen dezente Trübung nahe der
 Mündung, die an der Küste klebt und rasch abklingt. Die alte Fahne war eine
@@ -300,14 +274,9 @@ Wasserfarbe gilt als sichtbar):
   vor der Mündung (breiteres Band am Anfang) wurde probiert und verworfen: die
   Strömungs-Kosten verhinderten ihn dort, wo das Meer stromauf liegt, und er
   änderte das Bild kaum.
-* Weniger gesättigt: Farbe (0,44 0,43 0,32) statt (0,42 0,38 0,27), Deckung
+* Im damaligen Ozean-Shader weniger gesättigt: Farbe (0,44 0,43 0,32) statt (0,42 0,38 0,27), Deckung
   höchstens 70 % der Dichte (vorher 60 % auf einer sich auf 1 sättigenden
   Summe).
-* Der Shader liest nur noch die fertige Dichte, mit EINER Abfrage (zwei während
-  der Overlay-Blende) auf Mip-Stufe 1 (`oceanPlumeLod`). Die Uniforms
-  `water_ocean_plume_length/_spread/_gain` entfallen. Die Stufe muss ≤ 4
-  bleiben, weil die Mip-Kette der Textur bei n = 720 (2⁴ · 45) nur bis dort
-  gleichmäßig ist (die alte Spreizung bis Stufe 5 lag darüber).
 
 **Ergebnis:**
 
@@ -339,61 +308,34 @@ Median über 25 Läufe, abwechselnd (interleaved), Seed 1337 / 42 / 20 (Jahr
 | Fahne neu (Mündungen + Pfad) | 3,09 ms | 1,83 ms | 1,90 ms |
 
 Das Küstenfeld kostet gegenüber dem alten Abstandsfeld (Deckel 4) rund
-0,7…0,9 ms mehr, die Fahne rund 0,3…0,6 ms; zusammen rund 1,1…1,3 ms je Overlay-Takt (im
-Zeitraffer höchstens alle 0,30 s; das Wasserfeld kostet dort 12,8 ms, §D). Die
+0,7…0,9 ms mehr, die Fahne rund 0,3…0,6 ms; zusammen rund 1,1…1,3 ms je Overlay-Takt
+(das Wasserfeld kostet dort 12,8 ms, §D). Die
 Breitensuche ist bei gleichem Deckel gut doppelt so schnell wie die alte
-Stufen-Erweiterung. Der Ozean-Shader wurde billiger statt teurer (eine Abfrage
-statt sechs, während der Overlay-Blende zwei statt zwölf), der Terrain-Shader
-ist unverändert; ein Bildraten-A/B wurde deshalb nicht gefahren und ist NICHT
-gemessen.
+Stufen-Erweiterung.
 
 ## §H Küsten-Feinschliff (Issue #174)
 
-Drei Bildbefunde aus der Bildrunde auf `ea85a7c` (maximiert, 3456×2104,
-Jahr 20.000, Seeds 1337/42/20, Kameras F1–F3).
+Drei Bildbefunde aus der Godot-Fassung (Jahr 20.000, Seeds 1337/42/20). Was zu 1 und 3 half,
+lag im Ozean-Shader und ist mit ihm entfernt.
 
-**1. Helle, treppige Flächen im seichten Küstenwasser.** Verdacht war die
-Sedimentfahne (`plume_tex` auf Mip-Stufe 4, 45×45 Texel). Getrennt per
-A/B im selben Build: Fahne aus, Wolkenschatten aus, Tiefenfarbe fest auf
-„tief". Nur der letzte Schalter nimmt die Flächen weg; Fahne und Wolken sind
-es nicht. Die Tiefe selbst stimmt: die Höhen der Brücke (`heightsBytes` nach
-`generate(1337)` + 20 × 1000 Jahre) sind bit-gleich mit der headless Welt,
-und in der Draufsicht (Pitch 1,55) zeigen die Tiefenbänder (Schritt 0,01) im
-Shader dieselben glatten Linien wie die bilineare CPU-Auswertung. Die
-Treppen sind die blockige Küstenlinie selbst: ein bis drei Zellen große
-Stufen der Uferzellen, die der Schelf (0 → 0,06 Tiefe über 8–15 Zellen)
-nachzeichnet und die schräg aus der Nähe (F3, ~20 px je Zelle) als Kästen
-hervortreten.
-
-Fassung: die Tiefen**farbe** und die Neigung für die Brandung liest der
-Ozean-Shader über einen kubischen B-Spline aus vier bilinearen Abgriffen
-(glättet über ±1,5 Zellen); die Küstenlinie selbst (`discard`) bleibt
-bilinear wie im Terrain-Shader, die Wasserlinie verschiebt sich nicht.
-Verworfen: Hermite-Glättung der Texturkoordinate (Entwurf): ihre Ableitung
-ist an jeder Texelmitte null, die Tiefenfarbe bekommt dort kleine Terrassen
-und die Brandungs-Neigung flackert im Zellraster. Die Zellstufen werden
-weicher, verschwinden aber nicht; ganz weg gingen sie erst mit einer
-Glättung über mehrere Zellen, die auch echte Uferformen verwischt.
+**1. Helle, treppige Flächen im seichten Küstenwasser.** Es war die Küstenlinie selbst (Stufen
+von ein bis drei Zellen), nicht die Sedimentfahne und nicht der Wolkenschatten: Nur mit fester
+Tiefenfarbe verschwanden die Flächen. Weicher wurden sie, als die Tiefenfarbe die Höhe über
+einen kubischen B-Spline las (±1,5 Zellen). Verworfen: Hermite-Glättung der Texturkoordinate.
+Ihre Ableitung ist an jeder Texelmitte null, die Farbe bekommt dort kleine Terrassen. Ganz weg
+gingen die Stufen erst mit einer Glättung über mehrere Zellen, die auch echte Uferformen
+verwischt.
 
 **2. Band-Stummel über dem Meer.** `seaHandoverFade` blendet ab der
 Wasserlinie über `mouthOverlapCells` aus (vorher erst ab dort), der
 Minimum-Filter der See-Übergabe wirkt nur noch an Seen und zieht die
-Meeresblende nicht auf den Strand. Im Meer übernimmt das Band die seichte
-Meeresfarbe, ohne Ufersaum, und blendet linear aus. Bis zur Wasserlinie
+Meeresblende nicht auf den Strand. Im Meer übernahm das Band die seichte
+Meeresfarbe, ohne Ufersaum, und blendete linear aus. Bis zur Wasserlinie
 bleibt es voll breit und deckend (`testRiverBandsReachTheSeaAtFullWidthAndOpacity`).
-Offen: an der Lagune von Seed 1337 (F3) steht ein Band über einem Strandwall
-fast senkrecht von Landhöhe auf den Meeresspiegel (0,39 Welteinheiten Fall
-auf 0,07; `docs/geometry-water-measurements.md` § H) und zeichnet sich als
-dunkle Nadel ab.
+Im Godot-Bild offen geblieben: An der Lagune von Seed 1337 stand ein Band über
+einem Strandwall fast senkrecht von Landhöhe auf den Meeresspiegel (0,39
+Welteinheiten Fall auf 0,07) und zeichnete sich als dunkle Nadel ab. Das Spiel
+zeichnet die Bänder nicht mehr.
 
-**3. Schaum auf seichten Flächen.** Die Brandung hing nur an der Tiefe; auf
-Barren und Lagunen lag sie flächig. Jetzt zusätzlich an der Schelf-Neigung
-(`oceanSurfSlopeLo/Hi` 0,003…0,008 Sim-Höhe je Welteinheit): flache Flächen
-schäumen nicht. Die Neigung entsteht aus Bildschirm-Ableitungen und wird
-deshalb VOR dem `discard` bestimmt (danach sind Ableitungen undefiniert, im
-Entwurf genau an der Küste).
-
-Kosten: der Ozean liest die Höhe statt einmal fünfmal (bilinear für die
-Küstenlinie plus vier B-Spline-Abgriffe, während der Höhen-Blende doppelt),
-der Bänder-Shader einmal mehr. Die Bildzeit steht in der Nachmessung von
-Abnahmepunkt 47 (`docs/zielbild-measurements.md` in `9b200936`).
+**3. Schaum auf seichten Flächen.** Brandung nur nach Tiefe lag flächig auf Barren und Lagunen.
+Geholfen hat die Schelf-Neigung als zweite Bedingung (0,003…0,008 Sim-Höhe je Welteinheit).

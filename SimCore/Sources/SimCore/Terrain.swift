@@ -149,8 +149,7 @@ public final class Terrain {
     /// (`WorldSnapshot.version` 2 → 3), sonst hätte der Eisfluss eine zweite
     /// Ungültigkeits-Runde für alle Spielstände gekostet. Es ist der EINZIGE
     /// zusätzliche ZUSTAND des Gletscher-Passes — Eisfluss, Gleit-Rate und
-    /// Vergletscherungs-Maske sind Ableitungen je Schritt
-    /// (`docs/research-climate-cryosphere.md` §4/§6).
+    /// Vergletscherungs-Maske sind Ableitungen je Schritt.
     ///
     /// Beschrieben von `updateIce` (Issue #35): Firn→Eis aus `snow`, Transport
     /// auf der Eis-Oberfläche `h + ice`, Ablation über `temperature`. Leer, wenn
@@ -2339,8 +2338,8 @@ public final class Terrain {
         // Exponentielle Relaxation (Issue #2) wie beim Flood-Kill darunter: die
         // lineare Form war bei τ = 250 a schon ab dt = 250 gesättigt (ein
         // 2000-Jahr-Sprung setzte `veg` INSTANTAN aufs Ziel, derselbe Zeitraum
-        // in 240-Jahr-Schritten nicht). `veg` geht über `vegDamp` in JEDEN
-        // Erosionspass ein — die Abweichung wanderte damit direkt ins Relief.
+        // in 240-Jahr-Schritten nicht). `veg` geht über `vegDamp` in die Erosion
+        // ein — die Abweichung wanderte damit direkt ins Relief.
         let f = Terrain.relaxFraction(dt: years, tau: cfg.vegTimeConstant)
         // Flood-Kill (Stufe 3): eigene, schnelle Zeitkonstante. Exponentiell
         // exakt (1 − e^(−dt/τ)) statt linear gedeckelt: bei τ = 20a ist schon
@@ -3651,7 +3650,7 @@ public final class Terrain {
                         // trockengefallene, verkrustete Playa-Fläche von >100 auf 35
                         // Zellen und `testDriedBedIsRenderedAsPlaya` (#11) kippte. Damit
                         // bleibt hier eine bekannte (kleine) Schrittweiten-Abhängigkeit stehen;
-                        // sie ist in docs/dt-invariance-measurements.md §5 vermerkt.
+                        // sie ist in docs/dt-invariance-measurements.md §6 vermerkt.
                         let maxScour = invertedNb ? -1.0 : max(0, hk - lowest) * scourFraction
                         localCells.append(BraidActive(
                             k: Int32(k), cnt: Int32(nbCnt),
@@ -8334,8 +8333,8 @@ public final class Terrain {
             : s * (tStar - a) / 100 + upliftDecayIntegral(from: tStar, to: b)  // steigend: erst Boden, dann U
     }
 
-    /// **Mittlere Grat-Krümmung** — die in `docs/research-terrain-aging.md` §6 als
-    /// fehlend benannte Alterungs-Diagnose. Mittelwert des diskreten Laplace
+    /// **Mittlere Grat-Krümmung**, die Alterungs-Diagnose aus
+    /// `docs/terrain-aging-measurements.md`. Mittelwert des diskreten Laplace
     /// `∇²z = (z_l + z_r + z_o + z_u − 4z) / dx²` über die GRAT-Zellen, definiert
     /// als Landzellen nahe der Wasserscheide: Einzugsgebiet ≤ `maxAreaCells`
     /// Zellen (Default 2 — die Zelle selbst plus höchstens ein Zubringer).

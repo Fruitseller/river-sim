@@ -6,7 +6,7 @@ geschlossenes Becken füllt sich nur so weit, wie sein **Zufluss** die
 Werten: `SimConfig.endorheicEvaporation` … `endorheicSaltMinDepth`.
 Die Messläufe sind beantwortet und stehen in
 `git show 9b200936:SimCore/Tests/SimCoreTests/EndorheicEvaporation.swift`
-(`RS_EVAP_N=832` schaltete die Ratio-Messung auf Produktionsauflösung).
+(`RS_EVAP_N=832` schaltete die Ratio-Messung auf die damalige Produktionsauflösung).
 
 ## Bilanz in einer Zeile
 
@@ -42,7 +42,7 @@ n=256, Jahr 0 → 10k (Seed 1337):
 | J10k, 2.      |  488 | 11.9 | 0.018 |
 | J10k, 3.      |  287 | 2.29 | 0.032 |
 
-n=832 (Produktion), Jahr 5k, Seed 1337: 39996 Z / 1.93 / 0.117 · 20429 Z /
+n=832 (damalige Produktion), Jahr 5k, Seed 1337: 39996 Z / 1.93 / 0.117 · 20429 Z /
 1.63 / 0.151 · 13091 Z / 5.33 / 0.018 · 4823 Z / 0.99 / 0.081 · 4013 Z / 2.20 /
 0.017 · 3786 Z / 4.71 / 0.018 …
 
@@ -64,7 +64,7 @@ Anteil der Ponding-FLÄCHE, die ein gegebenes κ deckeln würde (n=832, J5k):
 | Seed 42   | 7 % | 12 % | 18 % | 22 % | 31 % | 51 % |
 | Seed 2024 | 7 % | 12 % | 16 % | 24 % | 35 % | 51 % |
 
-## §B κ-Sweep in Produktionsauflösung (die Kalibrier-Entscheidung)
+## §B κ-Sweep in damaliger Produktionsauflösung (die Kalibrier-Entscheidung)
 
 n=832, Seed 1337, Produktionspfad. Spalten: See-Anteil am Land / davon
 sichtbar (Tiefe > 0.03) / Zahl der verdunstungs-limitierten Becken /
@@ -136,7 +136,7 @@ statt Becken zu unterscheiden.
 `endorheicResponseYears` = 500 J. (EWMA in Sim-Zeit, dt-invariant). Der
 Zielstand springt, wenn ein Becken kippt (Deposition hebt die Sill → andere
 Seefläche → anderes Budget); ohne Begrenzung flackerte der Spiegel zwischen
-Sill und Bilanzstand. Der DARSTELLUNGS-Spiegel (`lakeLevelResponseYears` = 250)
+Sill und Bilanzstand. Der DARSTELLUNGS-Spiegel (`lakeLevelResponseYears` = 350, vor n = 720: 250)
 hängt in Serie dahinter. Wächter:
 `EndorheicEvaporation.testBasinLevelFollowsTargetRateLimited` (Stufenantwort
 eines 20-Jahres-Schritts, τ=500 gegen τ=0),
@@ -149,18 +149,13 @@ bestehende `LakeLevelStability`.
   erhöht den gemessenen Zufluss, deckelt also weniger — die Wahl κ = 1.25 liegt
   damit auf der sicheren Seite, aber die Spätphase gehört nachgemessen
   (Jahr-0-Zeilen sind unberührt: bei der Generierung startet die Maske leer).
-* **Wechselwirkung mit dem Braiding: geschlossen (Issue #279), s. §F.**
-  `testBraidingBuildsBars` pinnte den Wasserhaushalt aus, weil die Seed-Mehrheit
-  seines Langlauf-Vergleichs mit Verdunstung riss (damals an=124 / aus=84 bei
-  6 : 5 statt 160 / 81 bei 9 : 3). Der Pass war nicht schwächer, die Messgröße
-  war es. Der Wächter misst jetzt eine Gabel und läuft mit Wasserhaushalt.
 * Sediment-Haushalt der Playa: ein trockengefallenes Becken ist von der
   Pfützen-Verlandung ausgenommen (`fillShallowPonds`), und seine Sill wird nicht
   mehr eingeschnitten (kein Abfluss → kein A^m). Real füllt eine Playa mit
   Evaporiten und Schwemmfächern auf; bei uns tun das nur die Droplet-Deltas.
 * `endorheicAridity` (Klima-Kopplung der Verdunstung ans Regenfeld) ist
   mechanisch belegt, aber nicht seed-breit gemessen: offen ist eine Luv/Lee-
-  Messreihe wie in `docs/rain-weighted-flow-measurements.md` §E.
+  Messreihe wie in `docs/rain-weighted-flow-measurements.md` §F.
 
 ## §F Braiding × Verdunstung × Gestein: die Gabel-Messung (Issue #279)
 
@@ -170,28 +165,13 @@ Seed-Mehrheit bei den Inseln (Abstand 3). Die zwei Welten laufen dabei
 auseinander, die Insel-Zahl je Seed (0…29) ist dann vor allem Trajektorien-Glück.
 Seit #11 und #12 lief der Wächter deshalb ohne Becken-Verdunstung und ohne
 Gesteinsfeld. Dieselbe Frage hat `docs/lithology-measurements.md` §E gestellt;
-die Antwort steht für beide hier.
+die Antwort steht für beide hier. Der alte Vergleich trennte den Pass auch auf
+`main` nur knapp: Inseln an / aus 94 / 64 (7:3 Seeds) ohne beides, 112 / 66
+(8:4) in Produktion, mit Verdunstung allein stand die Bank-Fläche gleich
+(215 / 215); nur mit Gestein allein war der Abstand klar (Inseln 117 / 70, 12:2).
 
 Alle Zahlen: Mac (M4 Max), n = 256, `calibrationWorld`, Schrittweite 500 J.,
 „an / aus" heißt mit / ohne `braidPass`, in Klammern Seeds dafür : dagegen.
-
-### Arbeitspunkt des alten Langlauf-Vergleichs auf `main`
-
-16 Wächter-Seeds, Summe der Stichproben alle 2000 J. über 30.000 J. (Splits:
-Summe der Maxima je Seed):
-
-| #11 Verdunstung | #12 Gestein | Bank-Fläche | Inseln | Splits |
-| --- | --- | --- | --- | --- |
-| aus | aus (alter Wächter) | 272 / 204 (7:7) | 94 / 64 (7:3) | 3796 / 3178 (15:1) |
-| an | aus | 215 / 215 (7:6) | 90 / 67 (8:4) | 3793 / 3048 (15:1) |
-| aus | an | 341 / 230 (10:4) | 117 / 70 (12:2) | 3698 / 3195 (14:2) |
-| an | an (Produktion) | 317 / 189 (8:6) | 112 / 66 (8:4) | 3711 / 3196 (13:3) |
-
-Linux-CI, alter Wächter (Zeile 1): 334 / 178, 119 / 66 (10:3), 3818 / 3140. Die
-im Test früher notierten 160 / 81 bei 9 : 3 und 132 / 119 bei 8 : 2 gelten
-nicht mehr. In drei der vier Zeilen ist es EIN Seed-Flip bis zur Schranke
-„Abstand 3", mit Verdunstung allein steht die Bank-Summe gleich. Der Vergleich
-trennt den Pass, aber knapp und je nach Welt verschieden.
 
 ### Die Gabel
 
@@ -289,14 +269,5 @@ Der Wächter fängt den fehlenden Pass, eine halbierte Wirkung nicht (sie
 besteht knapp, s. Tabelle), die Form der Kapazitätskurve gar nicht. Die Insel-Zählung liest „trocken und vom
 Kanalnetz umschlossen", nicht „über dem Wasserspiegel".
 
-Laufzeit des Wächters (release, M4-Max-Referenz-Mac, 4 Runden alt / neu
-abwechselnd, fremde Agenten-Last, Load 2…6): Median **12,9 s → 21,3 s**
-(alt 12,5…13,7 s, neu 20,2…22,7 s). Die Gabel kostet je Seed 48 Schritte und
-88 Zählungen mehr, der Lauf ohne Pass 16 Schritte. Gezählt in `braidMetrics`-
-Aufrufen: alt 2 × 15 = 30; neu 15 (Langlauf mit Pass) + 55 (Welt ohne Pass:
-15 Stichproben + 48 Kontrollschritte − 8, die auf beides fallen, 12k…18k und
-22k…28k teilen sich einen Aufruf) + 48 (Arme) = 118. Inzwischen misst der
-Wächter nur noch die Gabel, 48 + 48 = 96 Aufrufe ohne den Langlauf mit Pass;
-die 21,3 s gelten für die Fassung davor. Budget:
-`docs/ci-measurements.md` § Nachtrag #279.
-
+Laufzeit des Wächters: `docs/ci-measurements.md` § Nachtrag #279. Die 21,3 s dort gelten für die Fassung mit
+Langlauf; heute misst er nur noch die Gabel (96 statt 118 Zählungen je Seed).

@@ -1,9 +1,8 @@
 # Recherche: Flussmuster und Fluss-Simulation
 
 Stand 2026-12-05. Literaturrecherche mit GLM 5.3. Fünf Kernquellen sind gegengeprüft
-(Abschnitt „Prüfstand"), dazu alle Aussagen über das Repo. Ergänzt
-`docs/research-braided-meandering-rivers.md` (Braiding und Mäander, 2026) und schaut
-breiter: Flussmuster, Avulsion, Deltas, LEM-Numerik.
+(Abschnitt „Prüfstand"), dazu alle Aussagen über das Repo. Themen: Flussmuster, Avulsion,
+Deltas, LEM-Numerik.
 
 ## Prüfstand
 
@@ -37,7 +36,7 @@ anders dargestellt.
 - **Sedimentzufuhr** schiebt Gebirgsflüsse über die Verzweigungsschwelle (Mueller et al. 2014, JGR-ES).
 
 Für die Sim: Die Hebel stehen schon da (`braidPass`, `meanderCohesion`, `flowWeight`).
-Es fehlt die Messung, ob das Muster an der richtigen Stelle entsteht.
+Ob das Muster an der richtigen Stelle entsteht, misst `docs/river-pattern-measurements.md`.
 
 ## 2. Hydraulische Geometrie und Mäanderform
 
@@ -87,6 +86,17 @@ Es fehlt die Messung, ob das Muster an der richtigen Stelle entsteht.
 | MFD nach Freeman 1991 / Quinn 1991, D-∞ nach Tarboton 1997 | Abfluss auf mehrere Empfänger | Freeman/Quinn läuft als `areaMFD`; D-∞ wäre nur etwas glatter, nicht gebaut |
 | DeltaRCM | Paket-Routing an der Mündung | ja, mit Paketzahl ∝ dt |
 | CAESAR-Lisflood, 2D-Flachwasser | Flachwasser-Gleichungen | nein, s. u. |
+
+Vollständige Angaben zu den Verfahren, die der Sim-Kern nutzt oder verworfen hat:
+
+- Fließrichtung: Freeman 1991 (Computers & Geosciences 17:413–422; MFD-Gewichte, empfiehlt
+  p = 1,1), Holmgren 1994 (Hydrol. Processes 8:327–334; p ≈ 4–6 für dendritische Läufe), Quinn
+  et al. 1991 (Hydrol. Processes 5:59–79), Tarboton 1997 (Water Resour. Res. 33(2):309–319; D-∞,
+  nicht gebaut), Barnes et al. 2014 (Computers & Geosciences; Priority-Flood).
+- Braiding und Mäander: Murray & Paola 1994 (Nature 371:54–57; `braidPass`) und 1997 (Earth Surf.
+  Process. Landforms 22:1001–1025), Ikeda et al. 1981 (J. Fluid Mech. 112:363–377), Howard &
+  Knutson 1984 (Water Resour. Res. 20:1659–1667), Nicholas 2013 (Earth Surf. Process. Landforms
+  38:1187–1196).
 
 **Warum keine Flachwasser-Gleichungen im Sim-Kern** (nachgerechnet): explizit gilt
 dt ≤ dx / (|u| + √(gh)). Mit dx = 156 m, h = 5 m, u = 2 m/s ist dt ≤ 17 s; ein Schritt

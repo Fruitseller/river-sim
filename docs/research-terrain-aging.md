@@ -6,43 +6,14 @@ statt unter der reinen Droplet-Hydraulik immer spitzer zu werden.
 
 Quellen sind Primärliteratur (Braun & Willett 2013, Whipple & Tucker 1999,
 Baldwin/Whipple/Tucker 2003, Theodoratos et al. 2018), die FastScape/Landlab-Doku
-und der nickmcd-Blog inkl. seines Folge-Projekts SoilMachine. Code-Bezüge auf
-`SimCore/Sources/SimCore/*` mit Datei:Zeile.
+und der nickmcd-Blog inkl. seines Folge-Projekts SoilMachine.
 
----
-
-## TL;DR — die geomorphologische Diagnose
-
-> **Stand-Hinweis (Aug 2026):** Dieser Abschnitt beschreibt den Zustand ZUM
-> ZEITPUNKT DER RECHERCHE. Die Diagnose ist inzwischen umgesetzt: die lineare
-> Hangdiffusion läuft als `hillslopeDiffusion` im Produktionspfad, `thermalPass`
-> (und `streamPower`) sind entfernt. Aktuelle Pass-Reihenfolge: Klassenkopf von
-> `Terrain` und `Terrain.step()`. Zeilennummern hier sind historisch.
-
-Der aktive Erosions-Pfad (`cfg.hydraulicEnabled = true`) war zum Recherche-Zeitpunkt:
-`applyUplift → computeFlow → Hydraulic.erode (Droplet) → outletIncision → wavePass`
-(`Terrain.step()`).
-
-**Es fehlt der einzige Prozess, der Berge rund macht: lineare Hangdiffusion.**
-Droplets laufen in *Rinnen* — sie tragen an Wasserscheiden/Graten praktisch nichts
-ab. Ohne einen Prozess, der Material von den Graten selbst entfernt, kann das
-Terrain nur schärfer werden (Inzision vertieft die Täler, die Grate bleiben).
-`diffusionPass` existiert, wurde aber **nur im nicht-Droplet-Zweig** aufgerufen, und
-`thermalPass` (Talus) wurde **gar nicht** aufgerufen. Der Langzeit-Runaway (Relief 0.82 → 1.10, HANDOFF.md) und
-der `isoHighClamp=0.90`-Deckel sind *Symptome* dieses fehlenden Grat-Prozesses —
-nicht die Wurzel.
-
-Die drei Änderungen mit >30 % Realismus-Gewinn (Details unten in §6):
-
-1. **Lineare Hangdiffusion in den Droplet-Pfad** mit *physikalisch relevanter*
-   Stärke (aktuell effektiv D≈0, s. §2). Erzeugt konvexe, gerundete Wasserscheiden
-   (Appalachen-Look) **und** behebt den Runaway an der Wurzel → `isoHighClamp` kann weg.
-2. **Abklingende Hebung** `U(t)=U_floor+(U₀−U_floor)·e^(−t/τ)` statt konstant.
-   Das ist der Mechanismus für „jung spitz → alt rund": ohne Nachschub sinkt das
-   Relief, und die (konstante) Diffusion rundet die Grate aus.
-3. **Prozess-Reihenfolge & Rollen sauber trennen:** ein prinzipieller LEM-Kern
-   (Uplift → Flow → Stream-Power → Diffusion) trägt die *Makro-Form* und das
-   *Altern*; die Droplets liefern nur die feine dendritische *Textur* obendrauf.
+**Stand:** Hangdiffusion (`hillslopeDiffusion`, Juli 2026) und abklingende Hebung
+(`upliftDecay*`, Issue #13) sind gebaut, mit anderen Werten als hier empfohlen:
+`hillDiffusion` = 0.012 je 100 Jahre statt 0.12 (0.05 und 0.035 waren zu rund), U₀ unter statt
+über der damaligen Hebung, keine Phase 1. `isoHighClamp` bleibt. Werte und Messreihen stehen in
+`docs/terrain-aging-measurements.md` und am Code in `Config.swift`, die Pass-Reihenfolge in
+`Terrain.step()`. § 2 rechnet mit den Werten von vor dem Umbau.
 
 ---
 
@@ -132,17 +103,13 @@ kalibriert (`kRock=3.5e-5`, `upliftPer100y=0.0015` ⇒ U=1.5e-5/yr) und liegen i
 plausiblen Bereich. **Der Ausreißer ist D.**
 
 `diffusionPass` rechnet mit dem dimensionslosen Pass-Koeffizienten
-`kappa = D·Δt_pass/dx²`. Ein Pass pro 100 Jahre (`passes = dt/100`, `Terrain.swift:744`):
+`kappa = D·Δt_pass/dx²`. Ein Pass pro 100 Jahre (`passes = dt/100`):
 
 | kappa (pro 100-yr-Pass) | ⇒ D [Einh²/yr] | l_c = D/K [Einh] | l_c [Zellen] |
 |---|---|---|---|
-| **0.0025** (Default heute) | 6.1×10⁻⁷ | 0.018 | **0.11** (unter Auflösung → wirkungslos) |
+| 0.0025 (Testpfad `diffusionPass`) | 6.1×10⁻⁷ | 0.018 | **0.11** (unter der Gitterauflösung → wirkungslos) |
 | **0.12** (Empfehlung) | 2.94×10⁻⁵ | 0.84 | **5.4** |
 | 0.15 (Code-Kommentar „kappa fix bei 0.15") | 3.67×10⁻⁵ | 1.05 | 6.7 |
-
-Der aktuelle Default `kappa=0.0025` entspricht `l_c ≈ 0.1 Zellen` — **unter der
-Gitterauflösung**, also faktisch keine Diffusion — und wird im Droplet-Pfad ohnehin
-nie aufgerufen. Das ist die *quantitative Wurzel* dafür, dass Grate nie runden.
 
 **Ziel-Werte (Startpunkt zum Kalibrieren per Messung):**
 - **D so, dass `l_c = D/K` ≈ 0.6–1.0 Welteinheiten (≈ 4–7 Zellen).** Das setzt den
@@ -151,16 +118,6 @@ nie aufgerufen. Das ist die *quantitative Wurzel* dafür, dass Grate nie runden.
 - **Grat-Rundungs-Zeit** `t_round ≈ w²/D`: bei D=2.94e-5 rundet eine Grat-Halbbreite
   von 3/5/8 Zellen in **≈ 7.5k / 21k / 53k Jahren**. D.h. über einen 100k–200k-Jahr-Lauf
   runden die Grate *sichtbar* — genau die gewünschte Alterung.
-
-**D/K/U-Verhältnisse für dynamisches Gleichgewicht statt Runaway:**
-- `h_c = U/K` fixiert das Relief. Aktuell (U=1.5e-5, K=3.5e-5) ⇒ h_c≈0.43 als grobe
-  Skala — passt zum beobachteten stabilen Relief ~0.77 (die Fläche A^m hebt es an).
-- Diffusion **senkt** das Gleichgewichts-Relief (sie trägt von Graten ab), d.h. mit
-  neuem D muss U für dasselbe *junge* Relief etwas höher (Faktor ~2–4). Genau dieses
-  höhere U lässt man dann abklingen (§3) → das Relief sinkt kontrolliert, kein Deckel nötig.
-- Runaway entsteht, wenn Hebung Material zuführt, das kein Prozess von den Graten
-  abträgt. Mit Diffusion als Grat-Abtrag ist das System selbst-begrenzend:
-  `isoHighClamp` (`Terrain.swift:505`, `Config.swift:44`) wird überflüssig.
 
 ---
 
@@ -171,10 +128,8 @@ Zyklus" (Jugend→Reife→Alter→Peneplain) ist qualitativ genau das gesuchte B
 aber in der modernen Geomorphologie als *Prozess*-Beschreibung ersetzt: dieselbe
 Abfolge fällt aus einem LEM heraus, **wenn die Hebung abklingt**. Zwei Regimes:
 
-- **Konstante Hebung + Steady State** (was das Repo heute näherungsweise macht):
-  erzeugt ein *stationäres* zerklüftetes Gebirge auf Relief `h_c=U/K`. Es altert
-  nie — es bleibt „ewig jung". Das ist der Grund, warum `isoHighClamp` nur ein
-  Plateau pinnt statt Alterung zu erlauben (HANDOFF.md Aufgabe 1).
+- **Konstante Hebung + Steady State:** erzeugt ein *stationäres* zerklüftetes Gebirge auf
+  Relief `h_c=U/K`. Es altert nie, es bleibt „ewig jung".
 - **Puls dann Zerfall (post-orogener Zerfall):** Hebung baut ein hohes, spitzes
   Gebirge; dann schaltet die Tektonik ab (`U→0`), und die Landschaft zerfällt.
   **Das erzeugt „jung spitz → alt rund".** Baldwin, Whipple & Tucker (2003, JGR)
@@ -191,8 +146,8 @@ Abfolge fällt aus einem LEM heraus, **wenn die Hebung abklingt**. Zwei Regimes:
 U(t) = U_floor + (U₀ − U_floor) · exp(−(t − t_orogen)/τ)
 ```
 
-- **U₀** (Orogenese): ~2–4× das heutige U, damit die jungen Berge trotz Diffusion
-  scharf/hoch werden (junges h_c hoch).
+- **U₀** (Orogenese): Die Recherche empfahl das 2- bis 4-Fache der damaligen Hebung. Gemessen
+  und verworfen, die Berge wuchsen (`docs/terrain-aging-measurements.md` §1).
 - **U_floor** (Rest-Tektonik): ~0.05–0.1·U₀ (verhindert totales Einebnen; hält einen
   Appalachen-Sockel).
 - **τ:** in Modell-Zeit so wählen, dass der Übergang im Sichtfenster passiert. Die
@@ -200,8 +155,9 @@ U(t) = U_floor + (U₀ − U_floor) · exp(−(t − t_orogen)/τ)
   Wasserscheiden (kleines A) 10⁴–10⁵ yr. **τ ≈ 30k–60k Jahre** rundet über einen
   100k–200k-Jahr-Lauf sichtbar aus (deckt sich mit `t_round`, §2).
 
-Ablauf: Phase 1 (0–~30k yr) konstantes hohes U₀ → scharfe Alpen. Phase 2
-(ab ~30k yr) U(t) klingt ab → Relief sinkt, Diffusion rundet → Appalachen.
+Eine Phase 1 mit konstantem hohem U₀ gibt es nicht: `U(t)` klingt ab t = 0 ab, weil die
+Generierung schon das fertige Gebirge liefert. Ein hohes U₀ hob den Gipfel um 12 % und die
+Landmasse um 18 % (`docs/terrain-aging-measurements.md` §1, Zeile D).
 
 ---
 
@@ -223,7 +179,7 @@ Diffusion die Kanäle **nicht** wegwischt.
 3. Fluviale      Stream-Power (implizit)   ← Makro-Täler / kohärentes Netz
    Inzision      (outletIncision als flächenbasierte SPL)
 4. Droplet       Hydraulic.erode           ← feine dendritische Textur oben drauf
-5. Hangdiffusion diffusionPass ×passes     ← rundet Grate (NEU im Droplet-Pfad)
+5. Hangdiffusion hillslopeDiffusion        ← rundet Grate (sub-getaktet)
 6. (Küste)       wavePass
 ```
 
@@ -240,7 +196,8 @@ Diffusion die Kanäle **nicht** wegwischt.
 **Stabilitätsgrenzen:**
 - **Explizite Diffusion (5-Punkt-Laplace, 2D):** `kappa = D·Δt/dx² < 0.25`. Bei
   `kappa≈0.12–0.15` und mehreren Pässen pro Schritt (jeder Pass <0.25) stabil.
-  `diffusionPass` sub-taktet bereits über `passes = dt/100` (`Terrain.swift:744,759`).
+  `hillslopeDiffusion` teilt dafür so, dass jeder Teilschritt ≤ 0.2 bleibt;
+  `passes = dt/100` hat nur noch `diffusionPass` im Testpfad.
 - **Impliziter Stream-Power (Braun & Willett 2013):** unbedingt stabil bei großem Δt,
   weil stromabwärts→aufwärts in `order` gelöst (`outletIncision`) — genau der
   O(n)-FastScape-Trick.
@@ -266,61 +223,9 @@ Diffusion die Kanäle **nicht** wegwischt.
   D.h. **auch nickmcd braucht einen Hang-/Glättungsprozess**, um über den „ewig
   jungen" Droplet-Look hinauszukommen. Sein `cascade` ist die *nichtlineare*
   (Talus-)Variante — für konvexe Rundung ist die *lineare* Diffusion besser (§1),
-  aber die Kernaussage stützt Empfehlung 1: **ein Grat-abtragender Prozess ist Pflicht.**
+  aber die Kernaussage bleibt: **ein Grat-abtragender Prozess ist Pflicht.**
 - Der [Meander-Artikel (2023)](https://nickmcd.me/2023/12/12/meandering-rivers-in-particle-based-hydraulic-erosion-simulations/)
-  ist relevant für Repo-Aufgabe 2 (Meander mit Droplet versöhnen), nicht fürs Altern.
-
----
-
-## 6. Empfohlene nächste Schritte für dieses Repo (nach Wirkung/Aufwand)
-
-Priorisiert; die ersten zwei sind die >30 %-Realismus-Hebel.
-
-1. **[GROSS, geringer Aufwand] Lineare Hangdiffusion in den Droplet-Pfad.**
-   In `Terrain.step()` (`Terrain.swift:745-756`, Droplet-Zweig) nach der Droplet-
-   Erosion `diffusionPass()` mit **`kappa ≈ 0.12`** aufrufen (statt Default 0.0025),
-   `passes`-mal. Das ist der Prozess, der Grate rundet (konvexe Kuppen) und den
-   Runaway an der Wurzel behebt. Danach `isoHighClamp` schrittweise lockern/entfernen
-   (`Config.swift:44`) und per Headless-Messung (LongRunCollapse-Test) prüfen, dass
-   Relief jetzt *von selbst* stabil bleibt statt am Deckel zu kleben.
-   Erwartung: sichtbar gerundete Wasserscheiden über 20k–50k Jahre (`t_round`, §2).
-
-2. **[GROSS, ERLEDIGT Aug 2026 — Issue #13] Abklingende Hebung für echtes Altern.**
-   `applyUplift` läuft auf `U(t)=U_floor+(U₀−U_floor)·e^(−t/τ)` (geschlossen über
-   den Zeitschritt integriert). Gesetzt: **τ = 40k yr, U₀ = 0.0008/100 J.,
-   U_floor = 0.1·U₀**. Abweichung von der Empfehlung „U₀ ≈ 2–4× heute": das
-   Repo startet bereits am Orogenese-Höhepunkt (die Generierung erzeugt den
-   fertigen Gebirgszustand), ein U₀ über dem heutigen Niveau wäre also ein
-   Wachstums-Puls — gemessen und verworfen. U₀ liegt deshalb bei ~½ des alten
-   Servo-Deckels, sodass die Erosion ab dem ersten Schritt überwiegt. Der
-   Relief-Servo ist dabei zur Untergrenze geworden. Messreihen:
-   `docs/terrain-aging-measurements.md`.
-
-3. **[MITTEL, gering] Prozess-Rollen/Reihenfolge sauber ziehen.**
-   Reihenfolge pro Schritt auf Uplift→Flow→SPL(outletIncision)→Droplet→Diffusion→Wave
-   bringen (§4). SPL trägt die Makro-Täler, Droplet nur die Textur, Diffusion die
-   Grat-Rundung. `l_c=D/K ≈ 5 Zellen` als Ziel-Kennzahl beim Kalibrieren nutzen
-   (kleiner → zerklüfteter/jung, größer → glatter/alt) — das ist ein *einziger*
-   physikalischer Regler für den „Alters"-Look.
-
-4. **[KLEIN, ERLEDIGT Aug 2026] `thermalPass` bewusst einordnen.** Talus erzeugt
-   planare Facetten, keine Rundung — NICHT als Ersatz für lineare Diffusion.
-   Entscheidung: (1) läuft (`hillslopeDiffusion`), `thermalPass` war seither
-   unreferenziert und wurde ENTFERNT (mitsamt `talus`/`thermalRelax`/`rockCrumble`).
-   Falls je wieder für steile Fels-/Landslide-Kappen gewünscht: aus `cf83874^` holen.
-   Die übrigen `Terrain.swift`-Zeilennummern in diesem Dokument sind historisch
-   (Stand der Recherche) und stimmen nicht mehr.
-
-5. **[Diagnose, TEILWEISE ERLEDIGT Aug 2026 — Issue #13] Messgrößen erweitern.**
-   Die **mittlere Grat-Krümmung** gibt es als `Terrain.ridgeCurvature()`
-   (mittleres ∇²z über Zellen mit Einzugsgebiet ≤ 2 Zellen = Wasserscheide;
-   negativ = konvex/spitz, gegen 0 = rund) — im Test und im Diagnosepanel
-   nutzbar. Sie trennt „spitz/jung" von „rund/alt" objektiv: über 100k Jahre
-   (n=832) rundet sie neu monoton von −0.0508 auf −0.0389, während sie im alten
-   Servo-Betrieb ab 40k wieder schärfer wurde. Achtung: auf der FRISCH
-   generierten Oberfläche dominiert Zell-Rauigkeit (÷dx² skaliert mit der
-   Auflösung) — erst nach ~20k Sim-Jahren ablesen.
-   Noch offen: die **hypsometrische Kurve** als zweite Kennzahl.
+  ist relevant für die Mäander, nicht fürs Altern.
 
 ---
 
@@ -344,9 +249,3 @@ Priorisiert; die ersten zwei sind die >30 %-Realismus-Hebel.
   [Procedural Hydrology (2020)](https://nickmcd.me/2020/04/15/procedural-hydrology/) ·
   [SoilMachine (2022)](https://nickmcd.me/2022/04/15/soilmachine/) ·
   [GitHub weigert/SoilMachine](https://github.com/weigert/SoilMachine)
-
-Code-Bezüge (Stand der Recherche — `thermalPass`/`streamPower` sind inzwischen
-entfernt, Zeilennummern historisch): `SimCore/Sources/SimCore/Terrain.swift`
-(`step`, `diffusionPass`, `hillslopeDiffusion`, `outletIncision`, `applyUplift`),
-`SimCore/Sources/SimCore/Config.swift` (K/D/U-Parameter),
-`SimCore/Sources/SimCore/Hydraulic.swift` (Droplet).

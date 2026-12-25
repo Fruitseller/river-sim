@@ -85,7 +85,7 @@ final class RainWeightedFlowTests: XCTestCase {
 
     /// Der Tropfen-Etat auf LAND bleibt erhalten: über See trägt das Gewichtsfeld
     /// den neutralen Wert 1.0, also fällt derselbe Anteil der Startpunkte aufs
-    /// Land wie bei gleichverteilten Starts. Das ist die Antwort auf #9 §D.3
+    /// Land wie bei gleichverteilten Starts. Das ist die Antwort auf #9
     /// (rohes Gewicht verlor 21–28 % der Land-Tropfen an den Ozean, weil es über
     /// dem Meer am meisten regnet) — ohne die Tropfenzahl anzufassen.
     func testWeightedSpawnsKeepTheLandBudget() {
@@ -170,7 +170,7 @@ final class RainWeightedFlowTests: XCTestCase {
         let n = t.cfg.n
         var luv = 0.0, luvN = 0.0, lee = 0.0, leeN = 0.0
         for k in 0..<t.cfg.count where t.hf[k] > t.cfg.sea {
-            // Nur substanzielle Läufe (≥ 30 Zellen wie in docs/river-baseline-metrics.md):
+            // Nur substanzielle Läufe (≥ 30 Zellen):
             // Einzelzellen messen nur ihren eigenen Regen.
             guard cells[k] >= 30 else { continue }
             let perCell = t.area[k] / (cells[k] * cellArea)

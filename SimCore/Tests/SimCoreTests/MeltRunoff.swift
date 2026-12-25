@@ -17,8 +17,7 @@ import XCTest
 ///    `testBothNetworksSeedFromTheSameWeight`, `testMeltShiftsDropletSpawns`
 /// 4. abgeschaltet bit-identisch → `testDisabledMeltRunoffIsBitIdentical` (Aus-Arm
 ///    UND schneefreie Welt), `testWithoutClimateThereIsNoRunoffWeight`,
-///    `testUnweightedFlowIgnoresTheMelt` (der Cross-Worktree-Beleg gegen
-///    `origin/main` steht in `docs/melt-runoff-measurements.md` §F)
+///    `testUnweightedFlowIgnoresTheMelt`
 /// 5. bestehende Wächter bleiben grün →
 ///    `Lithology.testEndorheicMechanicsSurviveLithology` (#11 inselweit)
 ///    und `Lithology.testSlopeBreakSurvivesMeltRunoff` (#12);
@@ -82,8 +81,8 @@ final class MeltRunoff: XCTestCase {
         var snowVisible = 0.0          // Landanteil mit Deckung > 0.05
     }
 
-    /// Einzugsgebiete ab dieser Zellzahl gelten als „Lauf" (wie in
-    /// `docs/river-baseline-metrics.md` und im Luv/Lee-Wächter von #10).
+    /// Einzugsgebiete ab dieser Zellzahl gelten als „Lauf" (wie im
+    /// Luv/Lee-Wächter von #10).
     private let minCatchment = 30.0
     /// Mittlere Schneedeckung des Einzugsgebiets, ab der es als schneegespeist gilt …
     private let snowFedThreshold = 0.05
@@ -358,10 +357,9 @@ final class MeltRunoff: XCTestCase {
     // MARK: - Abnahme 4: abgeschaltet ist bit-identisch
 
     /// Ausgeschaltet bleibt das Feld leer, `flowWeight` IST `rainWeight`, und
-    /// beide Pfade rechnen bit-identisch zum Stand vor #36. Gegenprobe zum
-    /// Cross-Worktree-Fingerabdruck in `docs/melt-runoff-measurements.md` §F:
-    /// hier wird geprüft, dass der Aus-Arm dieselbe Welt liefert wie eine Welt,
-    /// in der es (Klima aus) gar nichts zu schmelzen gibt.
+    /// beide Pfade rechnen bit-identisch zum Stand vor #36. Geprüft wird, dass
+    /// der Aus-Arm dieselbe Welt liefert wie eine Welt, in der es (Klima aus) gar
+    /// nichts zu schmelzen gibt.
     ///
     /// **Der Gletscher (Issue #35) muss dafür in BEIDEN Armen aus sein.** Der
     /// Test konstruiert den Vergleichsarm über `snowAccumPerYear = 0` — der

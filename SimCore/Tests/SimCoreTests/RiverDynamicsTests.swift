@@ -182,7 +182,8 @@ final class RiverDynamicsTests: XCTestCase {
         // 2) …und zwar deutlich tiefer als ohne die Kopplung (Marge zur Kalibrierung:
         //    gemessen ×1.43 hier, ×1.25…1.57 über 3 Seeds/150k).
         XCTAssertGreaterThan(dOn, dOff * 1.20, "Kanalmaske wirkt im Droplet-Pfad nicht")
-        // 3) Deutlich weniger verlandete Betten als ohne Kopplung (gemessen ×0.48).
+        // 3) Deutlich weniger verlandete Betten als ohne Kopplung (gemessen ×0.48,
+        //    mit den Kanal-Hebeln aus #108 ×0.73, Linux-CI am 25.12.2026 ×0.64).
         XCTAssertLessThan(fOn, fOff * 0.75, "Kopplung verhindert das Zuschütten der Betten nicht")
         // Terrain bleibt gesund (dieselben Schwellen wie LongRunCollapse).
         XCTAssertLessThan(tOn.maxHeight(), 1.0, "Terrain-Runaway unter der Kanal-Dämpfung")
@@ -402,7 +403,8 @@ final class RiverDynamicsTests: XCTestCase {
     /// Insel-Summe an/aus 1.41× nach 4 Schritten, 1.63× nach 8, 1.87× nach 16.
     /// 500 J. statt 1000 (Issue #2): bei dt = 1000 verlandet der Arm ohne Pass
     /// deutlich mehr Pfützen zu trockenen, umschlossenen Flächen, und genau die
-    /// zählt `braidMetrics` als Bank (docs/dt-invariance-measurements.md §7).
+    /// zählt `braidMetrics` als Bank (Bank-Fläche bei dt = 1000 ohne Pass
+    /// 94 → 206, mit Pass 199 → 157; docs/dt-invariance-measurements.md §6).
     private static let braidForkSteps = 16
 
     /// Ergebnis der Gabel-Messung eines Seeds: die Summen beider Arme, die

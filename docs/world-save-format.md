@@ -1,8 +1,8 @@
 # Welt speichern und laden (Issue #8)
 
-Stand: August 2026 · Format **Version 3** · Code: `SimCore/Sources/SimCore/WorldSnapshot.swift`,
-Inventar (`TerrainState`) am Ende von `SimCore/Sources/SimCore/Terrain.swift`,
-Wächter: `SimCore/Tests/SimCoreTests/WorldSnapshotTests.swift`.
+Stand: August 2026 · Formatversion: `WorldSnapshot.version` · Code:
+`SimCore/Sources/SimCore/WorldSnapshot.swift`, Inventar (`TerrainState`) am Ende von
+`SimCore/Sources/SimCore/Terrain.swift`, Wächter: `SimCore/Tests/SimCoreTests/WorldSnapshotTests.swift`.
 
 ## Die Invariante, an der alles hängt
 
@@ -30,24 +30,17 @@ dann Datei-Identität und Weiterlauf.
 was ein `step()` LIEST, bevor es es schreibt — plus alles, was Rendering und
 Diagnose sofort nach dem Laden brauchen.
 
-| Gruppe | Felder |
-| --- | --- |
-| Gelände | `h`, `rock`, `sed`, `upliftBase` |
-| Klima | `rain`, `rainWeight` |
-| Klima-Vertikale (#33) | `temperature`, `snow`, `ice` |
-| Lithologie (#12) | `lithHardness`, `lithErodeK`, `lithBed`, `lithProvince` |
-| Vegetation (#4/#7) | `veg`, `vegClass`, `riparian`, `heightBands` |
-| Entwässerung | `hf`, `receiver`, `order`, `floodParent`, `area`, `areaMFD` |
-| Seen/Wasserhaushalt (#11) | `waterLevel`, `lakeBalance`, `saltCrust`, `endorheicBasin`, `endorheicInflow`, `playaBed` |
-| Fluss-Gedächtnis | `streamMap`, `streamRate`, `isChannel` |
-| Mäander (#7) | Zentrumslinien (Knoten + Abfluss je Knoten), Altarme, Altarm-Alter |
-| Störung/Regeneration (#26) | `disturb`, `regenPending`, `disturbActive` |
-| Zähler | `years`, `seed`, `stepCount`, `flowStepCount` |
+Die Felder stehen nur im Code: das Inventar in `TerrainState`, Namen und Reihenfolge der
+Gitterfelder in den Feldtabellen von `WorldSnapshot.swift` (`doubleFields`, `int32Fields`,
+`uint8Fields`, `boolFields`), Bedeutung und Einheit in
+`experiments/river-renderer/docs/EXPORT_FORMAT.md` § Zellfelder aus dem Spielstand (dort mit
+Vorsilbe `sim_`). Höhenbänder, Zähler, Mäanderlinien und Altarme liegen außerhalb der Tabellen, s. Kopfkommentar von
+`WorldSnapshot.swift`.
 
 `endorheicBasin` liegt als **ein Byte je Zelle** in der Datei, obwohl der
 Sim-Kern es als `[BasinRole]` führt: die Rohwerte des Enums (0 kein Becken ·
 1 trockener Beckenboden · 2 Wasserfläche) SIND das Speicherformat, umgewandelt
-wird beim Erzeugen bzw. Übernehmen des Zustands (`Terrain.captureState` /
+wird beim Erzeugen bzw. Übernehmen des Zustands (`Terrain.state` /
 `restore`). Ein unbekanntes Byte wird zu `.none` — dem neutralen Zustand, den
 der nächste Schritt ohnehin neu bestimmt.
 
@@ -56,7 +49,9 @@ Lesen vollständig überschreibt (geprüft: `vegScratch`, `basinSeen`, `basinCel
 `basinSlots`, `orderPos`, `visited`, `scratch`, `qs`, `trackBuf`, `pondSeen`,
 `heap`, die Bin-Puffer des Mäander-Cutoff-Index) sowie alles, was rein aus Seed
 oder Config folgt (`noise`-Permutationstabelle, `vegTypeFactor`, `mfdMinA`,
-`mfdFlatCell`).
+`mfdFlatCell`). Auch `runoffWeight` und `underIce` fehlen mit Absicht: Das Abfluss-Gewicht baut
+der nächste Schritt neu, die Gletscher-Maske leitet `Terrain.restore` gleich aus `ice` ab, weil
+der Pinsel sie schon vor dem nächsten Schritt liest.
 
 Bewusst großzügig aufgenommen sind die Felder, die `computeFlow` im nächsten
 Schritt ohnehin neu ableitet (`hf`, `receiver`, `area`, `areaMFD`, `order`,
@@ -70,31 +65,6 @@ Schritt ohnehin neu ableitet (`hf`, `receiver`, `area`, `areaMFD`, `order`,
    `computeFlow()` mit dt = 0 SNAPPT den Bilanz-Seespiegel abflussloser Becken
    auf seinen Zielstand (so startet die Generierung) — genau das darf beim Laden
    nicht passieren.
-
-### Warum `ice` schon in Version 3 steht, obwohl es niemand schreibt
-
-Das Format kennt bewusst keine Migration — jeder Versionssprung macht alle
-vorhandenen Spielstände ungültig. Die Klima-Vertikale (#33) und der Eisfluss
-(#35) sind ein Vorhaben in zwei Tickets; sie zwei Sprünge kosten zu lassen wäre
-zweimal derselbe Preis für dieselbe Sache. Das vollständige Feldinventar der
-Kryosphäre ist deshalb VOR dem ersten Sprung recherchiert worden
-(`docs/research-climate-cryosphere.md` §6): Temperatur, Schnee, Eisdicke — mehr
-braucht auch das gewählte Flux-Eismodell nicht, weil der Eisfluss je Schritt aus
-`order` akkumuliert wird und damit Arbeitsspeicher ist.
-
-In #33 ist `ice` konstant 0 und kostet dank Konstant-Kodierung 5 Byte je Welt.
-
-**Seit #35 stimmt die Rechnung** — und der Versionssprung hat sich gelohnt: das
-Feld ist jetzt beschrieben (`Terrain.updateIce`), ein weiterer Sprung war dafür
-nicht nötig. Zwei Nachträge zur Prognose oben:
-* `ice` ist damit in einer vergletscherten Welt kein konstantes Feld mehr,
-  sondern kostet die vollen 8 Byte je Zelle (in einer eisfreien Welt bleibt es
-  bei 5 Byte je Welt).
-* Die **Vergletscherungs-Maske** `Terrain.underIce` ist BEWUSST nicht im
-  Inventar: sie ist eine reine Ableitung aus `ice` (`> iceMinThickness`), und
-  `updateIce` baut sie im nächsten Schritt neu, bevor irgendein Konsument sie
-  liest. `restore` leert sie deshalb, statt eine fremde Maske stehen zu lassen.
-  Dieselbe Begründung wie bei `runoffWeight` (#36).
 
 ### Warum `waterLevel` und `lakeBalance` echter Zustand sind
 
@@ -111,8 +81,8 @@ Eigenes Binärformat, Little-Endian, Zahlenfelder als Blocktransfer.
 
 * **Bit-genau:** gespeichert wird das IEEE-754-Bitmuster jedes `Double`, keine
   Dezimaldarstellung. Determinismus verträgt keine Textkonversion.
-* **Größe/Zeit:** eine Welt sind ~30 Felder à n² Werte (n = 832 → 692 224 Zellen,
-  5,5 MB je `Double`-Feld). JSON oder XML-Plist bräuchten das Drei- bis Vierfache
+* **Größe/Zeit:** eine Welt sind ~30 Felder à n² Werte (n = 720 → 518 400 Zellen,
+  4,1 MB je `Double`-Feld). JSON oder XML-Plist bräuchten das Drei- bis Vierfache
   und einen Parser je Zahl; binäres Plist ist bit-genau, verpackt aber jedes
   Element als eigenes Objekt — bei 17 Mio. Zahlen unbrauchbar.
 * **Konstante Felder** (überall derselbe Wert — der Normalfall für `disturb`,
@@ -134,34 +104,12 @@ GLSL-Vektor-Gruppen (`rounding`, `onset`, `assumedSlope`) kodieren sich von
 Hand als Array fester Länge, so wie früher die Tupel, die dort standen (Issue
 #266, Format unverändert, Wächter `testPreErosionParamsKeepTheirFileFormat`).
 
-Dateigröße gemessen (`testConstantFieldsAreStoredCompactly` gibt den Wert aus):
-n = 128 (16 384 Zellen) = 2 979 301 Byte, also **181,8 Byte je Zelle** → n = 832
-ergibt **≈ 120 MB**. (Vor der Klima-Vertikalen, Version 2: 165,8 Byte/Zelle ≈
-109 MB — `temperature` und `snow` kommen roh dazu, `ice` ist konstant 0 und
-kostet 5 Byte.)
+Dateigröße: Version 3 lag bei 181,8 Byte je Zelle (n = 128, August 2026). Den heutigen Wert für
+n = 128, hochgerechnet auf das Spielgitter, druckt `testConstantFieldsAreStoredCompactly`.
 
-### Aufbau
-
-```text
-Kopf (28 Byte):
-  [0..8)   Magic "RIVERSIM"
-  [8..12)  u32 Formatversion
-  [12..20) u64 Länge der Nutzdaten
-  [20..28) u64 FNV-1a-64 der Nutzdaten
-Nutzdaten:
-  u32 Länge + Bytes   binäres Plist der SimConfig
-  u32 seed · f64 years · u64 dropsEmitted · f64 dropCarry
-  u32 flowStepCount · u8 disturbActive
-  8 × f64             Höhenbänder
-  u32 Feldzahl, je Feld:
-    u32 Länge + Name · u8 Typ (0 f64 · 1 i32 · 2 u8 · 3 bool)
-    u8 Kodierung (0 roh · 1 konstant) · u32 Elementzahl · Nutzdaten
-  u32 Kanalzahl, je Kanal: u32 Knotenzahl · Knoten (f64 x, f64 z) · f64 Abfluss
-  u32 Altarmzahl, je Altarm: u32 Knotenzahl · Knoten; danach f64 Alter je Altarm
-```
-
-Feldnamen reisen mit: Umbenennen oder Umsortieren im Inventar ist damit ein
-erkennbarer Fehler und kein stiller Feldversatz.
+Den Aufbau der Datei beschreibt der Kopfkommentar von `WorldSnapshot.swift`. Feldnamen reisen
+mit: Umbenennen oder Umsortieren im Inventar ist damit ein erkennbarer Fehler und kein stiller
+Feldversatz.
 
 ## Versionierung und Ablehnung (Abnahmepunkt 2)
 

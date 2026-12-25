@@ -7,6 +7,8 @@ import Foundation
 ///
 /// Dieser Kern ist bewusst grid-frei und deterministisch: er operiert nur auf
 /// Knoten-Koordinaten (kontinuierliche Grid-Koords, x = Spalte i, z = Zeile j).
+/// Im Gitter ist eine Schlinge nur wenige Zellen breit, der Hals schnürt nicht
+/// sauber ab.
 /// Die Rückkopplung ins Höhenfeld (Bett-Carve, Ufer-Verschiebung) macht separat
 /// `Terrain.meanderStamp` — hier passiert noch nichts am Terrain.
 

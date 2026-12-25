@@ -25,10 +25,11 @@ h(T = 0) = sea + climateSeaLevelTemp / climateLapseRate = 0.15 + 11/26 = 0.5731
 Sie ist der Bezugspunkt aller folgenden Zahlen: darüber wandelt sich Firn zu Eis,
 darunter kann Eis nur noch HINFLIESSEN.
 
-**Stand seit #174:** die Produktion nutzt `climateSeaLevelTemp = 13` (Grenze bei
-`0.15 + 13/26 = 0.65`); §A bis §K gelten für die 11 °C und die alte Großform, auf
-der ihre Wächter weiter laufen (`calibrationSeaLevelTemp`). Begründung und
-Messreihe: §L.
+**Stand seit #174:** die Produktion lässt das Klima bei `climateSeaLevelTemp = 11`,
+das Eis beginnt aber erst unter `iceFirnTemp = −2`, also bei
+`0.15 + 13/26 = 0.65`. §A bis §I gelten für die Grenze bei 0.5731 und die alte
+Großform, auf der ihre Wächter weiter laufen (`calibrationIceFirnTemp` = 0).
+Begründung und Messreihe: §L.
 
 ---
 
@@ -193,7 +194,8 @@ schneidet dort eine Kerbe. Genau diesen Fall sagt
 `docs/research-climate-cryosphere.md` §4.3 beim Kauf des Flux-Modells voraus, und
 er nennt auch die Gegenmaßnahme, die Liebl et al. 2023 im OpenLEM einsetzen: den
 lateral ausgestrichenen Erosions-Streifen. Der Ausstrich verbessert die Kennzahl
-monoton bis Radius 2; Radius 4 verwischt sie wieder. **Gewählt: 2** (5×5-Fenster).
+monoton bis Radius 2; Radius 4 verwischt sie wieder. **Gewählt: 2** (5×5-Fenster;
+seit #174: 4, §M).
 
 ### Erosionsrate (`iceErodeK`) und die Zeitreihe
 
@@ -201,7 +203,8 @@ monoton bis Radius 2; Radius 4 verwischt sie wieder. **Gewählt: 2** (5×5-Fenst
 vergletscherten Zellen, gepaart gegen den eisfreien Referenzlauf. **Δ > 0 heißt
 U-iger als ohne Eis.**
 
-`iceTurnoverYears = 4000`, `iceErodeK = 1e-4` (die gewählte Kombination):
+`iceTurnoverYears = 4000`, `iceErodeK = 1e-4` (die gewählte Kombination;
+seit #174: 1,05e-4, §M):
 
 | Jahre | b (Eis) | b (ohne Eis) | Δ | n |
 |---|---|---|---|---|
@@ -216,7 +219,7 @@ Das ist das Signal des Tickets: die eisfreien Täler laufen unter der fluvialen
 Alterung von b ≈ 1.5 auf b ≈ 1.1 (also Richtung Kerbtal), die vergletscherten
 bleiben bei b ≈ 1.4 (parabolisch). Gepinnt von
 `testGlaciatedValleysWidenTowardsU` (30k, Schranke Δ > 0.1; der 50k-Arm ist seit
-Issue #276 gestrichen, s. §M „Der Mechanik-Wächter bei 50k“).
+Issue #276 gestrichen, Grund am Test).
 
 Verworfene Arme derselben Messreihe:
 
@@ -236,9 +239,10 @@ Eisfläche über den Lauf zurückgeht (§B).
 
 ## §E — Rechenzeit und Sub-Taktung
 
-Die Sub-Taktzahl ist `⌈kappa_Jahr · wMax · dt / iceFlowSubCap⌉`, mit `wMax` =
-größte Summe positiver Oberflächen-Abfälle über die eisbedeckten Zellen
-(einmal je Schritt gemessen, `steepestIceSurfaceDrop`).
+Die Sub-Taktzahl ist `⌈kappa_Jahr · max(wMax, 2·I_max) · dt / iceFlowSubCap⌉`, mit
+`wMax` = größte Summe positiver Oberflächen-Abfälle über die eisbedeckten Zellen und
+`I_max` = größte Eisdicke (seit #174, §L), beide einmal je Schritt gemessen
+(`iceTransportDomain`).
 
 **Warum `wMax` gemessen und nicht angenommen wird:** der explizite Deckel gilt am
 Produkt `kappa · ΣΔs⁺`, nicht an kappa allein. Mit der pessimistischen Annahme
@@ -313,7 +317,7 @@ Schrittweiten:
 | 2500 | 20.1029 | 1010 |
 
 Spanne 7.9 % in der Masse, 4.6 % in der Fläche — innerhalb der Schranken des
-Wächters (15 % / 20 %). Der Rest ist die benannte Operator-Splitting-Drift des
+Wächters (damals 15 % / 20 %; heute Schrittpaare, §L). Der Rest ist die benannte Operator-Splitting-Drift des
 Projekts (`docs/dt-invariance-measurements.md` §5): das Abflussfeld und die
 Klima-Felder werden einmal je Schritt bestimmt, der Gletscher läuft aber
 `nSub`-mal dagegen; zusätzlich variiert die Teilschritt-Stärke `kappa·dt/nSub` mit
@@ -327,179 +331,28 @@ Teilschritte), und die ausgeschmolzene Menge ist das exakte Integral `∫μ·I d
 
 ---
 
-## §H — Kalibrier-Kaskade: was der Gletscher an bestehenden Wächtern verschiebt
-
-Der Pass ist eine neue Physik auf den Produktions-Defaults, also verschiebt er
-Kennzahlen, die andere Tickets gepinnt haben. Sechs Zusicherungen in sechs Tests
-wurden rot; keine davon war ein Fehler des Passes (seine eigenen Aus- und
-dt-Wächter blieben durchgehend grün, §G und `Glacier.swift`). Diese Reihe hält
-fest, was gemessen wurde und wie jeder Fall aufgelöst ist. Jede Zeile ist EIN
-Lauf mit `iceEnabled = true` gegen denselben Lauf mit `iceEnabled = false`.
-
-### H.1 — Aus-Wächter, die zwei verschiedene Welten verglichen
-
-`MeltRunoff.testDisabledMeltRunoffIsBitIdentical` und
-`ClimateSnow.testDisabledClimateIsBitIdenticalPhysics` bauen ihren
-Vergleichsarm über „es fällt nie Schnee" bzw. „kein Klima". Beides nimmt dem
-Gletscher sein Nährgebiet — der eine Arm vergletschert, der andere nicht, und
-die Bit-Gleichheit prüft dann zwei Physiken statt einer (gemessen:
-Höhendifferenzen bis 0.1 und konstante ~1.87 in `area`). Beide Arme laufen
-deshalb jetzt zusätzlich mit `iceEnabled = false`. Die Bit-Gleichheit des
-Gletscher-Pfades selbst steht unangetastet in `testIcelessWorldIsBitIdentical`: **jede Kopplung einzeln abschaltbar,
-jede einzeln bewacht.**
-
-`FlattenRegeneration.testRegenerationIsFramerateIndependent` gehört in dieselbe
-Klasse, mit einem lehrreichen Detail: die frisch eingeebnete Platte liegt bei
-`sea + 0.25` weit unter der Firn-Grenze, trotzdem entsteht dort Eis. Grund ist
-das Operator-Splitting — `updateIce` läuft am Schrittanfang auf dem Klima des
-vorigen Schrittendes, im ersten Schritt also auf der Temperatur der noch
-ungeebneten Gipfel. Dieses Eis schmilzt im zweiten Schritt aus und legt seine
-Moräne ab; die Menge hängt an der Länge dieses EINEN Fensters, also an dt
-(gemessen: max. Abweichung 0.0018 zwischen dt = 50 und dt = 1000). Der Test legt
-für seine 1e-9-Schranke ohnehin alle anderen `h`-Pässe stumm — der Gletscher ist
-jetzt einer davon.
-
-### H.2 — Alterungsverlauf: der Gipfel hängt an der Firn-Grenze
-
-`TerrainAging.testAgingTrajectoryOver100k`, n = 160, Seed 1337, alle 20k Jahre:
-
-| Kennzahl | 0k | 20k | 40k | 60k | 80k | 100k |
-|---|---|---|---|---|---|---|
-| `landRelief()` (max−min), Eis an | 0.5364 | 0.4509 | 0.4366 | 0.4320 | 0.4301 | 0.4289 |
-| `landRelief()`, Eis aus | 0.5364 | 0.4721 | 0.4316 | 0.4254 | 0.4180 | 0.3930 |
-| `landReliefRobust()` (p95−Median), Eis an | 0.1802 | 0.1504 | 0.1260 | 0.1152 | 0.1104 | 0.1084 |
-| `landReliefRobust()`, Eis aus | 0.1802 | 0.1479 | 0.1289 | 0.1182 | 0.1123 | 0.1069 |
-| `maxH`, Eis an | 0.6864 | 0.6010 | 0.5866 | 0.5821 | 0.5801 | 0.5789 |
-| `maxH`, Eis aus | 0.6864 | 0.6221 | 0.5816 | 0.5754 | 0.5680 | 0.5430 |
-| vergletscherte Zellen | 0 | 272 | 100 | 53 | 37 | 17 |
-
-Das ist der interessanteste Befund der ganzen Reihe: **der Gipfel sinkt bis auf
-die Firn-Grenze (0.5731) und bleibt dort stehen.** Er sinkt darauf zu, weil er
-erodiert; sobald er sie unterschreitet, verschwindet das Eis und die fluvialen
-Pässe greifen wieder — ein selbst-stabilisierendes Gleichgewicht bei 0.5789,
-gehalten von zuletzt 17 Zellen. Genau dieses Einpendeln knapp über der
-Schneegrenze beschreibt die Buzzsaw/Protection-Literatur
-(`docs/research-climate-cryosphere.md` §4).
-
-Für den Wächter heißt das: `landRelief()` ist max − min und damit per
-Konstruktion die Kennzahl, die eine einzelne Zelle bewegen kann (die Doku von
-`landReliefRobust` misst das aus: +145 % durch EINE Zelle). Die FLÄCHE altert
-dagegen unbeeindruckt weiter und praktisch gleich schnell wie ohne Eis — 0.1084
-gegen 0.1069 nach 100k, ein Unterschied von 1.4 %. Kriterium 3 („sinkt in der
-zweiten Hälfte weiter") misst deshalb jetzt das robuste Relief: 0.1191 (50k) →
-0.1084 (100k), also −9.0 % gegen eine Schwelle von −5 %. Die Kriterien 2 und 4
-(Gesamtabnahme, kein Einebnen) bleiben auf `landRelief()` — sie halten dort mit
-Reserve.
-
-### H.3 — Geerbte dt-Drift der Schneedecke
-
-`ClimateSnow.testSnowThroughFullStepsIsDtInvariant`, n = 192, 20k Jahre:
-
-| dt | Vorrat (Eis an) | Rampe (Eis an) | Eis-Zellen | Relief | Vorrat (aus) | Rampe (aus) |
-|---|---|---|---|---|---|---|
-| 50 | 0.00185 | 0.00367 | 321 | 0.4388 | 0.00224 | 0.00457 |
-| 500 | 0.00218 | 0.00466 | 395 | 0.4482 | 0.00251 | 0.00515 |
-| 2000 | 0.00173 | 0.00353 | 292 | 0.4385 | 0.00226 | 0.00456 |
-
-Spanne mit Eis 20.6 % (Vorrat) bzw. 24.2 % (Rampe), ohne Eis 10.8 % / 11.5 %.
-Die Schranke des Wächters steht deshalb auf 30 % statt 20 %. Dass das geerbte
-Drift ist und keine dt-Abhängigkeit der Schneebilanz, sagen drei Beobachtungen:
-
-1. Die Bilanz selbst bleibt bei 1e-12 (`testSnowBalanceIsDtInvariant`), und der
-   Gletscher schreibt `snow` überhaupt nicht — er liest es.
-2. Die Abweichung ist **nicht monoton in dt**: in beiden Armen ist dt = 500 der
-   Ausreißer nach oben. Das ist Streuung um die Maske herum (eine Zelle fällt
-   über oder unter die Firn-Grenze), kein Trend über die Schrittweite.
-3. Die Schneegrenze `snowStart` steht mit Eis über alle drei Schrittweiten
-   bit-gleich auf 0.5697 — sie hängt an der Höhenverteilung, und die driftet
-   nicht.
-
-### H.4 — Zwei Mechanik-Wächter, die jetzt ausgepinnt sind
-
-Beide Fälle folgen der Doktrin, die in `EndorheicEvaporation.cfg()` schon
-dreimal steht (Lithologie #12, Höhenbänder #4, Schmelzwasser #36): ein Wächter,
-der die MECHANIK an einem konkreten Objekt prüft, pinnt die
-Produktions-Kalibrierung aus, die dieses Objekt austauscht.
-
-**`EndorheicEvaporation` (n = 256, κ = 6, Seed 1337, 200×20 Jahre):**
-
-| Arm | max Sprung, Eis an | Eis aus |
-|---|---|---|
-| τ = 500 (ratenbegrenzt) | 0.00675 | 0.00654 |
-| τ = 0 (Kontrollarm) | 0.00493 | 0.00787 |
-
-Die Ratenbegrenzung selbst bewegt sich um 3 %; es ist der KONTROLLARM, der mit
-Eis um 37 % ruhiger wird und unter den ratenbegrenzten rutscht. Ursache ist
-dieselbe Kante, die schon die Lithologie traf: der Spiegel springt an
-DISKRETEN Ereignissen (eine Sill bricht, der Priority-Flood pegelt das Becken
-um), und unter dem Eis liegt der fluviale Abtrag still, der diese Sills
-durchsägt. Die Sichtbarkeits-Schranke maxJump/Spanne bleibt derweil auf ihrem
-Niveau (0.320 gegen 0.307).
-
-**`RainWeightedFlow` (n = 192, 6 Seeds, 20k Jahre, gepoolte Drainagedichte
-Luv/Lee):**
-
-| | ungewichtet | gewichtet | Hub |
-|---|---|---|---|
-| ohne Eis | 1.164 | 1.315 | ×1.130 |
-| mit Eis | 1.197 | 1.230 | ×1.027 |
-
-Die Richtung stimmt in der Produktion weiterhin (gewichtet > ungewichtet), aber
-der Hub schrumpft von +13 % auf +2.7 % und trägt die 5-%-Marge des Wächters
-nicht mehr. Der Grund ist systematisch und nicht zufällig: Schnee fällt, wo es
-hoch UND nass ist — also bevorzugt im LUV —, und unter dem Eis entstehen keine
-fluvialen Rinnen. Die Gletscher dünnen ausgerechnet die Luv-Kanäle aus, an denen
-die Kennzahl hängt.
-
----
-
 ## §I — Wie viel fluvialer Abtrag lief unter dem Eis noch weiter?
 
-Nachgereicht zur PR-Review von #35. `underIce` gatete zunächst nur die zwei
-Pässe, die das Ticket nennt (`outletIncision`, `Hydraulic.erode`) — und der
-Abnahme-Wächter `testNoFluvialErosionUnderIce` (inzwischen gelöscht, die
-Fassung `…InProduction` prüft dieselben zwei Pässe mit) lief mit `quietCfg()`, in der
-`meanderEnabled` und `braidingEnabled` AUS sind. In Produktion sind beide an,
-und beide bewegen Bettmaterial: `meanderStamp` carvt sein Bett selbst plus die
-lateralen Ufer, `braidPass` deponiert und scourt die Bedload-Fracht.
-
-**Aufbau** (n = 384, Seed 1337, `iceErodeK = iceMoraineK = 0`, 20k Jahre
-vorgelaufen, dann EIN Schritt à 500 Jahren aus demselben Zustandsinventar):
-gezählt werden die vergletscherten Zellen, deren `h` sich vom Kontrollarm
-unterscheidet, in dem alle fluvialen Bett-RATEN auf 0 stehen. Je Zeile ist
-genau eine Rate wieder aktiv.
-
-| aktive Rate | veränderte Zellen auf Eis | abseits des Eises |
-|---|---|---|
-| `meanderCarve` (Bett-Carve) | **3** | 4 963 |
-| `meanderBankErode` (laterale Ufer) | **6** | 6 811 |
-| `braidCapacity` (Braid-Fracht) | **1** | 5 395 |
-| `outletErode` (gegatet seit #35) | 0 | 92 962 |
-| `hydraulicPerYear` (gegatet seit #35) | 0 | 81 486 |
-| alle zusammen | **9** | 123 077 |
-
-Die zwei gegateten Pässe halten exakt (0 Zellen) — das Gate selbst war nie das
-Problem. Die 9 Zellen sind die drei ungegateten Bett-Bewegungen, und sie liegen
-dort, wo die Review sie vermutet hat: wo eine Zunge über einen Talboden
-vorstößt, aus dem `traceChannels` seine Läufe zieht. Neun Zellen JE SCHRITT
-sind wenig, aber es ist genau das Doppel-Carve, das die Maske verhindern soll —
-ein fluvialer Kerb-Querschnitt im Trog, jeden Schritt aufs Neue.
-
-**Konsequenz:** Das Gate sitzt jetzt an `Terrain.erodeCell`/`depositCell`, den
-zwei Funneln, über die ALLE Bett-Bewegungen außer den Tropfen laufen
-(Bett-Carve, laterale Ufer, Altarm-Pfropf und -Verlandung, Braid-Fracht,
-Auen-Aggradation; seit I.2 auch `transportLimited`). `meanderStamp` überspringt
-vergletscherte Zellen zusätzlich
-schon vor der Kanalmaske — ein Lauf unter einer Zunge ist kein Kanal, und
-`isChannel`/`veg = 0` haben dort nichts zu suchen. Nach dem Gate: 0 Zellen in
-allen Zeilen. Wächter: `testNoFluvialErosionUnderIceInProduction`.
+Die ersten Gates von #35 saßen nur in `outletIncision` und `Hydraulic.erode`.
+Gemessen (n = 384, Seed 1337, `iceErodeK = iceMoraineK = 0`, 20k Jahre
+vorgelaufen, dann EIN Schritt à 500 Jahren) bewegten die übrigen Pässe je
+Schritt 9 vergletscherte Zellen: `meanderCarve` 3, `meanderBankErode` 6,
+`braidCapacity` 1; im Testpfad (`hydraulicEnabled = false`) traf
+`transportLimited` alle 651 von 651. Das Gate sitzt deshalb am Bett-Funnel, über
+den alle Bett-Bewegungen laufen, seitdem sind es überall 0. `iceMinThickness`
+gilt umgekehrt auch für Ausstrom und Abrasion des Eises selbst (n = 256, ein
+Schritt mit dt 500: vorher flossen 20 168 und schliffen 15 319 Zellen unter der
+Schwelle, jetzt 0; der dünne Saum schrumpfte von 18 870 auf 1 798 Zellen). Aufbau
+und die übrigen Zahlen stehen an `testNoFluvialErosionUnderIceInProduction`,
+`testNoFluvialErosionUnderIceOnTheGridPath` und
+`testThinIceNeitherFlowsNorGrinds` (`Glacier.swift`).
 
 ### I.1 — Warum der Wächter die Hangdiffusion ausschaltet
 
 Derselbe Aufbau mit `hillDiffusion` auf dem Produktionswert meldet **852**
 veränderte Zellen auf dem Eis, davon 825 allein aus `outletErode` und 235 aus
-`hydraulicPerYear` — also aus den beiden Pässen, die nachweislich (Tabelle oben)
-keine einzige Eiszelle anfassen. Es ist das Bodenkriechen: `hillslopeDiffusion`
+`hydraulicPerYear` — also aus den beiden Pässen, die gegatet sind und ohne
+Diffusion keine einzige Eiszelle anfassen. Es ist das Bodenkriechen: `hillslopeDiffusion`
 läuft flächendeckend und trägt die Höhenänderung der NACHBARN auf die Eiszelle.
 
 Das ist kein fluvialer Abtrag und wird bewusst nicht gegatet — Kriechen unter
@@ -508,129 +361,6 @@ sonst mit unbehandelten Kanten zurück. Für den Wächter heißt es: mit Diffusi
 misst er die Diffusion statt das Gate. Deshalb erbt der Produktions-Arm
 `hillDiffusion = 0` aus `quietCfg()` und schaltet nur `meanderEnabled` und
 `braidingEnabled` zu.
-
-### I.2 — Der Grid-Pfad (`hydraulicEnabled = false`) war die letzte Lücke
-
-Zweite Review-Runde, dasselbe Thema: `Hydraulic.erode` ist nur der
-PRODUKTIONS-Zweig. Steht `hydraulicEnabled` auf `false` — was die isolierten
-Mäander-, Becken- und Snapshot-Tests bewusst tun (`meanderCfg()` in
-`SimCoreTests.swift`, `EndorheicEvaporation`, `WorldSnapshotTests`) — läuft an
-seiner Stelle `transportLimited`, und der schrieb `h`/`sed`/`rock` an drei
-Stellen direkt: Delta am Meer, Ablagerung über Kapazität, Inzision darunter.
-
-**Aufbau** (n = 384, Seed 1337, `quietCfg()` + `hydraulicEnabled = false`, 20k
-Jahre vorgelaufen): der Pass wird danach EINZELN aufgerufen (`dt` = 500) und
-`h` davor/danach bit-verglichen. Einzeln statt über `step()`, weil der Grid-Pfad
-fest mit `diffusionPass` zusammenläuft (kappa ist dort ein Default, kein
-Regler) — ein Zwei-Arm-Vergleich über den Schritt misst sonst wieder das
-Bodenkriechen aus §I.1.
-
-| | vergletscherte Zellen | davon bewegt | eisfreie bewegt |
-|---|---|---|---|
-| ungegatet | 651 | **651** | 82 414 |
-| über den Funnel gegatet | 1 385 | **0** | 81 738 |
-
-Der Pass traf also nicht ein paar Zellen am Zungenrand wie Mäander und Braiding,
-sondern **jede einzelne**: er läuft flächendeckend über `order`, nicht entlang
-der Läufe. Dass die Eisfläche mit Gate von 651 auf 1 385 Zellen steigt, ist die
-Rückkopplung dazu — 20k Jahre lang trug der ungegatete Grid-Pfad das Bett unter
-der Zunge ab und drückte das Nährgebiet unter die Firn-Grenze.
-
-**Konsequenz:** `transportLimited` bewegt das Bett jetzt ausschließlich über
-`erodeCell`/`depositCell`. Die Fracht `qs` verschwindet dabei nicht: was eine
-Eiszelle weder abgibt noch annimmt, zieht unverändert zum Empfänger weiter
-(`depositCell` gibt dafür den tatsächlich abgelegten Betrag zurück). Wächter:
-`testNoFluvialErosionUnderIceOnTheGridPath`.
-
----
-
-## §J — Das Hangknick-Signal der Lithologie (#12) unter Eis
-
-Nachgereicht, weil `Lithology.testHardnessContrastHoldsSlopeBreak` mit den
-Funnel-Gates aus §I knapp kippte. Der Wächter misst das Verhältnis der
-Makro-Steigung auf HARTEN gegen WEICHE Zellen (lokal gepaart, geometrisch
-gepoolt — Herleitung im Test) und hat drei Zusicherungen: Signal > 1.10,
-Abstand zum Referenzarm > 0.06, Reinheit des Referenzarms |aus − 1| < 0.08.
-Der Referenzarm rechnet dasselbe Feld mit `lithContrast = 0`, die Härte wirkt
-dort also auf keine Rate.
-
-**Aufbau** (n = 192, Seed 1337, 20k Jahre, dt = 500), 2×2 über die zwei
-Klima-Kopplungen:
-
-| | Eis aus | Eis an |
-|---|---|---|
-| Schmelze aus | an 1.1781 / aus **1.0282** / Δ 0.150 | an 1.1423 / aus **1.0843** / Δ 0.058 |
-| Schmelze an | an 1.1950 / aus **1.0995** / Δ 0.096 | an 1.1853 / aus **1.0710** / Δ 0.114 |
-
-Das Feld unten links ist die Messung, mit der #36 den Schmelze-Pin begründet hat
-(dort notiert als 1.1950 / 1.0995) — reproduziert, der Messaufbau ist also
-derselbe.
-
-**Befund:** Was das Eis anhebt, ist der REFERENZARM (1.0282 → 1.0843), nicht das
-Signal (1.1781 → 1.1423). Das ist dieselbe Mechanik, die #36 schon für die
-Schmelze notiert hat: die Härte enthält die stratigraphische Schichtwelle und
-hängt per Konstruktion an `h`, also hebt jeder Prozess, der gezielt das HOCHLAND
-steiler macht, auch den Arm, in dem die Härte gar nicht wirkt. Das Eis sitzt noch
-höher als der Ablationssaum und trifft die Kennzahl entsprechend härter. Von den
-412 vergletscherten Zellen kommt kein Beitrag zum Härte-Kontrast — sie tragen nur
-glaziale Steigung in die Paarung.
-
-Kein Fehler der Gates also, sondern eine bekannte Schwäche der KENNZAHL. Die
-beiden inhaltlichen Zusicherungen halten in allen vier Feldern; nur die
-Reinheits-Schranke hält allein im eis- und schmelzfreien Feld.
-
-**Konsequenz** (dieselbe Doktrin wie der Schmelze-Pin von #36, §3 in
-`docs/melt-runoff-measurements.md`): Der Wächter pinnt jetzt auch
-`iceEnabled = false` — beide Arme, damit weiter nur die WIRKUNG der Härte den
-Unterschied macht. Die Gegenprobe `testSlopeBreakSurvivesMeltRunoff` läuft auf
-`cfg()` und damit auf voller Produktionsphysik (Schmelze UND Eis, Feld unten
-rechts); sie prüft die zwei inhaltlichen Zusicherungen und hält jetzt zusätzlich
-fest, dass ihr Arm die vergletscherten Zellen wirklich hat (> 100), damit die
-Gegenprobe nicht still leer läuft.
-
----
-
-## §K — Die Schwelle galt nur den fluvialen Pässen (Review-Fund)
-
-Dritte Review-Runde, Gegenrichtung zu §I: dort ging es darum, wo FLUVIAL unter
-dem Eis noch abgetragen wurde, hier darum, wo das EIS unterhalb seiner eigenen
-Schwelle noch gearbeitet hat. `SimConfig.iceMinThickness` ist als „unter einem
-Schneefeld dieser Mächtigkeit fließt kein Eis und der Bach läuft normal weiter"
-dokumentiert, gelesen hat sie aber nur `rebuildIceMask` (und damit die fluvialen
-Gates). `iceFlowSubStep` gatete den Ausstrom an `ice > 0` und die Abrasion an
-`i0 > 0` — jede positive Restdicke floss und schliff. Am Saum arbeiteten damit
-beide Erosionsgesetze gleichzeitig am selben Bett.
-
-**Aufbau** (n = 256, Seed 1337, `quietCfg()` + `hydraulicPerYear = 0` +
-`outletErode = 0`, damit im Vergleichsschritt AUSSCHLIESSLICH das Eis `h`
-anfasst; 20k Jahre vorgelaufen, dann EIN Schritt mit dt = 500 aus demselben
-Zustand). Verglichen wird ein Arm mit einer Schwelle oberhalb der größten
-Eisdicke gegen einen Arm mit „Transport-Deckel 0 + `iceErodeK = 0`". Sind
-Transport und Abrasion an die Schwelle gebunden, müssen beide bit-gleich sein.
-
-| | Saum (0 < Eis ≤ Schwelle) | Zellen geflossen | Zellen geschliffen |
-|---|---|---|---|
-| vorher | 18 870 | **20 168** | **15 319** |
-| Transport/Abrasion an der Schwelle | 1 798 | **0** | **0** |
-
-Der Saum schrumpft um den Faktor 10, weil er vorher sein eigener Motor war: das
-Eis unter der Schwelle floss weiter talwärts und legte dort neues Eis unter der
-Schwelle an. Der Rest von 1 798 Zellen ist der echte Rand — dort speist die
-Bilanz (Firn, Zufluss aus der Nachbarzelle), und die läuft bewusst weiter, sonst
-könnte ein Schneefeld nie über die Schwelle wachsen und es entstünde nie ein
-Gletscher.
-
-Die Gegenprobe im selben Lauf: mit der PRODUKTIONS-Schwelle bewegt der Gletscher
-in genau diesem Schritt 2 298 Zellen — vorher waren es 0, weil die Schwelle für
-das Eis gar keine Rolle spielte und die beiden Arme identisch liefen. Genau
-dieser Wert zeigt, dass der Vergleich nicht bloß einen stillstehenden Gletscher
-gegen einen stillstehenden hält.
-
-**Konsequenz:** `iceFlowSubStep` liest `iceMinThickness` an beiden Stellen
-(Pass 1: kein Ausstrom, keine Erosions-Rate; Pass 2: keine Abrasion). Die Zone
-unter der Schwelle ist damit fluvial UND nur fluvial, die Zone darüber glazial
-UND nur glazial — die Maske `underIce` teilt sie ohne Überlappung und ohne
-Lücke. Wächter: `Glacier.testThinIceNeitherFlowsNorGrinds`.
 
 ---
 
@@ -663,7 +393,7 @@ Schrittanfang, keine in der Bilanz selbst; jede allein zu beheben reichte nicht
    `|1 − 8·kappa·I|`. Dickes Eis auf flachem Bett lief damit instabil: bei
    dt = 1000 eine Schachbrett-Oberfläche (Rauheit × 70), die das Bett in
    EINEM Schritt im Mittel 0,065 tief schliff (10 × 100: 0,005). Jetzt gilt
-   zusätzlich `kappa·I ≤ iceFlowSubCap/2 = 1/8` (`iceTransportScale`).
+   zusätzlich `kappa·I ≤ iceFlowSubCap/2 = 1/8` (`iceTransportDomain`).
    Gegen 1/16 konvergiert (Masse < 0,01 %), gegen 1/4 nicht (−6 … −12 %).
 2. **Pfützen-Verlandung füllte den Schliff wieder auf.** `fillShallowPonds`
    liest `hf` vom Schrittanfang und hielt alles, was der Gletscher im selben
@@ -748,29 +478,20 @@ Kalibrierung von #35 ging von ~1,5 % aus. V→U (`testGlaciatedValleysWidenTowar
 hält bei `iceErodeK` ≤ 1,25e-4 (Δb +0,14 / +0,24), bei 1,5e-4 nicht mehr
 (+0,08 nach 30k).
 
-### Vorgänger-Reihen (GPT-6.1-Sol, nicht von mir wiederholt)
+### Verworfen: Zufuhr und Schliff gegeneinander verstellen
 
-Aus dem Verlauf des Vorgänger-Agenten übernommen, nur als Verlauf der Sackgassen
-(Produktion, dt 1000, oberste 5 % des Landes; „flach" = Weltsteigung < 0,15). Was
-ich von dort als Grundlage benutze, habe ich nachgemessen (nächster Abschnitt:
-Ausgangszahlen, eisfreie dt-Drift 15 / 11 / 16 %, Ergebnis der Firn-Grenze bei
-13 °C, Bit-Gleichheit der räumlichen Begrenzung).
+Reihen eines Vorgänger-Agenten, nicht wiederholt (dt 1000, oberste 5 % des
+Landes, Seeds 1337 / 42 / 20): `iceFirnPerSnowYear` 5e-4 mit `iceErodeK` 2e-4 ließ
+flach 6,6 / 4,8 / 8,4 %, obwohl Eisfläche (2,99 / 1,61 / 1,98 %) und V→U (Δb +0,261 /
++0,199 nach 30k / 50k) hielten; 3e-4 / 3e-4 drückte das V→U-Signal bei 50k auf Δb +0,032,
+7,5e-4 / 1,5e-4 schon bei 30k auf +0,044; Zufuhr allein 1e-4 ließ das Eis auf
+Seed 1337 auf 7,31 % wachsen; 1/10 Zufuhr mit 7,5-fachem Schliff gab dort
+flach 5,0 %, aber nur 6 … 8 auswertbare V→U-Profile. Weniger Gefälle-Abhängigkeit des
+Schliffs: Eis 5,8 … 11 %. Karwand-Rückverlegung (Frost am Eisrand): flach
+10,1 … 10,5 %, sie löste die Kappe nicht.
 
-| Variante | Befund |
-| --- | --- |
-| Firn-Zufuhr `iceFirnPerSnowYear` 1e-3 → 5e-4 und `iceErodeK` 1e-4 → 2e-4 (WIP-Stand) | Eisfläche 2,99 / 1,61 / 1,98 % des Landes, flach 6,6 / 4,8 / 8,4 %; V→U (Mechanik-Welt) Δb +0,261 / +0,199 nach 30k / 50k, n = 38 / 25 |
-| Zufuhr 3e-4 / Schliff 3e-4 | V→U bei 50k nur Δb +0,032, n = 16 |
-| Zufuhr 7,5e-4 / Schliff 1,5e-4 | V→U verfehlt das Signal schon bei 30k (Δb +0,044) |
-| Zufuhr allein 1e-4 | höhere, kältere Gipfel, Eis wächst auf 7,31 % (Seed 1337) |
-| weniger Firn-Zufuhr allgemein | weniger Schliff, Gipfel bleiben höher und kälter, Eis > 7 % |
-| weniger Gefälle-Abhängigkeit des Schliffs | Eis 5,8 … 11 % |
-| 1/10 Firn + 7,5 × Schliff | Seed 1337 flach 5,0 %, Zackigkeit 0,00516, Eis 3,38 %; Seed 42 Zackigkeit 0,00413; V→U-Wächter nur 6 … 8 auswertbare Profile |
-| Karwand-Rückverlegung (Frost am Eisrand) | flach 10,1 … 10,5 %: löste die Kappe nicht |
-| Meeresspiegel-Temperatur 13 °C (Firn-Grenze 0,65; nur Seed 1337 / 42 gemessen) | 1337: flach 2,7 %, Eis 1,41 %; 42 verliert fast alles Eis; bei 12 °C bleiben im V→U-Wächter keine auswertbaren Profile |
-| `iceErodeK` 1,25e-4 / 2e-4, Firn-Abgleiten am Steilhang | Tabelle im Ausgangsbefund oben |
-
-Alle Zufuhr-/Schliff-Wege verschieben die Kappe, lösen sie aber nicht, und sie
-zahlen mit dem V→U-Signal. Der Grund steht in der Randbedingung des Eises: nicht
+Alle Zufuhr-/Schliff-Wege verschieben die Kappe, lösen sie aber nicht, und die
+stärkeren Schritte zahlen mit dem V→U-Signal. Der Grund steht in der Randbedingung des Eises: nicht
 die Eis-Physik ist falsch geeicht, sondern wo die Firn-Grenze liegt.
 
 ### Entscheidung: die Firn-Grenze des EISES folgt der Großform
@@ -783,10 +504,10 @@ des Landes (Seeds 1337 / 42 / 20) über der Grenze. Mit dem stabilen Transport
 ist daraus eine Kappe geworden.
 
 **Erster Versuch, verworfen: die Meeresspiegel-Temperatur auf 13 °C heben.** Das
-verschiebt die Isotherme auf 0,65 und löst die Kappe (Tabelle unten), verschiebt
-aber das GANZE Klima mit: Niederschlagsphase, Schneedecke, Waldgrenze und
-Schmelzwasser. Der Schnee im Bild bricht ein (Anteil des Landes mit sichtbarer
-Decke, Deckung > 0,05, dt 1000):
+verschiebt die Isotherme auf 0,65 und löst die Kappe (Seed 1337 flach 2,3 / 2,7 %,
+Eis 1,39 / 1,41 % bei dt 100 / 1000), verschiebt aber das GANZE Klima mit:
+Niederschlagsphase, Schneedecke, Waldgrenze und Schmelzwasser. Der Schnee im Bild
+bricht ein (Anteil des Landes mit sichtbarer Decke, Deckung > 0,05, dt 1000):
 
 | Seed | Schnee sichtbar / Rampe, Meer 11 °C (`iceFirnTemp` −2) | Meer 13 °C (`iceFirnTemp` 0) | Meer 13 °C, eisfrei |
 | ---: | :--- | :--- | :--- |
@@ -796,42 +517,10 @@ Decke, Deckung > 0,05, dt 1000):
 
 Seed 42 trägt damit praktisch keinen Schnee mehr, Seed 20 kaum, und die 11 °C
 sind für Schnee, Wald und Phase kalibriert. Die Mechanik-Wächter hätten dafür an
-22 Stellen die alten 11 °C pinnen müssen (zu breiter Regler). Die Reihe, mit der
-ich die 13 °C gewählt hatte (jeder Lauf aus frisch generierter Welt, dt 100 und
-1000):
-
-| Meer °C | Seed | dt | Land über Firn | flach | Zackigkeit | Zack. / eisfrei | Eis, % des Landes |
-| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 12 | 1337 | 100 | 2,86 % | 7,5 % | 0,00619 | – | 2,64 |
-| 12 | 1337 | 1000 | 2,86 % | 8,6 % | 0,00505 | – | 2,66 |
-| 12 | 42 | 100 | 0,88 % | 2,2 % | 0,00481 | – | 1,00 |
-| 12 | 42 | 1000 | 0,88 % | 2,2 % | 0,00418 | – | 1,00 |
-| 12 | 20 | 100 | 1,23 % | 2,6 % | 0,00634 | – | 1,24 |
-| 12 | 20 | 1000 | 1,23 % | 4,3 % | 0,00480 | – | 1,25 |
-| 12,5 | 1337 | 100 | 1,91 % | 3,4 % | 0,00652 | 92 % | 1,82 |
-| 12,5 | 1337 | 1000 | 1,91 % | 4,2 % | 0,00518 | 87 % | 1,84 |
-| 12,5 | 42 | 100 | 0,43 % | 1,4 % | 0,00498 | 97 % | 0,27 |
-| 12,5 | 42 | 1000 | 0,43 % | 1,6 % | 0,00438 | 99 % | 0,28 |
-| 12,5 | 20 | 100 | 0,78 % | 1,6 % | 0,00664 | 98 % | 0,96 |
-| 12,5 | 20 | 1000 | 0,78 % | 3,3 % | 0,00508 | 94 % | 0,97 |
-| 12,75 | 1337 | 100 | 1,55 % | 2,6 % | 0,00666 | 93 % | 1,61 |
-| 12,75 | 1337 | 1000 | 1,55 % | 3,2 % | 0,00530 | 88 % | 1,63 |
-| 12,75 | 42 | 100 | 0,28 % | 1,3 % | 0,00498 | 99 % | 0,18 |
-| 12,75 | 42 | 1000 | 0,28 % | 1,5 % | 0,00449 | 102 % | 0,19 |
-| 12,75 | 20 | 100 | 0,59 % | 1,3 % | 0,00641 | 95 % | 0,78 |
-| 12,75 | 20 | 1000 | 0,59 % | 2,7 % | 0,00509 | 94 % | 0,77 |
-| 13 | 1337 | 100 | 1,23 % | 2,3 % | 0,00683 | 96 % | 1,39 |
-| 13 | 1337 | 1000 | 1,23 % | 2,7 % | 0,00539 | 91 % | 1,41 |
-| 13 | 42 | 100 | 0,19 % | 1,3 % | 0,00504 | 101 % | 0,09 |
-| 13 | 42 | 1000 | 0,19 % | 1,4 % | 0,00434 | 97 % | 0,09 |
-| 13 | 20 | 100 | 0,45 % | 1,4 % | 0,00648 | 98 % | 0,56 |
-| 13 | 20 | 1000 | 0,45 % | 1,8 % | 0,00519 | 97 % | 0,57 |
-| 13,5 | 1337 | 100 | 0,76 % | 1,6 % | 0,00690 | – | 0,75 |
-| 13,5 | 1337 | 1000 | 0,76 % | 1,9 % | 0,00558 | – | 0,76 |
-| 13,5 | 42 | 100 | 0,07 % | 1,1 % | 0,00491 | – | 0,01 |
-| 13,5 | 42 | 1000 | 0,07 % | 1,2 % | 0,00439 | – | 0,01 |
-| 13,5 | 20 | 100 | 0,28 % | 1,2 % | 0,00662 | – | 0,24 |
-| 13,5 | 20 | 1000 | 0,28 % | 2,6 % | 0,00519 | – | 0,24 |
+22 Stellen die alten 11 °C pinnen müssen (zu breiter Regler). Zwischenstufen lösen
+die Kappe nur halb: 12 °C ließ Seed 1337 bei flach 7,5 / 8,6 % (dt 100 / 1000),
+12,5 °C bei 3,4 / 4,2 % und 92 / 87 % der eisfreien Zackigkeit. Auch sie verschieben
+das ganze Klima.
 
 **Entkopplung: `iceFirnTemp`.** Die Firn→Eis-Umwandlung beginnt jetzt unterhalb
 einer eigenen Gleichgewichtslinien-Temperatur, `f_kalt = clamp((iceFirnTemp − T) /
@@ -929,7 +618,7 @@ nicht der Gletscher.
 
 **Gewählt: `iceFirnTemp = −2 °C`** (Logbuch bei `SimConfig.iceFirnTemp`). Zufuhr
 und Schliff des Eises bleiben bei den Werten von #35 (`iceFirnPerSnowYear`
-1e-3, `iceErodeK` 1e-4), die Nachjustierung war nicht nötig.
+1e-3, `iceErodeK` 1e-4; seit #174 1,05e-4, §M), die Nachjustierung war nicht nötig.
 
 **Endstand** (Produktion, 20.000 Jahre, dt 100 / 1000):
 
@@ -962,8 +651,11 @@ auf den Seeds 1337 und 20. Wächter:
 **V→U.** Der Pflichtwächter `testGlaciatedValleysWidenTowardsU` ist ein
 Mechanik-Wächter der gepinnten alten Welt (n = 384, `calibrationRangeLandform`,
 `calibrationIceFirnTemp = 0`; mit der Produktions-Grenze 0,65 trüge sie kein
-Eis). Er misst unverändert Δb **+0,287** (30k, n = 56) und **+0,162** (50k,
-n = 54), Schranke +0,1.
+Eis). Er maß bei dieser Nachkalibrierung Δb **+0,287** (30k, n = 56), Schranke
++0,1. Die Reserve ist klein: Fünf Läufe
+derselben Welt, `iceFlowK` um 1e-5 … 1e-3 (relativ) verschoben, geben bei 30k
++0,116 … +0,174 und bei 50k −0,082 … +0,293. Der 50k-Arm ist deshalb gestrichen
+(#276), die Talform jenseits von 30k prüft in dieser Welt seitdem kein Wächter.
 
 In der PRODUKTION gezeigt (`testGlacierProductionValleyDiagnostic`, Eis-Arm gegen
 eisfreien Arm, gepaart auf den am Ende vergletscherten Zellen, dt 100;
@@ -988,51 +680,8 @@ verworfenen 13-°C-Variante (Seed 20 wechselte dort das Vorzeichen) und kleiner
 als bei der Kappe, die weit mehr Eis über das Bett schleift (Δ +0,4 … +1,0 bei
 10k … 20k auf Seed 1337), dort aber bei W 6 ab 30k ins Rauschen fiel.
 
-**Bild** (maximiert, `RS_STEP=20000`, Diorama und Tal, Seeds 1337 / 42 / 20;
-Bögen in `9b200936`, `docs/screenshots/zielbild-174/glacier_seed*`, links der
-Integrationsstand `6a0dfde` (danach nur bit-identische Perf-Commits), rechts diese
-Nachkalibrierung, dazu auf Seed 1337 der Zwischenstand „dt-Fix, Firn bei 0 °C").
-Ehrliche Bewertung:
-
-* **Schnee wie vorher, Kappe weg.** Alle drei Seeds tragen Schneegrate und
-  Schneefelder auf den Gipfeln (Seed 42 und 20 wieder mit weißen Spitzen, die bei
-  13 °C fehlten); der Zwischenstand bei `iceFirnTemp = 0` zeigt dagegen auf Seed
-  1337 eine geschlossene weiße Decke über dem ganzen Kamm.
-* **Schnee und Eis sind im Render beide weiß.** Kar- und Talgletscher (Eis 2,5 /
-  0,2 / 1,1 % des Landes) erkenne ich im Bild nicht getrennt von den
-  Schneefeldern; die Kennzahlen („flach", Zackigkeit, Eisfläche) tragen den
-  Befund, das Bild bestätigt nur „keine Kappe, Gipfel und Hörner".
-* Auf Seed 1337 liegt im Diorama ein fast durchgehendes weißes Band auf dem Kamm,
-  gleichmäßiger als in der Vorlage; auf Seed 42 trägt der Hauptkamm eine breite
-  Schnee-Schulter mit Wand darunter. Ob diese Schulter von der Großform oder
-  vom Eis kommt, habe ich nicht getrennt (Kennzahl „flach" der Seeds: 1,9 / 1,2 /
-  1,3 … 2,7 %).
-* Der Gletschersee im Trog des Integrationsstands (Seeds 1337 und 42) ist weg.
-* Senkrechte, gestreifte Felswände gibt es in allen Ständen, auch ohne Eis; sie
-  kommen aus der Relief-/Felsdarstellung steiler Zellen, nicht vom Gletscher.
-
-**Kosten** (`simperf --repeat 1`, Produktion, Seed 1337 falls nicht anders
-genannt, dt 100 nach 10.000 Jahren Einlauf, interleaved, Reihenfolge je Runde
-getauscht, M4 Max, Load 7 … 13; ms je Schritt, Rohwerte sortiert):
-
-| Vergleich | Läufe | Median Schritt | Median `updateIce` |
-| --- | --- | --- | --- |
-| nur die räumliche Begrenzung (Commit `perf(glacier)`, `iceFirnTemp` 0), 6 Runden | ohne: 64,3 64,7 65,4 65,6 65,6 71,7; mit: 62,4 62,7 62,9 62,9 63,3 64,3 | 65,5 → 62,9 ms | 10,96 → 8,99 ms |
-| Endstand gegen Integration `0996441`, dt 100, 8 Runden | INT: 58,1 59,2 59,4 59,5 59,9 61,0 61,6 67,0; neu: 57,3 58,1 58,3 58,4 58,6 58,7 59,4 59,5 | 59,70 → 58,50 ms (−1,2) | 6,12 → 5,08 ms |
-| Seed 42, dt 100, 6 Runden | INT: 42,0 42,3 42,6 42,7 42,8 43,4; neu: 41,1 41,2 41,8 42,2 42,5 48,9 | 42,65 → 42,00 ms (−0,65) | 2,38 → 1,30 ms |
-| Zeitraffer dt 15 (`--dt 15 --steps 200`), 10 Runden | INT: 43,5 43,6 43,9 44,0 44,0 44,1 44,1 44,1 44,3 44,9; neu: 44,1 44,1 44,1 44,2 44,5 44,5 44,5 44,6 44,7 45,2 | 44,05 → 44,50 ms (+0,45) | 1,08 → 1,50 ms (+0,42) |
-
-Im Zeitraffer (dt 15) ist der Endstand um 0,45 ms je Schritt langsamer, knapp
-unter der Grenze von +0,5 ms: der Teilschritt läuft dort auf mehr Eis als im
-Integrationsstand (Seed 1337 6473 Eiszellen bei dt 1000 gegen 4502 im Stand mit
-dem instabilen Transport), und die einmalige Gitter-Suche (`iceTransportDomain`)
-fällt bei nur einem Teilschritt stärker ins Gewicht. Die Begrenzung der
-Teilschritte ist **bit-identisch**: `simperf --hash` vor und nach identisch auf den
-Seeds 1337 (`1c3d7fd9de7716fa`) und 42 (`d19cd43ab2e35ce0`) sowie mit großem
-Einlauf-Schritt (`--warmup 25 --warmup-dt 800`: 1337 `39e4122285a884f9`, 20
-`69ca1799f79b8cd3`; Stand des Perf-Commits). Der Endstand hasht reproduzierbar
-(zwei Läufe je Seed: 1337 `6ffeb97d52f8e8d9`, 42 `9f0fb0e9ad4d8493`); die Werte
-sind per-Maschine und mit anderen Ständen nicht vergleichbar.
+Kosten gegen den Integrationsstand (M4 Max, interleaved, Seed 1337): dt 100
+59,70 → 58,50 ms je Schritt, Zeitraffer dt 15 44,05 → 44,50 ms.
 
 **Grenzen.**
 
@@ -1041,16 +690,6 @@ sind per-Maschine und mit anderen Ständen nicht vergleichbar.
   geben.
 * Der Zackigkeits-Quotient liegt auf Seed 1337 bei dt 100 mit 91 % knapp über der
   Schwelle von 90 %.
-* `WorldSnapshot.version` steigt auf 8 (neuer Config-Schlüssel): Spielstände aus
-  Version 7 werden abgelehnt; gespeicherte Welten behalten sonst ihr eigenes
-  `iceFirnTemp`.
-* Die Mechanik-Wächter der alten Großform pinnen `iceFirnTemp = 0`
-  (`calibrationIceFirnTemp`): Glacier, `renderConfig`, Lithology,
-  `testBraidingBuildsBars`, `testAgingTrajectoryOver100k`; dazu die Schranke in
-  `testSnowZoneFollowsTheClimateNotAFixedLandFraction` (heute Teil von
-  `HeightBandTests.testBandsFollowFlatteningTerrain`) von 0,85 auf 0,90 (gemessen
-  0,864: die Schnee-Fläche schrumpft mit weniger Eis etwas weniger). Alle übrigen
-  Wächter laufen unverändert.
 * Die Reihen in §A/§B/§D stammen von `iceFirnTemp = 0` und gelten dafür.
 
 ## §M — Lawinen-Abgang des Firns: Gipfel über der Grenze bleiben stehen (Issue #174)
@@ -1093,8 +732,7 @@ geordneten Liste kompaktiert (feste Summationsreihenfolge); je Teilschritt rechn
 (Spaltenbereiche, die je Teilschritt um eine Zelle wachsen, statt das Rechteck
 ± nSub) und ein Schnell-Ausstieg vor den verzweigten Zufluss-Summen sind
 bit-identisch zum Rechteck (`simperf --hash` vor und nach, auch mit
-`--warmup 25 --warmup-dt 800`). `iceAvalancheSlopeHi = 0` = aus. `WorldSnapshot.version`
-11.
+`--warmup 25 --warmup-dt 800`). `iceAvalancheSlopeHi = 0` = aus.
 
 ### Verworfene und gewählte Varianten (Seed 20, dt 1000; Maximum der Höhe)
 
@@ -1161,14 +799,8 @@ Eis (Steigung oben 0,3); mit Abgang eine Spitze auf 0,687 (eisfrei 0,700) ohne E
 auf dem Gipfel, Eis im Kar am Fuß, davor eine Wand von 0,666 auf 0,613 in drei Zellen
 (Steigung bis 4,5, eisfrei höchstens 2,3).
 
-### Seed 1337, Diorama: die lange Wand im Nordwesten ist die Generierung
-
-Im Diorama steht im Nordwesten ein langes Band mit flach gezackter Oberkante und
-einer Wand darunter. Der eisfreie Arm auf derselben Basis
-(`RS_NO_ICE=1`, lokal in `SimNode` gesetzt und wieder entfernt) zeigt dasselbe Band
-am selben Ort mit derselben Form:
-es kommt aus der Großform der Generierung (gerade Kammachse), nicht vom Eis — der
-Abgang lässt es unverändert, es ist nichts zu beheben.
+Die lange Wand im Nordwesten von Seed 1337 (Diorama) steht im eisfreien Arm genauso:
+sie kommt aus der Großform der Generierung, nicht vom Eis.
 
 ### Schrittweite (dt-Spanne)
 
@@ -1237,85 +869,17 @@ Eis 3,01 % auf 1337. `iceErodeK` 1,05e-4 statt 1e-4 hält Seed 1337 unter 3 %
 (1e-4: 2,99 %; 1,25e-4 / 1,5e-4 verlieren das Signal auf W 14). Das Signal ist
 nach wie vor kleiner als vorher (+0,05 … +0,14 gegen +0,06 … +0,30): die
 Gletscher schleifen jetzt mehr in Karen und weniger breit. Wächter (neu):
-`Glacier.testProductionGlaciersCarveTroughs` (Produktion, 3 Seeds, 20k, dt 1000,
-gepoolt W 6 / 10 / 14 und Zungen > 0).
+`Glacier.testProductionGlaciersCarveTroughs` (Produktion, 3 Seeds, 20k, dt 1000;
+gepoolt W 10 und Zungen unter der Firn-Grenze Δb > +0,05, W 6 und W 14 > 0).
 
-### Der Mündungstest
+### Kosten
 
-`WaterRendererTests.testRiverBandsReachTheSeaAtFullWidthAndOpacity` läuft auf der
-ausgelieferten Konfiguration (kein Pin). Die Zählung „keine Spitze an irgendeiner
-Mündung“ war an einer einzelnen Realisierung fragil (eine Mündung mit Halbbreite 0,57
-von 3,20 an einer echten Biegung riss sie); jetzt über drei Seeds gepoolt, Spitzen
-≤ 10 %, nicht-volle Mündungen ≤ 25 % (gemessen Mündungen / nicht voll / spitz,
-ohne Abgang 27 / 1 / 0, mit ihm 31 / 3 / 0; mit anderen Schwellen 36 / 6 / 1 und
-31 / 5 / 0; vor dem Fix lag jede dritte bis zweite Mündung darunter).
-`ZielbildLandformTests`: Schranke der Aue-Zerklüftung 0,00156 → 0,00165 (mittleres
-|Laplace| des Tieflands streut zwischen gleichwertigen Realisierungen um 3 … 6 %,
-der Endstand liegt bei 0,001466 / 0,001562 / 0,001577).
+Gegen die Basis `d32e915` (Produktion, Seed 1337, M4 Max, 8 Runden interleaved,
+gepaarte Mediane): dt 100 +2,4 ms je Schritt (`updateIce` 3,3 → 5,0 ms), dt 15
++1,2 ms. Den Hauptteil macht das zusätzliche und dickere Eis (rund 15 statt 8 … 11
+Teilschritte), eine Lawinen-Karte kostet ≈ 0,25 ms.
 
-### Kosten (`simperf --repeat 3`, Produktion, Seed 1337, 10.000 Jahre Einlauf)
-
-Drei Arme interleaved (Basis `d32e915` als eigenes Binär, neu, neu mit
-`--no-avalanche`), Reihenfolge je Runde rotiert, 8 Runden, gepaarte Differenzen,
-M4 Max (Load 4 … 5, andere Builds auf dem Rechner); ms je Schritt:
-
-| Messung | Basis | neu aus | neu an | an − Basis (Median, Spanne) |
-| --- | --- | --- | --- | --- |
-| dt 100, Schritt gesamt | 55,4 | 53,8 | 57,3 | **+2,4** (+0,9 … +3,3) |
-| dt 100, `updateIce` | 3,3 | 2,4 | 5,0 | +1,83 (+1,56 … +2,27) |
-| dt 15, Schritt gesamt | 39,4 | 39,4 | 40,6 | **+1,2** (+0,7 … +1,3) |
-| dt 15, `updateIce` | 1,29 | 1,05 | 1,41 | +0,11 |
-
-Pass-Tabelle dt 100 (einmal, Basis → neu an): `updateIce` 3,20 → 4,98, die übrigen
-Pässe innerhalb ±0,5 ms (priorityFlood 13,19 → 13,52, belt.parallel 12,49 → 13,00).
-Der Arm „aus“ ist 0,8 ms (`updateIce`) bzw. 1,9 ms (gesamt, gepaart) SCHNELLER als die
-Basis: das Eis-Fenster je Zeile und der Schnell-Ausstieg sind bit-identisch
-(Hash unverändert) und sparen mehr, als der Abgang kostet. Der Rest der Differenz im
-Gesamtschritt gegen die Basis ist Welt-Streuung (die Pässe außerhalb des Eises
-rechnen auf einer anderen Realisierung).
-
-Zerlegung der +1,83 ms (dt 100): eine Lawinen-Karte ≈ 0,25 ms (0,13 Scan, 0,10
-Kompaktieren), `applyAvalancheFeed` 0,11 ms je Schritt, den Rest macht die Welt: mehr
-und dickeres Eis (Seed 1337 rund 15 Teilschritte je 100-Jahr-Schritt statt 8 … 11,
-Eis-Fläche +20 %, Abfall-Summe bis 1,08), die Teilschritt-Zahl hängt an einer
-Handvoll Säulen, s. o. (Begrenzer verworfen). Weitere Ersparnisse, die in diesen
-Zahlen schon stecken: Wurzel statt `pow` für den Flussexponenten 0,5 (`pow` war der
-größte Einzelposten), ein `exp` je Teilschritt für das Nährgebiet, zwei
-Kastensummen statt 81 Lesezugriffen je Zelle für die Schleifspur.
-
-### Bild (maximiert, `RS_STEP=20000`, `RS_CAMERA=valley` und `diorama`, Seeds 1337 / 42 / 20)
-
-Bilder in `9b200936`, `docs/screenshots/zielbild-174/glacier-horns_*`
-(vorher = Stand `72b7b6b`, also vor Gürtel-Kopplung und Mündungs-Korrekturen;
-nachher = dieser Zweig auf `d32e915`), dazu `…_eisfrei.jpg` (Seeds 1337 / 20,
-`iceEnabled = false`, sonst gleiche Basis). Ehrliche Bewertung:
-
-* **Seed 20: klar besser.** Die weiße Tafel mit Zackenrand und senkrechten Wänden im
-  Norden ist weg; an ihrer Stelle stehen Spitzen und Hörner mit Schnee, Eis in den
-  Mulden darunter. Gipfel gleich dem eisfreien Arm.
-* **Seed 1337: besser.** Im Tal-Bild stehen auf dem Hauptkamm Grate und Hörner
-  statt einer durchgehenden weißen Tafel. Im Diorama bleibt die lange Wand im
-  Nordwesten — sie steht genauso im eisfreien Arm, s. o. (Generierung).
-* **Seed 42** unverändert (kaum Eis, höchster Punkt 0,66 statt 0,67 eisfrei).
-* Schnee und Eis sind im Render weiter beide weiß; von den Karen sieht man die
-  Felsrückwände, nicht das Eis.
-
-### Der Mechanik-Wächter bei 50k
-
-`testGlaciatedValleysWidenTowardsU` (alte Welt, gepinnt) verlangte Δb > +0,1 bei 30k
-und 50k (bis Issue #276, s. u.). Nach einer Quelltext-Änderung weit außerhalb des Eises (anderer Inlining-/
-FMA-Zuschnitt: auch der eisfreie Referenzarm wanderte, b 1,186 → 1,131) kippte die
-50k-Schranke von +0,162 auf +0,027. Fünf Läufe derselben Welt mit `iceFlowK` um
-1e-5 … 1e-3 (relativ) verschoben: Δb bei 30k +0,173 / +0,174 / +0,152 / +0,131 /
-+0,116, bei 50k +0,027 / +0,028 / +0,293 / −0,082 / −0,077 (n ≈ 50). Die Schranke
-galt deshalb bei 30k (+0,1) und bei 50k nur als „keine starke Umkehr“ (> −0,15);
-die Produktion prüft `testProductionGlaciersCarveTroughs` gepoolt.
-
-Seit Issue #276 läuft der Wächter nur noch bis 30k. Die 50k-Schranke von −0,15
-ließ einen DEUTLICH weniger U-förmigen Eis-Arm durch, prüfte also nur noch
-eine starke Umkehr (Δb < −0,15), nicht mehr die V→U-Aussage, und kostete
-20.000 Simulationsjahre je Arm in der Pflichtsuite (Laufzeit:
-`docs/ci-measurements.md`). Die V→U-Aussage tragen der 30k-Arm (Δb > +0,1) und
-der gepoolte Produktions-Wächter (W 10 gepoolt Δb > +0,05, W 6 und W 14 > 0,
-Zungen unter der Firn-Grenze > +0,05; läuft 20.000 Jahre). Die Talform nach
-30k ist seitdem von keinem Wächter mehr geprüft.
+Bit-identisch gespart: Die räumliche Begrenzung der Teilschritte senkte `updateIce`
+von 10,96 auf 8,99 ms (Schritt 65,5 → 62,9 ms, 6 Runden, noch mit `iceFirnTemp` 0), Eis-Fenster je Zeile
+und Schnell-Ausstieg weitere 0,8 ms. Dazu kommt die Wurzel statt `pow` für den
+Flussexponenten 0,5 (`pow` war der größte Einzelposten).

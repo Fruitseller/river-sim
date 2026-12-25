@@ -14,7 +14,8 @@ in `scripts/look` und Typen und Wächter aus `SimRender`, die nur Godot dienten.
 noch in `e6439904` (`git show e6439904:<pfad>`), ebenso die Protokolle des visuellen Bewerters:
 „Look-Iteration N" und „Hill-Climber Nr. N" in Kommentaren sind Zeile Nr. N in
 `docs/look-hillclimb-log.md` vor § #341, „Review Neon" ist dort § Zweitmeinung zum Gesamt-Diff.
-„Gremium 3" und „Gremium 4" stehen in `docs/look/river-fixes-2/README.md`.
+„Gremium 3" und „Gremium 4" stehen in `docs/look/river-fixes-2/README.md`. Am 25.12.2026 gekürzte
+oder gelöschte Fassungen unter `docs/` zeigt `git show 9b200936:docs/<datei>`.
 
 ## Befehle
 
@@ -340,8 +341,9 @@ Drei Konfigurations-Ebenen, die absichtlich auseinanderlaufen:
 ## Arbeitsweise in diesem Projekt
 
 - **Erst headless messen, dann schrauben.** Visuelle Hypothesen waren hier mehrfach falsch.
-  Kennzahlen über die Zeit loggen (Relief, Ruggedness, See-Anteil, meanLand, Churn); Beispiele in
-  `docs/river-baseline-metrics.md`. Springen und Flussdynamik sieht man nur in Bewegung, nicht im
+  Kennzahlen über die Zeit loggen (Relief, Gratkrümmung, See-Anteil, meanLand); Beispiele in
+  `docs/terrain-aging-measurements.md`. Bei Flüssen dazu der Churn des Netzes,
+  `1 − Terrain.receiverAgreement`. Springen und Flussdynamik sieht man nur in Bewegung, nicht im
   Standbild.
 - **Nicht zaghaft** („MVP vom MVP"), aber auch nicht blind an Details schrauben, wenn das Gesamtbild
   nicht stimmt. Soll etwas 30 % besser werden statt 1 %, erst mit Primärquellen recherchieren, statt
@@ -363,7 +365,7 @@ Drei Konfigurations-Ebenen, die absichtlich auseinanderlaufen:
   Ergebnis; Parallelisierung nur über disjunkte Index-Bereiche, bit-identisch zur sequenziellen
   Schleife. Plattformübergreifend gilt Bit-Gleichheit NICHT (System-libm). Sim-Zustand deshalb nur auf
   der CPU: GPU-Floats sind treiberabhängig und taugen nur für Render-Ableitungen
-  (`docs/web-tech-refactor-evaluation.md` § 5).
+  (Belege: `PLAN.md` § 1).
 - **Framerate-Unabhängigkeit:** Die Gesamtwirkung eines Passes muss ∝ `dt` sein; Zeitraffer in
   kleinen Schritten und ein Sprung über 10.000 Jahre müssen dasselbe Ergebnis liefern. Die drei
   Bauformen dafür:

@@ -320,6 +320,10 @@ public enum Hydraulic {
             @inline(__always) func dig(_ k: Int, _ amount: Double) -> Double {
                 var d = amount
                 let f = lithOn ? plith![k] : 1.0
+                // Nur bei f ≠ 1 rechnen: `s + (d − s)` ist nicht bit-genau `d`.
+                // Ein Entwurf, der Sediment- und Felsanteil einzeln abzog, driftete
+                // auch bei uniformem Gestein weg (Braiding-A/B, 16 Seeds, 30.000
+                // Jahre: Bank-Fläche 185/104 statt 132/119).
                 if f != 1.0 {
                     let s = psed[k]
                     if d > s { d = s + (d - s) * f }

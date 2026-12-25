@@ -5,11 +5,6 @@ Grundlage der Kalibrierung in `SimConfig.band*Percentile` und der Wächter in
 (nur `n` variiert), Seed 1337, Schrittweite 500 Jahre. Gemessen wird über die
 **Landzellen** (`h > sea`, sea = 0.15).
 
-Messwerkzeug war ein temporärer Test (`HeightDistributionMeasure`), der die
-Landhöhen sortiert, Quantile zieht und die Zonenanteile zählt; er ist nach der
-Messung wieder entfernt worden — die Werte sind hier und in den Doc-Kommentaren
-festgehalten.
-
 > **Stand-Hinweis (Aug 2026, Issue #33):** Alles zum **SCHNEE** in diesem Dokument
 > beschreibt den Zustand VOR der Klima-Vertikalen. Seither ist die Schneegrenze
 > kein Perzentil mehr, sondern wird aus dem Schneefeld (Massenbilanz aus
@@ -131,48 +126,20 @@ schmaler als die alte (0.4984…0.6395 statt 0.50…0.68), weil die Verteilung o
 gestaucht ist: die alte 0.68 liegt bei p99.99, und ein Perzentil dort hinge an
 den obersten paar Zellen (bei n=160 an zweien).
 
-Eine schmalere Rampe ist keine Kosmetik. Gemessen kippten damit zwei knapp
-gepinnte Wächter aus Issue #12:
-
-- `testEndorheicMechanicsSurviveLithology`: τ=500 max Sprung 0.004287 gegen τ=0
-  0.004098 (erwartet: τ=500 kleiner). Auf `main` steht dort 0.004288 / 0.007028.
-- `testHardnessContrastHoldsSlopeBreak`: Referenzarm-Signal 1.0816 gegen die
-  Schranke |Signal − 1| < 0.08. Auf `main`: 1.0517.
-
-Gegenprobe auf `main` (also ohne dieses Ticket), um Ursache von Zufall zu trennen:
-
-- `vegTimeConstant` 250 → 254 kippt `testEndorheicMechanicsSurviveLithology`
-  ebenfalls (τ=500 0.009327 gegen τ=0 0.005066) — die Kennzahl ist ein
-  Maximum über 200 Schritte und reagiert auf jede kleine Störung.
-- Die Vegetations-Rampe 0.18 → 0.17 (kleinere Störung als die p99.9-Variante)
-  hebt das Referenzarm-Signal von 1.0517 auf 1.0791, also direkt an die
-  Schranke. Diese Kennzahl hängt **systematisch** an der Rampenbreite: die
-  Härteklassen des Lithologie-Felds sind höhenkorreliert, ein steilerer
-  Höhenabfall der Vegetation verteilt den Erosionsschutz also mit ihnen.
-
-### Nachtrag: wie empfindlich diese Wächter wirklich sind
-
-Die beiden #11-Beckenwächter (`testBasinLevelIsRateLimited`, inzwischen
-gelöscht, und `testDriedBedIsRenderedAsPlaya`) pinnen deshalb die alten Bänder
-(`SimConfig.heightBandsOverride = .legacyAbsolute`) — dieselbe Doktrin, mit der
-dort schon `lithologyEnabled = false` steht: sie prüfen die MECHANIK an EINEM
-konkreten Becken, nicht die Produktions-Kalibrierung.
-
-Der erste Pin-Versuch notierte die alten Schwellen als Abstand über `sea`. Damit
-wurde die Rampenbreite `0.68 − 0.5 = 0.18000000000000005` statt `0.18` — eine
-einzige ulp, auf ~9 % der Landzellen, in jedem Zeitschritt. Das genügte:
-`testBasinLevelIsRateLimited` sprang auf 0.00319 gegen die 0.002-Schranke, und
-die Salzpfannenfläche fiel von 1098 auf 3 Zellen. Ursache ist kein Rauschen,
-sondern eine diskrete Kante: Becken wechseln zwischen „gedeckelt" und „offen",
-und ein Rollenwechsel setzt den Spiegel per Konstruktion instantan
-(`capEndorheicBasins`). `HeightBands` speichert die Rampe deshalb als BREITE
-(Literal 0.18), nicht als Differenz zweier Grenzen — nur so reproduziert
-`legacyAbsolute` die Vor-#4-Arithmetik exakt.
+Eine schmalere Rampe ist keine Kosmetik: `veg` geht über `vegDamp` in die
+Erosion ein, und die Härteklassen des Lithologie-Felds sind höhenkorreliert, ein
+steilerer Höhenabfall der Vegetation verteilt den Erosionsschutz also mit ihnen.
+Mit p99.9 kippte `testHardnessContrastHoldsSlopeBreak` (Referenzarm-Signal
+1.0517 → 1.0816 gegen die Schranke |Signal − 1| < 0.08); schon 0.18 → 0.17 hob
+es auf 1.0791. Auch das zweite Kippen, `testEndorheicMechanicsSurviveLithology`,
+steht in `SimConfig.bandVegRampSpanFactor`; warum die Rampe als BREITE
+gespeichert ist, steht in `HeightBands`.
 
 Deshalb kommt die Breite aus der **robusten Relief-Spanne** `p95 − p50` — dem
 Quantilpaar, das schon `landReliefRobust()` benutzt (beide Quantile aus
 zehntausenden Zellen). Bei der Generierung sind das 0.1864 gegen die alten 0.18
 (+3.6 %), nach 30 000 Jahren 0.1662: die Rampe schrumpft mit der alternden
 Landschaft, statt als fixe Höhe stehen zu bleiben. Mit dieser Variante sind
-beide #12-Wächter wieder grün (τ=500 0.003246 gegen τ=0 0.006120;
+beide #12-Wächter wieder grün (damalige Messgröße, größter Spiegelsprung: τ=500
+0.003246 gegen τ=0 0.006120, mit p99.9 dagegen 0.004287 gegen 0.004098;
 Referenzarm 1.0643, Wirkarm 1.1720).

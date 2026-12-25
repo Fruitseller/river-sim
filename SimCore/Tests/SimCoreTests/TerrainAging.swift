@@ -25,8 +25,7 @@ final class TerrainAging: XCTestCase {
     ///   robust     0.1802 0.1504 0.1260 0.1152 0.1104 0.1084
     ///   maxH       0.6864 0.6010 0.5866 0.5821 0.5801 0.5789
     /// `relief` (max − min) hängt am Gipfel, und den hält das Eis an der
-    /// Firn-Grenze fest — die Begründung steht bei Kriterium 3, die Messreihe in
-    /// `docs/glacier-measurements.md` §H.
+    /// Firn-Grenze fest — die Begründung steht bei Kriterium 3.
     /// Derselbe Lauf mit dem alten Relief-Servo als Haupt-Hebung lief dagegen
     /// nach 30k WIEDER HOCH (relief 0.4569 → 0.5097) und die Gratkrümmung blieb
     /// ab 10k flach bei ≈ −0.030 — genau das Plateau, das dieser Test ausschließt.
@@ -106,8 +105,7 @@ final class TerrainAging: XCTestCase {
         //    pendeln sich knapp über der Schneegrenze ein —, und `landRelief()`
         //    ist per Konstruktion die Kennzahl, die eine EINZELNE Zelle bewegen
         //    kann (s. Doku von `landReliefRobust`). Die FLÄCHE altert davon
-        //    unbeeindruckt weiter, und praktisch gleich schnell wie ohne Eis
-        //    (`docs/glacier-measurements.md` §H):
+        //    unbeeindruckt weiter, und praktisch gleich schnell wie ohne Eis:
         //      robust, Eis an : 0.1802 → 0.1504 (20k) → 0.1260 (40k) → 0.1084
         //      robust, Eis aus: 0.1802 → 0.1479 (20k) → 0.1289 (40k) → 0.1069
         //    Deshalb misst dieses Kriterium die FLÄCHE. Die relative Schwelle

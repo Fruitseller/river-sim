@@ -49,6 +49,8 @@ Architektur und Entscheidungen: `PLAN.md`. Erledigtes fällt hier heraus.
   nachgemessen.
 - **Regen:** Die Skala folgt nicht der Weltgröße (`docs/rain-weighted-flow-measurements.md`
   § G.4).
+- **Alterung:** Neben `Terrain.ridgeCurvature()` fehlt die hypsometrische Kurve als zweite
+  Kennzahl.
 - **Verdunstung:** Es fehlen der Sediment-Haushalt der Playa, eine Messreihe für
   `endorheicAridity` über mehrere Seeds und die Spätphase von κ
   (`docs/endorheic-evaporation-measurements.md` § E). Hang und Boden verdunsten nicht.

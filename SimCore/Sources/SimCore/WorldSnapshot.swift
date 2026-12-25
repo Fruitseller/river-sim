@@ -6,9 +6,8 @@ import Foundation
 ///
 /// ## Warum ein eigenes Binärformat
 ///
-/// Der Zustand besteht aus ~30 Feldern à n² `Double` (n = 832 → 692 224 Zellen,
-/// 5,5 MB je Feld; eine Welt ≈ 120 MB, gemessen 182 Byte/Zelle — vor den
-/// Kryo-Feldern aus Issue #33 waren es 109 MB / 166 Byte). Zwei harte
+/// Der Zustand besteht aus ~30 Feldern à n² Werten (n = 720 → 518 400 Zellen,
+/// 4,1 MB je `Double`-Feld; Dateigröße: `docs/world-save-format.md`). Zwei harte
 /// Anforderungen bestimmen die Kodierung:
 ///
 /// 1. **Bit-Genauigkeit.** Die Abnahme-Invariante ist Determinismus: ein
@@ -17,9 +16,9 @@ import Foundation
 ///    Erfahrung wie bei `powFast`). Gespeichert wird deshalb das
 ///    IEEE-754-Bitmuster jedes `Double`, nicht seine Dezimaldarstellung.
 /// 2. **Größe/Zeit.** JSON braucht für dieselben Zahlen ~3× so viele Bytes und
-///    einen Parser je Zahl (120 MB → ~380 MB Text). Plist-XML
-///    genauso. Binäres Plist wäre bit-genau, verpackt aber jedes Element als
-///    eigenes Objekt — für 17 Mio. Zahlen unbrauchbar.
+///    einen Parser je Zahl. Plist-XML genauso. Binäres Plist wäre bit-genau,
+///    verpackt aber jedes Element als eigenes Objekt — für 17 Mio. Zahlen
+///    unbrauchbar.
 ///
 /// Deshalb: roher Block-Transfer der Zahlenfelder (`memcpy`-Tempo,
 /// Little-Endian) in einem selbstbeschreibenden Container. Die **Config** ist
@@ -45,7 +44,8 @@ import Foundation
 ///   u32 Feldzahl, je Feld:
 ///     u32 Länge + Name (ASCII) · u8 Typ (0 f64 · 1 i32 · 2 u8 · 3 bool)
 ///     u8 Kodierung (0 roh · 1 konstant) · u32 Elementzahl · Nutzdaten
-///   u32 Kanalzahl, je Kanal: u32 Knotenzahl · Knoten (f64 x, f64 z) · f64 Abfluss
+///   u32 Kanalzahl, je Kanal: u32 Knotenzahl · Knoten (f64 x, f64 z)
+///     · f64 Abfluss je Knoten
 ///   u32 Altarmzahl, je Altarm: u32 Knotenzahl · Knoten; danach f64 Alter je Altarm
 /// ```
 ///
@@ -78,9 +78,8 @@ public enum WorldSnapshot {
     /// Version 3 (Issue #33): die Kryo-Felder `temperature`, `snow` und `ice`
     /// kommen GEMEINSAM hinein — auch `ice`, das erst Issue #35 beschreibt. Weil
     /// es keine Migration gibt, wäre jeder weitere Sprung eine zweite Runde
-    /// ungültiger Spielstände; das vollständige Inventar der Klima-Vertikalen
-    /// steht deshalb in `docs/research-climate-cryosphere.md` §6 und ist mit
-    /// diesem Sprung abgeschlossen.
+    /// ungültiger Spielstände; das Inventar der Klima-Vertikalen ist mit diesem
+    /// Sprung abgeschlossen.
     /// Version 4 (Issue #108): die vier neuen Stellschrauben der Kanal-Hebel
     /// (`channelFlowMinCells`/`FullCells`, `channelDiffusionDamp`,
     /// `flowDepositDamp`, `puddleFillSkipsFlowCells`) reisen über die

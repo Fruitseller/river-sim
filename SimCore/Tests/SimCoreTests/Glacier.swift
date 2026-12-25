@@ -447,7 +447,7 @@ final class Glacier: XCTestCase {
     /// Referenzlauf mit demselben Seed. Rohdaten und die Zeitreihe:
     /// `docs/glacier-measurements.md` §D. Ein 50k-Arm fehlt bewusst: so lange
     /// ist der Einzellauf chaotisch (Δb −0,08 … +0,29 über fünf minimal
-    /// verschobene Läufe, §M „Der Mechanik-Wächter bei 50k“). Die Aussage in
+    /// verschobene Läufe). Die Aussage in
     /// der Produktion prüft `testProductionGlaciersCarveTroughs` gepoolt über
     /// drei Seeds.
     func testGlaciatedValleysWidenTowardsU() {
@@ -545,8 +545,7 @@ final class Glacier: XCTestCase {
     /// Aufruf (651 von 651) — mehr als jeder andere Bett-Pass, weil er
     /// flächendeckend über `order` läuft statt entlang der Läufe. Mit Gate: 0,
     /// und das Eis hält doppelt so viel Fläche (1385 Zellen), weil ihm der
-    /// Grid-Pfad 20k Jahre lang nicht mehr das Bett unter der Zunge abträgt
-    /// (`docs/glacier-measurements.md` §I.2).
+    /// Grid-Pfad 20k Jahre lang nicht mehr das Bett unter der Zunge abträgt.
     ///
     /// Aufbau anders als beim Produktions-Wächter oben: der Grid-Pfad läuft in
     /// `step()` fest mit `diffusionPass` zusammen (kappa ist dort ein Default,

@@ -160,37 +160,44 @@ Mit splitmix64-Finalizer und einem Aufwärm-Zug steht sie bei **×1.21**.
   τ=0 0.0062), mit Anker 500 J. `EndorheicEvaporation.testBasinLevelIsRateLimited`
   (inzwischen gelöscht; max. Spiegelsprung 0.0073 gegen die Schranke 0.002).
 - **Überfüll-Zugabe** in `braidPass` (Delta/Seerand): `min(qin, max(0, hf−h) + 0.005)`
-  legt den Aufschlag über das AKTUELLE `h`, nicht über den Wasserspiegel (das
-  `max` steht INNEN) — sobald die Schüttung den Spiegel erreicht hat, darf jeder
-  weitere Schritt noch 0.005 draufsetzen, der Uferaufbau wächst also
-  schrittzahl- statt zeitproportional. **Diese Form bleibt trotzdem stehen**
-  (dokumentierte Rest-Abhängigkeit, wie der Scour-Deckel — s. §5).
+  legte den Aufschlag über das AKTUELLE `h`, nicht über den Wasserspiegel (das
+  `max` stand INNEN) — sobald die Schüttung den Spiegel erreicht hatte, durfte
+  jeder weitere Schritt noch 0.005 draufsetzen, der Uferaufbau wuchs also
+  schrittzahl- statt zeitproportional. Seit 2026-08-10 (`25cce5b3`) steht dort
+  eine geometrische Obergrenze über dem Spiegel: `min(qin, max(0, hf + 0.05 − h))`
+  (`SimConfig.braidDeltaCeiling` = 0.05). Viele kleine Schritte laufen gegen
+  dieselbe Kante wie ein großer.
 
-  Grund: alle vier probierten dt-invarianten Ersatzformen verschieben die
-  Kalibrierung, und zwar jede eine ANDERE. Der Grund für die Empfindlichkeit
-  liegt in den abflusslosen Becken: ihre Hypsometrie ist so flach, dass ein
-  Millimeter Bilanz-Pegel hunderte Zellen Wasserfläche bewegt (gemessen
-  1319 → 1908 Zellen in EINEM Schritt), und was am Ufer abgelagert werden darf,
-  verschiebt genau diese Fläche.
+  Die Wahl der Höhe ist empfindlich, und der Grund liegt in den abflusslosen
+  Becken: ihre Hypsometrie ist so flach, dass ein Millimeter Bilanz-Pegel
+  hunderte Zellen Wasserfläche bewegt (gemessen 1319 → 1908 Zellen in EINEM
+  Schritt), und was am Ufer abgelagert werden darf, verschiebt genau diese
+  Fläche.
 
   | Variante | #12 Becken-Spiegel (Sprung τ=500 / τ=0) | Braiding an/aus (Seeds) | Bett-Reconciliation | #12 Hangknick (Referenzarm) |
   |---|---|---|---|---|
-  | **kalibriert (Zugabe 0.005 je Schritt)** | **0.00011 / 0.00716 ✓** | **✓** | **✓** | **✓** |
+  | alte Form (Zugabe 0.005 je Schritt) | 0.00011 / 0.00716 ✓ | ✓ | ✓ | ✓ |
   | Zugabe ∝ dt (0.005 je 100 J.) | — | — | bei dt=2000 Damm von +0.1 aus dem Stand | — |
   | Obergrenze `hf + 0.006` | 0.00705 / 0.00555 ❌ | 285/158 (9:3) ✓ | 0.725 ✓ | ✓ |
   | Obergrenze `hf + 0.02` | 0.00011 / 0.00658 ✓ | 285/158 (8:3) ✓ | 0.756 ❌ | — |
   | Obergrenze `hf + 0.03` | 0.00011 / 0.00658 ✓ | 227/158 (7:5) ❌ | 0.706 ✓ | — |
-  | Obergrenze `hf + 0.05` | 0.00011 / 0.00658 ✓ | 328/158 (7:4) ✓ | 0.66 ✓ | — |
+  | **Obergrenze `hf + 0.05` (gewählt)** | **0.00011 / 0.00658 ✓** | **328/158 (7:4) ✓** | **0.66 ✓** | — |
   | nur Stauraum (ohne Konstante) | 0.00167 / 0.00508 ✓ | 261/158 (8:3) ✓ | 0.70 ✓ | **1.107 ❌** (Schranke 1.08) |
 
-  Keine der Höhen ist physikalisch begründet; sich eine auszusuchen, bis alle
-  Wächter grün sind, wäre Tuning gegen Rauschen. Und die Abhängigkeit ist in der
-  Praxis klein: bei kleinem dt deckelt `qin` (∝ dt) selbst, und im Becken-Testfall
-  messen alle Obergrenzen ≥ 0.02 IDENTISCH zur kalibrierten Form — der Aufbau
-  endet dort am Sedimentangebot, nicht am Deckel. Von Ursache 4 ist damit der
-  `meanderStamp`-Teil behoben (s. oben), der `braidPass`-Teil dokumentiert.
+  Physikalisch begründet ist keine der Höhen; wer den Wert ändert, prüft alle
+  vier Spalten. Die erste misst seit #277 kein Test mehr, der größte
+  Spiegelsprung über 200×20 Jahre ist von Hand zu messen.
+  0.05 liegt auf dem gemessenen Plateau: im
+  Becken-Testfall messen 0.02, 0.06 und 0.15 identisch, der Aufbau endet dort
+  am Sedimentangebot `qin` und nicht am Deckel. Zu eng wird es darunter: mit
+  `hf + 0.006` machte der ratenbegrenzte Arm in 200 Schritten vier Sprünge
+  > 0.0015 statt keinem. Dass der enge Deckel schuld war, zeigte eine
+  Ereigniszählung mit je EINER zurückgenommenen Änderung: nur ohne ihn (alte
+  Zugabe) gab es keinen Sprung, jede andere Rücknahme ließ 2 bis 4 stehen. Der Sprung ist dabei kein
+  Pegel-Effekt, sondern ein Rollen-Flip der flachen Becken (die mittlere
+  Geländehöhe im Becken ändert sich um +0.00004).
 - Der **Scour**-Deckel in `braidPass` (Erosionsseite) bleibt bei festen 0.5:
-  s. §7.
+  s. §6.
 
 ## 3. Stand nach dem Fix (zeitgemittelt, Seed 1337)
 
@@ -212,7 +219,7 @@ Relief und Seeanteil bleiben auf dem Stand von `main`: sie hängen an einer
 Ursache, die laut Issue-Zuschnitt **nicht** Teil von #2 ist. §4 und §5 belegen
 das.
 
-Isoliert gemessen ist dagegen JEDE der vier Ursachen behoben (§2, §8) — der
+Isoliert gemessen ist dagegen JEDE der vier Ursachen behoben (§2) — der
 Gesamtpfad zeigt es nur nicht, weil ihn die Splitting-Drift überlagert.
 
 ## 4. Der momentane Seeanteil ist eine schwankende Größe
@@ -296,8 +303,7 @@ Schritts nachführen (Tropfen-Charge in Teilchargen mit zwischenzeitlichem
 `computeFlow`, oder eine Obergrenze für Tropfen je Abfluss-Update) — Eingriff in
 die Schritt-Struktur mit Laufzeit-Folgen (`computeFlow` ist der teuerste Pass);
 (b) die See/Pfütze-Klassifikation zeitlich glätten statt sie je Schritt neu zu
-würfeln; (c) die beiden Deckel in `braidPass` — Scour (0.5 je Schritt) und
-Überfüll-Zugabe (0.005 je Schritt), beide in §2.4/§6 mit Messtabelle. Issue #275.
+würfeln; (c) der Scour-Deckel in `braidPass` (0.5 je Schritt, §6). Issue #275.
 
 ## 6. Kalibrier-Kaskade: was die Fixes an bestehenden Wächtern verschoben haben
 
@@ -308,9 +314,14 @@ aufgeweicht wurde:
 
 | Wächter | Symptom | Ursache | Behandlung |
 |---|---|---|---|
-| `EndorheicEvaporation.testDriedBedIsRenderedAsPlaya` | Playa-Fläche >100 → 35 Zellen | **Scour**-Deckel in `braidPass` als Rate gelesen: bei dt = 200 räumt er 0.75 statt 0.5 der lokalen Differenz aus und gräbt den Boden abflussloser Becken tiefer | Scour-Deckel bleibt bei 0.5 — Issue #2 nennt die DEPOSITIONS-Deckel, dies ist die Erosionsseite (Rest-Abhängigkeit dokumentiert, §5) |
+| `EndorheicEvaporation.testDriedBedIsRenderedAsPlaya` | Playa-Fläche >100 → 35 Zellen | **Scour**-Deckel in `braidPass` als Rate gelesen: bei dt = 200 räumt er 0.75 statt 0.5 der lokalen Differenz aus und gräbt den Boden abflussloser Becken tiefer | Scour-Deckel bleibt bei 0.5 — Issue #2 nennt die DEPOSITIONS-Deckel, dies ist die Erosionsseite (bewusster Rest) |
 | `EndorheicEvaporation.testBasinLevelIsRateLimited` (inzwischen gelöscht) | max. Spiegelsprung 0.0050 gegen die absolute Schranke 0.002 | der größte Einzelsprung ist ein diskretes GELÄNDE-Ereignis (eine Sill bricht, der Priority-Flood pegelt das Becken um), kein Effekt der Ratenbegrenzung — jede Änderung an der Zeitintegration würfelt ihn neu | Sichtbarkeits-Schranke auf die Formulierung der eigenen Doku umgestellt („weit unter der SPANNE, um die der Spiegel wandern kann"), Schranke 0.45 über beide gemessenen Moden (0.217 … 0.388; `main` 0.227). Die eigentliche Aussage trägt unverändert die Gegenprobe gegen den unbegrenzten Arm, und die hält über alle Varianten (`main` 0.00325/0.00612, danach 0.00748/0.00929) |
-| `RiverDynamicsTests.testBraidingBuildsBars` | Bank-Fläche an/aus 157/206 statt 199/94, Seed-Mehrheit 3:8 statt 9:3 | siehe §7 — die REFERENZ (ohne Braiding) gewinnt bei dt = 1000 trockene Flächen, weil die Pfützen-Verlandung dort vorher am 0.5-Deckel hing | Wächter taktet mit dt = 500 statt 1000; dort sind alte und neue Form fast deckungsgleich → 284/158 bei Seeds 9:3 |
+| `RiverDynamicsTests.testBraidingBuildsBars` | Bank-Fläche an/aus 157/206 statt 199/94, Seed-Mehrheit 3:8 statt 9:3 | die REFERENZ (ohne Braiding) gewinnt bei dt = 1000 trockene umschlossene Flächen (94 → 206), weil die Pfützen-Verlandung dort vorher am 0.5-Deckel hing; der Braiding-Arm wuchs nicht mit (199 → 157) | Wächter taktet mit dt = 500 statt 1000; dort sind alte und neue Form fast deckungsgleich → 284/158 bei Seeds 9:3 |
+
+Verworfen wurde, stattdessen die Braiding-Physik nachzuziehen: `braidCapacity`
+5.0e-6 → 3.5e-6 / 2.5e-6 / 1.5e-6 ergab bei dt = 1000 Bank-Fläche 251/206
+(Seeds 8:5), 159/206 (5:8) und 281/206 (9:5) — nicht monoton, also Rauschen
+statt Signal.
 
 `SimCoreTests.testMeanderOxbowSiltsUp` und `…OxbowAging` (dt = 500) blieben
 unverändert grün: bei dt = 500 ist `1 − e^(−500/5500)` = 0.0870 gegen linear
@@ -338,64 +349,14 @@ also 0.011 Luft auf einer Größe, die zwischen Realisierungen um ±0.02 wandert
 trägt: jeder große See entwässert zwischendurch wieder).
 
 **`Lithology.testEndorheicMechanicsSurviveLithology`** verglich den größten
-Einzelsprung des ratenbegrenzten Arms (τ=500) mit dem des unbegrenzten (τ=0) —
-zwei UNABHÄNGIGE Läufe. Dieser Vergleich misst nicht die Ratenbegrenzung:
-
-| Kennzahl (Seed 1337, 200×20 J.) | `main` τ=500 / τ=0 | nach #2 τ=500 / τ=0 |
-|---|---|---|
-| größter Sprung | 0.00325 / 0.00612 | 0.01221 / 0.00485 |
-| … relativ zur Spanne | 0.206 / 0.285 | 0.474 / 0.350 |
-| größter Sprung über RUHIGE Schritte | **0.00132 / 0.00056** | **0.00046 / 0.00027** |
-| Mittel über ruhige Schritte | **0.000070 / 0.000041** | **0.000094 / 0.000043** |
-
-„Ruhig" = die Wasserfläche des Beckens hat sich im Schritt kaum verschoben, der
-Pegel bewegt sich also durch Relaxation statt durch ein Geometrie-Ereignis. Auf
-BEIDEN Ständen bewegt sich der ratenbegrenzte Arm dort MEHR als der instantane —
-und das ist auch richtig so: er relaxiert dauernd einem wandernden Ziel
-hinterher, während der Snap-Arm nach seinem Sprung stillsteht. Der große
-Einzelsprung kommt in beiden Armen von einer brechenden Sill; welcher Arm den
-größeren erwischt, ist Realisierungs-Glück (der Vergleich kippte in diesem
-Branch unter vier unabhängigen, je einzeln verifizierten Änderungen). Der
-Vergleich ist deshalb gestrichen; geprüft wird jetzt wie in #11 der Sprung
-RELATIV ZUR SPANNE (Schranke 0.6; `main` 0.206, Branch 0.474 — der Absolutwert
-hängt daran, ob in den 200 Schritten eine Sill bricht). Die Ratenbegrenzung
-selbst hat ihre gepinnten Wächter in `EndorheicEvaporation`.
-
-### Nachtrag: wie `Lithology.testEndorheicMechanicsSurviveLithology` schon einmal grün wurde
-### (die Diagnose, die den Depositions-Deckel überführt hat)
-
-Der Wächter war zwischenzeitlich rot (0.00705 gegen 0.00555, also invertiert)
-und wurde zunächst als Rauschen eingeordnet — falsch. Die saubere Zuordnung
-liefert eine Ereigniszählung statt eines Einzelmaximums: gemessen wurde für den
-ratenbegrenzten Arm (τ=500, 200×20 J.) der größte Sprung, die Zahl der Sprünge
-> 0.0015 und der mittlere Sprung, je einmal mit EINER zurückgenommenen
-Änderung:
-
-| Rücknahme | max | Sprünge > 0.0015 | Mittel |
-|---|---|---|---|
-| keine | 0.00705 | 4 | 0.000181 |
-| **Überfüll-Deckel** | **0.00011** | **0** | **0.000051** |
-| Pfützen-Relaxation | 0.00574 | 3 | 0.000133 |
-| Tropfenzahl | 0.00602 | 4 | 0.000162 |
-| Wave-Takt | 0.00615 | 2 | 0.000117 |
-| Schritt-Deckel | 0.00705 | 4 | 0.000181 |
-| Altarm-Relaxation | 0.00705 | 4 | 0.000181 |
-
-Eindeutig: es war der Depositions-Deckel, nicht die Zeitintegration im
-Allgemeinen — jede andere Einzel-Rücknahme lässt 3–4 Sprünge stehen, diese eine
-bringt sie auf 0. Die Gegenprobe auf `main` bestätigt es: dort hat der
-ratenbegrenzte Arm EINEN Sprung > 0.0015 in 200 Schritten, der unbegrenzte
-sechs; auf dem Zwischenstand mit `hf + braidBarHeight` hatte der ratenbegrenzte
-vier — die Glättung war also real degradiert, kein Messrauschen. Mit der
-kalibrierten Deckel-Form (§2.4) steht der Wächter wieder mit Faktor 65 Marge:
-0.00011 gegen 0.00716.
-
-Der Mechanismus dahinter ist es wert, gemerkt zu werden: der Sprung ist KEIN
-Pegel-Effekt (die mittlere Geländehöhe im Becken ändert sich dabei um
-+0.00004), sondern ein Rollen-Flip — die flache Becken-Hypsometrie macht aus
-einem Millimeter Bilanz-Pegel hunderte Zellen Wasserfläche (1319 → 1908 in
-EINEM Schritt). Was am Ufer abgelagert werden darf, verschiebt genau diese
-Fläche.
+Einzelsprung des ratenbegrenzten Arms (τ=500) mit dem des unbegrenzten (τ=0),
+zwei UNABHÄNGIGE Läufe. Der große Einzelsprung kommt in beiden Armen von einer
+brechenden Sill; welcher Arm den größeren erwischt, ist Realisierungs-Glück
+(`main` 0.00325 / 0.00612, nach #2 0.01221 / 0.00485). Auch über ruhige Schritte
+(Wasserfläche kaum verschoben) taugt er nicht: Der begrenzte Arm bewegt sich dort
+MEHR als der unbegrenzte (Mittel 0.000094 gegen 0.000043), weil er einem wandernden
+Ziel nachläuft. Ersetzt hat ihn zuerst der Sprung relativ zur Spanne (Schranke 0.6;
+`main` 0.206, nach #2 0.474), seit #277 die Stufenantwort:
 
 ### Nachtrag Issue #277: die Probe misst jetzt die Stufenantwort
 
@@ -447,43 +408,6 @@ Mutationsproben in `capEndorheicBasins` (jeweils rot, nicht eingecheckt):
 | `lam = 1` (Ratenbegrenzung aus) | 0.000 | 1.000 |
 | `prev = sill` (Gedächtnis verloren) | 0.000 | 0.015 |
 | τ / 10 (zehnfach zu schnell) | 0.000 | 0.330 |
-
-## 7. Was der Braiding-Wächter über dt = 1000 zeigte
-
-Der Wächter vergleicht denselben Seed mit und ohne `braidPass` und zählt unter
-anderem „Bank-Fläche" = trockene, vom Kanalnetz umschlossene Komponenten. Bei
-dt = 1000 verlandet die Pfützen-Verlandung mit der korrigierten Form 0.713 des
-Defizits je Schritt statt der gedeckelten 0.5 — **auch im Referenzarm**. Damit
-entstehen dort trockene umschlossene Flächen ohne jedes Braiding: gemessen
-Referenz-Bank-Fläche 94 (main) → 212 (nach dem Fix), während der Braiding-Arm
-bei ~180 blieb. Der A/B-Kontrast ging also nicht verloren, weil der Pass
-schwächer wurde, sondern weil die Referenz mitwuchs. Bei dt = 500 (alte Form
-0.5, neue 0.465) steht er wieder wie auf `main`:
-
-| Stand | dt | Bank-Fläche an / aus | Seeds dafür : dagegen | Inseln an / aus |
-|---|---|---|---|---|
-| main | 1000 | 199 / 94 | 9 : 3 | 68 / 45 |
-| nach Fix | 1000 | 157 / 206 | 3 : 8 | 85 / 79 |
-| nach Fix | 500 | 284 / 158 | 9 : 3 | 113 / 57 |
-
-Verworfen wurde, die Braiding-Physik nachzuziehen: `braidCapacity`
-5.0e-6 → 3.5e-6 / 2.5e-6 / 1.5e-6 ergab bei dt = 1000 Bank-Fläche 251/206
-(Seeds 8:5), 159/206 (5:8) und 281/206 (9:5) — nicht monoton, also Rauschen
-statt Signal, und ein 3-facher Eingriff in eine kalibrierte Transport-Konstante
-wäre für ein Mess-Artefakt der Schrittweite die falsche Antwort.
-
-## 8. Wächter
-
-`SimCoreTests/DtInvariance.swift`:
-
-| Test | prüft |
-|---|---|
-| `testWaveErosionIsFramerateIndependent` | Ursache 1, isoliert (Küstenzone ≤ 5 %, Masse ≤ 2 %) |
-| `RelaxationTests.testFractionTelescopesAcrossSubsteps` | Ursache 2, die Form selbst (exakt) |
-| `testDropletCountIsARate` | Ursache 3 (±1 Tropfen über 1000 Jahre) |
-| `testStepCapsAreRates` | Ursache 4 (teleskopiert, dt=100 → exakt 0.5) |
-| `testDrainageIsFramerateIndependentWithoutDroplets` | Wasserhaushalt ohne Splitting (Seeanteil ≤ 10 %) |
-| `testSameTimeSameResultAcrossStepSizes` | Gesamtpfad: Küste ≤ 10 %, Relief ≤ 20 %, meanLand ≤ 5 %, Seeanteil ≤ 90 % (§9) |
 
 ## 9. Nachtrag Issue #108: die See-Schranke kippte auf macOS
 
