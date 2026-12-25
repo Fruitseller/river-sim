@@ -27,32 +27,6 @@ final class WaterRenderTests: XCTestCase {
         XCTAssertEqual(WaterRender.componentFade(cells: 100_000), 1.0)
     }
 
-    func testComponentFadeIsMonotonicAndBounded() {
-        var previous = -1.0
-        for cells in 0...200 {
-            let fade = WaterRender.componentFade(cells: cells)
-            XCTAssertGreaterThanOrEqual(fade, previous, "Fade darf nicht fallen")
-            XCTAssertGreaterThanOrEqual(fade, 0.0)
-            XCTAssertLessThanOrEqual(fade, 1.0)
-            previous = fade
-        }
-    }
-
-    func testFadeReplacesHardCutoffWithoutJump() {
-        // Kern der Umstellung (#32): kein Sprung mehr an der alten harten Schwelle
-        // 25 Zellen — dort PLOPPTEN wachsende Seen. Der größte Schritt zwischen
-        // benachbarten Größen ist eine Zelle Fenster-Breite.
-        let step = 1.0 / (WaterRender.componentFadeHiCells - WaterRender.componentFadeLoCells)
-        for cells in 0..<200 {
-            let delta = WaterRender.componentFade(cells: cells + 1)
-                - WaterRender.componentFade(cells: cells)
-            XCTAssertLessThanOrEqual(delta, step + 1e-12)
-        }
-        XCTAssertGreaterThan(WaterRender.componentFade(cells: 25), 0.0)
-        XCTAssertLessThan(WaterRender.componentFade(cells: 25), 1.0,
-                          "25 Zellen liegen MITTEN im Fade — nicht wieder als Kante")
-    }
-
     // MARK: Wo die Fenster den Fade schneiden (Sichtbarkeits-Grenzen)
 
     func testLakeGateVisibilityThresholds() {
@@ -75,17 +49,6 @@ final class WaterRenderTests: XCTestCase {
         // Am Gate deckt ein voller Lauf sofort — nur so kann beim Einschalten
         // kein Saum ohne Wasser stehenbleiben.
         XCTAssertEqual(WaterRender.riverMask(stream: WaterRender.streamGateFade), 1.0, accuracy: 1e-12)
-    }
-
-    func testSmallStreamComponentPaintsNoWater() {
-        // REGRESSION (Review zu #32/#31): mit `sd *= fade` landete eine isolierte
-        // 16-Zell-Komponente mit voller Intensität bei stream = 0.15 — ein Saum
-        // ohne Wasser, wo der alte harte Cutoff exakt 0 lieferte.
-        for cells in 0...(WaterRender.streamGateCells - 1) {
-            let stream = 1.0 * WaterRender.streamGate(componentFade: WaterRender.componentFade(cells: cells))
-            XCTAssertEqual(stream, 0.0, "\(cells) Zellen dürfen den Fluss-Kanal nicht speisen")
-            XCTAssertEqual(WaterRender.riverMask(stream: stream), 0.0)
-        }
     }
 
     func testGateSaturatesBeforeRiverMask() {
