@@ -3,6 +3,7 @@
 use std::time::{Duration, Instant};
 
 use crate::ui::format::years;
+use crate::worlds::Ends;
 
 const LEAST: Duration = Duration::from_secs(4);
 const LEAST_ERROR: Duration = Duration::from_secs(12);
@@ -58,13 +59,18 @@ impl Told {
     }
 }
 
-/// Wo der Weg zurück liegt, wenn es einen gibt, und ob er bald endet ([`crate::worlds::Entry::ends`]): Sonst wäre die Welt
-/// fort, die das Spiel eben noch versprach.
-pub fn way_back(ends: Option<bool>) -> &'static str {
+/// Wo der Weg zurück liegt, wenn es einen gibt, und wann er endet: Sonst wäre die Welt fort, die das Spiel eben noch
+/// versprach.
+pub fn way_back(ends: Option<Ends>) -> String {
+    ends.map_or(String::new(), |ends| format!(". Im Menü Zeitsprung geht es zurück{}", until(ends)))
+}
+
+/// Bis wann ein Weg gilt.
+pub fn until(ends: Ends) -> &'static str {
     match ends {
-        Some(true) => ". Im Menü Zeitsprung geht es zurück, bis zum nächsten Sprung oder Wechsel",
-        Some(false) => ". Im Menü Zeitsprung geht es zurück",
-        None => "",
+        Ends::Never => "",
+        Ends::Leaving => ", bis zum nächsten Sprung oder Wechsel",
+        Ends::Quitting => ", bis zum nächsten Sprung, Wechsel oder Beenden",
     }
 }
 
@@ -107,8 +113,8 @@ mod tests {
         let says = |rest: &str| format!("Zeitsprung zu Ende: Jahr 1.000{rest}");
         assert_eq!(ended("", Some("Platte voll")), (says(". Davor geht es nicht zurück: Platte voll"), true));
         assert_eq!(ended("", None), (says(""), false), "abgebrochen, bevor er begann");
-        let back = ". Im Menü Zeitsprung geht es zurück, bis zum nächsten Sprung oder Wechsel";
-        assert_eq!(ended(way_back(Some(true)), None), (says(back), false));
+        let back = ". Im Menü Zeitsprung geht es zurück, bis zum nächsten Sprung, Wechsel oder Beenden";
+        assert_eq!(ended(&way_back(Some(Ends::Quitting)), None), (says(back), false));
     }
 
     /// Sie endet mit dem, wovon sie handelt, und nur damit.

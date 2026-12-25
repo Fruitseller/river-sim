@@ -1,7 +1,7 @@
 //! Zufällige Folgen von Schritten durch den echten Ablauf, gegen einen Ordner und eine Simulation im Speicher. Jede Welt
 //! hat eine Nummer, so ist zu jeder Zeit bekannt, welche in welcher Datei steht und welche der Spieler wiederfinden muss.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::*;
@@ -320,12 +320,15 @@ pub struct Walk<D> {
     by_f5: BTreeSet<u32>,
     /// Diese Stände muss der Spieler wiederfinden.
     owed: BTreeSet<u32>,
-    /// Diese gab er her.
-    gave: BTreeSet<u32>,
+    /// Diese gab er her, mit ihrem Platz, und diese wichen dort wirklich einer anderen.
+    gave: BTreeMap<u32, usize>,
+    yielded: BTreeSet<u32>,
     /// Er verzichtet auf den Spielstand davor.
     forgone: Option<u32>,
     /// „Speichern und beenden“, und der Spielstand steht noch nicht.
     wants: bool,
+    /// Als er „Beenden“ wählte, war für die Welt im Bild noch Platz, und niemand legte seitdem etwas in den Ordner.
+    promised: bool,
     /// Was in diesem Schritt geschah.
     passed: bool,
     ended: bool,
@@ -400,9 +403,11 @@ impl<D: Files> Walk<D> {
             behind: Vec::new(),
             by_f5: BTreeSet::new(),
             owed: BTreeSet::new(),
-            gave: BTreeSet::new(),
+            gave: BTreeMap::new(),
+            yielded: BTreeSet::new(),
             forgone: None,
             wants: false,
+            promised: false,
             passed: false,
             ended: false,
             leads: Vec::new(),
@@ -609,7 +614,7 @@ impl<D: Files> Walk<D> {
                         let Some(id) = places[slot] else { return Err(format!("lädt Platz {slot}, der leer ist")) };
                         let says = self.leads.iter().find(|(way, _)| Some(*way) == to).map(|(_, id)| *id);
                         check!(says == Some(id), "der Weg versprach {says:?} und führt nach {id}");
-                        (self.at, self.safe) = (id, Some(id).filter(|_| self.foreign.is_none()));
+                        (self.at, self.safe) = (id, self.foreign.is_none().then_some(id));
                         // Eine Sicherung von vor dem F5 weiß davon nichts.
                         self.line = self.stand().line;
                         self.stands[id as usize].built &= !self.by_f5.contains(&id) || worth == Some(Worth::Built);
@@ -628,9 +633,9 @@ impl<D: Files> Walk<D> {
                     }
                     _ => unreachable!(),
                 }
-                if self.line != line {
-                    self.earlier.clear();
-                }
+                // Aus einem jüngeren Stand derselben Welt ging der im Bild nicht hervor.
+                let (same, at) = (self.line == line, self.at);
+                self.earlier.retain(|id| same && *id < at);
                 self.meet_world();
                 (self.late, self.passed) = (true, true);
             }
@@ -645,10 +650,18 @@ impl<D: Files> Walk<D> {
             self.by_f5.insert(self.at);
         }
         self.worlds.disk.write(spot, &self.stand());
+        self.replace_given();
         self.safe = Some(self.at);
         if spot == Spot::Save {
             self.known = self.safe;
         }
+    }
+
+    /// Liegt auf dem Platz einer hergegebenen Welt jetzt eine andere, ist sie zu Recht fort.
+    fn replace_given(&mut self) {
+        let places = self.worlds.disk.holds().1;
+        let replaced = |(id, slot): (&u32, &usize)| places[*slot].filter(|on| on != id).map(|_| *id);
+        self.yielded.extend(self.gave.iter().filter_map(replaced));
     }
 
     /// Nimmt die Aufträge des Spiels entgegen, wie `Game::carry_out`.
@@ -678,9 +691,9 @@ impl<D: Files> Walk<D> {
     /// Welche Welten im Menü stehen.
     fn shown(&self) -> Vec<Shown> {
         let places = self.worlds.disk.holds().1;
-        let last = self.worlds.last;
         let there = self.worlds.all.iter().filter(|l| !self.stale(l.slot));
-        there.map(|l| (l.way, places[l.slot].unwrap_or(u32::MAX), last == Some(l.way))).collect()
+        let ends = |l| self.worlds.entry(l).ends != Ends::Never;
+        there.map(|l| (l.way, places[l.slot].unwrap_or(u32::MAX), ends(l))).collect()
     }
 
     /// Was in den Dateien liegt und im Menü steht. Nur das Alter der Welten kennt [`Memory`] nicht.
@@ -743,7 +756,7 @@ impl<D: Files> Walk<D> {
                         let on = was.iter().find(|(w, ..)| *w == way);
                         let stale = self.worlds.left(way).is_some_and(|l| self.stale(l.slot));
                         check!(on.is_some() || stale, "bietet eine Welt an, die es nicht gibt");
-                        self.gave.extend(on.map(|on| on.1));
+                        self.gave.extend(on.map(|on| on.1).zip(self.worlds.left(way).map(|l| l.slot)));
                     }
                     Yield::Shown if wish == Wish::Save => self.forgone = self.worlds.disk.holds().0,
                     Yield::Shown => self.bare |= wish != Wish::Keep,
@@ -780,6 +793,9 @@ impl<D: Files> Walk<D> {
             Blind if !self.blind => self.blind = true,
             Quit | SaveAndQuit if self.worlds.leaving == Leaving::No => {
                 let free = self.worlds.free();
+                let room = self.worlds.room(self.worlds.worth(), When::Closes);
+                self.promised =
+                    room.is_some_and(|slot| self.worlds.mine[slot] == self.worlds.disk.head(Spot::Place(slot)));
                 self.worlds.leave(step == SaveAndQuit);
                 self.wants = step == SaveAndQuit && self.worlds.leaving();
                 if free && self.worlds.leaving() {
@@ -800,7 +816,7 @@ impl<D: Files> Walk<D> {
                     return Ok(false);
                 }
                 let new = matches!(step, Foreign | Swap).then_some(next);
-                self.robbed = old;
+                (self.robbed, self.promised) = (old, false);
                 if spot != Spot::Save {
                     self.strange[slot] = new;
                 }
@@ -810,7 +826,7 @@ impl<D: Files> Walk<D> {
                         let stand = Stand { id, island: 7, year: 0.5, built: true, world: 0, line: self.lines };
                         self.stands.push(stand);
                         self.worlds.disk.write(spot, &stand);
-                        self.owed.extend(Some(id).filter(|_| step == Foreign));
+                        self.owed.extend((step == Foreign).then_some(id));
                     }
                     None => self.worlds.disk.delete(spot),
                 }
@@ -865,7 +881,8 @@ impl<D: Files> Walk<D> {
         let settled = asked || self.queue.iter().any(|c| !matches!(c, Command::Stroke | Command::Save(_)));
         self.worlds.finish(&self.view());
         // Neben einem anderen Spiel, und wo nirgends Platz ist, bleibt sie ungesichert. Das Menü warnt davor.
-        let nowhere = self.foreign.is_some() || self.worlds.room(self.worlds.worth(), When::Closes).is_none();
+        let nowhere = self.foreign.is_some()
+            || self.worlds.room(self.worlds.worth(), When::Closes).is_none() && !(asked && self.promised);
         self.carry_out()?;
         let mut ok = !self.worlds.gone();
         // Einen Sprung oder Wechsel, der noch nicht begann, lässt die Simulation aus.
@@ -918,16 +935,18 @@ impl<D: Files> Walk<D> {
         }
         self.replaces(None);
         // Verschwand der Spielstand eben erst, weiß das Spiel noch nicht, dass eine Sicherung davon nun die einzige ist.
-        if self.worlds.head.is_some() && self.worlds.head != self.worlds.disk.head(Spot::Save) {
+        let robbed = self.worlds.head.is_some() && self.worlds.head != self.worlds.disk.head(Spot::Save);
+        if robbed {
             let kept = self.worlds.going.as_ref().and_then(|going| going.kept);
             let filed = self.worlds.all.iter().chain(&kept).filter(|l| l.filed).map(|l| l.slot);
             let own = self.worlds.own.filter(|own| Some(own.at) == self.worlds.filed).map(|own| own.slot);
             let places = self.worlds.disk.holds().1;
             filed.chain(own).filter_map(|slot| places[slot]).for_each(|id| _ = self.owed.remove(&id));
         }
-        // Ebenso, wenn die Sicherung der Welt im Bild fort ist und nur noch der Stand vor ihrem letzten Sprung daliegt.
+        // Ebenso, wenn damit oder mit ihrer Sicherung die Welt im Bild fort ist und nur noch der Stand vor ihrem letzten
+        // Sprung daliegt.
         let kept = self.worlds.going.as_ref().and_then(|going| going.kept).map(|l| l.slot);
-        if self.worlds.own.map(|own| own.slot).or(kept).is_some_and(|slot| self.stale(slot)) {
+        if robbed || self.worlds.own.map(|own| own.slot).or(kept).is_some_and(|slot| self.stale(slot)) {
             let places = self.worlds.disk.holds().1;
             let past = self.worlds.all.iter().filter(|l| l.past).filter_map(|l| places[l.slot]);
             past.for_each(|id| _ = self.owed.remove(&id));
@@ -1004,11 +1023,14 @@ impl<D: Files> Walk<D> {
             let line = self.stands[*id as usize].line;
             check!(line == self.line, "der Weg nach {id} in Welt {line} soll enden, im Bild ist {}", self.line);
         }
+        self.replace_given();
         // Wer in der Welt bleibt, behält auch den Weg, der erst mit dem nächsten Sprung endet.
         for (way, id, ends) in was {
             let there = now.iter().any(|(w, ..)| w == way) || self.found(*id) || self.at == *id;
-            let slight = !self.stands[*id as usize].built && self.tries;
-            let may = self.passed || self.ended || self.gave.contains(id) || !ends || slight;
+            // Eine unberührte Insel macht ihr Seed jederzeit wieder.
+            let Stand { built, year, .. } = self.stands[*id as usize];
+            let slight = !built && (self.tries || year == 0.0);
+            let may = self.passed || self.ended || self.yielded.contains(id) || !ends || slight;
             let may = may || self.robbed == Some(*id);
             check!(there || may, "der Weg nach {id} ist fort, obwohl niemand ging");
         }
@@ -1023,14 +1045,21 @@ impl<D: Files> Walk<D> {
             self.shaped = false;
             self.behind.clear();
         }
+        // Hat nur noch der Spielstand eine Fassung einer anderen Welt, ersetzt ihn kein F5 ungefragt.
+        let only = |id: &u32| {
+            let line = self.stands[*id as usize].line;
+            let twin = |id: u32| self.stands[id as usize].line == line && self.stands[id as usize].built;
+            line != self.line && !self.worlds.all.iter().filter_map(|l| places[l.slot]).any(twin)
+        };
+        let save = self.worlds.disk.holds().0.filter(|id| self.known == Some(*id) && self.worlds.free());
+        self.owed.extend(save.filter(only));
         let lost: Vec<_> = self.owed.iter().copied().filter(|id| !self.found(*id)).collect();
         for id in lost {
-            check!(self.gave.contains(&id) || self.forgone == Some(id), "{id} ist fort");
+            check!(self.yielded.contains(&id) || self.forgone == Some(id), "{id} ist fort");
             self.owed.remove(&id);
         }
         if self.worlds.given.is_none() && self.queue.iter().all(|c| !matches!(c, Command::Save(_))) {
-            // Wich sie, bleibt es dabei, auch wenn sie noch im Spielstand steht. Sonst gilt die Antwort nicht mehr.
-            self.gave.retain(|id| now.iter().all(|(_, on, _)| on != id));
+            self.gave.clear();
         }
         self.forgone.take_if(|_| self.worlds.saving.is_empty() && !self.worlds.forgoes);
         // Gewarnt wird nur, wenn wirklich nirgends Platz ist, und gefragt auch.

@@ -40,6 +40,7 @@ target/release/riversim --check                     # Echtzeit-Prüfung im Fenst
 cargo test --release                                # ohne Swift, ohne GPU, auch alle Shader (naga)
 cargo test --release -p simbridge -p sim -p scene -p game -p renderer --features game/bridge   # mit der echten Sim
 RR_GPU_TESTS=1 cargo test --release                 # dazu die GPU-Tests
+RR_GPU_TESTS=1 cargo test --release -p game --features bridge                                  # Spieltests mit GPU und echter Sim
 cargo clippy --release --all-targets                # muss ohne Warnung bleiben
 ```
 

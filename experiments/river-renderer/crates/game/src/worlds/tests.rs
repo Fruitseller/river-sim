@@ -83,7 +83,7 @@ fn walk(start: Start, seed: u64, long: usize) -> Result<usize, (Steps, String)> 
             break;
         }
         let (step, pick) = (Step::any(dice.roll()), dice.roll() % 24);
-        let step = if walk.answers().is_some() && dice.roll() % 3 > 0 { Step::Answer } else { step };
+        let step = if walk.answers().is_some() && !dice.roll().is_multiple_of(3) { Step::Answer } else { step };
         let done = walk.step(step, pick);
         if done != Ok(false) {
             steps.push((step, pick));
@@ -110,7 +110,9 @@ fn both_folders_do_the_same() {
                 let step = if memory.answers().is_some() { Step::Answer } else { Step::any(dice.roll()) };
                 steps.push((step, dice.roll() % 24));
                 let (step, pick) = steps[steps.len() - 1];
-                assert_eq!(memory.step(step, pick), disk.step(step, pick), "{start:?} {steps:?}");
+                let done = memory.step(step, pick);
+                assert!(done.is_ok(), "{done:?} {start:?} {steps:?}");
+                assert_eq!(done, disk.step(step, pick), "{start:?} {steps:?}");
                 assert_eq!(memory.seen(), disk.seen(), "{start:?} {steps:?}");
             }
         }
@@ -167,6 +169,7 @@ fn more(walk: &mut Walk<Memory>, all: &str) {
 /// jede noch findet, auch nach dem Ende.
 #[test]
 fn losses_once_found_stay_fixed() {
+    let mut lost = Vec::new();
     for (what, start, all) in [
         ("das erste F5 einer zweiten Sitzung", 0, "Stroke F5 Calm Crash Stroke F5 Calm Crash"),
         (
@@ -186,6 +189,17 @@ fn losses_once_found_stay_fixed() {
         ("er verschwindet im Sprung", 1, "Stroke F5 Calm Jump Sim Sim Delete Dock:1"),
         ("er verschwindet, während die andere Insel kommt", 1, "Stroke F5 Calm Island Sim Sim Delete Dock:1"),
         ("F9 auf eine kaputte Datei", 1, "Stroke F5 Calm Jump Calm Stroke F9 Sim Fails Crash"),
+        ("hergegeben vor dem ersten Strich, dann Beenden", 6, "Calm Answer Stroke Sim Quit:1"),
+        (
+            "„Die im Bild“, und F5 auf der nächsten Insel",
+            5,
+            "Stroke F5 Answer:6 Calm Stroke Island Answer:6 Calm Stroke F5 Calm",
+        ),
+        (
+            "nach F9 auf der Welt von vor dem Sprung weitergebaut",
+            5,
+            "Stroke F5 Answer:6 Calm Stroke Jump Answer Calm F9 Answer:5 Calm Stroke Dock:1",
+        ),
         ("zurück vor den Sprung, und das Dock", 0, "Stroke Jump Calm Rewind Dock:1"),
         ("eine hergegeben, und die Sicherung scheitert", 5, "Stroke Sim Answer Fails Dock:1"),
         ("eine hergegeben, und das Beenden scheitert", 5, "Stroke Sim Answer Dock:4"),
@@ -205,11 +219,13 @@ fn losses_once_found_stay_fixed() {
         ("das Bild fällt aus, dann Beenden", 1, "Stroke Calm Island Sim Sim Blind Quit"),
     ] {
         let mut walk = STARTS[start].walk();
-        for (step, pick) in steps(all) {
-            assert_eq!(walk.step(step, pick), Ok(true), "{what}: {step:?} in {all}");
-        }
-        assert_eq!(walk.rests(), Ok(()), "{what}");
+        let played = steps(all).into_iter().try_for_each(|(step, pick)| match walk.step(step, pick) {
+            Ok(true) => Ok(()),
+            other => Err(format!("{step:?}: {other:?}")),
+        });
+        lost.extend(played.and_then(|()| walk.rests()).err().map(|e| format!("{what}, {all}\n  {e}")));
     }
+    assert!(lost.is_empty(), "\n{}", lost.join("\n"));
 }
 
 /// Die letzte Meldung nach jeder Folge, und ob sie ein Fehler ist.
@@ -217,8 +233,9 @@ fn losses_once_found_stay_fixed() {
 fn the_player_reads_what_happened() {
     const BACK: &str = "Im Menü Zeitsprung geht es zurück";
     const ENDS: &str = "Im Menü Zeitsprung geht es zurück, bis zum nächsten Sprung oder Wechsel";
+    const QUITS: &str = "Im Menü Zeitsprung geht es zurück, bis zum nächsten Sprung, Wechsel oder Beenden";
     for (start, all, says, error) in [
-        (0, "Stroke Jump Calm", format!("Zeitsprung zu Ende: Jahr 100. {ENDS}"), false),
+        (0, "Stroke Jump Calm", format!("Zeitsprung zu Ende: Jahr 100. {QUITS}"), false),
         (0, "Stroke Island Calm", format!("Neue Insel 1001. {BACK}"), false),
         (0, "Stroke Jump Calm Rewind Calm", format!("Wieder im Jahr 0, angehalten. {ENDS}"), false),
         (1, "Stroke Calm F9 Calm", format!("Geladen: Jahr 0, angehalten. {BACK}"), false),
@@ -336,6 +353,14 @@ fn a_question_says_what_it_is_about() {
             6,
             "Keine, ohne Weg zurück springen",
         ),
+        // Auch der siebte ist belegt: Es fragt, bevor ein Strich die Insel formt.
+        (
+            6,
+            "Calm",
+            "Alle 7 Plätze für Sicherungen sind belegt. Für die Welt im Bild fehlt einer".into(),
+            8,
+            "Keine, die im Bild hält nur F5 fest",
+        ),
         // Wohin es geht, steht nicht zur Wahl.
         (5, "Stroke Rewind", format!("{full}. Für diesen Wechsel fehlt einer"), 6, "Die im Bild"),
     ] {
@@ -352,16 +377,20 @@ fn a_question_says_what_it_is_about() {
     }
 }
 
-/// Was im Menü steht. Ein Stern: Dieser Weg endet mit dem nächsten Sprung oder Wechsel.
+/// Was im Menü steht. Ein Stern: Dieser Weg endet mit dem nächsten Sprung oder Wechsel. Zwei: und mit dem Beenden.
 #[test]
 fn a_way_says_where_it_leads() {
     for (start, all, ways) in [
-        (0, "Stroke Jump Calm", &["Zurück ins Jahr 0*"][..]),
-        (0, "Stroke Jump Calm Jump Calm", &["Zurück ins Jahr 100*"]),
-        (0, "Stroke Jump Calm Rewind Calm", &["Vor ins Jahr 100*"]),
+        (0, "Stroke Jump Calm", &["Zurück ins Jahr 0**"][..]),
+        (0, "Stroke Jump Calm Jump Calm", &["Zurück ins Jahr 100**"]),
+        // F9 auf genau den Stand im Bild ändert nichts.
+        (0, "Stroke Jump Calm F5 Calm F9 Calm", &["Zurück ins Jahr 0**"]),
+        // Wer nach dem Weg zurück nur schaut, behält den Versuch. Der erste Strich entscheidet sich gegen ihn.
+        (0, "Stroke Jump Calm Rewind Calm", &["Vor ins Jahr 100"]),
+        (0, "Stroke Jump Calm Rewind Calm Stroke Calm", &["Vor ins Jahr 100*"]),
         (0, "Stroke Island Calm", &["Insel 1337, Jahr 0"]),
         // Auf der neuen Insel springt die Zeit: Der Weg nach Hause bleibt.
-        (0, "Stroke Island Calm Jump Calm Jump Calm", &["Insel 1337, Jahr 0", "Zurück ins Jahr 100*"]),
+        (0, "Stroke Island Calm Jump Calm Jump Calm", &["Insel 1337, Jahr 0", "Zurück ins Jahr 100**"]),
         // Nur Zeit verging: Den Platz bekommt die nächste.
         (0, "Lapse Island Calm", &["Insel 1337, Jahr 1*"]),
         (0, "Lapse Island Calm Lapse Island Calm", &["Insel 1002, Jahr 1*"]),
@@ -371,12 +400,13 @@ fn a_way_says_where_it_leads() {
         (2, "", &["Insel 100, Jahr 0", "Insel 101, Jahr 1"]),
         (2, "Island Calm F9 Calm", &["Insel 100, Jahr 0", "Insel 1004, Jahr 0*", "Insel 101, Jahr 1"]),
         // Vier verworfene Versuche zählen als einer.
-        (0, "Stroke F5 Calm Stroke F9 Calm Stroke F9 Calm Lapse Stroke F9 Calm", &["Vor ins Jahr 1*"]),
+        (0, "Stroke F5 Calm Stroke F9 Calm Stroke F9 Calm Lapse Stroke F9 Calm", &["Vor ins Jahr 1"]),
         // Wer nach F9 nur schaut, behält den letzten auch.
         (0, "Stroke F5 Calm Stroke F9 Calm Island Calm", &["Insel 1337, Jahr 0", "Insel 1337, Jahr 0"]),
     ] {
         let mut walk = play(start, all);
-        let mut says: Vec<_> = walk.worlds.ways().into_iter().map(|e| e.name + if e.ends { "*" } else { "" }).collect();
+        let mut says: Vec<_> =
+            walk.worlds.ways().into_iter().map(|e| e.name + ["", "*", "**"][e.ends as usize]).collect();
         says.sort();
         assert_eq!(says, ways, "{all}");
         walk.rests().unwrap();
@@ -395,6 +425,16 @@ fn a_world_given_up_stays_until_the_new_one_lies() {
     assert!(there(&walk) && walk.worlds.choice().is_none(), "sie bleibt hergegeben");
     more(&mut walk, "Sim");
     assert!(!there(&walk) && walk.worlds.ways().len() == 5);
+    // Für einen Wechsel hergegeben, der dann ausfällt: Für die Welt im Bild fragt es neu.
+    for all in ["Stroke Island Answer Sim Fails Wait", "Stroke Jump Answer Quit Sim Fails Wait"] {
+        let walk = play(5, all);
+        assert!(there(&walk) && walk.worlds.choice().is_some() && walk.worlds.saving.is_empty(), "{all}");
+    }
+    // Und für einen Sprung, der endet, bevor er begann. Die Welt im Bild hat ihren eigenen Platz.
+    let mut walk = play(4, "Stroke Sim Wait Calm Stroke Jump Answer");
+    assert!(walk.worlds.given.is_some());
+    more(&mut walk, "Sim Sim Cancel Calm");
+    assert!(there(&walk) && walk.worlds.free() && walk.worlds.given.is_none());
 }
 
 /// Esc stellt nur das Fragen ab, bis zum nächsten Strich. „Keine“ gilt für diese Welt.
@@ -410,6 +450,13 @@ fn no_answer_only_ends_the_asking() {
         walk.worlds.answer(Yield::Nothing, &View { island: 0, seen: 0.0, running: false, now: Instant::now() });
         assert!(!walk.worlds.unguarded(), "beim Beenden ist noch ein Platz da");
     }
+    // Wo auch der siebte Platz belegt ist, fragt es vor dem ersten Strich. Esc gilt auch auf der nächsten Insel.
+    let mut walk = play(6, "Calm Answer:8 Island Calm Wait");
+    assert_eq!(walk.worlds.choice(), None);
+    more(&mut walk, "Stroke Sim");
+    assert!(walk.worlds.choice().is_some());
+    // Steht die Welt im Bild im Spielstand, ist noch nichts zu fragen.
+    assert_eq!(play(6, "Crash:3 Calm Wait").worlds.choice(), None);
 }
 
 /// Zwischen Frage und Antwort begann etwas anderes: Das geht vor.
@@ -427,17 +474,97 @@ fn an_answer_does_not_start_a_second_change() {
     assert_eq!((&walk.worlds.todo[..], walk.worlds.choice()), (&[says][..], None));
 }
 
-/// Ein Sprung, vor den kein Weg führt, sagt es von Anfang an.
+/// Was der Dialog zum Beenden mitten in einem Sprung weiß, und was der nächste Start danach wirklich anbietet: ohne einen
+/// Strich die Welt davor, wenn eine Datei sie hat, sonst die mitten daraus.
 #[test]
-fn a_bare_jump_says_so() {
-    for (start, all, bare) in [
-        (0, "Stroke Jump Sim Sim", false),
-        (5, "Stroke Jump Answer:6 Sim", true),
-        (5, "Stroke F5 Answer:6 Calm Jump Sim", false),
-        (7, "Stroke Jump Answer Sim", true),
+fn a_jump_says_what_quitting_leaves() {
+    for (start, all, bare, struck, lies) in [
+        (0, "Stroke Jump Sim Sim Sim", false, false, &["Jahr 0"][..]),
+        (0, "Stroke Jump Sim Sim Sim Stroke", false, true, &["Jahr 50"]),
+        (5, "Stroke Jump Answer:6 Sim Sim", true, false, &["Jahr 50"]),
+        (5, "Stroke Jump Answer:6 Sim Sim Stroke", true, true, &["Jahr 50"]),
+        // Die davor steht im Spielstand.
+        (5, "Stroke F5 Answer:6 Calm Jump Sim", false, false, &[]),
+        (5, "Stroke F5 Answer:6 Calm Jump Sim Stroke", false, true, &["Jahr 50"]),
+        (7, "Stroke Jump Answer Sim", true, false, &[]),
     ] {
-        assert_eq!(play(start, all).worlds.jump().map(|jump| jump.bare), Some(bare), "{all}");
+        let mut walk = play(start, all);
+        let jump = walk.worlds.jump().unwrap();
+        assert_eq!((jump.bare, jump.struck), (bare, struck), "{all}");
+        more(&mut walk, "Quit");
+        walk.rests().unwrap();
+        let mut names: Vec<_> = walk.worlds.ways().into_iter().map(|entry| entry.name).collect();
+        names.retain(|name| name.starts_with("Insel 1337"));
+        assert_eq!(names, lies.iter().map(|year| format!("Insel 1337, {year}")).collect::<Vec<_>>(), "{all}");
     }
+}
+
+/// Gibt es mehrere Welten eines Namens, sagt erst das Alter, welche weicht.
+#[test]
+fn what_gives_way_is_named_with_its_age() {
+    let mut walk = play(5, "Stroke Sim");
+    let left = &mut walk.worlds.all[0];
+    left.world.as_mut().unwrap().at = SystemTime::now().checked_sub(std::time::Duration::from_secs(185));
+    let way = left.way;
+    walk.worlds.answer(Yield::World(way), &View { island: 0, seen: 0.0, running: false, now: Instant::now() });
+    let says = "„Insel 100, Jahr 0 (vor 3 Min.)“ weicht, sobald die andere Welt gesichert ist";
+    assert!(walk.worlds.todo.contains(&Do::Tell(says.into(), false, About::Event)), "{:?}", walk.worlds.todo);
+}
+
+/// Ging am Ende etwas schief, räumt das Spiel nichts weg.
+#[test]
+fn an_end_with_an_error_keeps_every_file() {
+    for (done, left) in [(true, 1), (false, 2)] {
+        let mut walk = play(0, "Stroke Jump Calm Wait Calm");
+        walk.worlds.ended(done);
+        assert_eq!(walk.worlds.disk.holds().1.into_iter().flatten().count(), left);
+    }
+}
+
+/// Steht die Welt im Bild im Spielstand, bleibt das Jahr vor ihrem letzten Sprung nicht liegen. Sonst sammelte jede Sitzung
+/// eins an, und bald fragte jedes F5 nach einem Platz.
+#[test]
+fn a_saved_world_leaves_no_year_behind() {
+    let mut walk = play(0, "Stroke Calm Jump Calm F5 Calm");
+    assert_eq!(walk.worlds.ways().len(), 1);
+    more(&mut walk, "Quit");
+    let (save, places, _) = walk.worlds.disk.holds();
+    assert!(save.is_some() && places == [None; PLACES], "{places:?}");
+}
+
+/// Eine unberührte Insel macht ihr Seed jederzeit wieder: Auch der Weg vor ihren Sprung hält keinen Platz.
+#[test]
+fn an_untouched_island_never_holds_a_place() {
+    let mut walk = play(4, "Jump Calm");
+    assert_eq!(walk.worlds.disk.holds().1.into_iter().flatten().count(), 6);
+    more(&mut walk, "Stroke Sim");
+    assert_eq!(walk.worlds.choice(), None);
+    more(&mut walk, "Wait Calm");
+    assert!(walk.worlds.own.is_some());
+}
+
+/// Die automatische Sicherung nimmt nie den Weg vor den letzten Sprung, auch wenn dort nur Zeit verging.
+#[test]
+fn a_backup_never_takes_the_way_back() {
+    let walk = play(4, "Lapse Jump Calm Wait Calm");
+    assert!(walk.worlds.own.is_none() && walk.worlds.ways().iter().any(|entry| entry.name == "Zurück ins Jahr 1"));
+}
+
+/// „Speichern und beenden“, und für den Spielstand davor gab er eine Welt her: Er bekommt ihren Platz noch jetzt.
+#[test]
+fn the_save_before_gets_its_place_while_quitting() {
+    let mut walk = play(6, "Calm Answer:8 Stroke SaveAndQuit Answer");
+    walk.rests().unwrap();
+    assert_eq!((walk.worlds.disk.holds().2.len(), walk.worlds.ways().len()), (0, 7));
+}
+
+/// Der Weg zurück schreibt nicht auf den Platz, von dem er lädt, auch wenn dort die unwichtigste Welt liegt.
+#[test]
+fn going_back_never_writes_over_the_goal() {
+    const FULL: &[(usize, bool)] = &[(0, true), (1, true), (2, true), (3, true), (4, true), (5, false)];
+    let mut walk = Start(FULL, false, false).walk();
+    more(&mut walk, "Lapse Rewind:5 Calm");
+    assert!(walk.said.pop().unwrap().0.starts_with("Wieder im Jahr 5, angehalten"));
 }
 
 /// Scheitert das Schreiben, bleibt das Spiel offen. Wer dann noch einmal „Beenden“ wählt, hat es gelesen und darf gehen.
@@ -565,5 +692,28 @@ fn an_error_ends_only_what_failed() {
         let is = (!walk.worlds.free(), !walk.worlds.saving.is_empty(), run);
         assert_eq!(is, (goes, saves, runs), "{all}, {what:?}");
         assert_eq!(walk.worlds.gone(), what == Thread);
+    }
+    assert_eq!(play(5, "Stroke Sim Dies").worlds.choice(), None, "keine Antwort hülfe noch");
+    // Eben nahm jemand die Datei, und das Menü bot sie noch an.
+    let mut walk = play(2, "Calm Take");
+    let way = walk.worlds.all[0].way;
+    walk.worlds.go(Wish::Rewind(way), &view);
+    let says = "Zu dieser Welt führt kein Weg mehr. Die im Bild bleibt";
+    assert!(walk.worlds.todo.contains(&Do::Tell(says.into(), true, About::Event)), "{:?}", walk.worlds.todo);
+    assert!(walk.worlds.free() && walk.worlds.left(way).is_none());
+}
+
+/// Der Dialog zum Beenden warnt, wenn ohne F5 fort wäre, was seitdem geschah.
+#[test]
+fn quitting_warns_when_nothing_is_kept() {
+    for (start, all, warns) in [
+        (0, "Stroke", false),
+        (0, "Stroke Calm Wait Fails", true),
+        (5, "Stroke", false),
+        (6, "", false),
+        (6, "Lapse", true),
+        (7, "Stroke", true),
+    ] {
+        assert_eq!(play(start, all).worlds.unguarded(), warns, "STARTS[{start}], {all}");
     }
 }

@@ -294,8 +294,8 @@ der Sicherungen durchspielte. `rest` dauerte in diesem Lauf 4 min 22 s, in PR #4
 Sicherungen 3 min 29 s (je ein Lauf), das Budget sind 15 min.
 
 Seit PR #416 steht der Test in `worlds/tests.rs` und spielt 112.000 zufällige Folgen von 3 bis 40
-Schritten, von acht Anfängen aus und immer dieselben. Lokal (Linux-VM, 4 Kerne) brauchen alle 165
-Tests von `game` ohne Brücke jetzt 5,4 s. `RR_WALKS=60` spielt 60-mal so viele, das dauert dort
+Schritten, von acht Anfängen aus und immer dieselben. Lokal (Linux-VM, 4 Kerne) brauchen alle 173
+Tests von `game` ohne Brücke jetzt 5,8 s. `RR_WALKS=60` spielt 60-mal so viele, das dauert dort
 knapp eine Minute und gehört nicht in die CI.
 
 PR #406 (2026-12-25) bringt `save_after_dab.rs` nach `sim`: F5 direkt nach dem letzten Hieb und

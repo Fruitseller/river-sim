@@ -604,7 +604,7 @@ impl ApplicationHandler for App {
                     ));
                     el.exit();
                 }
-                // Ohne Bild fragt sonst niemand, ob „Speichern und beenden“ gespeichert hat.
+                // Ohne Bild fragt sonst niemand, ob „Beenden“ zu Ende gesichert hat.
                 s.quit |= s.game.leave();
                 if s.quit {
                     el.exit();
@@ -881,7 +881,7 @@ impl State {
     /// Ein Bild, begonnen bei `now`; davon ging `scripted` für den Prüfablauf drauf.
     fn redraw(&mut self, now: Instant, scripted: Duration) {
         self.front.frame(now);
-        // Unter „Beenden?" steht die Kamera, auch wenn die Taste schon vorher gedrückt war.
+        // Unter einer Frage steht die Kamera, auch wenn die Taste schon vorher gedrückt war.
         let held = |code| f32::from(!self.ui.asking() && self.keys.contains(&code));
         let axis = |plus, minus| held(plus) - held(minus);
         self.game.drive = camera::Drive {

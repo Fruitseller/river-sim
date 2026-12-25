@@ -13,9 +13,10 @@ use super::format::{decimal, radius, worlds, years};
 use super::icons::{self, Icon};
 use super::{Menu, NOWHERE, Request, State, id};
 use crate::game::{Action, Hud, JUMPS, RADIUS, SPEEDS, STRENGTH};
+use crate::notice::until;
 use crate::outlook;
 use crate::tools::TOOLS;
-use crate::worlds::{Choice, Yield};
+use crate::worlds::{Choice, Ends, Yield};
 
 /// Abstand der Panels zum Fensterrand und voneinander.
 const EDGE: f32 = 14.0;
@@ -449,11 +450,11 @@ fn jump_menu(ctx: &Context, hud: &Hud, state: &mut State, out: &mut Vec<Request>
     // Während eines Sprungs führt keine Zeile irgendwohin, und im kleinen Fenster steht unten schon sein Fortschritt.
     let ways = if hud.jump.is_none() { &hud.rewind[..] } else { &[] };
     let names = worlds(ways);
-    if let Some(k) = ways.iter().position(|entry| entry.ends) {
+    if let Some(k) = ways.iter().position(|entry| entry.ends != Ends::Never) {
         let [name, age] = &names[k];
         let twin = names.iter().filter(|[other, _]| other == name).count() > 1;
         let age = if twin && !age.is_empty() { format!(" ({age})") } else { String::new() };
-        foot += &format!(" „{name}“{age} gilt bis zum nächsten Sprung oder Wechsel.");
+        foot += &format!(" „{name}“{age} gilt{}.", until(ways[k].ends).trim_start_matches(','));
     }
     let rows = JUMPS.len() + ways.len().max(1);
     // Mit Welten darin steht rechts noch, wie alt sie sind.
@@ -649,10 +650,18 @@ fn leave(ctx: &Context, hud: &Hud, state: &mut State, out: &mut Vec<Request>) {
             (_, Some(jump)) if jump.bare => {
                 "Beides bricht den Zeitsprung ab und sichert die Welt mitten daraus. Die Welt davor gibt es nicht mehr."
             }
+            (_, Some(jump)) if jump.struck => {
+                "Beides bricht den Zeitsprung ab. Ohne Speichern liegt beim nächsten Start die Welt mitten daraus im Menü \
+                 Zeitsprung. Die davor gibt es dann nur noch, wenn sie im Spielstand steht."
+            }
             _ if hud.unguarded => "Ohne Speichern ist verloren, was seit dem letzten F5 geschah.",
             (_, Some(_)) => {
                 "Speichern bricht den Zeitsprung ab. Ohne Speichern liegt beim nächsten Start die Welt davor im Menü \
                  Zeitsprung, falls sie verändert war und nicht im Spielstand steht."
+            }
+            _ if hud.rewind.iter().any(|entry| entry.ends == Ends::Quitting) => {
+                "Ohne Speichern liegt eine veränderte Welt beim nächsten Start im Menü Zeitsprung. Der Stand vor dem letzten \
+                 Sprung ist dann fort."
             }
             _ => "Ohne Speichern liegt eine veränderte Welt beim nächsten Start im Menü Zeitsprung.",
         };

@@ -422,9 +422,10 @@ impl<B: Backend> Engine<B> {
         if self.check(if lapses { Failed::Step } else { Failed::Jump }, done)?.is_none() {
             // Sonst scheiterte er in jeder Runde neu.
             if lapses {
-                self.rate = 0.0
+                self.rate = 0.0;
             } else {
-                self.jump = 0.0
+                self.jump = 0.0;
+                self.rest();
             }
             return Ok(());
         }

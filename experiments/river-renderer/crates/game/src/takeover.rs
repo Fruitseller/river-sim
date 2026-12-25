@@ -171,9 +171,9 @@ impl Worker {
         self.freed.swap(false, Ordering::Relaxed)
     }
 
-    /// Baut er noch etwas?
+    /// Baut er noch etwas? Wer abstürzt, verliert seinen Ausgang etwas früher, als der Faden endet.
     pub fn alive(&self) -> bool {
-        !self.lost.get()
+        !self.lost.get() && !self.thread.is_finished()
     }
 
     pub fn try_recv(&self) -> Option<anyhow::Result<Built>> {
@@ -188,9 +188,6 @@ impl Worker {
     }
 }
 
-/// Ein Test gibt die GPU erst frei, wenn der Worker nicht mehr auf ihr rechnet. Das Spiel wartet beim
-/// Schließen nicht auf ihn.
-#[cfg(test)]
 #[cfg(test)]
 impl Worker {
     /// Einer, dessen Faden schon abstürzte.
@@ -200,6 +197,9 @@ impl Worker {
     }
 }
 
+/// Ein Test gibt die GPU erst frei, wenn der Worker nicht mehr auf ihr rechnet. Das Spiel wartet beim
+/// Schließen nicht auf ihn.
+#[cfg(test)]
 impl Drop for Worker {
     fn drop(&mut self) {
         // Ohne Auftraggeber und Abnehmer endet er nach dem Stand, an dem er gerade baut.

@@ -5,7 +5,7 @@ use super::*;
 use crate::game::Leap;
 use crate::notice::Notice;
 use crate::tools::TOOLS;
-use crate::worlds::{Entry, Way};
+use crate::worlds::{Ends, Entry, Way};
 
 /// Fenster in logischen Pixeln (das kleinste, ein Notebook, ein großer Schirm) und Skalierung.
 const WINDOWS: [([f32; 2], f32); 5] = [
@@ -51,7 +51,7 @@ fn hud() -> Hud {
 }
 
 fn leap(share: f32, years: f64) -> Leap {
-    Leap { years, share, ending: false, bare: false }
+    Leap { years, share, ending: false, bare: false, struck: false }
 }
 
 impl Bench {
@@ -754,11 +754,19 @@ fn escape_leads_back_step_by_step() {
 /// Die Frage nach dem Beenden droht nur mit Verlust, wo es einen gibt, und ihr Text läuft nicht in die Knöpfe.
 #[test]
 fn the_last_question_tells_where_the_world_goes() {
-    for (what, menu, lost) in
-        [("Ruhe", true, false), ("Sprung", true, false), ("Tausch", false, false), ("aus", false, true)]
-    {
+    for (what, menu, lost, says) in [
+        ("Ruhe", true, false, "beim nächsten Start im Menü Zeitsprung."),
+        ("nach einem Sprung", true, false, "Der Stand vor dem letzten Sprung ist dann fort."),
+        ("Sprung", true, false, "die Welt davor im Menü Zeitsprung"),
+        ("Strich darin", true, false, "die Welt mitten daraus im Menü Zeitsprung"),
+        ("Sprung ohne Weg zurück", false, false, "Die Welt davor gibt es nicht mehr."),
+        ("Tausch", false, false, "wenn die andere Welt da ist"),
+        ("aus", false, true, "ausgefallen"),
+    ] {
         let mut b = Bench::usual();
-        b.hud.jump = (what == "Sprung").then(|| leap(0.4, 1000.0));
+        b.hud.rewind = vec![entry(Way(u32::from(what == "nach einem Sprung")), "Zurück ins Jahr 0")];
+        let (bare, struck) = (what == "Sprung ohne Weg zurück", what == "Strich darin");
+        b.hud.jump = (what == "Sprung" || bare || struck).then(|| Leap { bare, struck, ..leap(0.4, 1000.0) });
         b.hud.change = (what == "Tausch").then_some("Spielstand lädt");
         b.hud.gone = what == "aus";
         b.ui.state.leaving = true;
@@ -769,6 +777,7 @@ fn the_last_question_tells_where_the_world_goes() {
         for name in ["Spiel beenden?", "Speichern und beenden", "Beenden", "Zurück"] {
             assert!(all.iter().any(|(text, _)| text == name), "{what}: „{name}“ fehlt in {all:?}");
         }
+        assert!(all.iter().any(|(text, _)| text.contains(says)), "{what}: {all:?}");
         assert_eq!(all.iter().any(|(text, _)| text.contains("im Menü Zeitsprung")), menu, "{what}: {all:?}");
         assert_eq!(all.iter().any(|(text, _)| text.contains("verloren")), lost, "{what}: {all:?}");
         for (k, (text, r)) in all.iter().enumerate() {
@@ -905,7 +914,7 @@ fn the_landscape_keeps_most_of_the_window() {
 }
 
 fn entry(way: Way, name: &str) -> Entry {
-    Entry { way, name: name.into(), at: None, ends: way == Way(1) }
+    Entry { way, name: name.into(), at: None, ends: if way == Way(1) { Ends::Quitting } else { Ends::Never } }
 }
 
 /// So lang wird das Menü Zeitsprung höchstens.
@@ -920,7 +929,8 @@ fn longest_messages() -> Vec<Notice> {
     let path = "/Users/ein.langer.name/Library/Application Support/io.github.fruitseller.riversim/zurueck-a.rsworld";
     let why = format!("„{path}“ nicht schreibbar: Auf dem Volume ist nicht genug Platz");
     let told = [
-        "Zeitsprung zu Ende: Jahr 1.000.000. Im Menü Zeitsprung geht es zurück, bis zum nächsten Sprung oder Wechsel",
+        "Zeitsprung zu Ende: Jahr 1.000.000. Im Menü Zeitsprung geht es zurück, bis zum nächsten Sprung, Wechsel oder \
+         Beenden",
         "Gespeichert: Jahr 1.000.000, 100 MB. Das Bild zeigte noch Jahr 999.400. Der Spielstand davor ist aufgehoben, \
          im Menü Zeitsprung",
         &format!("Zeitsprung zu Ende: Jahr 1.000.000. Davor geht es nicht zurück: {why}"),

@@ -595,6 +595,25 @@ fn an_error_says_what_it_ended() {
     quiet(&mut worker);
 }
 
+/// Auch die Zeit eines Sprungs, der scheitert, holt der Zeitraffer nicht nach.
+#[test]
+fn a_failed_jump_is_not_caught_up() {
+    let (packets, out) = mpsc::channel();
+    let fake = Fake { year: LAST_YEAR, ..Fake::default() };
+    let mut engine = Engine::new(fake, Outbox { packets, waiting: Arc::default() });
+    for command in [Command::Rate(100.0), Command::Jump(10.0)] {
+        assert!(engine.apply(command).is_ok());
+    }
+    let before = Instant::now().checked_sub(Duration::from_secs(60)).unwrap();
+    (engine.since, engine.tick) = (before, before);
+    while engine.jump > 0.0 {
+        assert!(engine.work().is_ok());
+    }
+    assert_eq!(out.try_iter().last().map(|r| short(&r.packet)), Some("error Jump Schritt".into()));
+    engine.accrue();
+    assert!(engine.due < 3000.0, "holt {} Jahre nach", engine.due);
+}
+
 /// Scheitert nur das volle Paket einer neuen Welt, ist die alte trotzdem weg. Das Spiel erfährt es
 /// durch ein `Fast` und fordert den Stand selbst an.
 #[test]

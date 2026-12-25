@@ -16,7 +16,8 @@ pub fn file() -> PathBuf {
 /// Plätze für Sicherungen, je rund 108 MB: vier geformte Inseln, die Welt im Bild und ihr Stand vor dem letzten Sprung.
 /// Ohne Sprung passt noch eine fünfte. Danach fragt das Spiel, welche weicht.
 pub const SLOTS: usize = 6;
-/// Und einer dazu, den nur das Beenden beschreibt: Das Dock und das Abmelden fragen nicht, welche weicht.
+/// Und einer dazu fürs Beenden: Das Dock und das Abmelden fragen nicht, welche weicht. Sonst kommt dorthin nur, wofür der
+/// Spieler die Welt auf ihm hergab, und beim Start ein aufgehobener Spielstand ohne Platz.
 pub const RESERVE: usize = SLOTS;
 /// Alle zusammen.
 pub const PLACES: usize = SLOTS + 1;
@@ -279,7 +280,7 @@ pub fn open(file: &Path, scripted: bool) -> (Folder, Vec<(usize, bool)>) {
 
 /// Der Ordner von `file` gehört diesem Spiel, solange der Rückgabewert lebt; nach einem Absturz gibt ihn das System frei.
 /// Wo sich nichts sperren lässt, gilt er als frei (`None`: nicht einmal zu öffnen). Nur beim Start zu fragen: Wird er
-/// später frei, liegen dort Sicherungen, von denen diese Sitzung nichts weiß, und sie räumte sie weg.
+/// später frei, liegen dort Sicherungen, von denen diese Sitzung nichts weiß.
 fn claim(file: &Path) -> Result<Option<File>, String> {
     prepare(file)?;
     let name = file.parent().unwrap_or(file);
@@ -547,7 +548,7 @@ pub mod tests {
         }
         // Einer, der sich nicht lesen lässt, ist nicht leer. Für root gelten die Rechte nicht.
         std::fs::write(&stash, "Welt 5").unwrap();
-        std::fs::set_permissions(&stash, PermissionsExt::from_mode(0)).unwrap();
+        std::fs::set_permissions(&stash, PermissionsExt::from_mode(0o000)).unwrap();
         assert_eq!(settle(&file, &stash, None), Settled::Apart);
         assert!(stash.is_file());
         // Echte Welten erkennt es am Kopf und liest sie nicht: Der trägt die Prüfsumme.
@@ -569,7 +570,12 @@ pub mod tests {
         let before = dir.lies();
         assert!(set_aside(&file).unwrap_err().ends_with("schon neun. Nichts gespeichert"));
         assert_eq!(dir.lies(), before);
-        std::fs::remove_file(stashes(&file).next().unwrap()).unwrap();
+        let [first, second] = [0, 1].map(|k| stashes(&file).nth(k).unwrap());
+        // Ein Ordner dieses Namens steht nur auf seinem Platz im Weg.
+        [&first, &second].into_iter().for_each(|stash| std::fs::remove_file(stash).unwrap());
+        std::fs::create_dir(&first).unwrap();
+        assert_eq!(set_aside(&file), Ok(Some(second.clone())));
+        std::fs::remove_file(second).unwrap();
         dir.mode(0o500);
         // Für root gelten die Rechte nicht.
         let locked = std::fs::File::create(dir.0.join("probe")).is_err();

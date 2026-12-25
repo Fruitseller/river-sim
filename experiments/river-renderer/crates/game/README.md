@@ -40,10 +40,12 @@ neue Insel und kein Spielstand.
 | Esc | schließt, was offen ist, dann bricht es den Zeitsprung ab, dann fragt es nach dem Beenden |
 | Fenster schließen, Cmd+Q | fragt sofort nach dem Beenden |
 
-„Beenden“ im Spiel sichert bei offenem Fenster, was noch in keiner Datei steht. Gelingt das nicht, sagt es das und bleibt
-offen. „Beenden“ im Dock und das Abmelden fragen nicht: Das Spiel schreibt dann zu Ende, was mit `F5` oder „Speichern und
-beenden“ schon verlangt war, und sichert alles Übrige neben dem Spielstand. Ist dabei die Platte voll, erfährt es niemand
-mehr. Die Welt vom letzten Mal, das schrieb, liegt dann noch da.
+„Beenden“ im Spiel sichert bei offenem Fenster, was noch in keiner Datei steht. Gelingt das nicht, sagt es das und
+bleibt offen. Wer danach noch einmal „Beenden“ wählt, geht ohne diese Sicherung. „Beenden“ im Dock und das Abmelden
+fragen nicht: Das Spiel schreibt dann zu Ende, was mit `F5` oder „Speichern und beenden“ schon verlangt war, und sichert
+die Welt im Bild neben dem Spielstand. Das geht nicht in einem zweiten Spiel, und nicht, wenn alle sieben Plätze belegt
+sind und der Spieler keinen hergab. Ist dabei die Platte voll, erfährt es niemand mehr. Die zuletzt geschriebene Fassung
+liegt dann noch da.
 
 **Eingreifen und zuschauen.** Mit Oberfläche greift der Spieler ein: Der Pinsel steht immer im Bild,
 auch im Zeitraffer und bei ruhender Maus. So ist vor jedem Klick zu sehen, was er träfe. `Tab` nimmt
@@ -52,7 +54,8 @@ der Pause, und die Schärfe geht zurück auf die Bildmitte. Ein Klick formt trot
 holt den Pinsel für 2 s zurück, `Tab` ganz.
 
 **Zurück in eine andere Welt.** Vor jedem Zeitsprung, vor `F9` und vor einer neuen Insel sichert das Spiel die Welt
-neben dem Spielstand. Unten im Menü Zeitsprung steht jede Welt, in die es zurückgeht, mit ihrem Alter, die jüngste oben:
+neben dem Spielstand. Nur eine Insel ohne Strich lässt es aus, wenn alle Plätze Wichtigerem gehören. Unten im Menü
+Zeitsprung steht jede Welt, in die es zurückgeht, mit ihrem Alter, die jüngste oben:
 
 - „Zurück ins Jahr 1.200“ führt vor den letzten Sprung oder vor ein `F9` in derselben Welt. Auch dieser Weg sichert
   zuerst, deshalb führt er danach wieder her („Vor ins Jahr 2.200“), samt allem, was dort gebaut ist.
@@ -60,12 +63,14 @@ neben dem Spielstand. Unten im Menü Zeitsprung steht jede Welt, in die es zurü
   jede kann dort etwas anderes bauen. Lesen sich zwei Einträge gleich, steht das Alter genauer da („vor 3 Min. 20 Sek.“),
   notfalls eine Nummer.
 - Auch der Spielstand, den ein `F5` ersetzt, steht danach hier, wenn das Spiel ihn nicht kannte oder nur er eine Welt
-  hatte: Jede Sitzung beginnt mit einer Insel, auch wenn ein Spielstand daliegt.
+  hatte: Jede Sitzung beginnt mit einer Insel, auch wenn ein Spielstand daliegt. Eine ältere Fassung der Welt im Bild
+  ersetzt `F5` einfach.
 
-**Eine geformte Welt weicht nur auf zwei Arten.** Entweder der Spieler gibt sie her, oder ihr Weg endet, und das sagen
-Menü und Meldung vorher („bis zum nächsten Sprung oder Wechsel“). So endet der Stand vor dem letzten Sprung mit dem
-nächsten. Und wer nach `F9` oder „Zurück“ in derselben Welt weiterbaut, lässt mit dem nächsten Wechsel den Versuch davor
-hinter sich: Nach mehreren Versuchen mit je einem `F9` liegt nur noch der letzte da.
+**Eine geformte Welt weicht nur auf zwei Arten.** Entweder der Spieler gibt sie her, oder ihr Weg endet, und das sagt
+das Menü vorher („gilt bis zum nächsten Sprung …“). So endet der Stand vor dem letzten Sprung mit dem nächsten, und auch
+mit dem Beenden: Dann bleibt die Welt danach. Und wer nach `F9` oder „Zurück“ in derselben Welt weiterbaut, lässt mit
+dem nächsten Sprung oder Wechsel den Versuch davor hinter sich: Nach mehreren Versuchen mit je einem `F9` liegt nur noch
+der letzte da.
 
 Reichen die sechs Plätze für einen Sprung oder Wechsel nicht, fragt das Spiel vorher: „Welche Welt darf weichen?“ Zur Wahl
 stehen die gesicherten und die im Bild. Nach „Abbrechen“ bleibt alles, wie es ist, und auch die gewählte weicht erst, wenn
@@ -75,10 +80,10 @@ voll ist, fragt es, ob er ohne Weg zurück beginnen soll.
 
 Hat eine frisch geformte Welt gar keinen Platz, kommt die Frage von selbst, sobald der Pinsel ruht. Klicks und Esc nimmt
 sie erst nach 0,7 s, vorher galten sie dem Gelände. Gleich nach einem Zeitsprung kommt sie nicht, erst beim nächsten
-Strich oder nach fünf Minuten. „Abbrechen“ und Esc stellen das Fragen bis zum nächsten Strich ab, „Keine“ für diese Welt.
-In beiden Fällen, und auch wenn das Spiel vor der Antwort endet, kommt sie beim Beenden auf einen siebten Platz. Ist auch
-der noch vom letzten Mal belegt, fragt das Spiel gleich am Anfang, bevor etwas entsteht. Wer dann keine hergibt, behält die
-neue nur mit `F5`, und das sagt das Spiel.
+Strich oder nach fünf Minuten. „Abbrechen“ und Esc stellen das Fragen bis zum nächsten Strich ab, „Keine“ für diese
+Welt. In beiden Fällen, und auch wenn das Spiel vor der Antwort endet, kommt sie beim Beenden auf einen siebten Platz.
+Ist auch der noch vom letzten Mal belegt, fragt das Spiel gleich am Anfang, bevor etwas entsteht, und gibt der Spieler
+dann eine her, gilt das bis zum Beenden. Wer dann keine hergibt, behält die neue nur mit `F5`, und das sagt das Spiel.
 
 Eine Insel ohne einen einzigen Strich weicht ungefragt, auch wenn auf ihr die Zeit lief. Ein Klick in den Himmel ist
 kein Strich, eine Welt mit `F5` gilt als geformt. Wer das Fenster ohne `F5` schließt, findet die Welt beim nächsten
@@ -131,8 +136,9 @@ Loslassen. Ein Zug vom Regler ins Gelände formt also nichts. Läuft ein Strich 
 er dort aus. Ein Klick neben ein offenes Menü schließt es nur. Bei langsamen Bildern baut das
 Fenster die Oberfläche vor jedem Druck ohne Bild fertig. So trifft der Klick, was nach allem davor
 an seinem Ort liegt, und auf freiem Gelände wirkt schon der erste. Zeigt das letzte Bild dort noch
-ein Panel, verfällt er. Der Klick, der das Fenster nach vorn holt, bedient die Oberfläche, formt aber
-nicht: Davor stand kein Ring im Bild.
+ein Panel, verfällt er. Der Klick, der das Fenster nach vorn holt, bedient die Oberfläche, formt
+aber nicht: Davor stand kein Ring im Bild. Ist eine Frage offen, verfällt er ganz: Vielleicht sah
+der Spieler sie noch nicht.
 
 Eine Meldung steht mindestens 4 s, eine lange so lange, wie man zum Lesen braucht (1 s und 15 Zeichen je
 Sekunde). Stimmt sie nicht mehr, geht sie sofort (`About` in `notice.rs`), „angehalten“ etwa mit dem Zeitraffer.
@@ -157,21 +163,24 @@ Druck auf F5 zurück, nennt die Meldung auch dessen Jahr.
 
 ## Sicherungen
 
-Vor jedem Tausch der Welt und vor jedem Zeitsprung schreibt das Spiel eine Sicherung, rund 100 MB und eine halbe
-Sekunde. Es gibt sechs Plätze (`zurueck-a.rsworld` bis `-f`) und einen siebten, den nur das Beenden beschreibt (`-g`).
+Vor einem Tausch der Welt und vor einem Zeitsprung schreibt das Spiel eine Sicherung, rund 100 MB und eine halbe
+Sekunde. Es gibt sechs Plätze (`zurueck-a.rsworld` bis `-f`) und einen siebten fürs Beenden (`-g`). Sonst kommt dorthin
+nur, wofür der Spieler die Welt auf ihm hergab, und beim Start ein aufgehobener Spielstand, der noch keinen Platz hat.
 Zu jedem belegten führt eine Zeile im Menü, außer zu dem mit der Welt im Bild. Die Regeln stehen in `worlds.rs`:
 
 - **Erst schreiben, dann gehen.** Sprung und Tausch gehen erst hinaus, wenn die Sicherung geschrieben ist, und auch ein
-  F5 davor (`Stage`). Scheitert eins davon, bleibt die Welt im Bild. Nur vor einem Sprung ohne jeden Strich entfällt die
-  Frage, dort sagt es die Meldung am Ende.
+  F5 davor (`Stage`). Scheitert eins davon, bleibt die Welt im Bild. Nur ein Sprung auf einer Insel ohne Strich beginnt
+  trotzdem. Scheiterte das Schreiben, sagt es die Meldung am Ende. Fehlte bloß ein Platz, sagt es nichts.
 - **Nichts Fremdes anrühren.** Vor jedem Schreiben, Datieren und Löschen sieht das Spiel nach, was dort liegt
   (`Worlds::look`). Es merkt sich je Platz und für den Spielstand den Kopf der Datei, darin stehen Länge und Prüfsumme.
   Hat jemand anderes eine ersetzt, gelöscht oder auf einen freien Platz etwas gelegt, bleibt das liegen, und die Welt,
   die dort war, gilt als fort. Den Inhalt prüft es nicht, dafür hielte das Bild an.
-- **Wohin geschrieben wird, steht an einer Stelle** (`Worlds::vacant`): zuerst auf den Platz mit der vorigen Fassung
-  derselben Welt, dann auf einen freien, dann auf den einer Insel, auf der nur Zeit verging, dann auf den, den der Spieler
-  hergab. Beim Beenden kommen der siebte dazu und zuletzt der Stand vor dem letzten Sprung. Nie auf den, in den der
-  Wechsel gerade führt.
+- **Wohin geschrieben wird, steht an einer Stelle** (`Worlds::room`): zuerst auf den Platz mit der vorigen Fassung
+  derselben Welt, dann auf einen freien, dann auf den einer Insel, auf der nur Zeit verging, dann auf den, den der
+  Spieler hergab. Beim Beenden kommen der siebte dazu und zuletzt der Stand vor dem letzten Sprung. Nie auf den, in den
+  der Wechsel gerade führt. Nur ein aufgehobener Spielstand achtet darauf nicht: Wartet hinter dem `F5` schon der Weg in
+  eine Insel, auf der nur Zeit verging, kann er deren Platz bekommen. Dann bleibt die Welt im Bild, und das Spiel sagt
+  es.
 - Was mit einer Welt verloren ginge, sagt `Worth`: nichts, wenn sie ist, wie ihr Seed sie macht, dann die vergangene Zeit,
   dann die Striche. Das Geringere verdrängt nie das Größere.
 - Ein Sprung oder Wechsel braucht zwei Plätze, für die Welt davor und die danach (`Worlds::crowded`). Fehlt einer, wählt
@@ -180,10 +189,10 @@ Zu jedem belegten führt eine Zeile im Menü, außer zu dem mit der Welt im Bild
 - Welche Einträge dieselbe Welt sind, sagt eine laufende Nummer (`Left::line`), nicht die Insel und das Jahr. Ob ein
   Stand gesichert ist, sagen der Zustand der Simulation und die Zahl der Hiebe bis dahin (`Moment`). Die Simulation meldet
   einen Hieb erst später, für die Datei zählt er sofort.
-- Kennt die Sitzung den Spielstand nicht, oder hat nur er eine Welt, hebt das F5 ihn auf: Er bekommt zuerst einen zweiten
-  Namen (`welt-davor.rsworld`) und nach dem Schreiben einen Platz. Ist keiner frei, fragt das Spiel. Auf FAT und exFAT geht
-  ein zweiter Name nicht, dort kopiert es die Datei, rund 100 MB, und solange steht das Bild. Auf einem langsamen Stick
-  kann das einige Sekunden dauern, gemessen ist es nicht.
+- Kennt die Sitzung den Spielstand nicht, oder hat nur er eine andere Welt als die im Bild (`Worlds::lone`), hebt das F5
+  ihn auf: Er bekommt zuerst einen zweiten Namen (`welt-davor.rsworld`) und nach dem Schreiben einen Platz. Ist keiner
+  frei, fragt das Spiel. Auf FAT und exFAT geht ein zweiter Name nicht, dort kopiert es die Datei, rund 100 MB, und
+  solange steht das Bild. Auf einem langsamen Stick kann das einige Sekunden dauern, gemessen ist es nicht.
 - Mit dem Spielstand liegen höchstens acht Dateien da, rund 870 MB, während des Schreibens eine neunte: Die alte Fassung
   weicht erst, wenn die neue ganz dasteht. Dazu kommen höchstens neun `welt-davor…`, wenn ein zweites Spiel dort
   speichert. Der nächste Start gibt ihnen einen Platz, sobald einer frei ist.
@@ -191,16 +200,18 @@ Zu jedem belegten führt eine Zeile im Menü, außer zu dem mit der Welt im Bild
   davor, außer danach fiel noch ein Strich, oder es gab keine. Dann bricht der Sprung ab, und gesichert wird der Stand
   mitten daraus.
 - `Worlds::order` sagt, welche Sicherungen danach zählen: zuerst die Welt im Bild, wenn F5 sie nicht hat, dann die, aus
-  der man zuletzt kam, und die geformten vor allen übrigen. Gelöscht wird beim Beenden nur, was dort fehlt: eine unberührte
-  Insel, ein Stand, den der Spielstand auch hat, und das Jahr vor dem letzten Sprung, wenn die Welt im Bild selbst dabei
-  ist. Scheiterte dabei ein Speichern oder war die Simulation ausgefallen, bleiben alle.
+  der man zuletzt kam, und die geformten vor allen übrigen. Gelöscht wird beim Beenden nur, was dort fehlt: eine
+  unberührte Insel, ein Stand, den der Spielstand auch hat, die ältere Sicherung der Welt im Bild, wenn er ihre neuere
+  hat, und das Jahr vor ihrem letzten Sprung, wenn sie selbst gesichert ist. Außer es ging gerade dorthin zurück.
+  Scheiterte dabei ein Speichern oder war die Simulation ausgefallen, bleiben alle.
 - Dieselbe Reihenfolge steht schon während der Sitzung im Datum der Dateien (`saves::rank`). Deshalb bietet der Start
   nach einem Absturz dieselben Wege an wie nach dem Beenden. Eine Insel, auf der nur Zeit verging, trägt ein Datum Ende
   1993, was gar nicht zählt, den 1. Januar 1990. Beides geht auch auf FAT und exFAT, die erst 1980 beginnen. Nimmt ein
   Dateisystem gar kein Datum an, zählt nach einem Absturz die jüngste Datei am meisten. Das Alter im Menü kommt vom
   Erstelldatum. macOS zieht es mit, wenn das Änderungsdatum davor liegt, darum setzt das Spiel es dort gleich zurück.
 - Die nächste Sitzung bietet alle an, mit Insel, Jahr und Alter aus der Datei (`saves::describe`). Eine Datei, die keine
-  Welt oder die eines anderen Programmstands ist, heißt nur „Zur Sicherung vom letzten Mal“.
+  Welt oder die eines anderen Programmstands ist, heißt nach ihrem Datum „Zur Sicherung vom letzten Mal“ oder, wenn sie
+  weniger zählt, „Zur Insel vom letzten Mal“.
 - Lässt sich der Spielstand nicht laden, zählt er nicht mehr als Fassung einer Welt (`Worlds::lose_save`): Ihre Sicherung
   bleibt liegen, und die Welt im Bild gilt als ungesichert.
 - Den Ordner hält immer nur ein Spiel (`saves::open`). Ein zweites daneben sichert nichts von selbst, sonst überschriebe
@@ -229,7 +240,8 @@ Gemessen mit der echten Simulation auf der agentbox (Gitter 720, 2026-12-24, Med
 
 Das Bild hat genug Vorlauf, auch wenn ein Stand nur 0,5 s baut (dann bleibt mindestens 1,0 s). Ein Strich merkt es.
 Deshalb wartet die Sicherung, bis der Pinsel zwei Sekunden ruht. Rund 108 MB alle fünf Minuten sind 1,3 GB in der
-Stunde. Scheitert sie, sagt das Spiel es einmal je Sitzung und versucht es nach fünf Minuten wieder.
+Stunde. Scheitert sie, sagt das Spiel es einmal je Sitzung, nach jeder hergegebenen Welt noch einmal, und versucht
+es nach fünf Minuten wieder.
 
 - Geschrieben wird neben das Ziel, auf die Platte gebracht und umbenannt (`WorldSnapshot.write`). Zwölfmal wurde
   ein Speichern abgeschossen, dreimal davon mitten im Schreiben: Die vorige Fassung war jedes Mal heil. Das Bruchstück

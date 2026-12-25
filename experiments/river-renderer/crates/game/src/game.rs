@@ -112,6 +112,8 @@ pub struct Leap {
     pub ending: bool,
     /// Vor ihn führt kein Weg.
     pub bare: bool,
+    /// Ein Strich fiel hinein ([`crate::worlds::Jump::struck`]).
+    pub struck: bool,
 }
 
 /// Was die Oberfläche zeigt.
@@ -476,7 +478,8 @@ impl Game {
         let real = spec.radius(self.radius, self.cell());
         let progress = |j: crate::worlds::Jump| {
             let done = (self.latest.map_or(j.from, |l| l.year) - j.from) / j.years;
-            Leap { years: j.years, share: done.clamp(0.0, 1.0) as f32, ending: j.cancelled, bare: j.bare }
+            let share = done.clamp(0.0, 1.0) as f32;
+            Leap { years: j.years, share, ending: j.cancelled, bare: j.bare, struck: j.struck }
         };
         let (resting, goal) = (!self.running && self.worlds.jump().is_none(), self.until());
         Hud {
@@ -501,7 +504,7 @@ impl Game {
             }),
             rewind: self.worlds.ways(),
             choice: self.worlds.choice(),
-            seed: (!self.worlds.from_file()).then_some(self.island() as u32),
+            seed: (!self.worlds.loaded()).then_some(self.island() as u32),
             notice: self.standing().map(|t| t.notice.clone()),
             gone: self.worlds.gone(),
             unguarded: self.worlds.unguarded(),
@@ -842,7 +845,7 @@ impl Game {
     }
 
     /// Nimmt das Gelände Hiebe an? Sonst verfallen sie: auf eine Welt, die gerade getauscht wird, und
-    /// nach „Speichern und beenden“.
+    /// nach „Beenden“.
     fn takes_strokes(&self) -> bool {
         self.worlds.closed().is_none() && !self.worlds.leaving()
     }
@@ -2131,10 +2134,10 @@ mod tests {
         s.saved(&a);
         assert_eq!((s.took(), s.ways()), (vec![Command::Jump(1000.0)], vec![]), "noch ist er nicht gesprungen");
         s.fast(Trigger::JumpEnd, 1000.0);
-        let ends = "Im Menü Zeitsprung geht es zurück, bis zum nächsten Sprung oder Wechsel";
+        let ends = "Im Menü Zeitsprung geht es zurück, bis zum nächsten Sprung";
         assert_eq!(
             (s.says(), s.ways()),
-            (format!("Zeitsprung zu Ende: Jahr 1.000. {ends}"), vec!["Zurück ins Jahr 0".into()])
+            (format!("Zeitsprung zu Ende: Jahr 1.000. {ends}, Wechsel oder Beenden"), vec!["Zurück ins Jahr 0".into()])
         );
 
         let back = |s: &Stage| Action::Rewind(s.game.hud().rewind[0].way);
@@ -2146,7 +2149,7 @@ mod tests {
         s.arrives(0, 0.0);
         assert_eq!(
             (s.says(), s.ways()),
-            (format!("Wieder im Jahr 0, angehalten. {ends}"), vec!["Vor ins Jahr 1.000".into()])
+            (format!("Wieder im Jahr 0, angehalten. {ends} oder Wechsel"), vec!["Vor ins Jahr 1.000".into()])
         );
         assert_eq!(is(&s), (0.0, Some(0), false));
 

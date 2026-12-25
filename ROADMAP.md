@@ -134,8 +134,6 @@ fest, die Bildvorlagen liegen in `docs/references/zielbild/`.
   wählbare Qualitätsstufen, die Eingabe eines Seeds und die freie Wahl der
   Spielstand-Datei (`experiments/river-renderer/docs/LIVE_PLAN.md` § 4). Den Seed setzt
   bisher nur `riversim --seed`.
-- **Überschreiben ohne Rückfrage:** „Speichern" ersetzt den einen Spielstand, „Laden" und
-  „Neue Insel" verwerfen die laufende Welt.
 - **Bild:** Wasserfälle und Schnellen wirken ganz nah fleckig, an Steilwänden ist die
   Felstextur gestreckt. Die Grenzen von Wasser, Fels-Verschiebung und Vegetation nennt
   `experiments/river-renderer/README.md` § Offene Punkte.

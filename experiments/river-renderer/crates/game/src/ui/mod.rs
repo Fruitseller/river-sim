@@ -10,8 +10,6 @@ mod icons;
 mod paint;
 mod panels;
 
-use std::time::Instant;
-
 use egui::epaint::ClippedPrimitive;
 use egui::{Context, Event, Id, Modifiers, PointerButton, Pos2, RawInput, Rect, TexturesDelta, ViewportId};
 use glam::Vec2;
@@ -93,7 +91,8 @@ pub struct Ui {
     /// Die Panels des letzten Aufbaus und ihre Orte im letzten gezeichneten Bild.
     panels: Panels,
     pictured: Vec<Rect>,
-    started: Instant,
+    #[cfg(not(test))]
+    started: std::time::Instant,
     /// Statt ihrer in den Tests.
     #[cfg(test)]
     clock: f64,
@@ -124,7 +123,8 @@ impl Ui {
             asked: false,
             panels: Panels::default(),
             pictured: Vec::new(),
-            started: Instant::now(),
+            #[cfg(not(test))]
+            started: std::time::Instant::now(),
             #[cfg(test)]
             clock: 0.0,
             cursor: None,

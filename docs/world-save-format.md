@@ -238,8 +238,10 @@ UND `world` und lädt reproduzierbar).
 * Datei: `welt.rsworld` im Datenordner des Systems (`crates/game/src/saves.rs`,
   `RR_SAVES` nennt einen anderen Ordner).
 * Fehler zeigt das Spiel als Meldung mit dem Wortlaut der Simulation.
-* Ein fester Speicherplatz statt Dateidialog: das Spiel führt genau eine Welt.
-  Mehrere Slots sind eine eigene UI-Frage (ROADMAP).
+* Ein fester Spielstand statt Dateidialog. Daneben sichert das Spiel von selbst bis zu sieben
+  Welten im selben Format (`zurueck-a.rsworld` bis `-g`), Regeln in
+  `experiments/river-renderer/crates/game/README.md` § Sicherungen. Mehrere Spielstände mit Namen
+  sind eine eigene UI-Frage.
 
 Hin- und Rückweg über die Brücke prüft `save_and_load_keep_the_fingerprint`
 (`crates/simbridge/tests/world.rs`), beschädigte Dateien `damaged_files_are_refused`
