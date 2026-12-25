@@ -170,8 +170,8 @@ public enum MaterialRender {
     /// saftig statt des Hangtons. Zweite Quelle (Maximum): die Aue, also
     /// Bänke, deren Sand-Fenster vorbei ist (`Terrain.barAge` über
     /// `WaterRender.barSandYearsLo/Hi`, ohne Steigungs- und Höhentor: der
-    /// Gürtel liegt zu 83–97 % über `coniferLow`,
-    /// `docs/river-belt-render-measurements.md`).
+    /// Gürtel liegt zu 83–97 % über `coniferLow`, Messcode zuletzt
+    /// `git show 9b200936:SimCore/Tests/SimCoreTests/RiverBeltRender.swift`).
     public static let valleySlopeLo = 0.10
     public static let valleySlopeHi = 0.30
 }

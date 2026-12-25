@@ -309,8 +309,7 @@ Wasserfarbe gilt als sichtbar):
   der Overlay-Blende) auf Mip-Stufe 1 (`oceanPlumeLod`). Die Uniforms
   `water_ocean_plume_length/_spread/_gain` entfallen. Die Stufe muss ≤ 4
   bleiben, weil die Mip-Kette der Textur bei n = 720 (2⁴ · 45) nur bis dort
-  gleichmäßig ist (die alte Spreizung bis Stufe 5 lag darüber); Wächter:
-  `CoastMaterialTests.testCalibrationWindowsFitTheWaveBandAndDoNotOverlap`.
+  gleichmäßig ist (die alte Spreizung bis Stufe 5 lag darüber).
 
 **Ergebnis:**
 

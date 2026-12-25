@@ -69,8 +69,8 @@ final class EndorheicEvaporation: XCTestCase {
         //   KONTROLLARM fällt mit Eis um 37 % und rutscht unter den
         //   ratenbegrenzten. Der damalige Langlauf-Vergleich kippte also an einem
         //   ruhiger gewordenen Vergleichsarm, nicht an einer schwächeren
-        //   Ratenbegrenzung (die Sichtbarkeits-Schranke maxJump/Spanne bleibt
-        //   mit 0.320 gegen 0.307 auf ihrem Niveau).
+        //   Ratenbegrenzung (die damalige Sichtbarkeits-Schranke maxJump/Spanne
+        //   blieb mit 0.320 gegen 0.307 auf ihrem Niveau).
         // Dass die #11-MECHANIK mit Gletscher intakt bleibt, prüft der Pass an
         // seiner eigenen Stelle: `Glacier.testLongRunIceStaysBounded` hält das
         // Relief, und die inselweite Playa-Bildung hängt nicht am Eis.

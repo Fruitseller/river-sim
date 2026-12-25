@@ -526,8 +526,7 @@ RS_MEASURE=1 swift test -c release --package-path SimCore \
 ```
 
 `RS_SEED` wählt einen Seed (die Läufe lassen sich parallel starten, je Seed
-~10–15 s auf dem M4 Max), `RS_VARIANT` Parameter-Varianten wie
-`MeanderBeltCalibration`. **Nicht messbare Stützstellen gehen nicht als 0 ins
+~10–15 s auf dem M4 Max). **Nicht messbare Stützstellen gehen nicht als 0 ins
 Mittel**, sie werden ausgelassen und gezählt („n. m."): λ ohne Abschnitt mit
 drei Wendepunkten, Gürtel/Amplitude bei Amplitude unter 0,5 Zellen,
 Asymmetrie ohne Bogen über dem Krümmungs-Median (`ZielbildMetrics.Series`).

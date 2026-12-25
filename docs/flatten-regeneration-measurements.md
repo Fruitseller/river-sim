@@ -118,8 +118,8 @@ neuen Entwässerung frisch getrasst (Sinuosität zurück auf Trassierungs-Niveau
 
 ## 6. Kalibrierung
 
-Gemessen wurde die Innenfläche bei Jahr 3.000, Seed 1337 (Auszüge; die volle
-Matrix ist mit `RS_MEASURE=1` reproduzierbar). Die Sweeps stammen aus der
+Gemessen wurde die Innenfläche bei Jahr 3.000, Seed 1337 (Auszüge; mit
+`RS_MEASURE=1` läuft heute nur noch Pfad an gegen aus). Die Sweeps stammen aus der
 Kalibrier-Phase; Abweichungen zu den Tabellen oben liegen in der letzten Stelle.
 
 **Setzungsanteil `disturbanceSettle`** (τ = 1200 J.):

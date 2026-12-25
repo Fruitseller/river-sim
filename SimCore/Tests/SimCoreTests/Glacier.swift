@@ -20,8 +20,8 @@ import XCTest
 ///    `testThinIceNeitherFlowsNorGrinds`
 /// 5. dt-invariant, deterministisch → `testIceIsFramerateIndependent`,
 ///    `testThickIceTransportIsStableForLargeSteps`, `SimCoreTests.testDeterminism`
-/// 6. abgeschaltet bit-identisch → `testDisabledIceLeavesNoIceAndNoMask`,
-///    `testIcelessWorldIsBitIdentical`
+/// 6. abgeschaltet kein Eis und keine Maske → `testDisabledIceLeavesNoIceAndNoMask`,
+///    eine Welt ohne Eis bit-identisch dazu → `testIcelessWorldIsBitIdentical`
 final class Glacier: XCTestCase {
 
     /// n = 384 ist die Arbeitsauflösung dieser Suite. Kleiner geht nicht: die
@@ -925,7 +925,7 @@ final class Glacier: XCTestCase {
         XCTAssertEqual(before, t.ice, "ein zeitloser Aufruf hat das Eisfeld verändert")
     }
 
-    // MARK: - Abnahme 6: abgeschaltet bit-identisch
+    // MARK: - Abnahme 6: abgeschaltet ohne Eis, eisfreie Welt bit-identisch
 
     /// `iceEnabled = false`: kein Eis, keine Maske, und ohne Maske sperrt der
     /// Bett-Funnel (`Terrain.Bed.erode`) keine Zelle. Den Vergleich zweier Läufe

@@ -295,6 +295,8 @@ abwechselnd, fremde Agenten-Last, Load 2…6): Median **12,9 s → 21,3 s**
 88 Zählungen mehr, der Lauf ohne Pass 16 Schritte. Gezählt in `braidMetrics`-
 Aufrufen: alt 2 × 15 = 30; neu 15 (Langlauf mit Pass) + 55 (Welt ohne Pass:
 15 Stichproben + 48 Kontrollschritte − 8, die auf beides fallen, 12k…18k und
-22k…28k teilen sich einen Aufruf) + 48 (Arme) = 118. Budget:
+22k…28k teilen sich einen Aufruf) + 48 (Arme) = 118. Inzwischen misst der
+Wächter nur noch die Gabel, 48 + 48 = 96 Aufrufe ohne den Langlauf mit Pass;
+die 21,3 s gelten für die Fassung davor. Budget:
 `docs/ci-measurements.md` § Nachtrag #279.
 

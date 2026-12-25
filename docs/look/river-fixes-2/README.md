@@ -199,7 +199,7 @@ Gefällestrecken verbreiterte den Glanz zur Fläche und ist verworfen.
 
 ## Linux-CI (Run 45067325739)
 
-`CoastMaterialTests.testCoastWeightsAreDeterministic` („gealterte Welt
+`CoastMaterialTests.testCoastWeightsAreDeterministic` (inzwischen gelöscht; „gealterte Welt
 ohne einen einzigen Strand“) mit dem CI-Image in Docker reproduziert. Die
 n = 96-Testwelt trägt auf keiner Plattform Strand (gemessen für acht
 Seeds; Säume erst ab n = 256); den „irgendein Sand“ lieferte immer die

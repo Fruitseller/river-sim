@@ -281,8 +281,9 @@ RS_MEASURE=1 swift test -c release --package-path SimCore \
     --filter testBraidReachDiagnostic
 ```
 
-Messcode zuletzt: `git show 9b200936:SimCore/Tests/SimCoreTests/BraidReach.swift`. Seitdem ist
-`qs` wieder `private`. Welten und Abschnitte wie
+Messcode zuletzt in `9b200936` (`SimCore/Tests/SimCoreTests/BraidReach.swift`), dort auch laufen
+lassen: Seitdem ist `qs` wieder `private`, und der Mess-Haken `SimProfile.onPassEnd` sowie die
+Querschnitte in `RiverPattern.Reach` sind gelöscht. Welten und Abschnitte wie
 `testRiverPatternDiagnostic` (dieselbe `RiverPattern.survey`), gemessen wird
 jeweils der letzte 1000-Jahr-Schritt vor dem Messjahr. `RS_BRAID_DT` setzt die
 Länge dieses Schritts, `RS_SEED`/`RS_YEARS` wie oben. Laufzeit auf dem Mac
@@ -291,7 +292,7 @@ Länge dieses Schritts, `RS_SEED`/`RS_YEARS` wie oben. Laufzeit auf dem Mac
 Auf dem Mac entstehen andere Welten als auf der agentbox (System-libm), daher
 317 statt 309 Abschnitte.
 
-**Verfahren.** Der Mess-Haken `SimProfile.onPassEnd` hält die Höhe vor und nach
+**Verfahren.** Der Mess-Haken `SimProfile.onPassEnd` hielt die Höhe vor und nach
 `braidPass` im selben Schritt fest, dazu `hf`, `areaMFD`, die angekommene Fracht
 `qs` und `vegDamp`. Gemessen wird im Kanal jedes Abschnitts: die Punkte der
 #289-Querschnitte mit |d| ≤ halbe gemalte Breite + 1 Zelle.

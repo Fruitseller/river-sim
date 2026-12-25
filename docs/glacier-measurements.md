@@ -345,8 +345,7 @@ Gletscher sein Nährgebiet — der eine Arm vergletschert, der andere nicht, und
 die Bit-Gleichheit prüft dann zwei Physiken statt einer (gemessen:
 Höhendifferenzen bis 0.1 und konstante ~1.87 in `area`). Beide Arme laufen
 deshalb jetzt zusätzlich mit `iceEnabled = false`. Die Bit-Gleichheit des
-Gletscher-Pfades selbst steht unangetastet in `testDisabledIceLeavesNoIceAndNoMask`
-und `testIcelessWorldIsBitIdentical`: **jede Kopplung einzeln abschaltbar,
+Gletscher-Pfades selbst steht unangetastet in `testIcelessWorldIsBitIdentical`: **jede Kopplung einzeln abschaltbar,
 jede einzeln bewacht.**
 
 `FlattenRegeneration.testRegenerationIsFramerateIndependent` gehört in dieselbe

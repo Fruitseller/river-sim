@@ -1255,8 +1255,8 @@ public struct SimConfig: Sendable, Codable, Equatable {
     // AUS (`iceEnabled = false`): der Pass läuft nicht, `ice` bleibt auf dem Wert
     // aus `updateClimate` (konstant 0), die Maske `Terrain.underIce` bleibt leer
     // und beide Gates fallen weg → bit-identisch zu #33/#36. Dasselbe gilt
-    // solange KEINE Zelle Eis trägt (Wächter `Glacier.testDisabledIceLeavesNoIceAndNoMask`,
-    // `testIcelessWorldIsBitIdentical`). Auch die GENERIERUNG bleibt eisfrei:
+    // solange KEINE Zelle Eis trägt (Wächter `Glacier.testIcelessWorldIsBitIdentical`,
+    // die leere Maske prüft `testDisabledIceLeavesNoIceAndNoMask`). Auch die GENERIERUNG bleibt eisfrei:
     // `generate` schwingt nur das Klima ein (`updateClimate(dt: 10000)`), das Eis
     // wächst ab Jahr 0 — dieselbe Begründung wie beim Schmelzwasser (#36), die
     // kalibrierte Welt-Erzeugung darf sich nicht verschieben.
@@ -2119,9 +2119,8 @@ public struct SimConfig: Sendable, Codable, Equatable {
     /// Der Rückgabewert 0 ist der Sentinel für „keine definierte Schrittweite“ und
     /// deckt zwei getrennte Fälle ab (analog zu `count`):
     /// - `n <= 0` sowie nicht-positive oder nicht-endliche Welten: ungültiges Gitter;
-    /// - `n == 1`: gültiges 1-Punkt-Gitter (`count == 1`), das nur keinen
-    ///   Punktabstand hat.
-    /// `cellSize == 0` ist deshalb KEIN Ungültig-Gate für die Config; wer durch
+    /// - `n == 1`: ein einzelner Punkt (`count == 1`) ohne Punktabstand.
+    /// Ob das Gitter eine Welt trägt, sagt `gridViolation`; wer durch
     /// `cellSize` teilt (z. B. die Pinsel-Iteration in `Terrain`), prüft selbst auf
     /// `> 0`.
     public var cellSize: Double {

@@ -111,8 +111,9 @@ Dichte je Hälfte. Nötig, weil kleine trockene Inseln Hälften ganz ohne
 Kanalzellen haben (Seed 555 hat inselweit 47 bzw. 11 Kanalzellen) — deren
 Einzel-Verhältnis ist 0 bzw. undefiniert und würde ein Mittel der Verhältnisse
 dominieren. 4 von 5 auswertbaren Seeds verschieben sich Richtung Luv, Seed 2024
-minimal dagegen (0.596 → 0.567); gepoolt ×1.30. Die Richtung
-halten `testRainWeightedFlowFavorsLuv` und `testRainWeightedMFDFavorsLuv` fest.
+minimal dagegen (0.596 → 0.567); gepoolt ×1.30. Die Richtung hält
+`testRainWeightedFlowFavorsLuv` (D8) fest; `MFDRouteTests` rechnet `areaMFD`
+bitgenau aus demselben Gewicht nach.
 
 ## C) Nachweis der Richtung ohne Gate-Effekt (Abnahmekriterium 4)
 

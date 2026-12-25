@@ -143,7 +143,7 @@ final class MeltRunoff: XCTestCase {
     /// mehrere Zeitmarken. Klein im Alltag (n = 192, 20.000 Jahre); die Tabellen
     /// im Dokument stammen aus demselben Test mit größerem Gitter/Horizont:
     ///
-    ///     RS_MEAS_N=640 RS_MEAS_YEARS=50000 swift test -c release \
+    ///     RS_MEASURE=1 RS_MEAS_N=640 RS_MEAS_YEARS=50000 swift test -c release \
     ///       --package-path SimCore \
     ///       --filter testMeltRunoffMeasurementDiagnostic
     func testMeltRunoffMeasurementDiagnostic() throws {
@@ -371,8 +371,7 @@ final class MeltRunoff: XCTestCase {
     /// Welt (gemessen: Höhendifferenzen bis 0.1, dazu konstante ~1.87 in
     /// `area` — kein Rauschen, sondern zwei verschiedene Physiken). Dass der
     /// Gletscher-Pfad SELBST abgeschaltet bit-identisch rechnet, hält
-    /// `Glacier.testDisabledIceLeavesNoIceAndNoMask` / `testIcelessWorldIsBitIdentical`
-    /// fest — dieselbe Aufteilung wie bei
+    /// `Glacier.testIcelessWorldIsBitIdentical` fest — dieselbe Aufteilung wie bei
     /// `ClimateSnow.testDisabledClimateIsBitIdenticalPhysics`: jede Kopplung
     /// wird EINZELN abgeschaltet und EINZELN bewacht.
     func testDisabledMeltRunoffIsBitIdentical() {

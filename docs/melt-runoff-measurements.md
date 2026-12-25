@@ -32,11 +32,11 @@ Alle Zahlen aus `SimCoreTests/MeltRunoff.swift` (Release-Lauf), Default-`SimConf
 bis auf `n` und den jeweiligen Arm:
 
 ```sh
-swift test -c release --package-path SimCore \
+RS_MEASURE=1 swift test -c release --package-path SimCore \
     --filter testMeltRunoffMeasurementDiagnostic       # §B (Arme über die Zeit)
     --filter testMeltRunoffIsSeedRobustDiagnostic      # §C/§D/§E (gepoolt)
     --filter testSnowyIslandScanDiagnostic             # §A (Reichweite)
-RS_MEAS_N=640 RS_MEAS_YEARS=50000 swift test … --filter testMeltRunoffMeasurementDiagnostic  # §G
+RS_MEASURE=1 RS_MEAS_N=640 RS_MEAS_YEARS=50000 swift test … --filter testMeltRunoffMeasurementDiagnostic  # §G
 ```
 
 Die vier Arme (`MeltRunoff.Arm`):
@@ -256,7 +256,7 @@ Felder), `testWithoutClimateThereIsNoRunoffWeight`,
 
 ## G) Produktionsauflösung (n = 640, Seed 1337, 50.000 Jahre)
 
-`RS_MEAS_N=640 RS_MEAS_YEARS=50000 … --filter testMeltRunoffMeasurementDiagnostic`.
+`RS_MEASURE=1 RS_MEAS_N=640 RS_MEAS_YEARS=50000 … --filter testMeltRunoffMeasurementDiagnostic`.
 Dieselbe Aussage wie §B, nur mit ~11× mehr Zellen und über den doppelten
 Zeithorizont — und mit deutlich mehr Läufen je Klasse (3845/13106 statt 342/341),
 die Kennzahl ist hier also viel besser aufgelöst:

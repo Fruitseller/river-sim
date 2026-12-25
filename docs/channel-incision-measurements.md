@@ -116,7 +116,7 @@ Wächter im Einzelnen:
 | `LongRunCollapse` | grün |
 | `DtInvariance` | grün (nur mit dem geparkten Pfützen-Hebel riss sie, s. §E) |
 | Playa-Wächter (#11) | grün |
-| `Glacier.testNoFluvialErosionUnderIce*` | grün, nach einer Korrektur AM TEST (s. §E) |
+| `Glacier.testNoFluvialErosionUnderIce…` | grün, nach einer Korrektur AM TEST (s. §E) |
 | `WaterRendererTests` Band↔Raster | grün, Schranke von 0.02 auf 0.045 angehoben (s. §E) |
 
 ## E. Was NICHT ausgeliefert wird, und die zwei Test-Korrekturen

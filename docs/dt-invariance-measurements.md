@@ -158,7 +158,7 @@ Mit splitmix64-Finalizer und einem Aufwärm-Zug steht sie bei **×1.21**.
   Wächter, die in 20-Jahr-Schritten messen. Mit Anker 100 J. kippte
   `Lithology.testEndorheicMechanicsSurviveLithology` (Sprung τ=500 0.0081 gegen
   τ=0 0.0062), mit Anker 500 J. `EndorheicEvaporation.testBasinLevelIsRateLimited`
-  (max. Spiegelsprung 0.0073 gegen die Schranke 0.002).
+  (inzwischen gelöscht; max. Spiegelsprung 0.0073 gegen die Schranke 0.002).
 - **Überfüll-Zugabe** in `braidPass` (Delta/Seerand): `min(qin, max(0, hf−h) + 0.005)`
   legt den Aufschlag über das AKTUELLE `h`, nicht über den Wasserspiegel (das
   `max` steht INNEN) — sobald die Schüttung den Spiegel erreicht hat, darf jeder
@@ -309,7 +309,7 @@ aufgeweicht wurde:
 | Wächter | Symptom | Ursache | Behandlung |
 |---|---|---|---|
 | `EndorheicEvaporation.testDriedBedIsRenderedAsPlaya` | Playa-Fläche >100 → 35 Zellen | **Scour**-Deckel in `braidPass` als Rate gelesen: bei dt = 200 räumt er 0.75 statt 0.5 der lokalen Differenz aus und gräbt den Boden abflussloser Becken tiefer | Scour-Deckel bleibt bei 0.5 — Issue #2 nennt die DEPOSITIONS-Deckel, dies ist die Erosionsseite (Rest-Abhängigkeit dokumentiert, §5) |
-| `EndorheicEvaporation.testBasinLevelIsRateLimited` | max. Spiegelsprung 0.0050 gegen die absolute Schranke 0.002 | der größte Einzelsprung ist ein diskretes GELÄNDE-Ereignis (eine Sill bricht, der Priority-Flood pegelt das Becken um), kein Effekt der Ratenbegrenzung — jede Änderung an der Zeitintegration würfelt ihn neu | Sichtbarkeits-Schranke auf die Formulierung der eigenen Doku umgestellt („weit unter der SPANNE, um die der Spiegel wandern kann"), Schranke 0.45 über beide gemessenen Moden (0.217 … 0.388; `main` 0.227). Die eigentliche Aussage trägt unverändert die Gegenprobe gegen den unbegrenzten Arm, und die hält über alle Varianten (`main` 0.00325/0.00612, danach 0.00748/0.00929) |
+| `EndorheicEvaporation.testBasinLevelIsRateLimited` (inzwischen gelöscht) | max. Spiegelsprung 0.0050 gegen die absolute Schranke 0.002 | der größte Einzelsprung ist ein diskretes GELÄNDE-Ereignis (eine Sill bricht, der Priority-Flood pegelt das Becken um), kein Effekt der Ratenbegrenzung — jede Änderung an der Zeitintegration würfelt ihn neu | Sichtbarkeits-Schranke auf die Formulierung der eigenen Doku umgestellt („weit unter der SPANNE, um die der Spiegel wandern kann"), Schranke 0.45 über beide gemessenen Moden (0.217 … 0.388; `main` 0.227). Die eigentliche Aussage trägt unverändert die Gegenprobe gegen den unbegrenzten Arm, und die hält über alle Varianten (`main` 0.00325/0.00612, danach 0.00748/0.00929) |
 | `RiverDynamicsTests.testBraidingBuildsBars` | Bank-Fläche an/aus 157/206 statt 199/94, Seed-Mehrheit 3:8 statt 9:3 | siehe §7 — die REFERENZ (ohne Braiding) gewinnt bei dt = 1000 trockene Flächen, weil die Pfützen-Verlandung dort vorher am 0.5-Deckel hing | Wächter taktet mit dt = 500 statt 1000; dort sind alte und neue Form fast deckungsgleich → 284/158 bei Seeds 9:3 |
 
 `SimCoreTests.testMeanderOxbowSiltsUp` und `…OxbowAging` (dt = 500) blieben

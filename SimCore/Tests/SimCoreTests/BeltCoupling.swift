@@ -159,8 +159,8 @@ final class BeltCouplingTests: XCTestCase {
     }
 
     /// Gürtel mit wandernden Läufen auf kleinem Gitter (`meanderBeltMinCells`
-    /// = 100, wie `WorldSnapshotTests`): `testDeterminism` (n = 96) hat keinen
-    /// wandernden Lauf und bewacht den Gürtel nicht (Review #187).
+    /// = 100, wie `WorldSnapshotTests`): Die Welten in `testDeterminism`
+    /// haben keinen wandernden Lauf und bewachen den Gürtel nicht (Review #187).
     private func beltConfig() -> SimConfig {
         var c = renderConfig(n: 128)
         c.meanderBeltMinCells = 100

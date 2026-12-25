@@ -169,7 +169,7 @@ Tabellen, Schranken und Mutationsproben:
 `docs/endorheic-evaporation-measurements.md` §F.
 
 **3./4. `EndorheicEvaporation.testDriedBedIsRenderedAsPlaya` und
-`testBasinLevelIsRateLimited`.** Beide prüfen die #11-Mechanik am *größten* abflusslosen
+`testBasinLevelIsRateLimited` (inzwischen gelöscht).** Beide prüften die #11-Mechanik am *größten* abflusslosen
 Becken von Seed 1337 bei n=256 — und welches Becken das ist, entscheidet die Lithologie
 mit. Gemessen (κ=6, 10×200 Jahre, an gegen aus):
 

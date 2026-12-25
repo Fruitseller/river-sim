@@ -152,8 +152,8 @@ Gegenprobe auf `main` (also ohne dieses Ticket), um Ursache von Zufall zu trenne
 
 ### Nachtrag: wie empfindlich diese Wächter wirklich sind
 
-Die beiden #11-Beckenwächter (`testBasinLevelIsRateLimited`,
-`testDriedBedIsRenderedAsPlaya`) pinnen deshalb jetzt die alten Bänder
+Die beiden #11-Beckenwächter (`testBasinLevelIsRateLimited`, inzwischen
+gelöscht, und `testDriedBedIsRenderedAsPlaya`) pinnen deshalb die alten Bänder
 (`SimConfig.heightBandsOverride = .legacyAbsolute`) — dieselbe Doktrin, mit der
 dort schon `lithologyEnabled = false` steht: sie prüfen die MECHANIK an EINEM
 konkreten Becken, nicht die Produktions-Kalibrierung.

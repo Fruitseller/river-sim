@@ -45,10 +45,10 @@ final class SimCoreTests: XCTestCase {
         return c
     }
 
-    /// Config für die Mäander-LANGLAUF-Wächter: Tropfen, Sinuositäts-Deckel und
-    /// Hals 2.0 wie im Spiel, sonst gepinnte alte Kalibrierung, nicht die
-    /// Produktion: ohne Gürtel, Delta und Firn-Lawinen, n=192 (~2.5 s je 100k
-    /// Jahre in release).
+    /// Config für die Mäander-LANGLAUF-Wächter: Tropfen wie im Spiel;
+    /// Sinuositäts-Deckel und Hals 2.0 der Mechanik vor #174, sonst gepinnte alte
+    /// Kalibrierung, nicht die Produktion: ohne Gürtel, Delta und Firn-Lawinen,
+    /// n=192 (~2.5 s je 100k Jahre in release).
     private func prodMeanderCfg(n: Int = 192) -> SimConfig {
         var c = SimConfig(); c.n = n; c.world = calibrationWorld
         c.meanderBelt = calibrationMeanderBelt  // Mechanik vor #174

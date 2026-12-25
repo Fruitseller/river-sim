@@ -802,7 +802,7 @@ Studie keinen Hebel mehr.
 - **Nadelbaum-Anteil nach Höhenband.** Die Studie leitete ihn aus dem
   Vegetationsband ab (`veg_alt_lo − 0.08 … veg_alt_hi`). Produktion nimmt das
   dafür vorgesehene Band `HeightBands.coniferLow/High` mit derselben Formel wie
-  `coniferShare` (10–90 %), das bisher nur die Instanzbäume lasen.
+  `coniferShare` (10–90 %, zuletzt in `9b200936`), das bisher nur die Instanzbäume lasen.
 - **Kronen-Zufall als Ganzzahl-Hash.** Die Studie würfelte Versatz, Radius
   und Typ jeder Krone mit `ehash`. Dessen Float-Produkt liegt bei
   Kronen-Indizes um 1000 bei ~1e9, und `fract` liefert dort nur noch 0. Im
