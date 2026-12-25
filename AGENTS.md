@@ -62,8 +62,8 @@ cargo clippy --release --all-targets                # muss ohne Warnung bleiben
 Headless und ohne GPU, die eigentliche Verifikationsebene der Physik. Aus der Repo-Wurzel:
 
 ```sh
-swift test -c release --package-path SimCore
 swift test -c release --package-path SimCore --filter testBraidingBuildsBars   # einzelner Test
+swift test -c release --package-path SimCore                                   # volle Suite, selten
 ```
 
 - **Die volle Suite läuft in der CI** (Check `test`, bei jedem Push auf einen PR). Lokal reichen die
@@ -78,10 +78,13 @@ swift test -c release --package-path SimCore --filter testBraidingBuildsBars   #
   liefert dieselben Zahlen wie CI (gemessen bis zur letzten Stelle, 2026-10-18):
 
   ```sh
-  docker run --rm -v "$PWD":/src:ro -v rs-build:/build swift:6.3.3-jammy bash -c \
-      "cd /src && swift test -c release --package-path SimCore --scratch-path /build \
-       --filter <methode>"
+  . experiments/river-renderer/scripts/gate.sh   # § Schwere Jobs
+  RR_PARALLEL=1 heavy 2 docker run --rm -v "$PWD":/src:ro -v "rs-build-$(basename "$PWD")":/build \
+      swift:6.3.3-jammy bash -c "cd /src && swift test -c release --package-path SimCore \
+      --scratch-path /build --filter <methode>"
   ```
+
+  Das Volume `rs-build-…` gehört diesem Arbeitsbaum, danach löschen (`docker volume rm`).
 
   Kippt ein Mechanik-Wächter nur dort, wird gepinnt (§ Konfiguration, Testkonfigs), nicht die
   Schranke gesenkt.
@@ -179,8 +182,8 @@ einer eigenen Datei, ein Pfadfilter in `ci.yml` träfe den Pflicht-Check mit.
 - **Wo gebaut wird, entscheidet der Speicher des Hosts.** Bleibt neben der Parallellast genug Luft
   (Faustregel: ab 16 GB RAM), erst lokal bauen und gezielt testen. Auf der agentbox (7,8 GB) ist CI
   die Verifikationsebene für schwere Builds: committen, dann
-  `~/git/agentbox/bin/ci-verify.sh <task> --watch` (pusht, stellt den Draft-PR sicher, wartet auf die
-  Checks, druckt bei Rot das Log-Ende). Für die SimCore-Suite reicht der
+  `~/git/agentbox/bin/ci-verify.sh <task> --watch` im Hintergrund (pusht, stellt den Draft-PR
+  sicher, wartet auf die Checks, druckt bei Rot das Log-Ende). Für die SimCore-Suite reicht der
   Speicher überall (Teil 1 allein braucht in der Spitze 2,2 GB). Wann sie lokal voll läuft, steht
   in § Sim-Kern testen.
 
