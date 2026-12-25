@@ -143,7 +143,8 @@ impl Loop {
 /// So lange (Sim-Jahre) muss das Wasser fort sein, damit der Fluss ihm folgt.
 const FOR_GOOD: f64 = 150.0;
 /// Nach einem größeren Sprung sagt der vorige Stand nichts mehr. Im Zeitraffer liegen auf einem M4 Max bis zu 378 Jahre
-/// zwischen zwei Flussbildern, die Sprünge im Menü sind 100 oder ab 1000 Jahre weit.
+/// zwischen zwei Flussbildern, die Sprünge im Menü sind 100 oder ab 1000 Jahre weit. Ein Rechner, der
+/// bei 60 Jahren je Sekunde über rund 8,5 s je Stand braucht, kommt darüber: Dort wartet kein Fluss.
 pub(super) const LEAP: f64 = 800.0;
 /// So weit (Zellen) wandert das Ende von einem Stand zum nächsten höchstens.
 const SAME_END: f32 = 12.0;

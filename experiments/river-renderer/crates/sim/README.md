@@ -131,8 +131,8 @@ ab (`tests/live.rs`: `quitting_during_generation_is_immediate`).
 - Ist das letzte Stück eines Sprungs mindestens 500 Jahre lang, rechnet der Thread dessen letzte
   15 Jahre als eigenen Schritt. Abfluss und Mäander-Abgleich stehen am Anfang eines Schritts und
   wären sonst bis zu 2000 Jahre alt. `Command::Jump(1000.0)` endet deshalb in einer anderen Welt
-  als `World::step(1000.0)`. Ein Abbruch hängt höchstens 15 Jahre an, sobald ein Stück gerechnet
-  ist, außer im Strich.
+  als `World::step(1000.0)`. Wann der Abgleich trotzdem alt bleibt, steht an `JUMP_TAIL_YEARS`.
+  Ein Abbruch hängt höchstens 15 Jahre an, sobald ein Stück gerechnet ist, außer im Strich.
 - In der Pause kommt der Abfluss im Strich erst am Ende nach (oder mit einem `Save`
   dazwischen), im Zeitraffer mit dem nächsten Schritt.
 - Der Zeitraffer läuft im Strich weiter. Das Bild liegt gut zwei

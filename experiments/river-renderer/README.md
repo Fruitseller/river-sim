@@ -354,7 +354,7 @@ nichts, die Verfeinerung darunter ist beliebig.
 
 | Baustein | Ort |
 | --- | --- |
-| Lage der Läufe: auf den Mäandern der Sim. Nimmt ihr Abfluss einen anderen Weg, ist der zuerst ein schmaler Arm. Der Fluss folgt nach 150 trockenen Jahren, wenn sein altes Bett hoch genug liegt, sonst mit dem nächsten Abgleich der Sim. Sofort folgt er nach einem Pinselstrich, auf einer neuen Insel und nach mehr als 800 Jahren am Stück; eine geladene Welt wartet neu | `network.rs` (`captured`), `station.rs` (`Left`) |
+| Lage der Läufe: auf den Mäandern der Sim. Nimmt ihr Abfluss einen anderen Weg, ist der zuerst ein schmaler Arm. Der Fluss folgt nach 150 trockenen Jahren, wenn sein altes Bett hoch genug liegt, sonst meist mit einem der nächsten Abgleiche der Sim. Sofort folgt er, wo der Pinsel ihm das Wasser tief genug abgräbt, auf einer neuen Insel und nach mehr als 800 Jahren am Stück; nach dem Laden wartet er neben einem Durchbruch neu | `network.rs` (`captured`), `station.rs` (`Left`) |
 | Läufe, Bäche (pendeln auf flachem Grund, beginnen am Eisrand), Zusammenflüsse | `scene/src/channel/{network,station}.rs` |
 | Querprofil, Blöcke in Schnellen, Farbgrenze hinter Zusammenflüssen | `section.rs` |
 | Fracht, Gletschermilch, Huminstoffe: Quelle je Zelle, stromab über den D8-Baum summiert, Seen klären | `quality.rs` |

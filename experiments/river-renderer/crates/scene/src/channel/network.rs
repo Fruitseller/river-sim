@@ -40,7 +40,7 @@ pub const BRANCH_MIN_Q: f32 = 900.0;
 /// So weit (Zellen Einzugsgebiet) reicht er stromauf, sonst käme er mitten im Hang aus dem Nichts.
 const SPRING: f32 = 200.0;
 /// Ein Seitenarm, der einen Lauf verlässt, führt diesen Anteil des Abflusses: im
-/// D8-Netz der Sim fließt dort alles, im Mäander-Lauf ebenso.
+/// D8-Netz der Sim fließt dort alles, im Mäander-Lauf ebenso. Wird er größer als der Lauf, nimmt er alles mit.
 const BRANCH_SHARE: f32 = 0.6;
 /// Abfluss in einem tiefen Durchbruch, dem der Lauf der Sim noch nicht folgt: ein schmaler Arm,
 /// zwei Fünftel so breit wie der Fluss, der daneben durch die Schleife zieht.
@@ -236,7 +236,7 @@ fn loosen(input: &Input, line: &mut Line, place: [f32; 2]) {
 /// Läufe, deren Wasser fort ist. Sie folgen ab dem Abzweig dem D8-Netz bis in den nächsten Lauf, und ihr altes
 /// Bett bleibt leer, bis es wieder Wasser bekommt: sofort, wo der Pinsel es ihnen abgegraben hat, sonst erst, wenn es
 /// lange genug fort ist (`Left::run_dry`). Dafür muss das alte Bett auch hoch genug liegen (`LEFT_DRY`), sonst bleibt
-/// der Fluss bis zur nächsten Kopplung darin, auch ohne Wasser: Ohne diese Schwelle wären drei von vier Wechseln nur
+/// der Fluss darin, bis eine Kopplung ihn verlegt, auch ohne Wasser: Ohne diese Schwelle wären drei von vier Wechseln nur
 /// Besuche, das Wasser käme binnen 200 Jahren zurück.
 ///
 /// Die Sim koppelt ihre Mäander nur alle 1000 Jahre ans Flussnetz, in einem Sprung nur einmal je Stück (bis 2000

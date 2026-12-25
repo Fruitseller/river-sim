@@ -1,5 +1,5 @@
 //! Der Sim-Thread: arbeitet Befehle in Reihenfolge ab und rechnet dazwischen je Runde
-//! höchstens EINEN Schritt. Die Regeln stehen hier, die Simulation steckt hinter
+//! höchstens EINEN Schritt, am Ende eines langen Sprungs zwei. Die Regeln stehen hier, die Simulation steckt hinter
 //! [`Backend`], damit die Tests ohne Swift auskommen.
 
 use std::path::{Path, PathBuf};
@@ -17,8 +17,8 @@ const MAX_STEP_YEARS: f64 = 240.0;
 const JUMP_CHUNK_YEARS: f64 = 2000.0;
 /// So viele Jahre rechnet ein langer Sprung am Ende für sich. Die Sim gleicht ihre Mäander nur zu Beginn eines Schritts
 /// mit dem Abfluss ab, sonst zeigte das Sprungende Läufe, die bis zu 2000 Jahre alt sind. Eine Ausnahme bleibt: Wer
-/// nach „Neue Insel“ immer nur +1000 springt, bei dem fällt der Abgleich (alle 1000 Jahre) stets an den Anfang des
-/// Sprungs.
+/// kurz nach einem Abgleich, nach „Neue Insel“ oder nach einem Strich durch einen Fluss immer nur +1000 springt, bei dem
+/// fällt der Abgleich (alle 1000 Jahre) stets an den Anfang des Sprungs.
 const JUMP_TAIL_YEARS: f64 = 15.0;
 /// Ab dieser Länge des letzten Stücks. Darunter ist der Abfluss höchstens so viele Jahre alt, wie das Stück lang ist,
 /// die Läufe bis zu 1000 Jahre mehr: Öfter gleicht die Sim sie nicht ab, auch im Zeitraffer nicht.

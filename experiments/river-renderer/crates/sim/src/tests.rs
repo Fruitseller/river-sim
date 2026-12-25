@@ -405,8 +405,8 @@ fn dabs_leave_before_the_step_when_the_outbox_clears() {
     assert_eq!(sent, [true, false]);
 }
 
-/// Ein langer Sprung rechnet sein Ende als eigenen kleinen Schritt, der die Mäander der Sim abgleicht, und zeigt nur
-/// das Ergebnis. Ein kurzer hat das nicht nötig.
+/// Ein langer Sprung rechnet sein Ende als eigenen kleinen Schritt, der meist auch die Mäander der Sim abgleicht, und
+/// zeigt nur das Ergebnis. Ein kurzer hat das nicht nötig.
 #[test]
 fn a_long_jump_ends_with_a_small_step() {
     let jumps = [(5000.0, vec![2000.0, 2000.0, 985.0, 15.0]), (500.0, vec![485.0, 15.0]), (499.0, vec![499.0])];
