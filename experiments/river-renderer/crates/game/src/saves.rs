@@ -90,13 +90,44 @@ pub fn prepare(file: &Path) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("Ordner {} lässt sich nicht anlegen: {e}", dir.display()))
 }
 
+/// Was eine Sitzung im Ordner ihres Spielstands vorfindet.
+pub struct Found {
+    /// Hält ihn für dieses Spiel. `Err`: Weshalb es dort nichts von selbst sichert, ordnet oder löscht.
+    pub folder: Result<File, String>,
+    /// s. [`left`].
+    pub left: Vec<(usize, bool)>,
+    /// Liegt [`former`] da?
+    pub former: bool,
+}
+
+/// Öffnet den Ordner von `file` beim Start und räumt auf. Ein Ablauf (`scripted`) lässt ihn, wie er ist, und hält ihn
+/// nicht: Das Spiel, das der Mensch daneben startet, sicherte sonst die ganze Sitzung nichts von selbst.
+pub fn open(file: &Path, scripted: bool) -> Found {
+    if scripted {
+        return Found { folder: Err("Ein Ablauf sichert nichts".into()), left: Vec::new(), former: false };
+    }
+    let folder = claim(file);
+    if folder.is_ok() {
+        sweep(file);
+        settle(file, false);
+    }
+    Found { folder, left: left(file), former: former(file).is_file() }
+}
+
 /// Der Ordner von `file` gehört diesem Spiel, solange der Rückgabewert lebt; nach einem Absturz gibt ihn das System frei.
-/// `None`: Ein zweites laufendes Spiel hat ihn. Wo sich nichts sperren lässt, gilt er als frei. Nur beim Start zu fragen:
-/// Wird er später frei, liegen dort Sicherungen, von denen diese Sitzung nichts weiß, und sie räumte sie weg.
-pub fn claim(file: &Path) -> Option<File> {
-    prepare(file).ok()?;
-    let dir = File::open(file.parent()?).ok()?;
-    (!matches!(dir.try_lock(), Err(TryLockError::WouldBlock))).then_some(dir)
+/// Wo sich nichts sperren lässt, gilt er als frei. Nur beim Start zu fragen: Wird er später frei, liegen dort Sicherungen,
+/// von denen diese Sitzung nichts weiß, und sie räumte sie weg.
+pub fn claim(file: &Path) -> Result<File, String> {
+    prepare(file)?;
+    let name = file.parent().unwrap_or(file);
+    let dir = File::open(name).map_err(|e| format!("Ordner {} lässt sich nicht öffnen: {e}", name.display()))?;
+    if matches!(dir.try_lock(), Err(TryLockError::WouldBlock)) {
+        return Err("Ein anderes RiverSim läuft schon".into());
+    }
+    let probe = file.with_file_name(".schreibprobe");
+    let written = File::create(&probe).and_then(|_| std::fs::remove_file(&probe));
+    written.map_err(|e| format!("In den Ordner {} lässt sich nichts schreiben: {e}", name.display()))?;
+    Ok(dir)
 }
 
 /// Geschrieben wird neben das Ziel, erst ganz am Ende umbenannt (`WorldSnapshot.write`). Stirbt das Spiel dabei, bleibt
@@ -225,10 +256,36 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("riversim-ordner-{}", std::process::id()));
         let file = folder.join("welt.rsworld");
         let first = claim(&file);
-        assert!(first.is_some(), "beim ersten Start fehlt der Ordner noch");
-        assert!(claim(&file).is_none());
+        assert!(first.is_ok(), "beim ersten Start fehlt der Ordner noch");
+        assert_eq!(claim(&file).unwrap_err(), "Ein anderes RiverSim läuft schon");
         drop(first);
-        assert!(claim(&file).is_some(), "bleibt nach dem Ende gesperrt");
+        assert!(claim(&file).is_ok(), "bleibt nach dem Ende gesperrt");
+        assert_eq!(folder.read_dir().unwrap().count(), 0, "die Probe bleibt liegen");
+        std::fs::write(&file, "kein Ordner").unwrap();
+        assert!(claim(&file.join("welt.rsworld")).is_err());
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// `--check` oder `--lapse` läuft, und der Mensch startet daneben sein Spiel: Das hält den Ordner, findet alles vor und
+    /// räumt auf. Der Ablauf rührt nichts an, gleich wer zuerst da war.
+    #[test]
+    fn a_script_leaves_the_folder_to_the_player() {
+        let folder = std::env::temp_dir().join(format!("riversim-ablauf-{}", std::process::id()));
+        let file = folder.join("welt.rsworld");
+        prepare(&file).unwrap();
+        let scrap = folder.join("welt.rsworld.sb-5f0c1a2b-Xq7");
+        for path in [back(&file, 1), aside(&file), former(&file), scrap] {
+            std::fs::write(path, "RIVERSIM").unwrap();
+        }
+        let count = || folder.read_dir().unwrap().count();
+        let script = open(&file, true);
+        assert!(script.folder.is_err() && script.left.is_empty() && !script.former);
+        assert_eq!(count(), 4, "ein Ablauf räumt auf");
+        let player = open(&file, false);
+        assert!(player.folder.is_ok(), "der Ablauf hält den Ordner");
+        assert_eq!((player.left, player.former, count()), (vec![(1, true)], true, 2));
+        assert!(open(&file, true).folder.is_err());
+        assert!(open(&file, false).folder.is_err(), "ein Ablauf gab den Ordner des Spiels frei");
         std::fs::remove_dir_all(folder).unwrap();
     }
 

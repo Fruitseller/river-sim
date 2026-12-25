@@ -173,6 +173,8 @@ pub struct Tasks {
     built: bool,
     /// Dass die automatische Sicherung scheitert, hat der Spieler schon gelesen.
     told: bool,
+    /// Scheiterte die letzte Sicherung?
+    failing: bool,
 }
 
 impl Tasks {
@@ -402,8 +404,10 @@ impl Tasks {
     /// Die Antworten kommen in der Reihenfolge der Befehle. Liefert den, zu dem diese gehört.
     pub fn end_save(&mut self, done: bool) -> Option<Saving> {
         let ended = self.saving.pop_front();
-        if matches!(ended, Some(Saving::Game(_))) {
-            self.saved = done;
+        match ended {
+            Some(Saving::Game(_)) => self.saved = done,
+            Some(_) => self.failing = !done,
+            None => {}
         }
         match ended.filter(|_| done) {
             Some(Saving::Game(_)) => (self.own, self.known) = (None, true),
@@ -490,9 +494,15 @@ impl Tasks {
         }
     }
 
+    /// Scheiterte die letzte Sicherung? Dann ist nicht zu versprechen, dass die Welt das Beenden übersteht.
+    pub fn failing(&self) -> bool {
+        self.failing
+    }
+
     /// Sie scheiterte. `true`: Das ist dem Spieler zu sagen, einmal in der Sitzung.
     pub fn autosave_failed(&mut self, now: Instant) -> bool {
         self.skip_autosave(now);
+        self.failing = true;
         !std::mem::replace(&mut self.told, true)
     }
 
@@ -1145,6 +1155,12 @@ mod tests {
             assert_eq!(t.autosave_failed(at(k)), k == 1);
             assert!(!t.autosaving() && !t.autosave_due(stand(1, 2), at(k)));
         }
+        t.begin_save(0.0);
+        t.end_save(true);
+        assert!(t.failing(), "ein F5 sagt nichts über die nächste Sicherung");
+        t.begin_autosave(Worth::Built);
+        t.end_save(true);
+        assert!(!t.failing());
     }
 
     /// Das Programm endet ohne Frage: Was in keiner Datei steht, ist dann noch zu schreiben, auch wenn ein F5 gerade

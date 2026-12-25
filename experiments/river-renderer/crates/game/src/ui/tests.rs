@@ -43,6 +43,7 @@ fn hud() -> Hud {
         seed: Some(1337),
         notice: None,
         gone: false,
+        unguarded: false,
         failed: None,
     }
 }
@@ -564,6 +565,22 @@ fn closing_the_window_asks_first() {
     assert_eq!(b.ui.close(&b.hud), Some(Request::Quit));
 }
 
+/// Die Frage verspricht die Welt im Menü Zeitsprung nur, wenn das Spiel sie sichert.
+#[test]
+fn the_question_promises_only_what_is_kept() {
+    for (unguarded, jumps) in [(false, false), (false, true), (true, false), (true, true)] {
+        let mut b = Bench::usual();
+        b.hud.unguarded = unguarded;
+        b.hud.jump = jumps.then(|| leap(0.4, 100.0));
+        b.ui.close(&b.hud);
+        b.settle();
+        let says = b.texts().into_iter().map(|(text, _)| text).collect::<Vec<_>>().join(" ");
+        assert_eq!(says.contains("im Menü"), !unguarded, "{says}");
+        assert_eq!(says.contains("ist verloren"), unguarded, "{says}");
+        assert_eq!(says.contains("bricht den Zeitsprung ab"), jumps, "{says}");
+    }
+}
+
 #[test]
 fn escape_leads_back_step_by_step() {
     let mut b = Bench::usual();
@@ -770,9 +787,11 @@ fn longest_messages() -> Vec<Notice> {
         "Gespeichert: Jahr 1.000.000, 100 MB. Das Bild zeigte noch Jahr 999.400. Der Spielstand davor ist aufgehoben, \
          im Menü Zeitsprung",
         &format!("Zeitsprung zu Ende: Jahr 1.000.000. Davor geht es nicht zurück: {why}"),
+        &format!("{why}. Dieses Spiel sichert nichts von selbst, also vor dem Beenden speichern (F5)"),
     ]
     .map(|text| Notice { text: text.into(), error: false });
-    told.into_iter().chain([Notice { text: format!("{why}. Diese Welt bleibt"), error: true }]).collect()
+    let stays = format!("{why}. Diese Welt bleibt, erst anhalten und speichern (F5)");
+    told.into_iter().chain([Notice { text: stays, error: true }]).collect()
 }
 
 fn texts(shape: &egui::Shape, out: &mut Vec<(String, Rect)>) {

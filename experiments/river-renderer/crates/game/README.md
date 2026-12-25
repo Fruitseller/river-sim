@@ -166,7 +166,12 @@ einen für eine, die wartet. Die Regeln stehen in `tasks.rs`:
   nach einem Absturz dieselben Wege an wie nach dem Beenden. Eine Insel, auf der nur Zeit verging, trägt ein Datum Ende
   1970, was gar nicht zählt, den 1. Januar 1970.
 - Die nächste Sitzung bietet die ersten beiden an. Die übrigen warten und rücken nach, sobald ein Weg gegangen ist.
-  Abläufe wie `--demo` sichern sich nicht von selbst.
+- Den Ordner hält immer nur ein Spiel (`saves::open`). Ein zweites daneben sichert nichts von selbst, sonst überschriebe
+  es die Welten des ersten, und sagt das beim Start. Dort hält nur `F5` eine Welt fest: Eine geformte weicht erst, wenn
+  sie gespeichert ist, auch vor `F9`, und die Frage beim Beenden verspricht nichts. Ebenso, wenn sich der Ordner nicht
+  beschreiben lässt, nur scheitert dann auch `F5` und nennt den Grund.
+- Abläufe wie `--check`, `--lapse` und `--demo` sichern, ordnen und löschen nichts und halten den Ordner nicht. Das Spiel
+  daneben merkt nichts von ihnen.
 
 Gegen Absturz und Stromausfall sichert sich eine veränderte Welt außerdem von selbst, wenn die letzte Datei fünf Minuten
 alt ist (`Tasks::autosave_due`). Sie nimmt den Platz, zu dem kein Weg führt. Stirbt das Spiel beim Schreiben, bleibt ein
