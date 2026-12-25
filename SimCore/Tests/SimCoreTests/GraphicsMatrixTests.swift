@@ -1,6 +1,5 @@
 import XCTest
 @testable import SimCore
-@testable import SimRender
 
 /// Abnahmematrix für Landschaftsqualität (Issue #150, Spec #156, Parent #117).
 ///

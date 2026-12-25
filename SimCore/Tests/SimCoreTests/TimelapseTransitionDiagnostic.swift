@@ -33,7 +33,7 @@ final class TimelapseTransitionDiagnostics: XCTestCase {
             let t = Terrain(allocating: .production, seed: 1337)
             t.restore(initial)
             let render = RenderState()
-            render.invalidate(t, .replaced)
+            render.invalidate(.replaced)
             var shown = render.frame(t)
             var coverage = render.riverBands.bandCoverage
             var heights = t.h
@@ -53,7 +53,7 @@ final class TimelapseTransitionDiagnostics: XCTestCase {
                 let neck = t.meander.neckCutoffs, chute = t.meander.chuteCutoffs
                 coupled = false
                 t.step(dtYears: rate * 0.25)
-                render.invalidate(t, .advanced)
+                render.invalidate(.advanced)
                 let frame = render.frame(t)
                 var row = TransitionRow(year: t.years,
                                         couplingYear: coupled ? yearBefore : nil,

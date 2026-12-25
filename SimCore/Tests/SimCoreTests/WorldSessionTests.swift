@@ -108,12 +108,12 @@ final class WorldSessionTests: XCTestCase {
         func step(_ years: Double) {
             session.step(years: years)
             terrain.step(dtYears: years)
-            render.invalidate(terrain, .advanced)
+            render.invalidate(.advanced)
         }
         func recomputeFlow() {
             session.recomputeFlow()
             terrain.recomputeFlowAfterEdit()
-            render.invalidate(terrain, .edited)
+            render.invalidate(.edited)
         }
         for _ in 0..<2 { step(1000) }
         recomputeFlow()
@@ -122,7 +122,7 @@ final class WorldSessionTests: XCTestCase {
             if index == 3 {
                 session.brush(.raise, gx: 48, gz: 48, radiusWorld: 4, strength: 1, target: 0)
                 BrushTool.raise.apply(to: terrain, gx: 48, gz: 48, radiusWorld: 4, strength: 1, target: 0)
-                render.invalidate(terrain, .edited)
+                render.invalidate(.edited)
                 recomputeFlow()
             }
             step(years)
@@ -149,8 +149,8 @@ final class WorldSessionTests: XCTestCase {
     // MARK: - Quelltext: die Brücke fasst nur die Sitzung an
 
     /// Die Rust-Brücke hält weder Welt noch Render-Zustand und
-    /// rechnet nichts am Frame vorbei. Der Compiler erzwingt das nicht: diese
-    /// Typen sind `public`. Was die Sitzung daraus macht, prüfen die
+    /// rechnet nichts am Frame vorbei. Der Compiler erzwingt das nicht: `Terrain`
+    /// und `WaterRender` sind `public`. Was die Sitzung daraus macht, prüfen die
     /// Verhaltenstests oben.
     func testBridgeTouchesOnlyTheSession() throws {
         let bridge = try RepoSource.probe(RepoSource.bridge)

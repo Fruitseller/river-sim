@@ -202,7 +202,7 @@ final class TimelapseTransitionTests: XCTestCase {
         let removed = t.meander.channels[ci]
         let base = t.state
         let render = RenderState()
-        render.invalidate(t, .replaced)
+        render.invalidate(.replaced)
         _ = render.frame(t)
         let before = coverage(render.riverBands.bandCoverage, removed, range, n: n)
         XCTAssertGreaterThan(before, 1)
@@ -218,7 +218,7 @@ final class TimelapseTransitionTests: XCTestCase {
         s.meanderChannels = channels
         let coupled = s
         t.restore(s)
-        render.invalidate(t, .advanced)
+        render.invalidate(.advanced)
         _ = render.frame(t)
         XCTAssertEqual(render.ribbonGhostCount, 1, "kein versiegender Stand nach der Kopplung")
         let ghost = coverage(render.riverBands.bandCoverage, removed, range, n: n)
@@ -227,13 +227,13 @@ final class TimelapseTransitionTests: XCTestCase {
         // Halb versiegt, dann ganz weg.
         s.years += 0.5 * WaterRender.ribbonGhostYears
         t.restore(s)
-        render.invalidate(t, .advanced)
+        render.invalidate(.advanced)
         _ = render.frame(t)
         let mid = coverage(render.riverBands.bandCoverage, removed, range, n: n)
         XCTAssertLessThan(mid, ghost, "versiegt nicht")
         s.years += WaterRender.ribbonGhostYears
         t.restore(s)
-        render.invalidate(t, .advanced)
+        render.invalidate(.advanced)
         _ = render.frame(t)
         XCTAssertEqual(render.ribbonGhostCount, 0)
         let fresh = RiverRibbonRenderer()
@@ -245,13 +245,13 @@ final class TimelapseTransitionTests: XCTestCase {
         // Pinsel beendet einen laufenden Übergang sofort.
         let edited = RenderState()
         t.restore(base)
-        edited.invalidate(t, .replaced)
+        edited.invalidate(.replaced)
         _ = edited.frame(t)
         t.restore(coupled)
-        edited.invalidate(t, .advanced)
+        edited.invalidate(.advanced)
         _ = edited.frame(t)
         XCTAssertEqual(edited.ribbonGhostCount, 1)
-        edited.invalidate(t, .edited)
+        edited.invalidate(.edited)
         XCTAssertEqual(edited.ribbonGhostCount, 0, "Pinsel lässt den alten Stand versiegen statt ihn zu zeigen")
     }
 

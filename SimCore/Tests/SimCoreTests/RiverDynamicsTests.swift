@@ -934,8 +934,8 @@ final class RiverDynamicsTests: XCTestCase {
         let sm0 = strongSmap()
         XCTAssertGreaterThan(r0.set.count, 200, "gerendertes Flussnetz nach Spin-up leer")
         // KURZE Frist (+200 J.): die STREAM-MAP springt nicht (EWMA-Gedächtnis).
-        // (Der areaMFD-Anteil des Renders flackert roh weiter — das glättet die
-        // Render-EWMA in `WaterFieldRenderer`; hier wird die SimCore-Seite gesichert.)
+        // (Der areaMFD-Anteil des Renders flackert roh weiter; hier wird die
+        // SimCore-Seite gesichert.)
         t.step(dtYears: 100); t.step(dtYears: 100)
         let jacShort = jaccard(sm0, strongSmap())
         // LANGE Frist (+2000 J.): Flüsse WANDERN (gewollte Dynamik), aber das

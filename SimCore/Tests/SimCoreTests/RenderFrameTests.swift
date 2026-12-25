@@ -97,7 +97,7 @@ final class RenderFrameTests: XCTestCase {
         var lagging = 0
         for frame in 0..<6 {
             if frame > 0 { terrain.step(dtYears: 100) }
-            probed.invalidate(terrain, .advanced); plain.invalidate(terrain, .advanced)
+            probed.invalidate(.advanced); plain.invalidate(.advanced)
             let mask = probed.frame(terrain).forestMask
             let target = probed.forestTarget(terrain)
             XCTAssertEqual(target.regrow(&memory, dtYears: terrain.years - lastYear), mask,
@@ -133,12 +133,12 @@ final class RenderFrameTests: XCTestCase {
         let terrain = channelWorld()
         let render = RenderState()
         _ = render.frame(terrain)
-        render.invalidate(terrain, .edited)
+        render.invalidate(.edited)
         XCTAssertTrue(render.frame(terrain).ribbonsRebuilt,
                       "Der Frame nach dem Eingriff baut die Bänder neu")
         XCTAssertFalse(render.frame(terrain).ribbonsRebuilt,
                        "Ohne neuen Eingriff kein zweiter Bau")
-        render.invalidate(terrain, .advanced)
+        render.invalidate(.advanced)
         XCTAssertFalse(render.frame(terrain).ribbonsRebuilt,
                        "Ein Sim-Schritt ohne Bewegung baut nicht")
     }

@@ -5,7 +5,7 @@ import SimCore
 enum TerrainChange {
     /// Die Sim ist fortgeschritten (`step`): Render-Gedächtnisse laufen weiter.
     case advanced
-    /// Pinsel oder Nachzug danach (`sculpt`, `brush`, `recomputeFlow`):
+    /// Pinsel oder Nachzug danach (`brush`, `recomputeFlow`):
     /// dieselbe Welt, aber kein Gedächtnis darf den alten Stand zeigen.
     case edited
     /// Eine ANDERE Welt (neu generiert oder geladen).
@@ -112,7 +112,7 @@ final class RenderState {
     /// zurück (Issue #167): nach Pinsel, Neugenerieren und Laden steht der Wald
     /// sofort dort, wo er hingehört, statt über Jahrhunderte nachzuwachsen.
     /// Nur `.advanced` lässt ihn nachwachsen.
-    func invalidate(_ terrain: Terrain, _ change: TerrainChange) {
+    func invalidate(_ change: TerrainChange) {
         materials = nil
         plumeCache = nil
         barCache = nil

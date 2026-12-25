@@ -263,7 +263,7 @@ final class CanopyTests: XCTestCase {
         let render = RenderState()
         refresh(render, terrain)
         terrain.step(dtYears: 200)
-        render.invalidate(terrain, .advanced)
+        render.invalidate(.advanced)
         let before = refresh(render, terrain).forest
         XCTAssertNotEqual(before, refresh(RenderState(), terrain).forest,
                           "Vorbedingung: das Gedächtnis hält nachwachsenden Wald")
@@ -271,9 +271,9 @@ final class CanopyTests: XCTestCase {
         let n = Double(terrain.cfg.n)
         BrushTool.raise.apply(to: terrain, gx: n / 2, gz: n / 2,
                               radiusWorld: 25, strength: 40, target: 0)
-        render.invalidate(terrain, .edited)
+        render.invalidate(.edited)
         terrain.recomputeFlowAfterEdit()
-        render.invalidate(terrain, .edited)
+        render.invalidate(.edited)
         let after = render.frame(terrain)
 
         XCTAssertNotEqual(before, after.forestMask, "Pinselstrich muss den Wald verändern")
@@ -291,7 +291,7 @@ final class CanopyTests: XCTestCase {
 
         terrain.generate(seed: 9999)
         terrain.computeFlow()
-        render.invalidate(terrain, .replaced)
+        render.invalidate(.replaced)
         let after = refresh(render, terrain).forest
 
         XCTAssertNotEqual(before, after)
@@ -308,7 +308,7 @@ final class CanopyTests: XCTestCase {
         let render = RenderState()
         let before = refresh(render, aged()).forest
         let loaded = try WorldSnapshot.read(from: path)
-        render.invalidate(loaded, .replaced)
+        render.invalidate(.replaced)
         let after = refresh(render, loaded).forest
 
         XCTAssertNotEqual(before, after)
@@ -363,7 +363,7 @@ final class CanopyTests: XCTestCase {
             let render = RenderState()
             refresh(render, terrain)
             terrain.step(dtYears: dt)
-            render.invalidate(terrain, .advanced)
+            render.invalidate(.advanced)
             let (water, memory) = refresh(render, terrain)
             let cover = render.riverBands.bandCoverage
             let river = byte01(WaterRender.protectRiverThreshold), lake = byte01(WaterRender.protectLakeThreshold)

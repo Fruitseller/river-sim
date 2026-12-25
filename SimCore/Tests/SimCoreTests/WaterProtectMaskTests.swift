@@ -177,7 +177,7 @@ final class WaterProtectMaskTests: XCTestCase {
         _ = without.waterFieldBytes(terrain)
 
         terrain.step(dtYears: 200)
-        for render in [withMask, without] { render.invalidate(terrain, .advanced) }
+        for render in [withMask, without] { render.invalidate(.advanced) }
         _ = withMask.protectMaskBytes(terrain)
         let a = withMask.waterFieldBytes(terrain)
         _ = withMask.protectMaskBytes(terrain)
@@ -215,7 +215,7 @@ final class WaterProtectMaskTests: XCTestCase {
                         "Maske des ersten Frames folgt nicht dessen Wasser und Bändern")
 
         terrain.step(dtYears: 200)
-        render.invalidate(terrain, .advanced)
+        render.invalidate(.advanced)
         let second = render.frame(terrain)
         XCTAssertNotEqual(second.protectMask, first.protectMask,
                           "Ein Schritt muss die Maske erneuern (Wasser und Bänder folgen ihm)")
@@ -247,9 +247,9 @@ final class WaterProtectMaskTests: XCTestCase {
         let n = Double(terrain.cfg.n)
         BrushTool.raise.apply(to: terrain, gx: n / 2, gz: n / 2,
                               radiusWorld: 25, strength: 40, target: 0)
-        render.invalidate(terrain, .edited)
+        render.invalidate(.edited)
         terrain.recomputeFlowAfterEdit()
-        render.invalidate(terrain, .edited)
+        render.invalidate(.edited)
         let after = refresh(render, terrain)
 
         XCTAssertNotEqual(before, after.mask, "Pinselstrich muss die Maske verändern")
@@ -274,7 +274,7 @@ final class WaterProtectMaskTests: XCTestCase {
 
         terrain.generate(seed: 9999)
         terrain.computeFlow()
-        render.invalidate(terrain, .replaced)
+        render.invalidate(.replaced)
         let beforeUpload = render.protectMaskBytes(terrain)
         XCTAssertEqual(beforeUpload,
                        WaterProtectMask.bytes(n: terrain.cfg.n,
@@ -297,7 +297,7 @@ final class WaterProtectMaskTests: XCTestCase {
         let render = RenderState()
         let before = refresh(render, aged()).mask
         let loaded = try WorldSnapshot.read(from: path)
-        render.invalidate(loaded, .replaced)
+        render.invalidate(.replaced)
         let after = refresh(render, loaded).mask
 
         XCTAssertNotEqual(before, after)

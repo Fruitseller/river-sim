@@ -137,7 +137,7 @@ final class WaterRendererTests: XCTestCase {
     // A
     let ribbonRender = RenderState()
     ribbonWorld.step(dtYears: 4000)
-    ribbonRender.invalidate(ribbonWorld, .advanced)
+    ribbonRender.invalidate(.advanced)
     _ = ribbonRender.frame(ribbonWorld)
     let geometry = ribbonGeometry(ribbonRender.riverBands)
     print("Produktion A (4000 J.):", geometry)
@@ -150,11 +150,11 @@ final class WaterRendererTests: XCTestCase {
     var handover: BandRasterHandover?
     while years < 80_000 {
       handoverWorld.step(dtYears: 1000)
-      handoverRender.invalidate(handoverWorld, .advanced)
+      handoverRender.invalidate(.advanced)
       years += 1000
       guard years >= 20_000 else { continue }
       handoverWorld.recomputeFlowAfterEdit()
-      handoverRender.invalidate(handoverWorld, .edited)
+      handoverRender.invalidate(.edited)
       _ = handoverRender.frame(handoverWorld)
       let candidate = bandRasterHandover(
         handoverWorld, handoverRender.riverBands, joinOverlap: false)
@@ -547,9 +547,21 @@ final class WaterRendererTests: XCTestCase {
     XCTAssertTrue(nonZeroRiver, "Feld muss Flusszellen mit Intensität > 0 enthalten")
     XCTAssertTrue(hasNonTrivialFlow, "Strömungsvektoren müssen echte Flussrichtungen enthalten")
     XCTAssertTrue(blurExpandedRiver, "Normal-Pfad muss Flussränder durch Blur aufgeweitet haben")
-    if nonZeroLake {
-      XCTAssertTrue(blurExpandedLake, "Normal-Pfad muss Seeränder durch Blur aufgeweitet haben")
+    XCTAssertTrue(nonZeroLake, "Feld muss Seezellen mit Intensität > 0 enthalten")
+    XCTAssertTrue(blurExpandedLake, "Normal-Pfad muss Seeränder durch Blur aufgeweitet haben")
+    // Ein Pass trägt eine Zelle weit: Der Fluss behält seinen Kern, der See überdeckt den
+    // seichten Ufersaum (`WaterFieldRenderer.lakeBlurPasses`).
+    func reach(_ channel: Int) -> Int {
+      (0..<terrain.cfg.count).filter { normalFirst[4 * $0 + channel] > 0 }.map { k in
+        (0...n).first { r in
+          (max(0, k / n - r)...min(n - 1, k / n + r)).contains { j in
+            (max(0, k % n - r)...min(n - 1, k % n + r)).contains { deferred[4 * (j * n + $0) + channel] > 0 }
+          }
+        }!
+      }.max() ?? 0
     }
+    XCTAssertEqual(reach(0), 1, "Der Fluss-Saum ist eine Zelle breit")
+    XCTAssertEqual(reach(1), 2, "Der See-Saum ist zwei Zellen breit")
     XCTAssertGreaterThan(verifiedDryCells, 1000, "Zu wenige trockene Zellen für Referenzvergleich gefunden")
     XCTAssertGreaterThan(verifiedNonTrivialDrainage, 100, "Referenzvergleich muss echte Gefällerichtungen im Trockenen prüfen")
   }

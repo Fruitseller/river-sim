@@ -37,7 +37,7 @@ public final class WorldSession {
 
     /// DER Abschluss jeder Weltänderung.
     private func change(_ kind: TerrainChange) {
-        render.invalidate(world, kind)
+        render.invalidate(kind)
         lastChange = kind
     }
 

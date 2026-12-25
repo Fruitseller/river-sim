@@ -31,25 +31,25 @@ final class RenderStateTests: XCTestCase {
         let mutations: [(name: String, change: (Terrain, RenderState) -> Void)] = [
             ("generate", { terrain, render in
                 terrain.generate(seed: 4711)
-                render.invalidate(terrain, .replaced)
+                render.invalidate(.replaced)
             }),
             ("step", { terrain, render in
                 terrain.step(dtYears: 200)
-                render.invalidate(terrain, .advanced)
+                render.invalidate(.advanced)
             }),
             ("sculpt", { terrain, render in
                 terrain.sculpt(gx: 48, gz: 48, radiusWorld: 14, dir: 1, strength: 30)
-                render.invalidate(terrain, .edited)
+                render.invalidate(.edited)
             }),
             ("brush", { terrain, render in
                 BrushTool.flatten.apply(to: terrain, gx: 48, gz: 48, radiusWorld: 14,
                                         strength: 1, target: 0.6)
-                render.invalidate(terrain, .edited)
+                render.invalidate(.edited)
             }),
             ("recomputeFlow", { terrain, render in
                 terrain.sculpt(gx: 30, gz: 60, radiusWorld: 14, dir: -1, strength: 30)
                 terrain.recomputeFlowAfterEdit()
-                render.invalidate(terrain, .edited)
+                render.invalidate(.edited)
             }),
         ]
 
@@ -80,7 +80,7 @@ final class RenderStateTests: XCTestCase {
         defer { try? FileManager.default.removeItem(atPath: path) }
 
         terrain = try WorldSnapshot.read(from: path)
-        render.invalidate(terrain, .replaced)
+        render.invalidate(.replaced)
 
         // Der ERSTE Frame nach `.replaced` muss neu bauen (bis #93 ließ das
         // Generieren den Band-Vergleichsstand stehen) — die Zusicherung geht
@@ -139,7 +139,7 @@ final class RenderStateTests: XCTestCase {
         XCTAssertEqual(render.terrainColorBytes(terrain), before,
                        "Ohne Invalidierung darf der Cache nicht neu rechnen")
 
-        render.invalidate(terrain, .replaced)
+        render.invalidate(.replaced)
         XCTAssertNotEqual(render.frame(terrain).colors, before,
                           "Nach der Invalidierung muss die neue Welt gefärbt werden")
     }
@@ -153,12 +153,12 @@ final class RenderStateTests: XCTestCase {
         let render = RenderState()
         _ = render.frame(terrain)
 
-        render.invalidate(terrain, .advanced)
+        render.invalidate(.advanced)
         XCTAssertFalse(render.frame(terrain).ribbonsRebuilt,
                        "Dieselbe Welt: der Band-Vergleichsstand bleibt")
 
-        terrain.step(dtYears: 500)
-        render.invalidate(terrain, .replaced)
+        // Ohne Schritt dazwischen: Der änderte die Zentrumslinien, und schon das baute neu.
+        render.invalidate(.replaced)
         XCTAssertTrue(render.frame(terrain).ribbonsRebuilt,
                      "Andere Welt: Bänder müssen neu gebaut werden")
     }
@@ -169,10 +169,10 @@ final class RenderStateTests: XCTestCase {
     /// Der Randfall, an dem der frühere Sentinel scheiterte: `maxDelta`
     /// verglich Längen, und „kein Vergleichspunkt" war dasselbe leere Array wie
     /// „Welt ohne Kanäle". Beides zusammen ergab „0 = unverändert" — der
-    /// Rebuild blieb aus, obwohl erst er das alte Mesh leert. `bandCoverage` der
+    /// Rebuild blieb aus, obwohl erst er die alten Bänder leert. `bandCoverage` der
     /// VORIGEN Welt hätte das Raster-Wasserfeld weiter entlang ihrer Korridore
     /// gedeckelt. Der Frame beweidet beides:
-    /// er baut neu UND das Mesh ist danach leer.
+    /// er baut neu UND danach gibt es kein Band.
     ///
     /// `Terrain(allocating:seed:)` ist hier genau richtig: es legt die Puffer
     /// an, generiert aber nicht — eine gültige Welt ohne Mäander-Kanäle, ohne
@@ -186,7 +186,7 @@ final class RenderStateTests: XCTestCase {
         let ungenerated = Terrain(allocating: renderConfig(), seed: 4711)
         XCTAssertTrue(ungenerated.meander.channels.isEmpty,
                       "Testaufbau: diese Welt soll gerade KEINE Zentrumslinien haben")
-        render.invalidate(ungenerated, .replaced)
+        render.invalidate(.replaced)
         XCTAssertTrue(render.frame(ungenerated).ribbonsRebuilt,
                       "Andere Welt ohne Kanäle: die Bänder der alten Welt bleiben sonst stehen")
         // Neu gebaut heißt hier leer: die Bänder der alten Welt sind weg.

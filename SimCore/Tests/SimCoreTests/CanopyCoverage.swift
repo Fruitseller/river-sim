@@ -115,7 +115,7 @@ extension CanopyCoverageTests {
         var memories = [[Float]](repeating: [], count: taus.count)
         var lastYear = terrain.years
         func frame() -> [[UInt8]] {
-            render.invalidate(terrain, .advanced)
+            render.invalidate(.advanced)
             let overlays = render.frame(terrain)
             let target = render.forestTarget(terrain)
             let dt = terrain.years - lastYear
@@ -126,7 +126,7 @@ extension CanopyCoverageTests {
             return masks + [ForestCanopyMask.bytes(terrain, surfaces: overlays.surfaces,
                                                    protect: [UInt8](repeating: 0, count: n * n), clump: clump)]
         }
-        // Einlauf: Gedächtnis und Wasser-EWMA auf den Zeitraffer einschwingen.
+        // Einlauf: Gedächtnis der Waldmaske und Bandübergänge auf den Zeitraffer einschwingen.
         for _ in 0..<80 { terrain.step(dtYears: 25); _ = frame() }
         var prev = frame()
         let rows = taus.map { String(format: "%7.0f", $0) } + ["ohne Schutzmaske"]

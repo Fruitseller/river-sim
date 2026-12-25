@@ -178,7 +178,7 @@ final class SedimentPlumeTests: XCTestCase {
 
         // Eine ANDERE Welt ohne Mündung: der Cache darf die alte Fahne nicht zeigen.
         let dry = riverWorld(discharge: 100, peak: 0.65)
-        render.invalidate(dry, .replaced)
+        render.invalidate(.replaced)
         let next = render.frame(dry)
         XCTAssertFalse(next.plume.contains { $0 > 0 })
     }
