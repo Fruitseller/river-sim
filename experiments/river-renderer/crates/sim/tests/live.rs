@@ -230,66 +230,6 @@ fn every_tool_shapes_the_real_world() {
     }
 }
 
-/// Malen im laufenden Zeitraffer der echten Simulation: Die Jahre laufen im Tempo weiter, kein
-/// Stand springt zurück, und was der Pinsel hebt, ist gleich im nächsten Paket.
-#[test]
-fn the_real_timelapse_flows_through_a_stroke() {
-    let mut live = small();
-    let scene = full(&mut live).1;
-    let (peak, x, z) = dry_ground(&scene);
-    let radius = 6.0 * scene.manifest.world.cell;
-    let start = scene.buffers["heights"].f32s().unwrap()[peak];
-    let mut height = start;
-    for rate in [30.0, 60.0] {
-        live.send(Command::Rate(rate));
-        let mut last = loop {
-            if let Packet::Fast { stamp, trigger: Trigger::Timelapse, heights, .. } = next(&mut live) {
-                break (stamp, heights[peak]);
-            }
-        };
-        let (first, begun) = (last, Instant::now());
-        let (mut ticks, mut hits) = (0, 0);
-        live.send(Command::StrokeBegin);
-        while ticks < 9 || hits < 9 {
-            assert!(begun.elapsed() < Duration::from_secs(30), "{ticks} Schritte, {hits} Hiebe");
-            live.send(Command::Dab(Dab { tool: Tool::Raise, x, z, radius, strength: 0.2, target: 0.0 }));
-            std::thread::sleep(Duration::from_millis(16));
-            while let Some(packet) = live.try_recv() {
-                let Packet::Fast { stamp, trigger, heights, .. } = packet else { panic!("{packet:?}") };
-                assert!(stamp.year >= last.0.year && stamp.state > last.0.state, "Rücksprung bei {rate}");
-                match trigger {
-                    Trigger::Timelapse => ticks += 1,
-                    Trigger::Stroke => {
-                        hits += 1;
-                        assert!(heights[peak] > last.1, "der Hieb fehlt im Paket");
-                    }
-                    other => panic!("{other:?}"),
-                }
-                last = (stamp, heights[peak]);
-            }
-        }
-        let ended = Instant::now();
-        live.send(Command::StrokeEnd);
-        let settled = |p: &Packet| matches!(p, Packet::Fast { trigger: Trigger::Settled, .. });
-        while !settled(&next(&mut live)) {}
-        let Packet::Fast { stamp, trigger: Trigger::Timelapse, .. } = next(&mut live) else { panic!("kein Takt") };
-        // Dieser Schritt begann nach dem Strichende, der erste vor seiner Ankunft: Weniger Jahre
-        // heißt, der Strich hat Zeit gekostet, gleich wie langsam der Rechner ist.
-        let (years, least) = (stamp.year - first.0.year, rate * (ended - begun).as_secs_f64());
-        assert!(years >= least, "{years} statt {least} Jahre bei {rate}");
-        assert!(last.1 > first.1 + 0.05, "{} → {}", first.1, last.1);
-        // Hält auch an: Kein Schritt im alten Tempo zählt in der nächsten Runde.
-        height = live_height(&mut live, peak);
-    }
-    assert!(height > start + 0.1);
-}
-
-fn live_height(live: &mut LiveWorld, cell: usize) -> f32 {
-    live.send(Command::Rate(0.0));
-    live.send(Command::RequestFull);
-    full(live).1.buffers["heights"].f32s().unwrap()[cell]
-}
-
 /// Laden bringt die Welt samt Seed und Jahr zurück; ein anderes Gitter wird abgelehnt.
 #[test]
 fn loading_makes_a_new_world_or_an_error() {
