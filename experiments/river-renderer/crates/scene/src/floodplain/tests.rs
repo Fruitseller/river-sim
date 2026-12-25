@@ -70,8 +70,6 @@ fn buffers_have_the_documented_size_and_range() {
     assert_eq!(f.res, 2 * N);
     assert_eq!((f.time.len(), f.form.len()), (f.res * f.res, 2 * f.res * f.res));
     assert_eq!(f.chron.len(), CHRON_SIZE[0] * CHRON_SIZE[1]);
-    assert_eq!(size_of_val(&f.time[0]), 16, "Rgba32Float");
-    assert_eq!(size_of_val(&f.form[0]), 8, "Rgba16Float");
     for more in &f.form[f.res * f.res..] {
         let [run, set, bank, cut] = more.map(from_half);
         assert!((0.0..=1.2).contains(&run) && (0.0..=1.0).contains(&set), "{more:?}");

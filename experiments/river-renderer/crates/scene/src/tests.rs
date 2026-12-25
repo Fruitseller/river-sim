@@ -45,14 +45,23 @@ fn load_err(t: &TempScene) -> SceneError {
     Scene::load(t.path()).expect_err("Szene hätte abgelehnt werden müssen")
 }
 
+/// Raster kommen zeilenweise von Nord nach Süd an, Meshes als (x, y, z). Der Lauf ist von Hand
+/// gerechnet: 8·sin(0,06 z) + 3·cos(0,17 z) ist −10,36 bei z = −20 und −0,68 bei z = 50.
 #[test]
 fn synth_scene_loads() {
     let t = TempScene::new();
     let scene = Scene::load(t.path()).unwrap();
     assert_eq!(scene.manifest.world.n, 32);
-    assert_eq!(scene.buffer("heights").unwrap().f32s().unwrap().len(), 32 * 32);
+    let heights = scene.buffer("heights").unwrap().f32s().unwrap();
+    assert!(heights[..32].iter().all(|&h| h > 0.0), "Nordrand ist Land: {:?}", &heights[..32]);
+    assert!(heights[31 * 32..].iter().all(|&h| h < 0.0), "Südrand ist Meer: {:?}", &heights[31 * 32..]);
     let (pos, idx) = scene.mesh("ribbon").unwrap();
-    assert!(!pos.is_empty() && idx.len() % 3 == 0);
+    assert_eq!((pos.len(), idx.len()), (2 * 121, 6 * 120));
+    for (pair, x, z) in [(&pos[..2], -10.36, -20.0), (&pos[240..], -0.68, 50.0)] {
+        let [a, b] = [pair[0], pair[1]];
+        let middle = [(a[0] + b[0]) / 2.0, (a[2] + b[2]) / 2.0];
+        assert!((middle[0] - x).hypot(middle[1] - z) < 0.02, "{middle:?} statt [{x}, {z}]");
+    }
 }
 
 /// Aus Speicher-Puffern entsteht dieselbe Szene wie aus dem Ordner, nur ohne Meshes.
