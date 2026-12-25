@@ -232,9 +232,18 @@ impl Files for crate::saves::Folder {
         let file = self.file.clone();
         // Erst den alten loslassen, sonst gilt er als besetzt.
         *self = crate::saves::Folder::closed(file.clone());
-        let (folder, found) = crate::saves::open(&file, false);
-        *self = folder;
-        found
+        // Startet ein anderer Test gerade einen Prozess, erbt der die Sperre und hält sie noch einen Augenblick. Nach zwei
+        // Sekunden bleibt sie, wie sie ist, und der Vergleich mit [`Memory`] schlägt fehl.
+        let end = Instant::now() + Duration::from_secs(2);
+        loop {
+            let (folder, found) = crate::saves::open(&file, false);
+            *self = folder;
+            let locked = self.owned().is_err_and(|why| why == "Ein anderes RiverSim läuft schon");
+            if !locked || Instant::now() > end {
+                return found;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
 
     fn take(&mut self) -> crate::saves::Folder {
