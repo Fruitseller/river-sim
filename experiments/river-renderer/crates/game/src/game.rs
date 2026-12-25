@@ -1838,7 +1838,10 @@ pub(crate) mod tests {
     fn a_chosen_wind_outlasts_a_new_mood() {
         let base = renderer::default_switches();
         let wind = |mood: &str, wind: usize| {
-            let mood = KEY_MOODS.iter().position(|m| *m == mood).map_or(0, |k| k + 1);
+            let mood = match mood {
+                "" => 0,
+                name => 1 + KEY_MOODS.iter().position(|m| *m == name).unwrap(),
+            };
             let mut shown = base.clone();
             copy_weather(&mut shown, &weather(&base, mood, wind));
             WIND_SWITCHES.map(|name| shown.get(name))
