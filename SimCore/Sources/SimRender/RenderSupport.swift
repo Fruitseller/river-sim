@@ -1,26 +1,14 @@
 import Foundation
 import SimCore
 
-// Gemeinsame Werkzeuge der Render-Aufbereitung (Issues #53/#80).
-//
-// Hier steht, was MEHRERE Render-Module brauchen — sonst hätte jedes eine
-// eigene Kopie, und die beiden Wasser-Pfade (Raster-Feld und Band-Geometrie)
-// müssen sich exakt einig sein: sie teilen die Uferlinien-Definition
-// (`openWaterSurface`), den Mündungs-Pfad (`mouthPath`) und die Band-Halbbreite.
-// Die KALIBRIER-Zahlen dahinter liegen unverändert im getesteten Vertrag
-// `SimCore.WaterRender` (Issue #51) — dieses Modul rechnet nur mit ihnen.
+// Was mehrere Render-Module brauchen. Raster-Feld und Bänder müssen sich exakt einig sein:
+// Sie teilen die Uferlinie (`openWaterSurface`), den Mündungs-Pfad (`mouthPath`) und die
+// Band-Halbbreite. Die Kalibrierwerte dazu stehen in `SimCore.WaterRender`.
 
-/// Datenparallel über disjunkte Index-Bereiche — nur für Pässe, deren Zellen
-/// unabhängig sind (jede schreibt ausschließlich ihren eigenen Index): das
-/// Ergebnis ist BIT-IDENTISCH zur sequenziellen Schleife. Gleiche Idee wie
-/// `Terrain.parallel` in SimCore; die Render-Aufbereitung läuft sonst auf dem
-/// aufrufenden Thread.
-///
-/// Swift 6 (Issue #201): dieselbe zentrale `nonisolated(unsafe)`-Erfassung wie
-/// bei `Terrain.parallel` — die Aufrufer-closures arbeiten bewusst auf rohen
-/// Zeigern der Puffer, die Disjunktheit der Bereiche ist Projektregel und wird
-/// von den Bit-Identitäts-Wächtern der Renderer geprüft. Die Signatur bleibt
-/// nicht-`@Sendable`, damit die Aufrufstellen unverändert bleiben.
+/// Datenparallel über disjunkte Index-Bereiche, nur für Pässe, deren Zellen allein ihren
+/// eigenen Index schreiben: Das Ergebnis ist bit-identisch zur sequenziellen Schleife.
+/// Gegenstück zu `Terrain.parallel`; die nicht-`@Sendable`-Signatur und `nonisolated(unsafe)`
+/// sind dort begründet.
 private let hostCoreCount = ProcessInfo.processInfo.activeProcessorCount
 @inline(__always) func parallelChunks(_ count: Int, _ body: (Int, Int) -> Void) {
     let chunks = min(count, max(1, hostCoreCount * 4))
@@ -31,68 +19,27 @@ private let hostCoreCount = ProcessInfo.processInfo.activeProcessorCount
     }
 }
 
-/// Lineare Klemme auf das Einheitsintervall 0…1 — das Gegenstück zu `smoothstep`
-/// für lineare Verläufe und kontinuierliche Grid-Positionen.
-///
-/// Wie bei `byte01` und `smoothstep` steht die KONSTANTE in beiden Klemmen
-/// zuerst (`min(1, max(0, …))`). Swifts `min`/`max` sind als `y < x ? y : x`
-/// bzw. `y >= x ? y : x` definiert und geben bei einem NaN-Operanden den ERSTEN
-/// zurück: so fällt ein NaN in `value` auf 0 statt durch die Klemme zu wandern.
-/// Für ENDLICHE Werte ist das Ergebnis bit-identisch zur umgekehrten
-/// Schreibweise `min(max(…, 0), 1)`.
+/// Klemme auf 0…1. Die KONSTANTE steht in beiden Klemmen zuerst: Swifts `min`/`max` geben bei
+/// einem NaN-Operanden den ersten zurück, ein NaN in `value` wird so zu 0. Wer die Operanden
+/// tauscht, reicht NaN durch.
 @inline(__always)
 func clamp01(_ value: Double) -> Double {
     min(1, max(0, value))
 }
 
-/// Weiche Stufe zwischen `edge0` und `edge1` — die EINE Fassung, die ALLE
-/// Render-Rampen dieses Moduls benutzen (Kaskaden-Übergabe und Mündungs-Fade
-/// der Bänder, Klippen-Gewicht der Materialien, Abfluss-Rampe der Deckkraft).
-/// Vorher stand sie zusätzlich als privater Zwilling in `TerrainColorRenderer`
-/// und zweimal von Hand ausgeschrieben in `RiverRibbonRenderer` (Abfluss-Rampe
-/// und Kanal-Deckkraft).
+/// Weiche Stufe zwischen `edge0` und `edge1`, NaN in `x` wird zu 0 (`clamp01`).
 ///
-/// **Vorbedingung `edge0 < edge1`** — wie bei GLSLs `smoothstep`, und hier
-/// nicht erzwungen: bei `edge0 == edge1` teilt die Rampe durch 0, bei
-/// `edge0 > edge1` läuft sie rückwärts. Die Rampen dieses Moduls halten das
-/// ein; die einzige Kante, die nicht als Literal oder `WaterRender`-Konstante
-/// dasteht, ist `cfg.renderMinCells` (Default 320) in `RiverRibbonRenderer`
-/// und `WaterFieldRenderer`. Wer sie auf 0 oder negativ setzt, verlässt den
-/// Gültigkeitsbereich dieser Funktion.
-///
-/// INNERHALB dieser Vorbedingung fällt ein NaN in `x` über `clamp01` auf 0,
-/// statt durch die ganze Rampe zu wandern. Für ENDLICHE Werte ist das Ergebnis
-/// bit-identisch zur umgekehrten Schreibweise.
+/// Vorbedingung wie bei GLSL, nicht erzwungen: `edge0 < edge1`. Bei gleichen Kanten teilt die
+/// Rampe durch 0, umgekehrt läuft sie rückwärts.
 @inline(__always)
 func smoothstep(_ edge0: Double, _ edge1: Double, _ x: Double) -> Double {
     let t = clamp01((x - edge0) / (edge1 - edge0))
     return t * t * (3 - 2 * t)
 }
 
-/// Klemmt einen 0…1-Wert auf ein Byte — die EINE Umrechnung, mit der ALLE
-/// RGBA8-Puffer dieses Moduls enden (Makrofarbe, Materialgewichte,
-/// Wasserfeld).
-///
-/// **Warum sie TOTAL ist und die alte Schreibweise es nicht war.**
-/// `UInt8(Double)` klemmt nicht, es BRICHT AB (Trap), sobald das Argument NaN
-/// oder ±∞ ist. Die vorgeschaltete Klemme fing das nicht: Swifts `min`/`max`
-/// sind als `y < x ? y : x` bzw. `y >= x ? y : x` definiert, geben bei einem
-/// NaN-Operanden also den ERSTEN zurück. Damit ist `max(NaN, 0)` wieder NaN
-/// und `min(NaN, 1)` ebenso — `UInt8(min(max(v, 0), 1) * 255)` war für NaN
-/// genau so tödlich wie `UInt8(v * 255)`.
-///
-/// Diese Asymmetrie ist der eigentliche Merksatz: **die Reihenfolge der
-/// Operanden entscheidet.** Die Rechen-Stufen davor schreiben durchweg die
-/// KONSTANTE zuerst (`min(1, …)`, `max(0, …)`) und wischen NaN damit beiläufig
-/// auf die Konstante weg; die Byte-Zeile schrieb den WERT zuerst und reichte
-/// ihn durch. Wer eine dieser Stufen umstellt, verliert diese unbeabsichtigte
-/// Absicherung — der letzte Schritt hält jetzt unabhängig davon.
-///
-/// Ein Abbruch des Spiels wäre die schlechtere Antwort als ein sichtbar
-/// falsches Pixel: NaN wird deshalb zu 0, ±∞ zu 0 bzw. 255.
-///
-/// ENDLICHE Werte in 0…1 schneidet sie ab wie die alte Schreibweise: Jedes Byte
-/// belegt `[b/255, (b+1)/255)` (Wächter: `RenderByteTests`).
+/// Ein 0…1-Wert als Byte, für alle RGBA8-Puffer dieses Moduls. Total, weil `UInt8(Double)`
+/// bei NaN und ±∞ abbricht: NaN wird 0, ±∞ wird 0 bzw. 255, ein falsches Pixel ist besser als
+/// ein Absturz. Jedes Byte belegt `[b/255, (b+1)/255)` (Wächter: `RenderByteTests`).
 @inline(__always)
 func byte01(_ value: Double) -> UInt8 {
     guard value > 0 else { return 0 }   // NaN fällt hier heraus
@@ -190,9 +137,7 @@ func bilinearGrid(_ field: [Double], _ gx: Double, _ gz: Double, n: Int) -> Doub
         if n == 1 && field.count >= 1 { return field[0] }
         return 0
     }
-    // Die Index-Klemme arbeitet auf Int-Gittergrenzen (0…n - 2) statt auf dem
-    // kontinuierlichen Einheitsintervall und bleibt daher bewusst eine Int-Klemme;
-    // nur die fraktionalen Interpolationsgewichte laufen über clamp01.
+    // Ganzzahl-Klemme auf 0…n−2, nur die Gewichte laufen über `clamp01`.
     let xi = min(max(Int(gx), 0), n - 2), yi = min(max(Int(gz), 0), n - 2)
     let fx = clamp01(gx - Double(xi)), fy = clamp01(gz - Double(yi))
     let k = yi * n + xi
@@ -215,22 +160,13 @@ func openWaterSurface(_ k: Int, h: [Double], wl: [Double], sea: Double) -> Doubl
     return nil
 }
 
-/// Knoten-Indizes eines Altarms mit `count` Knoten, die gemalt bzw. gestempelt
-/// werden — `nil` = der Altarm zählt nicht. EINE Auswahl für alle drei Leser
-/// (Raster-Wasserfeld, Altarm-Bänder, Gürtel-Material): sie müssen dieselben
-/// Schleifen meinen, sonst steht Wasser ohne Ried oder Ried ohne Wasser.
+/// Knoten-Indizes eines Altarms mit `count` Knoten, die gemalt bzw. gestempelt werden, `nil`
+/// = der Altarm zählt nicht. EINE Auswahl für Wasserfeld, Altarm-Bänder und Gürtel-Material:
+/// Sie müssen dieselben Schleifen meinen, sonst steht Wasser ohne Ried oder Ried ohne Wasser.
 ///
-/// Mindestlänge `WaterRender.oxbowMinimumNodes`; die Hals-Enden werden um
-/// `min(oxbowMaximumTrimmedNodes, max(1, count / 8))` Knoten getrimmt (die
-/// Cutoff-Enden liegen eng beieinander, beide breit gestempelt schlösse sich
-/// der Altarm zum Wasserring). Es bleiben mindestens drei Knoten. Der
-/// Alters-Fade gehört NICHT hierher: er gilt nur für das Wasser.
-///
-/// Vorher stand die Auswahl dreimal mit verschiedenen Wächtern (`first >
-/// last`, `last - first < 2`, `last - first >= 2`). Bei der Mindestlänge 20
-/// und höchstens 3 getrimmten Knoten bleiben immer mindestens 13 Knoten
-/// übrig, alle drei Wächter griffen also nie verschieden: das Verhalten ist
-/// bit-gleich (Wächter: `OxbowNodeRangeTests`).
+/// Die Hals-Enden werden getrimmt: Sie liegen eng beieinander, breit gestempelt schlösse sich
+/// der Altarm zum Wasserring. Der Alters-Fade gehört nicht hierher, er gilt nur für das
+/// Wasser. Wächter: `OxbowNodeRangeTests`.
 func oxbowNodeRange(count: Int) -> ClosedRange<Int>? {
     guard count >= WaterRender.oxbowMinimumNodes else { return nil }
     let trim = min(WaterRender.oxbowMaximumTrimmedNodes, max(1, count / 8))
@@ -239,17 +175,12 @@ func oxbowNodeRange(count: Int) -> ClosedRange<Int>? {
     return first...last
 }
 
-/// Knotenzahl eines Mäanderlaufs, die der Render zeichnet (Gremium 3,
-/// Befund 1, „gläserne Klingen"): der LETZTE Knoten eines Zubringers ist
-/// sein Anschluss im Hauptlauf (Seed 7, Jahr 20.000: 150 von 401 Läufen).
-/// Wandert der Zubringer, bleibt der Anschluss stehen, und das letzte Segment
-/// wird lang (bis 12 Zellen, Knotenabstand sonst ~1,5) und läuft schräg oder
-/// sogar zurück über den eigenen Lauf. Das Band faltete sich dort über sich
-/// selbst (Catmull-Rom überschwingt zusätzlich), das Wasserfeld stempelte
-/// den Saum als gerade Linie quer über die Wiese. Gezeichnet wird nur bis
-/// vor das erste Endsegment über `WaterRender.ribbonJunctionJumpCells`; den
-/// Rest übernimmt die Mündung (`mouthPath`) bzw. der Anschluss ans Band des
-/// Hauptlaufs entlang der D8-Kette (`RiverRibbonRenderer.joinPath`).
+/// Knotenzahl eines Mäanderlaufs, die der Render zeichnet. Der letzte Knoten eines Zubringers
+/// ist sein Anschluss im Hauptlauf. Wandert der Zubringer, bleibt der Anschluss stehen, das
+/// letzte Segment wird lang und läuft schräg oder zurück über den eigenen Lauf. Gezeichnet
+/// wird deshalb nur bis vor das erste Endsegment über `WaterRender.ribbonJunctionJumpCells`;
+/// den Rest übernimmt die Mündung (`mouthPath`) bzw. der Anschluss ans Band des Hauptlaufs
+/// (`RiverRibbonRenderer.joinPath`).
 func renderNodeCount(_ nodes: [MeanderNode]) -> Int {
     var m = nodes.count
     let limit = WaterRender.ribbonJunctionJumpCells * WaterRender.ribbonJunctionJumpCells
@@ -261,10 +192,9 @@ func renderNodeCount(_ nodes: [MeanderNode]) -> Int {
     return m
 }
 
-/// Knoten-Indizes `0..<count` ohne Haarnadeln (Gremium 3, Befund 3): ein
-/// innerer Knoten, an dem die Linie um mehr als `WaterRender.ribbonHairpinCos`
-/// wendet, fällt weg, so lange, bis keiner mehr wendet. Aus einem Z (vor,
-/// zurück, vor) wird so ein Lauf; Anfang und Ende bleiben.
+/// Knoten-Indizes `0..<count` ohne Haarnadeln: Ein innerer Knoten, an dem die Linie um mehr
+/// als `WaterRender.ribbonHairpinCos` wendet, fällt weg, bis keiner mehr wendet. Aus einem Z
+/// wird so ein Lauf; Anfang und Ende bleiben.
 func hairpinFreeIndices(_ nodes: [MeanderNode], count: Int) -> [Int] {
     var keep = Array(0..<min(count, nodes.count))
     var changed = true
@@ -300,16 +230,13 @@ func ribbonHalfWidthCells(_ q: Double, cfg: SimConfig) -> Double {
 /// in der Wasserfläche liegt. Leer = binnen `WaterRender.mouthSearchCells`
 /// kein Wasser.
 ///
-/// Wird von BEIDEN Pfaden gebraucht: die Geometrie baut daraus ihre
-/// Mündung, das Wasserfeld stempelt denselben Korridor als Saum (sonst
-/// malte das D8-Raster unter dem verlängerten Band eine zweite Fluss-Version).
+/// Beide Pfade brauchen ihn: Das Band baut daraus seine Mündung, das Wasserfeld stempelt
+/// denselben Korridor als Saum, sonst malte das D8-Raster darunter einen zweiten Fluss.
 ///
-/// MEER mit Richtung (`dirX`/`dirZ` = Tangente am Laufende): erreicht der
-/// Strahl geradeaus binnen `WaterRender.mouthRayLandCells` Zellen das Meer,
-/// läuft die Mündung auf ihm (`mouthRay`). Die D8-Kette setzte am Laufende
-/// unter 30–80° an, und am Knick verengte der Krümmungs-Deckel das Band an
-/// der Wasserlinie zur Spitze (Befund #174, „Flüsse erreichen das Meer
-/// nicht", gemessen in `docs/zielbild-measurements.md` § Delta, Mündung).
+/// Meer: Erreicht der Strahl in Laufrichtung (`dirX`/`dirZ`) binnen
+/// `WaterRender.mouthRayLandCells` Zellen das Meer, läuft die Mündung auf ihm (`mouthRay`).
+/// Die D8-Kette setzt am Laufende schräg an, und am Knick verengt der Krümmungs-Deckel das
+/// Band zur Spitze (`docs/zielbild-measurements.md` § Delta, Mündung).
 func mouthPath(_ terrain: Terrain, fromX: Double, fromZ: Double,
                dirX: Double = 0, dirZ: Double = 0) -> [(x: Double, z: Double, surface: Double?)] {
     let n = terrain.cfg.n
@@ -340,18 +267,13 @@ func mouthPath(_ terrain: Terrain, fromX: Double, fromZ: Double,
         }
     }
     guard path.contains(where: { $0.surface != nil }) else { return [] }
-    // Trockene Nachzügler abschneiden: die Kette kann nach der Wasserfläche
-    // wieder über eine Nehrung/Bank laufen. Ein Band, das dort endet, hätte
-    // die Wasserfläche zwar berührt, aber nicht IN ihr aufgehört — genau der
-    // Spalt, den die Mündungs-Verlängerung schließen soll.
+    // Trockene Nachzügler abschneiden (die Kette kann hinter dem Wasser über eine Nehrung
+    // laufen): Das Band muss IN der Wasserfläche enden.
     while let last = path.last, last.surface == nil { path.removeLast() }
-    // MEER (Befund #174, „Flüsse erreichen das Meer nicht"): Meereszellen haben
-    // keinen D8-Empfänger, die Kette endete an der ERSTEN Meereszelle. Das
-    // Band lief damit auf den letzten zwei Zellen VOR der Wasserlinie aus
-    // (Übergabe und Enden-Taper lagen auf dem Strand), und dort lag der Sand.
-    // Unter der opaken Ozean-Ebene ist das Band unsichtbar: es läuft geradeaus
-    // weiter (Richtung vom Laufende zur ersten Meereszelle), bis es
-    // `mouthSeaCells` Zellen im Meer liegt, und blendet erst dort aus.
+    // Meereszellen haben keinen D8-Empfänger, die Kette endet an der ersten. Das Band liefe
+    // damit schon auf dem Strand aus. Es läuft deshalb geradeaus weiter, bis es
+    // `mouthSeaCells` Zellen im Meer liegt, und blendet erst dort aus, unsichtbar unter der
+    // Meeresfläche.
     if let last = path.last, let surface = last.surface, surface <= sea {
         var dx = last.x - fromX, dz = last.z - fromZ
         let dl = (dx * dx + dz * dz).squareRoot()
