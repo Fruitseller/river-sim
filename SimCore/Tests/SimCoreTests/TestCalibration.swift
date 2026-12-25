@@ -303,3 +303,15 @@ func beltDetourLine(_ t: Terrain) -> RiverChannel {
     return t.meander.resampled(RiverChannel(nodes: pts, discharge: Array(repeating: 50_000, count: pts.count)),
                                config: t.cfg)
 }
+
+/// Salzpfannen-Bilanz eines Seeds nach 2000 Jahren: (Krustenzellen > 0.5, > 0.9, Becken).
+func playaBalance(_ config: SimConfig, _ seed: UInt32) -> (bed: Int, crusted: Int, basins: Int) {
+    let t = Terrain(config: config, seed: seed)
+    for _ in 0..<10 { t.step(dtYears: 200) }
+    var bed = 0, crusted = 0
+    for k in 0..<t.cfg.count where t.endorheicBasin[k] == .dryBed {
+        if t.saltCrust[k] > 0.5 { bed += 1 }
+        if t.saltCrust[k] > 0.9 { crusted += 1 }
+    }
+    return (bed, crusted, t.endorheicStats().basins)
+}

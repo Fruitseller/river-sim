@@ -332,21 +332,9 @@ final class Lithology: XCTestCase {
         var ref = c; ref.lithologyEnabled = false                  // derselbe Arm wie der #11-Wächter
         let seeds: [UInt32] = [1337, 42, 2024, 7]
 
-        /// Salzpfannen-Bilanz eines Seeds: (Krustenzellen > 0.5, > 0.9, Becken).
-        func playa(_ config: SimConfig, _ seed: UInt32) -> (bed: Int, crusted: Int, basins: Int) {
-            let t = Terrain(config: config, seed: seed)
-            for _ in 0..<10 { t.step(dtYears: 200) }
-            var bed = 0, crusted = 0
-            for k in 0..<t.cfg.count where t.endorheicBasin[k] == .dryBed {
-                if t.saltCrust[k] > 0.5 { bed += 1 }
-                if t.saltCrust[k] > 0.9 { crusted += 1 }
-            }
-            return (bed, crusted, t.endorheicStats().basins)
-        }
-
         var playaOn = 0, playaOff = 0
         for seed in seeds {
-            let on = playa(c, seed), off = playa(ref, seed)
+            let on = playaBalance(c, seed), off = playaBalance(ref, seed)
             print("[#12] Lithologie × #11 Seed \(seed) — an: Kruste>0.5 \(on.bed) / >0.9 \(on.crusted) "
                   + "/ Becken \(on.basins); aus: \(off.bed) / \(off.crusted) / \(off.basins)")
             if on.bed > 100 && on.crusted > 20 { playaOn += 1 }
