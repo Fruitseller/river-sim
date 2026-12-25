@@ -7,8 +7,8 @@ import XCTest
 /// setzt im 1000-Jahr-Takt alle Läufe zugleich neu. Neue Arme wachsen über
 /// `WaterRender.ribbonGrowYears` ein, verlassene versiegen über
 /// `WaterRender.ribbonGhostYears`, der Wald weicht ohne Wasser über
-/// `CanopyRender.retreatYears`. Messreihe: `TimelapseTransitionDiagnostic`
-/// und `docs/zielbild-measurements.md` § Übergänge im Zeitraffer.
+/// `CanopyRender.retreatYears`. Messreihe: `docs/zielbild-measurements.md`
+/// § Übergänge im Zeitraffer.
 final class TimelapseTransitionTests: XCTestCase {
 
     // MARK: Geburtsjahr der Knoten (Sim-Seite, nur Metadaten)

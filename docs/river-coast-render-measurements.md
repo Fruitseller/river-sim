@@ -9,6 +9,9 @@ RS_MEASURE=1 swift test -c release --package-path SimCore \
     --filter testRiverCoastRenderDiagnostic
 ```
 
+Messcode zuletzt: `git show 9b200936:SimCore/Tests/SimCoreTests/RiverCoastRender.swift`,
+für §E `CoastShape.swift` ebenda.
+
 Umfang dieses Pakets ist nur der von der Mäander-Physik unabhängige Teil von C:
 Tümpel-Teppich, Sedimentfahne, Strand und Felsküste. Die Bildpunkte 25, 27
 und 28 des Abnahmebogens nimmt der Projekteigner ab; hier stehen nur die

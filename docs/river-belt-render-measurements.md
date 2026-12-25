@@ -12,7 +12,7 @@ RS_MEASURE=1 swift test -c release --package-path SimCore \
     --filter "testBarAgeDiagnostic|testMainStemBandDiagnostic|testBeltRenderMapDiagnostic"
 ```
 
-(`SimCoreTests/RiverBeltRender.swift`; `RS_SEEDS`, `RS_YEARS`, `RS_OUT` für
+(Messcode zuletzt: `git show 9b200936:SimCore/Tests/SimCoreTests/RiverBeltRender.swift`; `RS_SEEDS`, `RS_YEARS`, `RS_OUT` für
 die Draufsicht-PPMs.)
 
 Physik unverändert: `simperf --hash` auf der Basis (`origin/t3/issue-174-b`)

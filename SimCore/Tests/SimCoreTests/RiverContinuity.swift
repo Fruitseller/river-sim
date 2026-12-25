@@ -4,10 +4,8 @@ import Foundation
 
 /// Durchgängigkeit des sichtbaren Wassers entlang der großen D8-Läufe
 /// (Befund des Eigners 2026-10-18: „der Fluss fließt durchgehend weiter, aber
-/// man sieht das Wasser nicht durchgehend"). Gemeinsam für den Wächter
-/// (`RiverContinuityTests`) und die Messreihe
-/// (`RiverContinuityDiagnostics`, `docs/zielbild-measurements.md`
-/// § Durchgehende Flüsse).
+/// man sieht das Wasser nicht durchgehend"). Wächter: `RiverContinuityTests`,
+/// Messreihe: `docs/zielbild-measurements.md` § Durchgehende Flüsse.
 struct RiverContinuity {
     /// Zellen eines großen D8-Laufs ohne sichtbares Wasser in 2 Zellen, mit
     /// sichtbarem Wasser stromauf UND stromab: das Wasser reißt mitten im

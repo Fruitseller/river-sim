@@ -88,7 +88,7 @@ final class RenderFrameTests: XCTestCase {
     /// des Frames, zerlegt in Ziel und Gedächtnis. Ein eigenes Gedächtnis mit
     /// dem Produktions-τ trifft `overlays.forestMask` Frame für Frame
     /// bit-gleich, und das Ziel zu lesen verändert die Frames nicht (Zwilling
-    /// ohne Abfrage). Darauf stützt sich `testCanopyChurnDiagnostic`.
+    /// ohne Abfrage).
     func testForestTargetAndMemoryReproduceTheFrameMask() {
         let terrain = agedWorld(renderConfig(n: 192), years: 4000)
         let probed = RenderState(), plain = RenderState()

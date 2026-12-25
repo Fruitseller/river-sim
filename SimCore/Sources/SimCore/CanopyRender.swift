@@ -24,8 +24,7 @@ public enum CanopyRender {
     /// mehr weg; der Ticket-Vorschlag reichte nach den Matrix-Bildern, Bestände
     /// stehen als Gruppen zwischen Wiesen. `clumpGain` 0,60 statt
     /// 0,45 änderte den Anteil um höchstens 0,6 Punkte und bleibt deshalb.
-    /// Tabelle: `docs/graphics-quality.md` § Wald und Wiese (#168), Messlauf
-    /// `testCanopyCoverageDiagnostic`.
+    /// Tabelle: `docs/graphics-quality.md` § Wald und Wiese (#168).
     ///
     /// Issue #174 (Großform): Kamm, Hügelland und Ebene statt einer Gratfläche
     /// bieten mehr bewachsbaren Boden; mit 0,35/0,55 stieg der Wald auf bis zu
@@ -35,8 +34,8 @@ public enum CanopyRender {
     /// „≤ ~22 %" (Abnahmepunkt 40 von #174); 0,45/0,65 hätte 10,4–19,6 %
     /// ergeben und die Hänge sichtbar ausgedünnt.
     ///
-    /// Look-Iteration 6 (Hill-Climber Problem 2, Seed 1337, Jahr 20.000,
-    /// Messlauf `testCanopyCoverageDiagnostic`-Bauart): Mit 0,40/0,60 stand
+    /// Look-Iteration 6 (Hill-Climber Problem 2, Seed 1337, Jahr 20.000): Mit
+    /// 0,40/0,60 stand
     /// Wald fast nur im Tiefland (Vegetation dort am Deckel 0,78, 18 % des
     /// Landes) als geschlossener Teppich; die Hänge tragen 0,1–0,3 und blieben
     /// Wiese, im Diorama war kaum Wald zu sehen. 0,15/0,45 mit `clumpGain`
@@ -186,7 +185,7 @@ public enum CanopyRender {
     /// Zeitkonstante in Sim-Jahren, mit der der Wald nachwächst, wo Wasser
     /// sich zurückgezogen hat. Kommt Wasser, ist er sofort weg.
     ///
-    /// Gemessen mit `testCanopyChurnDiagnostic` (Seed 1337, Jahr 100.000,
+    /// Gemessen (`docs/graphics-quality.md`; Seed 1337, Jahr 100.000,
     /// Schwellen nach #168, Maske alle 25 J., Bänder im Produktionsdeckel,
     /// Umkippen über 0,5 je 100-Jahr-Takt in % Land): τ = 0 (vor #167)
     /// 0,64 %, 300 J. 0,38 %, 500 J. 0,32 %, 800 J. 0,26 %, 1200 J. 0,23 %;

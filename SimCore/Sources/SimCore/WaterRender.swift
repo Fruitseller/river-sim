@@ -1224,7 +1224,7 @@ public enum WaterRender {
     /// war das GANZE Innere jeder Schlinge eine Sandfläche mit hellen
     /// Scroll-Ringen. Der Gürtel überstreicht in den ersten Jahrtausenden
     /// (3000 J. Einlauf + Laufzeit) große Teile der Aue; alles davon war
-    /// jünger als 3000 Jahre. GEMESSEN (`testBarSandExtentDiagnostic`, Sand
+    /// jünger als 3000 Jahre. GEMESSEN (Sand
     /// > 0,5, Seed 1337 / 42, Jahr 2300): 10.389 / 5.593 Zellen = 43 / 50 % der
     /// Bankfläche, 55 / 47 % davon 800–3000 Jahre alt, 33 / 38 % weiter als 1,5
     /// Kanalbreiten von der Zentrumslinie (bis 8 Breiten). Nachher (Jahr

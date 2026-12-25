@@ -440,13 +440,13 @@ die Tasten rechnen sie beim Drücken aus der laufenden Welt:
   dafür von 30 auf 20.
 
 Gleich bleiben Pitch (alle drei) und Distanz (Tal, Nah), Wächter
-`GraphicsMatrixTests.testCameraPresetsMatchTheMatrix`; die adaptive Rechnung
+damals `GraphicsMatrixTests.testCameraPresetsMatchTheMatrix`; die adaptive Rechnung
 misst `game/tests/ui_layout.gd` mit Godots eigener Projektion nach. Die
 adaptive Ansicht einer Welt zeigt `RS_CAMERA=diorama|valley|close`.
 
 ### Physikalische Baseline-Kennzahlen der Matrixwelten
 
-Gemessen mit dem headless SimCore-Harness (`GraphicsMatrixTests.testMatrixBaselineMetricsDiagnostic()`,
+Gemessen mit dem headless SimCore-Harness (Messcode zuletzt: `git show 9b200936:SimCore/Tests/SimCoreTests/GraphicsMatrixTests.swift`,
 Produktions-Grid $n = 720$, 112,48 m Weltbreite, $HSCALE = 24.0$):
 
 | Seed | Name | Stadium | max_y | Relief (p95-med) | See-Zellen | Ozean-Zellen | Schnee-Zellen | Wald-Zellen | Kanal-Knoten |
@@ -843,7 +843,7 @@ Studie keinen Hebel mehr.
   Krone zurück, wandernde Mäander hinterlassen einen offenen Auengürtel.
   Pinsel, Neugenerieren und Laden setzen das Gedächtnis zurück
   (`TerrainChange.edited`/`.replaced`). Messlauf
-  `testCanopyChurnDiagnostic` (Seed 1337, Jahr 100.000, Schwellen nach
+  `testCanopyChurnDiagnostic` (`CanopyCoverage.swift` in `9b200936`; Seed 1337, Jahr 100.000, Schwellen nach
   #168, Maske alle 25 J.), Anteil der Landfläche, deren Wald je
   100-Jahr-Takt über 0,5 kippt:
 
@@ -1033,8 +1033,8 @@ Welten bis 43 % des Landes.
 - **Physik unverändert:** Die Änderung liegt in Render-Vertrag und Shader
   (`CanopyRender`, `CanopyUniforms`, `terrain.gdshader`), kein Sim-Code.
 
-Waldanteil über die Matrix-Seeds, Produktions-Config (`RS_MEASURE=1 … --filter
-testCanopyCoverageDiagnostic`). Wald = Waldmaske ≥ 0,5; Wiese = Vegetation
+Waldanteil über die Matrix-Seeds, Produktions-Config (Messcode zuletzt:
+`git show 9b200936:SimCore/Tests/SimCoreTests/CanopyCoverage.swift`). Wald = Waldmaske ≥ 0,5; Wiese = Vegetation
 ≥ 0,14 ohne Wald (die alte Wald-Schwelle, vergleichbar mit der Ticket-Tabelle;
 der Shader tönt schon ab 0,08 leicht grün); Prozent der Landzellen:
 
@@ -1376,7 +1376,7 @@ Anknüpfungspunkt Paket B: der A-Kanal von `covers` (Talboden) nimmt alte Bänke
 (`barAge`) als zweite Quelle auf (`max`), sobald das Feld existiert; die Stelle
 ist in `TerrainColorRenderer` markiert.
 
-**Flächenanteile** (`testMaterialCoverageDiagnostic`, Produktions-Config,
+**Flächenanteile** (Messcode zuletzt: `git show 9b200936:SimCore/Tests/SimCoreTests/MaterialCoverage.swift`; Produktions-Config,
 % der Landzellen; „vorher" ist der Stand vor #174 D, im Messlauf als
 `LegacyTerrainColor` mitgerechnet):
 

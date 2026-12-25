@@ -338,6 +338,24 @@ final class CoastMaterialTests: XCTestCase {
         XCTAssertGreaterThan(bayMean, headMean + 0.5, "Buchten tragen breiteren Strand als Landzungen")
     }
 
+    /// Größen der 8er-Komponenten von `cells`, absteigend.
+    private static func components(_ cells: [Int], n: Int) -> [Int] {
+        var inSet = Set(cells), sizes: [Int] = []
+        while let s = inSet.first {
+            var stack = [s]; inSet.remove(s); var c = 0
+            while let k = stack.popLast() {
+                c += 1
+                let i = k % n, j = k / n
+                for dj in -1...1 { for di in -1...1 where di != 0 || dj != 0 {
+                    let nb = (j + dj) * n + i + di
+                    if inSet.remove(nb) != nil { stack.append(nb) }
+                } }
+            }
+            sizes.append(c)
+        }
+        return sizes.sorted(by: >)
+    }
+
     /// Strand ist unterbrochen und wechselt die Breite: ein Ring in EINEM Stück
     /// und gleicher Breite war der Befund.
     func testBeachWidthVariesAndTheBeachIsInterrupted() {
@@ -351,7 +369,7 @@ final class CoastMaterialTests: XCTestCase {
         let sandy = coast.filter { shore.beachWidth[$0] >= 1 }
         XCTAssertGreaterThan(Double(sandy.count) / Double(coast.count), 0.15, "es gibt Strände")
         XCTAssertLessThan(Double(sandy.count) / Double(coast.count), 0.85, "und Küste ohne Strand")
-        XCTAssertGreaterThanOrEqual(CoastShapeTests.components(sandy, n: n).count, 3,
+        XCTAssertGreaterThanOrEqual(Self.components(sandy, n: n).count, 3,
                                     "mehrere getrennte Strandabschnitte")
     }
 

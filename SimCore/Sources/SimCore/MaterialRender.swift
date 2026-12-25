@@ -16,8 +16,7 @@
 /// Bild sieht.
 ///
 /// Wächter: `SimCoreTests/MaterialTests.swift`; Flächenanteile auf den
-/// Matrix-Welten: `testMaterialCoverageDiagnostic`
-/// (`docs/graphics-quality.md` § Material, Schnee, Wolken).
+/// Matrix-Welten: `docs/graphics-quality.md` § Material, Schnee, Wolken.
 public enum MaterialRender {
 
     // MARK: Fels (G-Kanal von `surfaces`)
@@ -25,7 +24,7 @@ public enum MaterialRender {
     /// Weltsteigung, ab der Fels durchbricht, und ab der er die Zelle deckt
     /// (1,50 ≈ 56°, 2,60 ≈ 69°). Die Matrix-Welten sind steil (Median der
     /// Weltsteigung 0,9–1,3, p90 2,2–2,8); so trifft der Fels die steilsten
-    /// 13–24 % des Landes (`testMaterialCoverageDiagnostic`). Mit 0,70/1,20
+    /// 13–24 % des Landes. Mit 0,70/1,20
     /// waren es 52–63 %, und der Wald fiel auf ein Viertel. Vor #174 setzte
     /// der Fels erst bei `macroSlope` 0,004 ein und lag UNTER der Vegetation,
     /// die bis fast in die Senkrechte gewichtet war: unter 1,5 % des Landes
@@ -166,7 +165,8 @@ public enum MaterialRender {
     /// saftig statt des Hangtons. Zweite Quelle (Maximum): die Aue, also
     /// Bänke, deren Sand-Fenster vorbei ist (`Terrain.barAge` über
     /// `WaterRender.barSandYearsLo/Hi`, ohne Steigungs- und Höhentor: der
-    /// Gürtel liegt zu 83–97 % über `coniferLow`, s. `testBarMeadowDiagnostic`).
+    /// Gürtel liegt zu 83–97 % über `coniferLow`,
+    /// `docs/river-belt-render-measurements.md`).
     public static let valleySlopeLo = 0.10
     public static let valleySlopeHi = 0.30
 }
