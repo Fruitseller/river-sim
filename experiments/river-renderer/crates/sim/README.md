@@ -93,7 +93,7 @@ Lauf (2026-12-22). Links M4 Max mit 16 Threads ohne Last, rechts eine Linux-VM m
 | --- | ---: | ---: | ---: | ---: |
 | Sim-Schritt, 200 Jahre (Vergleichsmaß) | 79 | 78–102 | 213 | 200–270 |
 | schnelles Paket: Höhe kopieren | 0,3 | 0,3–0,5 | 0,8 | 0,7–2,0 |
-| Frame-Felder in Swift (`prepare_frame`), seit #408 46 statt 76 (`docs/perf-measurements.md` § XXII) | 76 | 72–77 | 246 | 205–275 |
+| Frame-Felder in Swift (`prepare_frame`) | 76 | 72–77 | 246 | 205–275 |
 | alle Felder kopieren, `from_parts` mit Seespiegel | 22,7 | 22,3–26,0 | nicht gemessen | – |
 | davon `sim_flowWeight` (rechnet `computeRain` und stellt die Welt zurück) | 1,3 | 1,2–1,4 | 4,5 | 3,9–9,9 |
 | Gerinne allein (`channel::fields`) | 915 | 903–941 | 4558 | 4224–4689 |
@@ -101,6 +101,9 @@ Lauf (2026-12-22). Links M4 Max mit 16 Threads ohne Last, rechts eine Linux-VM m
 | beide zusammen, Flüsse und Auengeschichte einmal gerechnet | 1185 | 1167–1194 | 5373 | 5158–5891 |
 | Synthese-Vorbereitung (`synth::Prepared`) | 144 | 143–147 | 414 | 375–430 |
 | Wind (`wind::flow`) | 12 | 11–12 | 26 | 25–40 |
+
+Die Frame-Felder sind seit #408 schneller, auf dem M4 Max 46 statt 76 ms (`docs/perf-measurements.md` § XXII). Auf der
+VM ist das nicht nachgemessen.
 
 Der Seespiegel (`Scene::hold_water`) kam später dazu: alt und neu im Wechsel, je drei Prozesse zu 7 Läufen (M4 Max,
 2026-12-23), `from_parts` 7,2 → 22,7 ms nach 200 Jahren, in jedem der drei Paare gleich. Die Zeit
