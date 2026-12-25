@@ -324,10 +324,9 @@ public final class Terrain {
     /// Sedimentfracht in Transit (transport-limitiert bzw. `braidPass`). Nach
     /// `braidPass` steht hier je aktiver Zelle die angekommene Fracht `qin` des
     /// Schritts; belieferte Sill-Nachbarn gedeckelter Becken, die Pass 2 vorab
-    /// ablagert, stehen auf 0. Lesbar (nur `internal`) für den Messlauf
-    /// `testBraidReachDiagnostic` (Issue #304). Reiner Arbeitspuffer der
-    /// beiden Pässe, kein Zustand.
-    private(set) var qs: [Double]
+    /// ablagert, stehen auf 0. Reiner Arbeitspuffer der beiden Pässe, kein
+    /// Zustand.
+    private var qs: [Double]
     /// Zellen unter einer Mäander-Zentrumslinie (M3-Maske). Reconciliation-Maske für
     /// BEIDE Erosionspfade: `transportLimited` (Grid) und `Hydraulic.erode` (Droplet).
     private(set) var isChannel: [Bool]
@@ -3511,10 +3510,6 @@ public final class Terrain {
     /// Der explizite laterale Sediment-Term aus M&P entfällt bewusst: die radiale
     /// MFD-Verteilung (bis 8 tiefere Nachbarn) übernimmt die Quer-Streuung —
     /// Bänke entstehen nachweislich (testBraidingBuildsBars).
-    ///
-    /// Gate und Scour-Deckel stehen als benannte Konstanten
-    /// (`braidShallowDepth`, `braidScourFraction`), damit der Messlauf
-    /// `testBraidReachDiagnostic` (#304) dieselben Zahlen liest statt Kopien.
     func braidPass(dt: Double) {
         let cellArea = cfg.cellSize * cfg.cellSize
         // cellSize 0 (keine definierte Schrittweite): keine Kapazität ohne Zellfläche,

@@ -146,18 +146,6 @@ enum RiverPattern {
         /// S / S_LW; über 1 sagt Leopold-Wolman „verzweigt".
         var lwIndex = 0.0
         var observed = Pattern.straight
-        /// Halbe gemalte Kanalbreite in Zellen (`ribbonHalfWidthCells`).
-        var halfWidthCells = 0.0
-        /// Abgetastete Querschnitte (je zweite Abschnittszelle): Gitterzellen
-        /// von −`sectionReach` bis +`sectionReach` in halben Zellen um die
-        /// D8-Zelle, dieselben Punkte, die das Faden-Kriterium liest. Für den
-        /// Braid-Messlauf (Issue #304, `BraidReach.swift`).
-        var sections: [[Int]] = []
-        /// Die D8-Abschnittszelle je Querschnitt (`path[i]`), aus deren
-        /// Abfluss das Faden-Kriterium `qRef` liest; parallel zu `sections`.
-        var sectionCenters: [Int] = []
-        /// Halbe Querschnittslänge in Zellen (±4 Halbbreiten, mindestens 4).
-        var sectionReach = 0.0
         var predictedBraidedOmega: Bool { omega > RiverPattern.omegaBraidThreshold }
         var predictedBraidedLW: Bool { lwIndex > 1 }
     }
@@ -270,8 +258,6 @@ enum RiverPattern {
                 let bank = max(1.5, halfW + 1)
                 let reachR = max(4.0, 4 * halfW)
                 let barHeight = barMinDepths * t.cfg.meanderBeltDepthPerWidth * 2 * halfW * cs
-                r.halfWidthCells = halfW
-                r.sectionReach = reachR
                 var depths: [Double] = [], veg = 0.0, vegN = 0, threads = 0, rawThreads = 0, courseThreads = 0, sections = 0
                 for i in stride(from: 0, to: c, by: 2) {
                     let a = path[max(0, i - 3)], b = path[min(c - 1, i + 3)]
@@ -332,8 +318,6 @@ enum RiverPattern {
                     // schon über D8 `qRef`, ist sie ein anderer Lauf: ein
                     // Zubringer kurz vor dem Zusammenfluss, ein Nachbarlauf im
                     // Fenster oder eine zweite Schlinge desselben Laufs.
-                    r.sections.append(stride(from: -reachR, through: reachR + 1e-9, by: 0.5).map { cellAt($0) })
-                    r.sectionCenters.append(path[i])
                     let own = scan { k, d in t.area[k] < qRef || abs(d) <= halfW + 1 }
                     var barred = 1
                     for g in own.gapTop.indices

@@ -281,7 +281,8 @@ RS_MEASURE=1 swift test -c release --package-path SimCore \
     --filter testBraidReachDiagnostic
 ```
 
-Code: `SimCore/Tests/SimCoreTests/BraidReach.swift`. Welten und Abschnitte wie
+Messcode zuletzt: `git show 9b200936:SimCore/Tests/SimCoreTests/BraidReach.swift`. Seitdem ist
+`qs` wieder `private`. Welten und Abschnitte wie
 `testRiverPatternDiagnostic` (dieselbe `RiverPattern.survey`), gemessen wird
 jeweils der letzte 1000-Jahr-Schritt vor dem Messjahr. `RS_BRAID_DT` setzt die
 Länge dieses Schritts, `RS_SEED`/`RS_YEARS` wie oben. Laufzeit auf dem Mac
