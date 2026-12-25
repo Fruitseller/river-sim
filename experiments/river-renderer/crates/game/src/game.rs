@@ -1225,7 +1225,7 @@ impl Game {
         let middle = Vec2::new(self.size[0] as f32, self.size[1] as f32) * 0.5;
         let sized = if self.sizing { self.ray(middle).and_then(|r| self.hit(r)) } else { None };
         let pointer = sized.or(if aiming { self.pointer() } else { None });
-        let held = self.held();
+        let (held, tool) = (self.held(), self.effective());
         let s = self.shown.as_mut().expect("eben geprüft");
 
         // Scharf ist der Pinsel, sonst die Bildmitte; die Schärfe gleitet nach.
@@ -1284,7 +1284,6 @@ impl Game {
         if let Some(p) = pointer.filter(|_| self.show_rim) {
             let scene = s.renderer.scene();
             let w = &scene.manifest.world;
-            let tool = tools::effective(self.tool, self.invert, self.camera.flying());
             let grid = |at: Vec2| (at - Vec2::from(w.grid_origin)) / w.cell;
             // Unter dem Gletscher bewegt kein Werkzeug das Bett (`Terrain.underIce`).
             let ice = scene.buffers.get("sim_ice").map_or(&[][..], |b| &b.bytes);
