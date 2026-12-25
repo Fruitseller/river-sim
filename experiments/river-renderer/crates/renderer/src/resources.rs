@@ -33,14 +33,18 @@ pub fn cache() -> PathBuf {
     cache_in(|name| std::env::var_os(name).filter(|v| !v.is_empty()))
 }
 
-/// Protokoll der Bildzeiten (`RR_LOG` = Datei).
-pub fn log_file() -> PathBuf {
-    if let Some(file) = std::env::var_os("RR_LOG").filter(|v| !v.is_empty()) {
-        return file.into();
-    }
-    match std::env::var_os("HOME") {
-        Some(home) if cfg!(target_os = "macos") => Path::new(&home).join("Library/Logs/RiverSim/frames.log"),
-        _ => cache().join("logs/frames.log"),
+/// Protokoll der Bildzeiten (`RR_LOG` = Datei). Ein Ablauf ohne Fenster schreibt es zu seinen Bildern nach `out`: In dem
+/// des Spielers schöbe er dessen Sitzungen hinaus.
+pub fn log_file(out: Option<&Path>) -> PathBuf {
+    log_in(|name| std::env::var_os(name).filter(|v| !v.is_empty()), out)
+}
+
+fn log_in(var: impl Fn(&str) -> Option<OsString>, out: Option<&Path>) -> PathBuf {
+    match (var("RR_LOG"), out, var("HOME")) {
+        (Some(file), ..) => file.into(),
+        (_, Some(out), _) => out.join("frames.log"),
+        (.., Some(home)) if cfg!(target_os = "macos") => Path::new(&home).join("Library/Logs/RiverSim/frames.log"),
+        _ => cache_in(var).join("logs/frames.log"),
     }
 }
 
@@ -100,6 +104,17 @@ mod tests {
         let sub = if cfg!(target_os = "macos") { "Library/Caches" } else { ".cache" };
         assert_eq!(cache_in(home), Path::new("/heim").join(sub).join(APP_ID));
         assert_eq!(cache_in(|_| Some("/eigener".into())), Path::new("/eigener"));
+    }
+
+    /// Nur Sitzungen im Fenster stehen im Protokoll des Spielers.
+    #[test]
+    fn a_run_without_a_window_keeps_its_own_log() {
+        let home = |name: &str| (name == "HOME").then(|| "/heim".into());
+        let out = Some(Path::new("/bilder"));
+        assert!(log_in(home, None).starts_with("/heim"));
+        assert_eq!(log_in(home, out), Path::new("/bilder/frames.log"));
+        let set = |name: &str| (name == "RR_LOG").then(|| "/eigenes.log".into());
+        assert_eq!([log_in(set, None), log_in(set, out)], [Path::new("/eigenes.log"); 2]);
     }
 
     /// Im Checkout finden alle drei Lese-Ordner ihre Dateien.

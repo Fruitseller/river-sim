@@ -350,8 +350,8 @@ hält sie nicht auf.
 
 ## Hänger-Protokoll
 
-`~/Library/Logs/RiverSim/frames.log` (`RR_LOG` = andere Datei), ab 1 MiB beginnt eine neue,
-die vorige bleibt als `frames.1.log`. Ein eigener Thread schreibt es und auch alles, was das laufende
+`~/Library/Logs/RiverSim/frames.log`, mit `--out` stattdessen im Ordner der Bilder (`RR_LOG` = andere
+Datei). Ab 1 MiB beginnt eine neue, die vorige bleibt als `frames.1.log`. Ein eigener Thread schreibt es und auch alles, was das laufende
 Spiel nach stderr meldet, nur GPU-Fehler meldet der Renderer selbst. Bauen andere Programme nebenher,
 hielt eine einzige Zeile ihren Aufrufer bis zu 146 ms fest (M4 Max, 25.12.2026), im Bildtakt war das
 ein Hänger. Zeilen:

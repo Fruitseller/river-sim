@@ -102,7 +102,7 @@ Bedienung (im Spiel: H)
   B                 Pinselring zeigen/verbergen       I          Zwischenbilder an/aus (experimentell)
 Spielstand: ein Platz im Datenordner des Systems (RR_SAVES = anderer Ordner), daneben
             bis zu sieben Sicherungen, die das Spiel selbst schreibt (Menü Zeitsprung)
-Protokoll der Bildzeiten: ~/Library/Logs/RiverSim/frames.log (RR_LOG)";
+Protokoll der Bildzeiten: ~/Library/Logs/RiverSim/frames.log, mit --out im Ordner der Bilder (RR_LOG = andere Datei)";
 
 /// Ein Prüfablauf gibt auf, wenn ihn so lange niemand sehen kann: Was macOS dann misst, ist
 /// gedrosselt.
@@ -314,7 +314,7 @@ impl Options {
         size: [u32; 2],
         scale: f32,
     ) -> Game {
-        let mut journal = Journal::open(renderer::resources::log_file());
+        let mut journal = Journal::open(renderer::resources::log_file(self.out.as_deref()));
         journal.write(&format!(
             "START {} | Fenster {}×{} | {} | {}",
             gpu.describe(),

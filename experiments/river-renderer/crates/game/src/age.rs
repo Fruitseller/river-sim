@@ -72,7 +72,7 @@ impl Age {
     /// keinen zweiten Lauf.
     pub fn close(&mut self, journal: &mut Journal) {
         self.tell(journal);
-        let path = renderer::resources::log_file().with_extension("schirm.csv");
+        let path = renderer::resources::log_file(None).with_extension("schirm.csv");
         let line = match std::fs::write(&path, self.shown.csv()) {
             Ok(()) => format!("Bilder am Schirm: {}", path.display()),
             Err(e) => format!("{} nicht schreibbar: {e}", path.display()),
