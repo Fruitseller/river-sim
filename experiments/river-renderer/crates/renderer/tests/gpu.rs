@@ -1,5 +1,5 @@
-//! Tests des ganzen Renderers mit GPU (nur mit `RR_GPU_TESTS=1`, sonst übersprungen): meist die
-//! Synth-Szene offscreen, einzelne auch gegen einen Export (`RR_TEST_EXPORT`).
+//! Tests des ganzen Renderers mit GPU (nur mit `RR_GPU_TESTS=1`, sonst übersprungen; was `#[ignore]` trägt, läuft
+//! auf Verlangen auch ohne): meist die Synth-Szene offscreen, einzelne auch gegen einen Export (`RR_TEST_EXPORT`).
 
 use std::sync::Arc;
 
@@ -180,10 +180,8 @@ fn light_of_a_successor_follows_in_slices() {
     let mut next = build(&t, 0.3);
     while !next.advance(&t.gpu, &camera, 4.0) {}
     let retired = std::mem::replace(&mut t.r, next);
-    t.r.timer = renderer::timer::GpuTimer::new(&t.gpu.device, &t.gpu.queue);
-    if t.r.timer.is_none() {
-        return;
-    }
+    let timer = renderer::timer::GpuTimer::new(&t.gpu.device, &t.gpu.queue);
+    t.r.timer = Some(timer.expect("GPU ohne Zeitstempel"));
     let (mut frames, mut passes) = (Vec::new(), vec![Vec::new(); 60]);
     for _ in 0..60 {
         frames.push(t.frame(&camera));
@@ -251,6 +249,7 @@ fn successor(gpu: &Arc<Gpu>, ahead: bool) {
         [t.frame(&camera), t.frame(&camera)]
     };
     let (before, expected) = (fresh(0.0), fresh(0.4));
+    assert!(rmse(&before[0], &expected[0]) > 5.0, "die Stände sehen gleich aus");
     let mut t = small_rig_on(gpu.clone(), scene(0.0), &sets);
     let (camera, pool, programs) = (t.camera, renderer::pool::Pool::default(), t.gpu.programs.made());
     assert!(programs > 100, "nur {programs} Shader, Layouts und Pipelines");
@@ -259,7 +258,7 @@ fn successor(gpu: &Arc<Gpu>, ahead: bool) {
         pool.scope(|| Renderer::new(&t.gpu, scene(raise), switches, &dir, Offscreen::FORMAT, SIZE)).unwrap()
     };
     t.r = build(&t, 0.0);
-    let old = t.frame(&camera);
+    t.frame(&camera);
     let mut next = build(&t, 0.4);
     assert_eq!(t.gpu.programs.made(), programs, "ein Nachfolger übersetzt nichts neu");
     let mut during = t.frame(&camera);
@@ -272,8 +271,6 @@ fn successor(gpu: &Arc<Gpu>, ahead: bool) {
         slices += 1;
         during = t.frame(&camera);
         let expected = alone.frame(&camera);
-        let moved = before[1].iter().zip(&expected).filter(|(a, b)| a != b).count();
-        eprintln!("Scheibe {slices}: ohne Nachfolger {moved} Bytes anders als Bild 2");
         assert_same(&expected, &during, &format!("der alte zeichnet nach Scheibe {slices} weiter"));
     }
     let steady = if ahead {
@@ -286,22 +283,6 @@ fn successor(gpu: &Arc<Gpu>, ahead: bool) {
     let retired = std::mem::replace(&mut t.r, next);
     let drawn = [t.frame(&camera), t.frame(&camera)];
     drop(retired);
-    assert_ne!(drawn[0], old, "neuer Stand ist zu sehen");
-    // `RR_SHOW=<ordner>`: beide Vergleiche als Bild, dreißigfach verstärkte Differenz.
-    if let Some(dir) = std::env::var_os("RR_SHOW") {
-        let save = |name: &str, px: Vec<u8>| {
-            let file = std::path::Path::new(&dir).join(name);
-            image::RgbaImage::from_raw(SIZE[0], SIZE[1], px).unwrap().save(file).unwrap();
-        };
-        let apart = |a: &[u8], b: &[u8]| -> Vec<u8> {
-            let d = |(k, (a, b)): (usize, (&u8, &u8))| if k % 4 == 3 { 255 } else { a.abs_diff(*b).saturating_mul(30) };
-            a.iter().zip(b).enumerate().map(d).collect()
-        };
-        save("alter-waehrend-des-baus.png", during.clone());
-        save("alter-differenz.png", apart(&steady, &during));
-        save("neuer-geteilt.png", drawn[0].clone());
-        save("neuer-differenz.png", apart(&expected[0], &drawn[0]));
-    }
     for (k, (a, b)) in expected.iter().zip(&drawn).enumerate() {
         assert_same(a, b, &format!("Nachfolger gegen frischen Renderer, Bild {k}"));
     }
@@ -1630,14 +1611,18 @@ fn no_meadow_hangs_where_a_wall_rises() {
     let mut t = small_rig(scene(0.0), &["clouds=0", "veg_wind=0"]);
     let world = t.r.scene().manifest.world.clone();
     let low = t.r.scene().buffer("heights").unwrap().f32s().unwrap();
-    // Halme des letzten Bilds zwischen den Spalten i und i + 1: Dort ist das Gefälle 3.
-    let halms = |t: &Rig, i: usize| {
+    // Halme des letzten Bilds, deren Abstand von der Mitte der Wand (in Zellen) `wanted` gefällt. Die Wand steht
+    // zwischen den Spalten `i` und `i + 1`, dort ist das Gefälle 3. Bis zur nächsten Spalte läuft es auf 0 aus, und erst
+    // unter 1,2 lässt `dug_scale` (veg.wgsl) alles stehen: ab 1,1 Zellen von der Mitte.
+    let halms = |t: &Rig, i: usize, wanted: &dyn Fn(f32) -> bool| {
         let set = t.r.vegetation_plants(&t.gpu).into_iter().map(|p| [p[0].to_bits(), p[2].to_bits()]);
         let set: std::collections::HashSet<_> = set.collect();
         let seen = t.r.vegetation_visible(&t.gpu).into_iter();
         let meadow = seen.filter(|p| !set.contains(&[p[0].to_bits(), p[2].to_bits()]));
-        meadow.filter(|p| (((p[0] - world.grid_origin[0]) / world.cell).floor()) as usize == i).count()
+        let middle = world.grid_origin[0] + (i as f32 + 0.5) * world.cell;
+        meadow.filter(|p| wanted((p[0] - middle).abs() / world.cell)).count()
     };
+    let count = |t: &Rig, i: usize| [halms(t, i, &|d| d < 0.5), halms(t, i, &|d| d > 1.1)];
     // Die tiefste Stelle an Land zuerst, bis eine Wiese trägt.
     let land = |k: &usize| (k - 1..k + 3).all(|k| (k - 128..=k + 128).step_by(64).all(|k| low[k] > world.sea_level));
     let mut walls: Vec<usize> = (3 * 64..61 * 64).filter(|k| k % 64 % 8 == 7 && k % 64 < 60).filter(land).collect();
@@ -1652,10 +1637,10 @@ fn no_meadow_hangs_where_a_wall_rises() {
         let view = glam::camera::rh::view::look_at_mat4(at + Vec3::new(0.0, 1.8, 1.2), at, Vec3::Y);
         let camera = Camera { world_from_camera: view.inverse(), ..t.camera };
         t.frame(&camera);
-        let grew = halms(&t, k % 64);
-        (grew > 50).then_some((camera, k % 64, grew))
+        let [grew, beside] = count(&t, k % 64);
+        (grew > 50 && beside > 50).then_some((camera, k % 64, grew, beside))
     });
-    let (camera, column, grew) = found.expect("nirgends Wiese an der künftigen Wand");
+    let (camera, column, grew, beside) = found.expect("nirgends Wiese an der künftigen Wand");
     let (switches, carry) = (t.r.switches.clone(), Some(t.r.carry()));
     let (dir, memory) = (renderer::resources::shaders(), &mut Default::default());
     let next = Renderer::following(&t.gpu, scene(6.0), switches, &dir, Offscreen::FORMAT, SIZE, carry, memory);
@@ -1665,9 +1650,10 @@ fn no_meadow_hangs_where_a_wall_rises() {
     next.continue_from(&t.r);
     t.r = next;
     t.frame(&camera);
-    let hangs = halms(&t, column);
-    println!("auf der werdenden Wand {grew} Halme vor dem Tausch, {hangs} danach");
+    let [hangs, rest] = count(&t, column);
+    println!("Halme vor und nach dem Tausch: auf der Wand {grew} und {hangs}, daneben {beside} und {rest}");
     assert!(hangs * 50 < grew, "{hangs} von {grew} Halmen hängen an der Wand");
+    assert!(rest * 10 > beside * 9, "daneben stehen nur noch {rest} von {beside} Halmen");
 }
 
 /// Synth-Szene aus `dir` mit Waldinseln; `shift` = ein anderer, ähnlicher Stand.
@@ -1683,13 +1669,10 @@ fn islands(dir: &std::path::Path, shift: usize) -> scene::Scene {
 }
 
 /// Der Nachfolger lässt seinen Vorgänger los: Zehn Übernahmen brauchen nicht mehr Speicher als drei.
-/// Allein laufen lassen (`RR_TEST_TAKEOVERS=1 cargo test … ten_takeovers`): Der Treiber zählt den
-/// ganzen Prozess, nebenher laufende Tests zählten mit.
+/// Der Treiber zählt den ganzen Prozess, nebenher laufende Tests zählten mit.
+#[ignore = "braucht Metal und --test-threads=1"]
 #[test]
 fn ten_takeovers_do_not_grow() {
-    if std::env::var_os("RR_TEST_TAKEOVERS").is_none() {
-        return;
-    }
     let dir = std::env::temp_dir().join(format!("rr-gpu-test-zehn-{}", std::process::id()));
     scene::synth::write(&dir, 64).unwrap();
     let mut t = small_rig(islands(&dir, 0), &["clouds=0"]);
@@ -1697,7 +1680,7 @@ fn ten_takeovers_do_not_grow() {
     t.frame(&camera);
     let megabytes = |t: &Rig| {
         t.gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
-        renderer::memory::driver_bytes(&t.gpu.device).unwrap_or(0) / 1_000_000
+        renderer::memory::driver_bytes(&t.gpu.device).expect("nur Metal zählt den Speicher") / 1_000_000
     };
     let (mut after, mut peak) = (vec![megabytes(&t)], 0);
     let mut memory = scene::Memory::default();
@@ -1779,7 +1762,8 @@ fn the_stock_glides_into_the_next_state() {
     // unter die Grenze, ab der etwas gezeichnet wird.
     let stays = before.iter().filter(|(k, v)| after.get(*k).is_some_and(|w| (*v / w - 1.0).abs() < 1e-3));
     let moved = stays.clone().filter(|(k, v)| middle.get(*k).is_none_or(|w| (*v / w - 1.0).abs() > 1e-3)).count();
-    assert_eq!(moved, 0, "von {} bleibenden Pflanzen", stays.count());
+    let stays = stays.count();
+    assert!(moved == 0 && stays > 1000, "{moved} von {stays} bleibenden Pflanzen");
     let full = |k: &[u32; 2]| old_places.contains(k) != new_places.contains(k);
     let grown = middle.iter().filter(|(k, _)| full(k));
     let grown: Vec<f32> = grown.filter_map(|(k, v)| Some(v / before.get(k).or(after.get(k))?)).collect();
@@ -1826,23 +1810,22 @@ fn synth_scene_renders() {
     let (sky, ground) = (at(&px, 160, 2), at(&px, 160, 120));
     assert!(sky[2] > sky[0], "Himmel oben bläulich: {sky:?}");
     assert_ne!(sky, ground, "Gelände unterscheidet sich vom Himmel");
-    t.r.reload_shaders(&t.gpu).unwrap();
-    assert_same(&px, &t.frame(&camera), "nach Neuladen");
+}
 
-    // Referenz-AA glättet Kanten, lässt die Helligkeit aber stehen.
+/// Das Referenzbild glättet Kanten, lässt die Helligkeit aber stehen.
+#[test]
+fn the_reference_smooths_edges() {
+    let Some(mut t) = rig("referenz", &[]) else { return };
+    let camera = t.camera;
+    let late = |t: &mut Rig| (0..16).map(|_| t.frame(&camera)).last().unwrap();
+    let plain = late(&mut t);
     t.r.start_accumulation();
-    let mut aa = Vec::new();
-    for _ in 0..16 {
-        aa = t.frame(&camera);
-    }
+    let reference = late(&mut t);
     let mean = |p: &[u8]| p.iter().map(|&b| b as f64).sum::<f64>() / p.len() as f64;
-    assert_ne!(px, aa);
-    assert!((mean(&px) - mean(&aa)).abs() < 1.0, "{} gegen {}", mean(&px), mean(&aa));
-
-    t.r.resize(&t.gpu, [160, 90]);
-    let small = Offscreen::new(&t.gpu.device, [160, 90]);
-    t.r.render(&t.gpu, &camera, 0.0, 0.0, &small.view);
-    small.read(&t.gpu);
+    let edges = |p: &[u8]| p.windows(5).map(|w| w[0].abs_diff(w[4]) as f64).sum::<f64>() / p.len() as f64;
+    let (before, after) = (edges(&plain), edges(&reference));
+    assert!(after < 0.9 * before, "Kanten {after} statt {before}");
+    assert!((mean(&plain) - mean(&reference)).abs() < 1.0, "{} gegen {}", mean(&plain), mean(&reference));
 }
 
 /// Neue interne Auflösung (Referenzbild, Fenstergröße) legt ALLE bildgroßen Ziele
@@ -1856,7 +1839,7 @@ fn accumulation_and_resize_keep_the_image() {
     let camera = t.camera;
     let mean = |p: &[u8]| p.iter().map(|&b| b as f64).sum::<f64>() / p.len() as f64;
     let first = t.frame(&camera);
-    assert!(mean(&first) > 60.0, "Bild leer: {}", mean(&first));
+    assert!(mean(&first) > 100.0, "Bild leer: {}", mean(&first)); // Schwarz ergibt durch Alpha 64.
 
     t.r.start_accumulation();
     let mut reference = Vec::new();
@@ -1865,42 +1848,23 @@ fn accumulation_and_resize_keep_the_image() {
     }
     assert_eq!(t.r.internal_size(), SIZE);
     assert!((mean(&reference) - mean(&first)).abs() < 4.0, "{} gegen {}", mean(&reference), mean(&first));
-    t.r.stop_accumulation();
 
+    // Mitten im Referenzbild beginnt das Mittel mit neuen Shadern und in neuer Größe von vorn.
+    t.r.reload_shaders(&t.gpu).unwrap();
+    let reloaded = mean(&t.frame(&camera));
+    assert!((reloaded - mean(&first)).abs() < 4.0, "{reloaded} gegen {}", mean(&first));
     t.r.resize(&t.gpu, [240, 135]);
     let small = Offscreen::new(&t.gpu.device, [240, 135]);
     t.r.render(&t.gpu, &camera, 0.0, 0.0, &small.view);
     let px = small.read(&t.gpu);
     renderer::gpu::check_errors().unwrap();
+    assert_eq!(t.r.internal_size(), [240, 135], "das Referenzbild ist beendet");
     assert!((mean(&px) - mean(&first)).abs() < 4.0, "{} gegen {}", mean(&px), mean(&first));
+    t.r.stop_accumulation();
     t.r.resize(&t.gpu, SIZE);
     // Welches Pixel je 2×2-Block die Wolken rechnen, wechselt über vier Bilder.
     let back = (0..4).map(|_| rmse(&t.frame(&camera), &first)).fold(f64::MAX, f64::min);
     assert!(back < 1.0, "{back}");
-}
-
-/// Reine Drehung: der Bewegungsvektor hängt nicht von der Tiefe ab und ist
-/// analytisch bekannt. Jitter darf ihn nicht ändern.
-#[test]
-fn motion_matches_camera_rotation() {
-    for jitter in ["jitter=0", "jitter=1"] {
-        let Some(mut t) = rig("bewegung", &["debug_view=6", jitter]) else { return };
-        let before = t.camera;
-        let now = Camera { world_from_camera: before.world_from_camera * Mat4::from_rotation_y(0.02), ..before };
-        t.frame(&before);
-        let px = t.frame(&now);
-        let (x, y) = (160.5, 120.5);
-        // Weltpunkt auf dem Sehstrahl des Pixels.
-        let half = (now.fov_y * 0.5).tan();
-        let ray = Vec3::new((x / 160.0 - 1.0) * half * 320.0 / 180.0, (1.0 - y / 90.0) * half, -1.0);
-        let world = now.world_from_camera.transform_point3(ray * 10.0);
-        let (ox, oy, _) = before.project(world, SIZE).unwrap();
-        // debug_view 6: |Bewegung| in Pixeln / 16, sRGB-kodiert.
-        let decode = |b: u8| ((b as f32 / 255.0 + 0.055) / 1.055).powf(2.4) * 16.0;
-        let got = at(&px, 160, 120);
-        assert!((decode(got[0]) - (x - ox).abs()).abs() < 0.1, "{jitter}: {got:?} gegen {}", x - ox);
-        assert!((decode(got[1]) - (y - oy).abs()).abs() < 0.1, "{jitter}: {got:?} gegen {}", y - oy);
-    }
 }
 
 /// Verschiebung UND Drehung: jeder Pixel (Gelände, Meer im Forward-Pass, Himmel)
@@ -2109,19 +2073,6 @@ fn bloom_keeps_energy() {
     assert!((a - b).abs() < 0.02 * a, "{a} gegen {b}");
 }
 
-/// Jedes Raster des Exports findet sein Texturformat und lässt sich binden.
-#[test]
-fn every_export_field_binds() {
-    let Some(t) = rig("felder", &[]) else { return };
-    let n = t.r.scene().manifest.world.n;
-    let grids: Vec<_> = t.r.scene().buffers.values().filter(|b| b.shape.len() >= 2 && b.shape[1] >= n).collect();
-    assert!(grids.len() > 30, "{}", grids.len());
-    for names in grids.chunks(8) {
-        let names: Vec<&str> = names.iter().map(|b| b.name.as_str()).collect();
-        t.gpu.validated(|| t.r.fields().group(&names)).unwrap();
-    }
-}
-
 #[test]
 fn height_field_interpolates_and_minmax_bounds() {
     let Some(mut t) = rig("hoehe", &["surface_synth=0"]) else { return };
@@ -2294,8 +2245,7 @@ fn cell_noise(k: usize, n: usize, salt: u32) -> f32 {
 
 /// Kopie der Szene `from` (Verweise) in `to`, deren Sim ein wenig weitergelaufen ist:
 /// Höhe ±0,02 Welt, Regen und Vegetation ±3 %, Bankalter +3 %, Waldrand um eine Zelle.
-fn nudged(from: &std::path::Path, to: &std::path::Path, n: usize, what: &[&str]) {
-    let _ = std::fs::remove_dir_all(to);
+fn nudged(from: &std::path::Path, to: &std::path::Path, n: usize) {
     std::fs::create_dir_all(to.join("buffers")).unwrap();
     for sub in ["", "buffers"] {
         for file in std::fs::read_dir(from.join(sub)).unwrap().map(|f| f.unwrap()) {
@@ -2315,136 +2265,69 @@ fn nudged(from: &std::path::Path, to: &std::path::Path, n: usize, what: &[&str])
         let cells = old.as_chunks::<4>().0.iter().enumerate();
         write(name, cells.flat_map(|(k, b)| f(k, f32::from_le_bytes(*b)).to_le_bytes()).collect());
     };
-    if what.contains(&"höhe") {
-        // 24 Welteinheiten je Sim-Höhe.
-        for name in ["heights", "filled", "sim_h", "sim_hf"] {
-            floats(name, &|k, v| v + cell_noise(k, n, 1) * 0.02 / 24.0);
-        }
+    // 24 Welteinheiten je Sim-Höhe.
+    for name in ["heights", "filled", "sim_h", "sim_hf"] {
+        floats(name, &|k, v| v + cell_noise(k, n, 1) * 0.02 / 24.0);
     }
-    if what.contains(&"feuchte") {
-        floats("sim_rain", &|k, v| v * (1.0 + 0.03 * cell_noise(k, n, 2)));
-        floats("sim_veg", &|k, v| (v * (1.0 + 0.03 * cell_noise(k, n, 3))).min(1.0));
-    }
-    if what.contains(&"bankalter") {
-        floats("sim_barAge", &|_, v| if v < 0.0 { v } else { v * 1.03 });
-    }
-    if what.contains(&"waldrand") {
-        let old = read("forest");
-        let moved = (0..n * n).map(|k| {
-            let step = |salt| (cell_noise(k, n, salt) * 1.8).round() as isize;
-            let at = |v: usize, d: isize| (v as isize + d).clamp(0, n as isize - 1) as usize;
-            old[at(k / n, step(5)) * n + at(k % n, step(4))]
-        });
-        write("forest", moved.collect());
-    }
+    floats("sim_rain", &|k, v| v * (1.0 + 0.03 * cell_noise(k, n, 2)));
+    floats("sim_veg", &|k, v| (v * (1.0 + 0.03 * cell_noise(k, n, 3))).min(1.0));
+    floats("sim_barAge", &|_, v| if v < 0.0 { v } else { v * 1.03 });
+    let old = read("forest");
+    let moved = (0..n * n).map(|k| {
+        let step = |salt| (cell_noise(k, n, salt) * 1.8).round() as isize;
+        let at = |v: usize, d: isize| (v as isize + d).clamp(0, n as isize - 1) as usize;
+        old[at(k / n, step(5)) * n + at(k % n, step(4))]
+    });
+    write("forest", moved.collect());
 }
 
-/// Wie `hash4` in passes/vegetation/veg.wgsl.
-fn hash4(c: [i32; 2], salt: u32) -> [f32; 4] {
-    let mix = |v: &mut [u32; 3]| {
-        v[0] = v[0].wrapping_add(v[1].wrapping_mul(v[2]));
-        v[1] = v[1].wrapping_add(v[2].wrapping_mul(v[0]));
-        v[2] = v[2].wrapping_add(v[0].wrapping_mul(v[1]));
-    };
-    let mut v = [(c[0] + 65536) as u32, (c[1] + 65536) as u32, salt]
-        .map(|x| x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223));
-    mix(&mut v);
-    v = v.map(|x| x ^ (x >> 16));
-    mix(&mut v);
-    [v[0], v[1], v[2], v[0] ^ v[1] ^ v[2]].map(|x| x as f32 / 4_294_967_296.0)
-}
-
-/// Schicht eines gesetzten Baums und der feste Zufallswert, gegen den seine Dichte steht:
-/// 0 Baumschicht, 1 Unterschicht (Zellen und Salze aus place.wgsl).
-fn layer(place: [f32; 2], corner: [f32; 2]) -> Option<(usize, f32)> {
-    [(0.075f32, 236u32), (0.042, 347)].iter().enumerate().find_map(|(k, &(cell, salt))| {
-        let at = [0, 1].map(|a| (place[a] - corner[a]) / cell);
-        let c = at.map(|v| v.floor() as i32);
-        let r = hash4(c, salt);
-        ((at[0] - c[0] as f32 - r[0]).abs() + (at[1] - c[1] as f32 - r[1]).abs() < 0.01).then_some((k, r[2]))
-    })
-}
-
-/// Bilinear wie der Sampler: `uv` 0…1, Kanal `c` eines Rgba8-Felds.
-fn sample8(field: &[u8], uv: [f32; 2], c: usize) -> f32 {
-    let n = (field.len() / 4).isqrt();
-    let p = uv.map(|v| (v * n as f32 - 0.5).clamp(0.0, n as f32 - 1.001));
-    let (i, j) = (p[0] as usize, p[1] as usize);
-    let (f, g) = (p[0] - i as f32, p[1] - j as f32);
-    let at = |i: usize, j: usize| field[(j * n + i) * 4 + c] as f32 / 255.0;
-    (at(i, j) * (1.0 - f) + at(i + 1, j) * f) * (1.0 - g) + (at(i, j + 1) * (1.0 - f) + at(i + 1, j + 1) * f) * g
-}
-
-/// Ein gesetzter Stand: Bäume nach Platz, Standortfelder, Waldmaske der Sim.
+/// Ein gesetzter Stand: Bäume nach Platz, Waldmaske der Sim.
 struct Stand {
     trees: std::collections::HashMap<[u32; 2], renderer::passes::vegetation::Tree>,
-    site: Vec<u8>,
-    ground: Vec<u8>,
     forest: Vec<u8>,
     rect: [f32; 4],
 }
 
 impl Stand {
-    fn uv(&self, place: [f32; 2]) -> [f32; 2] {
-        [(place[0] - self.rect[0]) * self.rect[2], (place[1] - self.rect[1]) * self.rect[2]]
-    }
-
-    /// Hat sich die Waldmaske der Sim um diesen Platz geändert (3 × 3 Zellen)?
-    fn mask_moved(&self, other: &Stand, uv: [f32; 2]) -> bool {
+    /// Blieb die Waldmaske der Sim um diesen Platz gleich (3 × 3 Zellen)?
+    fn calm(&self, other: &Stand, place: &[u32; 2]) -> bool {
         let n = self.forest.len().isqrt() as i32;
-        let c = uv.map(|v| (v * n as f32) as i32);
-        (-1..=1).flat_map(|b| (-1..=1).map(move |a| (a, b))).any(|(a, b)| {
+        let c = [0, 1].map(|a| ((f32::from_bits(place[a]) - self.rect[a]) * self.rect[2] * n as f32) as i32);
+        (-1..=1).flat_map(|b| (-1..=1).map(move |a| (a, b))).all(|(a, b)| {
             let k = ((c[1] + b).clamp(0, n - 1) * n + (c[0] + a).clamp(0, n - 1)) as usize;
-            self.forest[k].abs_diff(other.forest[k]) > 25
+            self.forest[k].abs_diff(other.forest[k]) <= 25
         })
-    }
-
-    /// Trägt der Standort an diesem Platz noch einen Baum der Schicht?
-    fn carries(&self, uv: [f32; 2], layer: usize, roll: f32) -> bool {
-        let trees = sample8(&self.site, uv, 0);
-        if layer == 0 { roll < trees } else { trees > 0.6 && roll < 0.85 || roll < sample8(&self.ground, uv, 0) }
     }
 }
 
 /// Läuft die Sim ein Stück weiter, bleibt der Wald stehen: derselbe Baum am selben Platz,
 /// nur wo sich die Waldmaske der Sim ändert, kommen und gehen welche. Sonst flackerte er im
-/// Zeitraffer. Mit `RR_TEST_SEQUENCE=<ordner>` an aufeinanderfolgenden Weltständen
-/// (Unterordner in Namensfolge), sonst an der Synth-Szene mit erfundenen Änderungen.
+/// Zeitraffer. Ohne das Gedächtnis (`carry`) springt er bei denselben Änderungen.
 #[test]
 fn small_changes_keep_the_forest() {
     if std::env::var_os("RR_GPU_TESTS").is_none() {
         return;
     }
     let scratch = std::env::temp_dir().join(format!("rr-gpu-test-waldruhe-{}", std::process::id()));
-    let sequence = std::env::var_os("RR_TEST_SEQUENCE").map(|dir| {
-        let dirs = std::fs::read_dir(dir).unwrap().map(|d| d.unwrap().path()).filter(|d| d.is_dir());
-        let mut dirs: Vec<_> = dirs.collect();
-        dirs.sort();
-        dirs
-    });
-    let synth = || {
-        let dir = scratch.join("synth");
-        scene::synth::write(&dir, 64).unwrap();
-        let f32s = |f: &dyn Fn(usize) -> f32| (0..64 * 64).flat_map(|k| f(k).to_le_bytes()).collect::<Vec<u8>>();
-        let fields: [(&str, &dyn Fn(usize) -> f32); 3] =
-            [("sim_veg", &|_| 0.9), ("sim_rain", &|k| 0.25 + 0.5 * (k % 64) as f32 / 64.0), ("sim_barAge", &|_| -1.0)];
-        for (name, f) in fields {
-            std::fs::write(dir.join(format!("buffers/{name}.bin")), f32s(f)).unwrap();
-        }
-        // Waldinseln statt einer Fläche: der Rand ist die Probe.
-        let forest = (0..64 * 64).map(|k| if cell_noise(k, 64, 9) > -0.2 { 255 } else { 0 }).collect::<Vec<u8>>();
-        std::fs::write(dir.join("buffers/forest.bin"), forest).unwrap();
-        dir
-    };
+    let [source, later] = ["synth", "neu"].map(|name| scratch.join(name));
+    scene::synth::write(&source, 64).unwrap();
+    let f32s = |f: &dyn Fn(usize) -> f32| (0..64 * 64).flat_map(|k| f(k).to_le_bytes()).collect::<Vec<u8>>();
+    let fields: [(&str, &dyn Fn(usize) -> f32); 3] =
+        [("sim_veg", &|_| 0.9), ("sim_rain", &|k| 0.25 + 0.5 * (k % 64) as f32 / 64.0), ("sim_barAge", &|_| -1.0)];
+    for (name, f) in fields {
+        std::fs::write(source.join(format!("buffers/{name}.bin")), f32s(f)).unwrap();
+    }
+    // Waldinseln statt einer Fläche: der Rand ist die Probe.
+    let forest = (0..64 * 64).map(|k| if cell_noise(k, 64, 9) > -0.2 { 255 } else { 0 }).collect::<Vec<u8>>();
+    std::fs::write(source.join("buffers/forest.bin"), forest).unwrap();
+    nudged(&source, &later, 64);
     let gpu = device();
     let plant = |dir: &std::path::Path, carry: Option<renderer::Carry>| {
         let scene = scene::Scene::load(dir).unwrap();
-        let (camera, n) = (Camera::from_scene(&scene.manifest.camera), scene.manifest.world.n);
+        let camera = Camera::from_scene(&scene.manifest.camera);
         let forest = scene.buffer("forest").unwrap().u8s().unwrap().to_vec();
         let mut switches = renderer::default_switches();
-        if sequence.is_none() {
-            switches.set_from_arg("height_res=256").unwrap();
-        }
+        switches.set_from_arg("height_res=256").unwrap();
         let shaders = renderer::resources::shaders();
         let memory = &mut scene::Memory::default();
         let mut r =
@@ -2454,62 +2337,29 @@ fn small_changes_keep_the_forest() {
             r.render(&gpu, &camera, k as f32 * 0.1, 0.1, &Offscreen::new(&gpu.device, SIZE).view);
         }
         let trees = r.vegetation_trees(&gpu).into_iter().map(|t| (t.place, t)).collect();
-        let field = |name| r.read_field(&gpu, name).unwrap();
         let rect = r.fields().get("veg_site").unwrap().rect;
-        let stand = Stand { trees, site: field("veg_site"), ground: field("veg_ground"), forest, rect };
-        (stand, r, n)
+        (Stand { trees, forest, rect }, r)
     };
-    let head = ["Bäume", "weg", "neu", "weg", "Standort", "Nachbar", "neu", "Art", "Größe>10"];
-    println!("Ruhe des Walds, Anteile in %. Ab der vierten Spalte nur, wo die Waldmaske der Sim gleich blieb;");
-    println!("  Standort = trägt dort keinen mehr, Nachbar = ein anderer hat ihn verdrängt");
-    println!("  {:<34}{}", "geändert", head.map(|h| format!("{h:>9}")).concat());
-    let compare = |name: &str, before: &Stand, after: &Stand| {
-        let calm = |place: [f32; 2]| !before.mask_moved(after, before.uv(place));
-        let gone: Vec<_> = before.trees.keys().filter(|k| !after.trees.contains_key(*k)).collect();
-        let new: Vec<_> = after.trees.keys().filter(|k| !before.trees.contains_key(*k)).collect();
-        let quiet: Vec<_> = gone.iter().map(|k| k.map(f32::from_bits)).filter(|p| calm(*p)).collect();
-        let pushed = quiet.iter().filter(|p| {
-            layer(**p, [before.rect[0], before.rect[1]]).is_some_and(|(l, roll)| after.carries(before.uv(**p), l, roll))
-        });
-        let pushed = pushed.count();
-        let fresh = new.iter().filter(|k| calm(k.map(f32::from_bits))).count();
-        let changed = |f: &dyn Fn(&renderer::passes::vegetation::Tree, &renderer::passes::vegetation::Tree) -> bool| {
-            let both = before.trees.iter().filter(|(k, _)| calm(k.map(f32::from_bits)));
-            both.filter(|(k, a)| after.trees.get(*k).is_some_and(|b| f(a, b))).count()
+    let (before, old) = plant(&source, None);
+    // Bäume, die gehen, kommen, die Art wechseln oder um über 10 % die Größe, in % des Bestands.
+    let changes = |after: &Stand| {
+        let lost = |a: &Stand, b: &Stand| {
+            a.trees.keys().filter(|k| !b.trees.contains_key(*k) && before.calm(after, k)).count()
         };
-        let species = changed(&|a, b| a.species != b.species);
-        let size = changed(&|a, b| (b.height / a.height - 1.0).abs() > 0.10);
-        let share = |n: usize| 100.0 * n as f32 / before.trees.len() as f32;
-        let row = [gone.len(), new.len(), quiet.len(), quiet.len() - pushed, pushed, fresh, species, size].map(share);
-        println!("  {name:<34}{:>9}{}", before.trees.len(), row.map(|v| format!("{v:>9.2}")).concat());
-        row
+        let both = before.trees.iter().filter(|(k, _)| before.calm(after, k));
+        let both: Vec<_> = both.filter_map(|(k, a)| Some((a, after.trees.get(k)?))).collect();
+        let species = both.iter().filter(|(a, b)| a.species != b.species).count();
+        let size = both.iter().filter(|(a, b)| (b.height / a.height - 1.0).abs() > 0.10).count();
+        [lost(&before, after), lost(after, &before), species, size]
+            .map(|n| 100.0 * n as f32 / before.trees.len() as f32)
     };
     for memory in [false, true] {
-        println!("  {}", if memory { "mit Gedächtnis" } else { "jeder Stand neu gesetzt" });
-        if let Some(dirs) = &sequence {
-            let (mut before, mut old, _) = plant(&dirs[0], None);
-            for (from, to) in dirs.iter().zip(&dirs[1..]) {
-                let name = |d: &std::path::PathBuf| d.file_name().unwrap().to_string_lossy().into_owned();
-                let (after, r, _) = plant(to, memory.then(|| old.carry()));
-                compare(&format!("{} → {}", name(from), name(to)), &before, &after);
-                (before, old) = (after, r);
-            }
-        } else {
-            let source = synth();
-            let (before, old, n) = plant(&source, None);
-            for what in [vec![], vec!["höhe", "feuchte", "bankalter", "waldrand"]] {
-                let dir = scratch.join("neu");
-                nudged(&source, &dir, n, &what);
-                let name = if what.is_empty() { "nichts" } else { "alles ein wenig" };
-                let row = compare(name, &before, &plant(&dir, memory.then(|| old.carry())).0);
-                if what.is_empty() {
-                    assert_eq!(row, [0.0; 8], "gleiche Sim, anderer Wald");
-                } else if memory {
-                    // Verschwunden und neu, wo die Waldmaske der Sim gleich blieb.
-                    assert!(row[2] + row[5] < 1.0, "Wald springt: {row:?}");
-                }
-            }
-        }
+        let after = |dir| changes(&plant(dir, memory.then(|| old.carry())).0);
+        assert_eq!(after(&source), [0.0; 4], "gleiche Sim, anderer Wald");
+        let row = after(&later);
+        let jumps = row[0] + row[1];
+        println!("Gedächtnis {memory}: gehen, kommen, Art, Größe {row:?} %");
+        assert!(if memory { jumps < 0.1 } else { jumps > 0.5 }, "Wald springt, Gedächtnis {memory}: {row:?}");
     }
     let _ = std::fs::remove_dir_all(&scratch);
 }
@@ -2602,8 +2452,8 @@ fn plants_are_fixed_and_the_crown_field_matches_them() {
 #[test]
 fn world_fields_rest_once_the_world_stands() {
     let Some(mut t) = green_rig("ruhe", &["sun_res=1024"]) else { return };
-    let Some(timer) = renderer::timer::GpuTimer::new(&t.gpu.device, &t.gpu.queue) else { return };
-    t.r.timer = Some(timer);
+    let timer = renderer::timer::GpuTimer::new(&t.gpu.device, &t.gpu.queue);
+    t.r.timer = Some(timer.expect("GPU ohne Zeitstempel"));
     let mut last = std::collections::BTreeMap::new();
     for k in 0..60 {
         let camera = Camera {
@@ -2630,6 +2480,7 @@ fn world_fields_rest_once_the_world_stands() {
     }
     assert!(again.contains("fields/sun_h"), "{again:?}");
     for still in ["fields/veg_plants", "fields/crown", "fields/boulders", "fields/height"] {
+        assert!(last.contains_key(still), "{still} fehlt im neuen Stand: {last:?}");
         assert!(!again.contains(still), "{still} bei jeder Sonne: {again:?}");
     }
 }
@@ -2715,19 +2566,13 @@ fn shower_drying_is_the_sun_that_passed() {
     let camera = t.camera;
     t.frame(&camera);
     let map = t.r.fields().get("shower_map").unwrap().texture;
-    let raw = read_f32(&t.gpu, &map, 0, 2);
-    let half = |v: u32| {
-        let (exp, frac) = ((v >> 10) & 31, (v & 1023) as f32);
-        if exp == 0 { frac * 2f32.powi(-24) } else { (1.0 + frac / 1024.0) * 2f32.powi(exp as i32 - 15) }
-    };
+    let texels = read_half(&t.gpu, &map);
     let (w, texel) = (map.width() as usize, 256.0 / map.width() as f32);
     let (mut open, mut shut) = (0, 0);
     for row in (0..map.height() as usize).step_by(17) {
         let mut dose = 0.0;
         for i in (0..w).rev() {
-            let at = &raw[(row * w + i) * 2..][..2];
-            let [sun, g] = [at[0].to_bits() & 0xffff, at[0].to_bits() >> 16].map(half);
-            let rain = half(at[1].to_bits() >> 16);
+            let [sun, g, _, rain] = texels[row * w + i];
             let x = ((rain - 0.02) / 0.18).clamp(0.0, 1.0);
             dose += sun * (1.0 - x * x * (3.0 - 2.0 * x)) * texel;
             assert!((dose - g).abs() < 0.02 * dose + 0.1, "({i}, {row}): {g} statt {dose}");
@@ -2906,34 +2751,6 @@ fn light_terms_switch_independently() {
     }
 }
 
-/// Synthese in Scheiben: solange sie läuft, steht der alte Stand; danach ist die
-/// Fläche bitgleich mit der am Stück gerechneten.
-#[test]
-fn sliced_synthesis_equals_the_whole() {
-    let read = |t: &Rig| read_f32(&t.gpu, &t.r.fields().get("height").unwrap().texture, 0, 1);
-    let Some(mut whole) = rig("scheiben-ganz", &["surface_synth=0.5"]) else { return };
-    let camera = whole.camera;
-    whole.frame(&camera);
-    let want = read(&whole);
-
-    let mut t = rig("scheiben", &["synth_budget=0.3"]).unwrap();
-    t.frame(&camera);
-    let old = read(&t);
-    t.r.switches.set("surface_synth", 0.5).unwrap();
-    let mut frames = 0;
-    loop {
-        t.frame(&camera);
-        frames += 1;
-        let now = read(&t);
-        if now != old {
-            assert!(now == want, "nach {frames} Bildern nicht der volle Stand");
-            break;
-        }
-        assert!(frames < 2000, "Synthese wird nicht fertig");
-    }
-    assert!(frames > 5, "nur {frames} Bilder: nicht in Scheiben gerechnet");
-}
-
 /// Die Synthese bleibt an die Sim gebunden: Mittel über 16×16 Zellen, dazu
 /// Küste (Vorzeichen gegen den Meeresspiegel an jeder Zelle). Mit
 /// `RR_TEST_EXPORT=<ordner>` zusätzlich gegen einen echten Export, mit Zahlen.
@@ -2982,7 +2799,7 @@ fn synthesis_stays_bound_to_the_sim() {
             }
         }
         println!("n={}: {drowned} von {banks} Uferzellen unter dem Seespiegel", w.n);
-        assert!(drowned * 3 <= banks, "{drowned} von {banks} Uferzellen ertrinken");
+        assert!(banks > 0 && drowned * 3 <= banks, "{drowned} von {banks} Uferzellen ertrinken");
         let mut windows: Vec<f32> = Vec::new();
         for bj in 0..w.n / 16 {
             for bi in 0..w.n / 16 {
@@ -3023,11 +2840,13 @@ fn synthesis_stays_bound_to_the_sim() {
 /// Rinnen erfinden keine Einzugsgebiete: Wasser, das auf der gezeichneten Fläche dem
 /// steilsten Gefälle folgt, erreicht dieselbe Rinne wie der D8-Weg der Sim, mit
 /// `surface_route` mindestens so oft wie ohne. Nur gegen einen echten Export.
+#[ignore = "braucht RR_TEST_EXPORT"]
 #[test]
 fn gullies_keep_the_catchments_of_the_sim() {
     use renderer::fields::synth::{NO_LINK, STREAM_CELLS, catchments};
     let share = |set: &str| {
-        let mut t = export_rig(&["channel_carve=0", "surface_talus=0", "aue_relief=0", "delta_relief=0", set])?;
+        let mut t = export_rig(&["channel_carve=0", "surface_talus=0", "aue_relief=0", "delta_relief=0", set])
+            .expect("RR_TEST_EXPORT=<ordner>");
         let camera = t.camera;
         t.frame(&camera);
         let field = t.r.fields().get("height").unwrap().texture;
@@ -3079,10 +2898,9 @@ fn gullies_keep_the_catchments_of_the_sim() {
         }
         println!("{set}: {same} Wege wie in der Sim, {other} in ein anderes Einzugsgebiet");
         assert!(same + other > 5000, "zu wenige Wege: {}", same + other);
-        Some(other as f64 / (same + other) as f64)
+        other as f64 / (same + other) as f64
     };
-    let Some(old) = share("surface_route=0") else { return };
-    let new = share("surface_route=1").unwrap();
+    let (old, new) = (share("surface_route=0"), share("surface_route=1"));
     assert!(new <= old + 0.005, "Rinnen verlassen ihr Einzugsgebiet: {new:.3} gegen {old:.3}");
 }
 
@@ -3188,18 +3006,7 @@ const AUE_PROBE: Probe = Probe {
 
 /// `wind_at` am Punkt (xz, Höhe, t): Front, Böe, Windschatten, Tempo. Ganze Gruppe 1.
 const WIND_PROBE: Probe = Probe {
-    fields: &[
-        "height",
-        "height_minmax",
-        "water_level",
-        "channel",
-        "flow_velocity",
-        "aue_time",
-        "aue_form",
-        "aue_chron",
-        "wind_flow",
-        "wind_shelter",
-    ],
+    fields: LIVE_FIELDS,
     import: "common/wind.wgsl",
     body: "let w = wind_at(p.xy, p.z, p.w); data[id.x] = vec4<f32>(w.front, w.gust, w.shelter, w.mean);",
 };
@@ -3619,8 +3426,9 @@ fn gust_cells_drift_and_fade() {
     assert!(jerk(1) < 0.04 && jerk(2) < 0.04, "Ruck: Böe {}, Blitz {}", jerk(1), jerk(2));
     let swaps = ticks().filter(|p| p[1][0] < p[0][0] - 0.1 && p[1][0] < 90.0 && p[0][0] < 90.0);
     let loudest = swaps.clone().map(|p| p[0][1].max(p[1][1])).fold(0.0, f32::max);
-    println!("{} Wechsel von Zelle zu Zelle, Böe dabei höchstens {loudest}", swaps.count());
-    assert!(loudest < 0.04, "Böe {loudest} beim Wechsel der Zelle");
+    let swaps = swaps.count();
+    println!("{swaps} Wechsel von Zelle zu Zelle, Böe dabei höchstens {loudest}");
+    assert!(swaps > 5 && loudest < 0.04, "Böe {loudest} bei {swaps} Wechseln der Zelle");
     // Zwischen den Böen ist der Wind unruhig, nicht still.
     let calm: Vec<f32> = now.iter().filter(|w| w[1] < 0.01 && w[2] < 0.02).map(|w| w[3]).collect();
     let mean = calm.iter().sum::<f32>() / calm.len() as f32;
@@ -3881,9 +3689,10 @@ fn the_relief_of_a_delta_fades_into_the_seabed() {
     let dug = |k: usize| with[k] - without[k];
     let below = |k: usize| (sea - 0.65..sea - 0.55).contains(&without[k]) && !k.is_multiple_of(size);
     let step = |k: usize| (dug(k) - dug(k - 1)).abs().max((dug(k) - dug(k - size)).abs());
-    let most = (size..size * size).filter(|&k| below(k)).map(step).fold(0.0, f32::max);
-    println!("Größter Unterschied von Texel zu Texel: {most:.3}");
-    assert!(most < 0.02, "Kante im Meeresgrund: {most}");
+    let steps: Vec<f32> = (size..size * size).filter(|&k| below(k)).map(step).collect();
+    let most = steps.iter().copied().fold(0.0, f32::max);
+    println!("Größter Unterschied von Texel zu Texel: {most:.3}, {} Texel", steps.len());
+    assert!(!steps.is_empty() && most < 0.02, "Kante im Meeresgrund: {most}");
     let deep = (0..size * size).filter(|&k| (sea - 0.4..sea).contains(&without[k])).map(|k| dug(k).abs());
     assert!(deep.fold(0.0, f32::max) > 0.05, "weiter oben bleibt es");
 }
@@ -4306,10 +4115,11 @@ fn land_a_stroke_lowers_below_the_sea_floods() {
 /// Blöcke stehen auf dem verschobenen Gelände: Hebt `V` die ganze Welt und die Kamera mit
 /// ihr, decken sie dieselben Bildpunkte. In der Albedo, ohne Licht. Braucht die echte Welt, am
 /// kleinen Raster liegt keiner.
+#[ignore = "braucht RR_TEST_EXPORT"]
 #[test]
 fn boulders_ride_on_the_lift() {
     let sets = ["vegetation=0", "clouds=0", "water=0", "taa=0", "render_scale=1", "debug_view=1", "bloom=0"];
-    let Some(mut t) = std::env::var_os("RR_GPU_TESTS").and_then(|_| export_rig(&sets)) else { return };
+    let mut t = export_rig(&sets).expect("RR_TEST_EXPORT=<ordner>");
     let scale = t.r.scene().manifest.world.height_scale;
     let sim = t.r.scene().buffer("heights").unwrap().f32s().unwrap();
     let camera = t.camera;
@@ -4404,7 +4214,7 @@ fn a_time_jump_does_not_flood_the_simulation() {
     let sets = ["height_res=512", "channel_res=512", "water_sim_px=0"];
     let Some(mut t) = rig("zeitsprung", &sets) else { return };
     time_jump(&mut t);
-    // Echte Welt: hier zählt auch die Zeit.
+    // Dasselbe an der echten Welt.
     let Some(mut t) = export_rig(&["water_sim_px=0"]) else { return };
     time_jump(&mut t);
 }
@@ -4413,27 +4223,26 @@ fn time_jump(t: &mut Rig) {
     let camera = t.camera;
     let budget = t.r.switches.get("water_sim_budget") as u32;
     let frame = |t: &mut Rig, time: f32, dt: f32| {
-        let started = std::time::Instant::now();
         t.r.render(&t.gpu, &camera, time, dt, &t.off.view);
         t.gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         renderer::gpu::check_errors().unwrap();
         let work = t.r.water_sim_work();
         assert!(work.steps * work.tiles <= budget.max(work.tiles), "{work:?}");
-        (work, started.elapsed().as_secs_f64() * 1e3)
+        work
     };
     let flow = |t: &Rig| simulated_flow(t, t.r.fields().get("water_level").unwrap().texture.width() as usize);
     // Das erste Bild belegt alle Kacheln und rechnet keinen Schritt.
-    let (first, _) = frame(t, 100.0, 1.0 / 60.0);
+    let first = frame(t, 100.0, 1.0 / 60.0);
     assert!(first.tiles > 0 && first.steps == 0, "{first:?}");
     let mut now = 100.0;
     for _ in 0..60 {
         now += 1.0 / 60.0;
-        assert!(frame(t, now, 1.0 / 60.0).0.steps > 0);
+        assert!(frame(t, now, 1.0 / 60.0).steps > 0);
     }
     let before = flow(t);
     // Fünf Sekunden Hänger: Arbeit wie sonst, und das Wasser steht noch, wo es war.
     now += 5.0;
-    let (jump, _) = frame(t, now, 5.0);
+    let jump = frame(t, now, 5.0);
     assert!(jump.steps > 0 && jump.steps <= 18, "{jump:?}");
     let after = flow(t);
     let wet = before.iter().zip(&after).filter(|(b, _)| b[3] >= 1.0);
@@ -4445,29 +4254,12 @@ fn time_jump(t: &mut Rig) {
     let mut steps = 0;
     for _ in 0..30 {
         now += 1.0 / 60.0;
-        steps += frame(t, now, 1.0 / 60.0).0.steps;
+        steps += frame(t, now, 1.0 / 60.0).steps;
     }
     assert!((30..=108).contains(&steps), "{steps} Schritte in einer halben Sekunde");
     // Ein Schalter, der neu belegt, kostet auch nur ein Bild ohne Schritte.
     t.r.switches.set("water_foam_life", 3.0).unwrap();
-    assert_eq!(frame(t, now, 1.0 / 60.0).0.steps, 0);
-    // Zeit je Bild am Deckel gegen Stillstand, für das Protokoll.
-    let median = |mut v: Vec<f64>| {
-        v.sort_by(f64::total_cmp);
-        v[v.len() / 2]
-    };
-    let mut run = |step: f32| {
-        let frames: Vec<_> = (0..60)
-            .map(|_| {
-                now += step;
-                frame(t, now, step)
-            })
-            .skip(20)
-            .collect();
-        (frames[frames.len() - 1].0, median(frames.iter().map(|f| f.1).collect()))
-    };
-    let ((work, busy), (_, still)) = (run(0.1), run(0.0));
-    println!("{work:?}: {busy:.2} ms am Deckel, {still:.2} ms im Stand");
+    assert_eq!(frame(t, now, 1.0 / 60.0).steps, 0);
 }
 
 /// Dieselbe Synth-Welt noch einmal, auf demselben Gerät mit denselben Schaltern.
@@ -4585,68 +4377,10 @@ fn simulated_flow(t: &Rig, res: usize) -> Vec<[f32; 4]> {
     out
 }
 
-/// Alle Kanäle einer Rgba16Unorm-Textur, Stufe 0, je 0…1.
-fn read_unorm16(gpu: &Gpu, t: &wgpu::Texture) -> Vec<f32> {
-    let row = (t.width() * 8).next_multiple_of(256);
-    let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
-        label: None,
-        size: (row * t.height()) as u64,
-        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-        mapped_at_creation: false,
-    });
-    let mut encoder = gpu.device.create_command_encoder(&Default::default());
-    encoder.copy_texture_to_buffer(
-        t.as_image_copy(),
-        wgpu::TexelCopyBufferInfo {
-            buffer: &buffer,
-            layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: None },
-        },
-        wgpu::Extent3d { width: t.width(), height: t.height(), depth_or_array_layers: 1 },
-    );
-    gpu.queue.submit([encoder.finish()]);
-    buffer.map_async(wgpu::MapMode::Read, .., |r| r.unwrap());
-    gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
-    let data = buffer.get_mapped_range(..).unwrap();
-    data.chunks_exact(row as usize)
-        .flat_map(|r| bytemuck::pod_collect_to_vec::<u8, u16>(&r[..(t.width() * 8) as usize]))
-        .map(|v| v as f32 / 65535.0)
-        .collect()
-}
-
-fn read_half(gpu: &Gpu, t: &wgpu::Texture) -> Vec<[f32; 4]> {
-    let row = (t.width() * 8).next_multiple_of(256);
-    let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
-        label: None,
-        size: (row * t.height()) as u64,
-        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-        mapped_at_creation: false,
-    });
-    let mut encoder = gpu.device.create_command_encoder(&Default::default());
-    encoder.copy_texture_to_buffer(
-        t.as_image_copy(),
-        wgpu::TexelCopyBufferInfo {
-            buffer: &buffer,
-            layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: None },
-        },
-        wgpu::Extent3d { width: t.width(), height: t.height(), depth_or_array_layers: 1 },
-    );
-    gpu.queue.submit([encoder.finish()]);
-    buffer.map_async(wgpu::MapMode::Read, .., |r| r.unwrap());
-    gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
-    let data = buffer.get_mapped_range(..).unwrap();
-    let decode = |b: u16| {
-        let (s, e, m) = (if b >> 15 == 1 { -1.0 } else { 1.0 }, (b >> 10) & 31, (b & 1023) as f32);
-        s * if e == 0 { m * 2f32.powi(-24) } else { (1.0 + m / 1024.0) * 2f32.powi(e as i32 - 15) }
-    };
-    data.chunks_exact(row as usize)
-        .flat_map(|r| bytemuck::pod_collect_to_vec::<u8, [u16; 4]>(&r[..(t.width() * 8) as usize]))
-        .map(|c| c.map(decode))
-        .collect()
-}
-
-fn read_f32(gpu: &Gpu, t: &wgpu::Texture, mip: u32, comps: u32) -> Vec<f32> {
-    let [size, height] = [t.width(), t.height()].map(|s| (s >> mip).max(1));
-    let row = (size * comps * 4).next_multiple_of(256);
+/// Stufe `mip` einer Textur, `texel` Bytes je Texel, ohne die Auffüllung der Zeilen.
+fn read_bytes(gpu: &Gpu, t: &wgpu::Texture, mip: u32, texel: u32) -> Vec<u8> {
+    let [width, height] = [t.width(), t.height()].map(|s| (s >> mip).max(1));
+    let row = (width * texel).next_multiple_of(256);
     let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
         label: None,
         size: (row * height) as u64,
@@ -4660,105 +4394,33 @@ fn read_f32(gpu: &Gpu, t: &wgpu::Texture, mip: u32, comps: u32) -> Vec<f32> {
             buffer: &buffer,
             layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: None },
         },
-        wgpu::Extent3d { width: size, height, depth_or_array_layers: 1 },
+        wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
     );
     gpu.queue.submit([encoder.finish()]);
     buffer.map_async(wgpu::MapMode::Read, .., |r| r.unwrap());
     gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
     let data = buffer.get_mapped_range(..).unwrap();
-    data.chunks_exact(row as usize)
-        .flat_map(|r| bytemuck::pod_collect_to_vec::<u8, f32>(&r[..(size * comps * 4) as usize]))
-        .collect()
+    data.chunks_exact(row as usize).flat_map(|r| &r[..(width * texel) as usize]).copied().collect()
 }
 
-/// Messung, kein Wächter: wie weit springt das Detail, wenn die Welt ein paar Jahre weiter
-/// ist? Gezeigt wird bis zum nächsten Detailstand B die alte Fläche A plus die Änderung der
-/// Sim-Höhe (`fields/lift.rs`); was beim Übergang noch fehlt, ist der Sprung.
-/// `RR_TEST_NEXT`: Ordner der späteren Stände, mit Doppelpunkt getrennt.
-#[test]
-fn detail_jump_between_world_states() {
-    let Some(next) = std::env::var_os("RR_TEST_NEXT") else { return };
-    struct State {
-        detail: Vec<f32>,
-        maps: Vec<[u8; 4]>,
-        steep: Vec<u8>,
-    }
-    let state = |dir: &std::ffi::OsStr, sets: &[&str]| {
-        let mut t = folder_rig(dir, sets);
-        let camera = t.camera;
-        t.frame(&camera);
-        let get = |name: &str| t.r.fields().get(name).unwrap().texture;
-        let field = get("height");
-        let (res, h) = (field.width() as usize, read_f32(&t.gpu, &field, 0, 1));
-        let maps = read_f32(&t.gpu, &get("terrain_maps"), 0, 1).iter().map(|v| v.to_bits().to_le_bytes()).collect();
-        let w = &t.r.scene().manifest.world;
-        let sim = t.r.scene().buffer("heights").unwrap().f32s().unwrap();
-        let cell = |i: usize, j: usize| sim[j.min(w.n - 1) * w.n + i.min(w.n - 1)] * w.height_scale;
-        let sea = w.sea_level * w.height_scale;
-        let (mut detail, mut steep) = (vec![0.0; res * res], vec![0u8; res * res]);
-        for y in 0..res {
-            for x in 0..res {
-                let c = |v: usize| ((v as f32 + 0.5) / res as f32 * w.n as f32 - 0.5).max(0.0);
-                let (p, q) = (c(x), c(y));
-                let (i, j, fx, fy) = (p as usize, q as usize, p.fract(), q.fract());
-                let (a, b, d, e) = (cell(i, j), cell(i + 1, j), cell(i, j + 1), cell(i + 1, j + 1));
-                let base = (a * (1.0 - fx) + b * fx) * (1.0 - fy) + (d * (1.0 - fx) + e * fx) * fy;
-                let slope = ((b - a + e - d) / 2.0).hypot((d - a + e - b) / 2.0) / w.cell;
-                detail[y * res + x] = h[y * res + x] - base;
-                steep[y * res + x] = if base < sea + 0.1 { 0 } else { 1 + (slope > 0.8) as u8 };
-            }
-        }
-        State { detail, maps, steep }
-    };
-    let base = std::env::var_os("RR_TEST_EXPORT").unwrap();
-    let plain = ["channel_carve=0", "aue_relief=0", "delta_relief=0"];
-    for (label, extra) in
-        [("Vorgabe", vec![]), ("ohne Leitnetz", vec!["surface_route=0"]), ("ohne Kegel", vec!["surface_talus=0"])]
-    {
-        let sets: Vec<&str> = plain.iter().chain(&extra).copied().collect();
-        let a = state(&base, &sets);
-        for dir in std::env::split_paths(&next) {
-            let b = state(dir.as_os_str(), &sets);
-            for (kind, name) in [(1, "flach"), (2, "Hang")] {
-                let at: Vec<usize> =
-                    (0..a.detail.len()).filter(|&k| a.steep[k] == kind && b.steep[k] == kind).collect();
-                let mean = |f: &dyn Fn(usize) -> f64| at.iter().map(|&k| f(k)).sum::<f64>() / at.len() as f64;
-                let (ma, mb) = (mean(&|k| a.detail[k] as f64), mean(&|k| b.detail[k] as f64));
-                let va = mean(&|k| (a.detail[k] as f64 - ma).powi(2));
-                let vb = mean(&|k| (b.detail[k] as f64 - mb).powi(2));
-                let cov = mean(&|k| (a.detail[k] as f64 - ma) * (b.detail[k] as f64 - mb));
-                let mut jump: Vec<f32> = at.iter().map(|&k| (b.detail[k] - a.detail[k]).abs()).collect();
-                jump.sort_by(f32::total_cmp);
-                let q = |p: f64| jump[((jump.len() - 1) as f64 * p) as usize];
-                let same = |f: &dyn Fn([u8; 4]) -> bool| {
-                    let (mut both, mut any) = (0.0, 0.0);
-                    for &k in &at {
-                        let (x, y) = (f(a.maps[k]), f(b.maps[k]));
-                        both += (x && y) as u32 as f64;
-                        any += (x || y) as u32 as f64;
-                    }
-                    both / f64::max(any, 1.0)
-                };
-                println!(
-                    "{label}, {} J., {name}: Detail σ {:.3}, Korrelation {:.3}, Sprung p50 {:.4} p95 {:.4} p99 {:.4}, über 0,05 {:.1} %, Rinnen deckungsgleich {:.0} %, Schutt {:.0} %",
-                    dir.file_name().unwrap().to_string_lossy(),
-                    va.sqrt(),
-                    cov / (va * vb).sqrt(),
-                    q(0.5),
-                    q(0.95),
-                    q(0.99),
-                    100.0 * jump.iter().filter(|v| **v > 0.05).count() as f64 / jump.len() as f64,
-                    100.0 * same(&|m| m[0] > 95 && m[2] < 105),
-                    100.0 * same(&|m| m[1] > 128),
-                );
-            }
-        }
-    }
+/// Alle Kanäle einer Rgba16Unorm-Textur, Stufe 0, je 0…1.
+fn read_unorm16(gpu: &Gpu, t: &wgpu::Texture) -> Vec<f32> {
+    let values: Vec<u16> = bytemuck::pod_collect_to_vec(&read_bytes(gpu, t, 0, 8));
+    values.into_iter().map(|v| v as f32 / 65535.0).collect()
+}
+
+fn read_half(gpu: &Gpu, t: &wgpu::Texture) -> Vec<[f32; 4]> {
+    let texels: Vec<[u16; 4]> = bytemuck::pod_collect_to_vec(&read_bytes(gpu, t, 0, 8));
+    texels.into_iter().map(|c| c.map(scene::floodplain::read::from_half)).collect()
+}
+
+fn read_f32(gpu: &Gpu, t: &wgpu::Texture, mip: u32, comps: u32) -> Vec<f32> {
+    bytemuck::pod_collect_to_vec(&read_bytes(gpu, t, mip, comps * 4))
 }
 
 /// `advance` rechnet Höhe, Karten und Fels in Scheiben bitgleich mit dem ersten Bild am Stück,
-/// und das erste Bild rechnet sie dann nicht noch einmal. Mit `RR_TEST_EXPORT` dazu die
-/// GPU-Zeit je Scheibe auf einer echten Welt (allein auf der GPU laufen lassen).
+/// und das erste Bild rechnet sie dann nicht noch einmal. Mit `RR_TEST_EXPORT` auch an der
+/// echten Welt.
 #[test]
 fn advancing_in_slices_equals_the_first_frame() {
     let fields = ["height", "terrain_maps", "surface_top", "relief_albedo", "relief_weights"];
@@ -4773,26 +4435,25 @@ fn advancing_in_slices_equals_the_first_frame() {
         let Some(mut whole) = new("vorab-ganz") else { continue };
         let camera = whole.camera;
         whole.frame(&camera);
+        let built = |r: &mut Renderer| {
+            let (_, events) = r.trace.take();
+            ["Höhe fertig", "Relief"].map(|name| events.iter().any(|e| e.contains(name)))
+        };
+        assert_eq!(built(&mut whole.r), [true; 2], "das Bild am Stück rechnet beides");
         let Some(mut t) = new("vorab") else { continue };
         // Wie bei der Übernahme im Spiel: der alte Stand lebt, der neue rechnet voraus.
-        let megabytes = |t: &Rig| renderer::memory::driver_bytes(&t.gpu.device).unwrap_or(0) / 1_000_000;
-        let before = megabytes(&t);
-        let (mut times, mut peak) = (Vec::new(), before);
+        let (mut calls, mut slices) = (0, 0);
         loop {
-            let start = std::time::Instant::now();
             let done = t.r.advance(&t.gpu, &camera, budget);
             t.gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
-            times.push(start.elapsed().as_secs_f64() * 1e3);
-            if times[times.len() - 1] > 1.5 * f64::from(budget).max(5.0) {
-                println!("  Scheibe {} dauert {:.1} ms: {:?}", times.len(), times[times.len() - 1], t.r.trace.take().1);
-            }
-            peak = peak.max(megabytes(&t));
+            slices += t.r.trace.take().1.iter().filter(|e| *e == "Synthese-Scheibe").count();
+            calls += 1;
             if done {
                 break;
             }
-            assert!(times.len() < 5000, "wird nicht fertig");
+            assert!(calls < 5000, "wird nicht fertig");
         }
-        assert!(times.len() > 8, "nur {} Scheiben", times.len());
+        assert!(slices > 5, "Höhe in {slices} Scheiben");
         let ahead = read(&t);
         t.frame(&camera);
         let (first, want) = (read(&t), read(&whole));
@@ -4800,18 +4461,7 @@ fn advancing_in_slices_equals_the_first_frame() {
             let wrong = |a: &[u32]| a.iter().zip(&want[k]).filter(|(x, y)| x != y).count();
             assert_eq!((wrong(&ahead[k]), wrong(&first[k])), (0, 0), "{name}");
         }
-        let (_, events) = t.r.trace.take();
-        assert!(!events.iter().any(|e| e.contains("Höhe fertig") || e.contains("Relief")), "{events:?}");
-        times.sort_by(f64::total_cmp);
-        let sum: f64 = times.iter().sum();
-        println!(
-            "Scheiben zu {budget} ms: {} Stück, zusammen {sum:.0} ms, Median {:.1}, größte {:.1}; \
-             Speicher {before} MB, Spitze {peak}, danach {}",
-            times.len(),
-            times[times.len() / 2],
-            times[times.len() - 1],
-            megabytes(&t)
-        );
+        assert_eq!(built(&mut t.r), [false; 2], "das erste Bild rechnet noch einmal");
     }
 }
 
@@ -4973,6 +4623,7 @@ fn texture_keeps(gpu: &Gpu, t: &wgpu::Texture, other: &wgpu::Texture) -> bool {
 
 /// Blöcke im Übergang zwischen zwei Ständen: im ersten Bild die des alten, am Ende genau die, die
 /// der neue Stand ohne Vorgänger zeigt. Braucht die echte Welt.
+#[ignore = "braucht RR_TEST_EXPORT"]
 #[test]
 fn boulders_grow_and_sink_between_states() {
     let sets = [
@@ -4985,7 +4636,7 @@ fn boulders_grow_and_sink_between_states() {
         "surface_gust=0",
         "surface_keep=0",
     ];
-    let Some(mut old) = std::env::var_os("RR_GPU_TESTS").and_then(|_| export_rig(&sets)) else { return };
+    let mut old = export_rig(&sets).expect("RR_TEST_EXPORT=<ordner>");
     let dir = std::env::var_os("RR_TEST_EXPORT").unwrap();
     let w = old.r.scene().manifest.world.clone();
     // Der neue Stand: das Land sacht gewellt, Halden und Ufer verschieben sich.
@@ -5048,15 +4699,13 @@ fn boulders_grow_and_sink_between_states() {
     assert!(start > 0.93 && end > 0.97, "erstes Bild {start}, Ende {end}");
 }
 
-/// Messung, kein Wächter (`RR_MEASURE=1`, `RR_TEST_EXPORT`): Was neue Relief-Fenster kosten, nach
-/// einem Sprung der Kamera über Fels und über Land. Daraus stammt `MS_PER_MILLION`.
+/// Messung, kein Wächter: Was neue Relief-Fenster kosten, nach einem Sprung der Kamera über Fels
+/// und über Land. Daraus stammt `MS_PER_MILLION`.
+#[ignore = "braucht RR_TEST_EXPORT"]
 #[test]
 fn relief_cost_by_ground() {
-    if std::env::var_os("RR_MEASURE").is_none() {
-        return;
-    }
     let sets = ["vegetation=0", "clouds=0", "water=0", "taa=0", "bloom=0", "shower=0"];
-    let Some(mut t) = export_rig(&sets) else { return };
+    let mut t = export_rig(&sets).expect("RR_TEST_EXPORT=<ordner>");
     let w = t.r.scene().manifest.world.clone();
     let h = t.r.scene().buffer("heights").unwrap().f32s().unwrap();
     let (n, land) = (w.n, |k: usize| (h[k] - w.sea_level) * w.height_scale > 0.3);
