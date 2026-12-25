@@ -56,16 +56,16 @@ pub struct Blades {
     pub sway: f32,
 }
 
-struct Rng(u32);
+pub(super) struct Rng(pub(super) u32);
 
 impl Rng {
-    fn unit(&mut self) -> f32 {
+    pub(super) fn unit(&mut self) -> f32 {
         self.0 = self.0.wrapping_mul(747_796_405).wrapping_add(2_891_336_453);
         let x = ((self.0 >> ((self.0 >> 28) + 4)) ^ self.0).wrapping_mul(277_803_737);
         ((x >> 22) ^ x) as f32 / u32::MAX as f32
     }
 
-    fn range(&mut self, a: f32, b: f32) -> f32 {
+    pub(super) fn range(&mut self, a: f32, b: f32) -> f32 {
         a + (b - a) * self.unit()
     }
 }

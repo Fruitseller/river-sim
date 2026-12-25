@@ -11,6 +11,7 @@ use std::f32::consts::TAU;
 
 use glam::{Vec2, Vec3};
 
+use super::blades::Rng;
 use super::library::{Entry, Hull};
 
 /// Reihenfolge = Nummer, in WGSL `CLUMP_<NAME>`.
@@ -33,20 +34,6 @@ const SHAPES: [Shape; 4] = [
     Shape { crowns: 8, spread: 0.46, height: [0.12, 0.27], radius: [0.14, 0.24] },
 ];
 
-struct Rng(u32);
-
-impl Rng {
-    fn unit(&mut self) -> f32 {
-        self.0 = self.0.wrapping_mul(747_796_405).wrapping_add(2_891_336_453);
-        let x = ((self.0 >> ((self.0 >> 28) + 4)) ^ self.0).wrapping_mul(277_803_737);
-        ((x >> 22) ^ x) as f32 / u32::MAX as f32
-    }
-
-    fn range(&mut self, [a, b]: [f32; 2]) -> f32 {
-        a + (b - a) * self.unit()
-    }
-}
-
 pub fn entries() -> impl Iterator<Item = Entry> {
     (0..COUNT).map(|k| entry(k / VARIANTS, k % VARIANTS))
 }
@@ -64,7 +51,8 @@ fn entry(family: usize, variant: usize) -> Entry {
             let foot = Vec2::from_angle(a) * r;
             // Zum Rand hin niedriger: Waldmantel.
             let edge = 1.0 - 0.16 * (r / shape.spread).powi(2);
-            let (h, w) = (rng.range(shape.height) * edge, rng.range(shape.radius));
+            let ([low, high], [thin, wide]) = (shape.height, shape.radius);
+            let (h, w) = (rng.range(low, high) * edge, rng.range(thin, wide));
             let tone = 0.74 + 0.52 * rng.unit();
             // Eigener Strom je Krone: beide Stufen haben so dieselben Kronen.
             let mut leaves = Rng(rng.0 ^ 0x5bd1_e995);
