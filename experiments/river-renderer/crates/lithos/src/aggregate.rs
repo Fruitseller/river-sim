@@ -24,10 +24,6 @@ pub const AGGREGATE_VARIANTS: usize = 3;
 /// ein: Wer sie ändert, ändert alle Formen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum AggregateKind {
-    /// Ausschnitt einer Schutthalde; +X ist hangab, dort liegt das Grobe. Die
-    /// Ebene y = 0 ist die Böschung. Variante = Gestein: Bruchschutt, Kalk,
-    /// Schiefer, Granit.
-    Talus = 0,
     /// Kies-Patch, dachziegelartig gegen die Strömung (+X) geneigt; grob am
     /// Bankkopf (−X), fein am Ende.
     GravelPatch = 2,
@@ -46,8 +42,7 @@ pub enum AggregateKind {
 }
 
 impl AggregateKind {
-    pub const ALL: [AggregateKind; 7] = [
-        AggregateKind::Talus,
+    pub const ALL: [AggregateKind; 6] = [
         AggregateKind::GravelPatch,
         AggregateKind::SurfBlocks,
         AggregateKind::ShingleBeach,
@@ -80,17 +75,10 @@ struct Stone {
 }
 
 /// Bauplan des Vorrats, aus dem ein Haufen wählt.
-fn recipe(kind: AggregateKind, variant: usize, seed: u64) -> Vec<(Body, Pose)> {
+fn recipe(kind: AggregateKind, seed: u64) -> Vec<(Body, Pose)> {
     use RockKind::*;
     use SizeClass::*;
     let list: Vec<(RockKind, f32, SizeClass)> = match kind {
-        AggregateKind::Talus => {
-            let rock = [Talus, Bedded, Slate, Granite][variant % 4];
-            let mut list: Vec<_> =
-                (0..7).map(|k| (rock, 0.05 + 0.05 * k as f32, if k < 4 { Cobble } else { Gravel })).collect();
-            list.extend([(Talus, 0.1, Gravel), (Talus, 0.25, Gravel)]);
-            list
-        }
         AggregateKind::GravelPatch => {
             (0..9).map(|k| (River, 0.55 + 0.05 * k as f32, if k % 3 == 0 { Cobble } else { Gravel })).collect()
         }
@@ -155,11 +143,6 @@ fn cook((body, pose): &(Body, Pose)) -> Stone {
     let (solid, lods) = solidify(body.clone(), *pose, BUDGETS, 0.036);
     let bounds = bounds(&lods);
     Stone { solid, lods, bounds }
-}
-
-/// Nur die Halde wechselt mit der Variante das Gestein.
-fn pool_key(kind: AggregateKind, variant: usize) -> usize {
-    if kind == AggregateKind::Talus { variant % 4 } else { 0 }
 }
 
 struct Placed<'a> {
@@ -319,21 +302,6 @@ fn wishes(kind: AggregateKind, stones: usize, rng: &mut Rng) -> Vec<Wish> {
     };
     let mut out = vec![];
     match kind {
-        AggregateKind::Talus => {
-            let count = rng.count(32, 38);
-            for k in 0..count {
-                // Von unten nach oben gelegt: das Feine liegt auf dem Groben.
-                let x = 0.42 - 0.90 * (k as f32 / count as f32).powf(0.95) + rng.sym(0.07);
-                let down = smooth(-0.5, 0.45, x);
-                let spread = mix2(0.16, 0.46, down);
-                let size = mix2(0.10, 0.285, down.powf(1.2)) * rng.range(0.62, 1.22);
-                let z = rng.sym(spread) * rng.range(0.7, 1.0);
-                // Platten legen sich hangparallel, die lange Achse hangab.
-                let turn = Quat::from_rotation_y(rng.sym(0.9) + if rng.chance(0.5) { TAU / 2.0 } else { 0.0 });
-                let turn = Quat::from_axis_angle(rng.dir(), rng.unit() * 0.30) * turn;
-                out.push(Wish { stone: rng.count(0, stones - 1), size, x, z, turn, lean: 0.8, slide: 0.6, sink: 0.14 });
-            }
-        }
         AggregateKind::GravelPatch => {
             // Stromab zuerst: jeder Stein lehnt sich an den nächsten unter ihm.
             let count = 40;
@@ -577,27 +545,16 @@ fn assemble(pool: &[Stone], kind: AggregateKind, variant: usize, seed: u64) -> A
     Aggregate { kind, variant, bounds: bounds(&lods), lods }
 }
 
-/// Baut einen Haufen; `variant` wählt bei der Halde auch das Gestein.
-pub fn generate_aggregate(kind: AggregateKind, variant: usize, seed: u64) -> Aggregate {
-    let pool = on_all_cores(&recipe(kind, variant, seed), cook);
-    assemble(&pool, kind, variant, seed)
-}
-
 /// Haufen für den Renderer: je Art [`AGGREGATE_VARIANTS`] Varianten
-/// hintereinander.
+/// hintereinander, alle aus demselben Vorrat an Körpern.
 pub fn aggregate_library(kinds: &[AggregateKind], seed: u64) -> Vec<Aggregate> {
-    let heaps: Vec<(AggregateKind, usize)> =
-        kinds.iter().flat_map(|&k| (0..AGGREGATE_VARIANTS).map(move |v| (k, v))).collect();
     // Alle Vorräte in EINER Auftragsliste, damit kein Kern wartet.
-    let mut keys: Vec<(AggregateKind, usize)> = heaps.iter().map(|&(k, v)| (k, pool_key(k, v))).collect();
-    keys.dedup();
-    let lists: Vec<_> = keys.iter().map(|&(k, v)| recipe(k, v, seed)).collect();
+    let lists: Vec<_> = kinds.iter().map(|&k| recipe(k, seed)).collect();
     let mut stones = on_all_cores(&lists.iter().flatten().collect::<Vec<_>>(), |r| cook(r)).into_iter();
     let pools: Vec<Vec<Stone>> = lists.iter().map(|l| stones.by_ref().take(l.len()).collect()).collect();
-    on_all_cores(&heaps, |&(kind, v)| {
-        let at = keys.iter().position(|k| *k == (kind, pool_key(kind, v))).expect("Vorrat");
-        assemble(&pools[at], kind, v, seed)
-    })
+    let heaps: Vec<_> =
+        kinds.iter().zip(&pools).flat_map(|(&k, pool)| (0..AGGREGATE_VARIANTS).map(move |v| (k, pool, v))).collect();
+    on_all_cores(&heaps, |&(kind, pool, v)| assemble(pool, kind, v, seed))
 }
 
 #[cfg(test)]
@@ -619,14 +576,6 @@ mod tests {
             let bodies = wishes(kind, 9, &mut Rng::new(5, &[v])).len();
             assert!((19..=40).contains(&bodies), "{kind:?}/{v}: {bodies} Körper");
         }
-    }
-
-    #[test]
-    fn scree_is_coarse_downhill() {
-        let w = list(AggregateKind::Talus);
-        let low = mean(w.iter().filter(|w| w.x > 0.2).map(|w| w.size));
-        let high = mean(w.iter().filter(|w| w.x < -0.2).map(|w| w.size));
-        assert!(low > 1.7 * high, "unten {low}, oben {high}");
     }
 
     #[test]

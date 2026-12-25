@@ -78,7 +78,6 @@ Die Meshes sind geschlossen, Backface-Culling ist erlaubt.
 
 | `AggregateKind` | Aufbau | Achsen |
 | --- | --- | --- |
-| `Talus` | Haldenausschnitt, unten und außen grob, oben fein. Variante 0 Bruchschutt, 1 Kalk, 2 Schiefer, 3 Granit | +X hangab, y = 0 ist die Böschung |
 | `GravelPatch` | Kies, stromauf geneigt, Bankkopf grob, Ende fein | Fluss nach +X |
 | `SurfBlocks` | Küstenblöcke mit Hohlkehle, rundes Geröll am Fuß | See bei +X |
 | `ShingleBeach` | flache Scheiben, seewärts einfallend, grob am Strandwall, fein am Wasser | See bei +X, Saum längs Z |

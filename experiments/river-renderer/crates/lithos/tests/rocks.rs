@@ -75,7 +75,7 @@ fn aggregates_are_ordered_and_reproducible() {
     for (kind, heaps) in AggregateKind::ALL.into_iter().zip(heaps().chunks(AGGREGATE_VARIANTS)) {
         let a = &heaps[2];
         assert_eq!((a.kind, a.variant), (kind, 2));
-        let again = generate_aggregate(kind, 2, 3);
+        let again = &aggregate_library(&[kind], 3)[2];
         assert!(bytes(&a.lods) == bytes(&again.lods), "{kind:?}");
         assert_ne!(a.lods[0], heaps[1].lods[0], "{kind:?}: Varianten gleich");
     }

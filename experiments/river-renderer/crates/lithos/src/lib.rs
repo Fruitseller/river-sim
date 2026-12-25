@@ -17,7 +17,7 @@ mod skin;
 mod solid;
 mod surface;
 
-pub use aggregate::{AGGREGATE_VARIANTS, Aggregate, AggregateKind, aggregate_library, generate_aggregate};
+pub use aggregate::{AGGREGATE_VARIANTS, Aggregate, AggregateKind, aggregate_library};
 pub use cache::{Library, library_cached};
 pub use pack::{PackedMesh, PackedVertex, pack};
 
