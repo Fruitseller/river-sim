@@ -2,6 +2,8 @@
 
 use std::time::SystemTime;
 
+use crate::tasks::Entry;
+
 /// Ganze Jahre mit Tausenderpunkten, abgerundet.
 pub fn years(year: f64) -> String {
     let digits = format!("{}", year.max(0.0) as u64);
@@ -17,8 +19,8 @@ pub fn years(year: f64) -> String {
 
 /// Name und Alter je Welt. Heißen zwei gleich und sind gleich alt, steht das Alter genauer da, und hilft auch das nicht,
 /// bekommt die spätere eine Nummer.
-pub fn worlds(all: &[(&str, Option<SystemTime>)]) -> Vec<[String; 2]> {
-    let says = |fine| move |&(name, at): &(&str, _)| [name.to_string(), ago(at, fine)];
+pub fn worlds(all: &[Entry]) -> Vec<[String; 2]> {
+    let says = |fine| move |entry: &Entry| [entry.name.clone(), ago(entry.at, fine)];
     let rough: Vec<_> = all.iter().map(says(false)).collect();
     let twin = |own: &[String; 2]| rough.iter().filter(|other| *other == own).count() > 1;
     let mut lines: Vec<[String; 2]> = Vec::new();
@@ -59,6 +61,7 @@ pub fn radius(value: f32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tasks::Way;
 
     #[test]
     fn an_age_reads_german() {
@@ -77,10 +80,13 @@ mod tests {
     fn worlds_of_one_name_can_be_told_apart() {
         let before = |s| SystemTime::now().checked_sub(std::time::Duration::from_secs(s));
         let zero = "Insel 1337, Jahr 0";
+        let entries = |all: &[(&str, Option<SystemTime>)]| -> Vec<Entry> {
+            all.iter().map(|&(name, at)| Entry { way: Way::Last, name: name.into(), at, ends: false }).collect()
+        };
         let all = [(zero, before(10)), (zero, before(25)), (zero, before(130)), ("Insel 3, Jahr 0", before(25))];
         let says = ["vor 10 Sek.", "vor 25 Sek.", "vor 2 Min.", "eben"];
-        assert_eq!(worlds(&all), all.iter().zip(says).map(|((name, _), at)| [name, at]).collect::<Vec<_>>());
-        let same = worlds(&[(zero, None), (zero, None), (zero, before(7200)), (zero, None)]);
+        assert_eq!(worlds(&entries(&all)), all.iter().zip(says).map(|((name, _), at)| [name, at]).collect::<Vec<_>>());
+        let same = worlds(&entries(&[(zero, None), (zero, None), (zero, before(7200)), (zero, None)]));
         let names: Vec<_> = same.iter().map(|[name, _]| name.as_str()).collect();
         assert_eq!(names, [zero, "Insel 1337, Jahr 0 (2)", zero, "Insel 1337, Jahr 0 (3)"]);
     }

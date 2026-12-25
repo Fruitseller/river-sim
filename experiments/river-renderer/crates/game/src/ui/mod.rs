@@ -59,6 +59,8 @@ struct State {
     leaving: bool,
     /// Eine andere Frage ist offen ([`Hud::choice`]).
     choosing: bool,
+    /// Seit wann (s) sie im Bild steht.
+    chosen_from: Option<f64>,
     /// Der Regler für den Radius ist gefasst.
     sizing: bool,
     /// Hat der Mensch schon etwas getan? Bis dahin steht unten ein Hinweis.
@@ -305,7 +307,10 @@ impl Ui {
         if s.leaving || s.help || s.menu.is_some() {
             (s.leaving, s.help, s.menu) = (false, false, None);
         } else if hud.choice.is_some() {
-            return Some(Request::Act(Action::Yield(Yield::Nothing)));
+            // Wie ein Klick: Vielleicht galt es noch dem Zeitsprung, der eben endete.
+            let rested =
+                s.chosen_from.is_some_and(|at| self.started.elapsed().as_secs_f64() - at >= panels::CHOICE_REST);
+            return rested.then_some(Request::Act(Action::Yield(Yield::Nothing)));
         } else if hud.jump.is_some() {
             return Some(Request::Act(Action::CancelJump));
         } else {

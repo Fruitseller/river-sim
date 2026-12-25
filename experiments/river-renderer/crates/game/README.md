@@ -41,7 +41,8 @@ neue Insel und kein Spielstand.
 | Fenster schließen, Cmd+Q | fragt sofort nach dem Beenden |
 
 „Beenden“ im Dock und das Abmelden fragen nicht. Das Spiel schreibt dann zu Ende, was mit `F5` oder „Speichern und
-beenden“ schon verlangt war, und sichert alles Übrige neben dem Spielstand.
+beenden“ schon verlangt war, und sichert alles Übrige neben dem Spielstand. Nur eine Welt, für die der Spieler keine
+andere hergeben wollte, ist dann ohne `F5` fort.
 
 **Eingreifen und zuschauen.** Mit Oberfläche greift der Spieler ein: Der Pinsel steht immer im Bild,
 auch im Zeitraffer und bei ruhender Maus. So ist vor jedem Klick zu sehen, was er träfe. `Tab` nimmt
@@ -50,7 +51,7 @@ der Pause, und die Schärfe geht zurück auf die Bildmitte. Ein Klick formt trot
 holt den Pinsel für 2 s zurück, `Tab` ganz.
 
 **Zurück in eine andere Welt.** Vor jedem Zeitsprung, vor `F9` und vor einer neuen Insel sichert das Spiel die Welt
-neben dem Spielstand. Unten im Menü Zeitsprung steht jede Sicherung mit ihrem Alter, höchstens sechs, die jüngste oben:
+neben dem Spielstand. Unten im Menü Zeitsprung steht jede Welt, in die es zurückgeht, mit ihrem Alter, die jüngste oben:
 
 - „Zurück ins Jahr 1.200“ führt vor den letzten Sprung oder vor ein `F9` in derselben Welt. Auch dieser Weg sichert
   zuerst, deshalb führt er danach wieder her („Vor ins Jahr 2.200“), samt allem, was dort gebaut ist. Er gilt bis zum
@@ -65,9 +66,18 @@ neben dem Spielstand. Unten im Menü Zeitsprung steht jede Sicherung mit ihrem A
 **Eine geformte Welt weicht nur, wenn der Spieler sie hergibt.** Reichen die sechs Plätze für einen Sprung oder Wechsel
 nicht, fragt das Spiel vorher: „Welche Welt darf weichen?“ Zur Wahl stehen die gesicherten und die im Bild. Nach
 „Abbrechen“ bleibt alles, wie es ist, und auch die gewählte weicht erst, wenn die neue Sicherung ganz geschrieben ist.
-Eine Insel ohne einen einzigen Strich weicht ungefragt, auch wenn auf ihr die Zeit lief. Ein Klick in den Himmel ist kein
-Strich, eine Welt mit `F5` gilt als geformt. Wer das Fenster ohne `F5` schließt, findet die Welt beim nächsten Start im
-Menü wieder, und nach einem Absturz ihre letzte Sicherung.
+Steht die Welt genau so im Spielstand, fragt es nicht: `F9` führt vor den Sprung zurück, und das nächste `F5` hebt
+diesen Stand auf.
+
+Hat eine frisch geformte Welt gar keinen Platz, kommt die Frage von selbst, sobald der Pinsel ruht. Klicks und Esc nimmt
+sie erst nach 0,7 s, vorher galten sie dem Gelände. Gleich nach einem Zeitsprung kommt sie nicht, erst beim nächsten
+Strich oder nach fünf Minuten. Endet das Spiel vor der Antwort, liegt die Welt auf einem siebten Platz, und der nächste
+Start bietet sie an und fragt sofort, welche weicht. Wer „Keine“ oder „Abbrechen“ wählt, behält sie nur mit `F5`, auch
+das sagt das Spiel.
+
+Eine Insel ohne einen einzigen Strich weicht ungefragt, auch wenn auf ihr die Zeit lief. Ein Klick in den Himmel ist
+kein Strich, eine Welt mit `F5` gilt als geformt. Wer das Fenster ohne `F5` schließt, findet die Welt beim nächsten
+Start im Menü wieder, und nach einem Absturz ihre letzte Sicherung.
 
 Das Eis unter dem Pinsel stammt aus dem letzten vollen Weltstand und ist im Zeitraffer etwas älter als
 die Höhen im Bild. Umgekehrt trifft ein Hieb die Simulation, die dem Bild etwas voraus ist.
@@ -143,26 +153,28 @@ Druck auf F5 zurück, nennt die Meldung auch dessen Jahr.
 ## Sicherungen
 
 Vor jedem Tausch der Welt und vor jedem Zeitsprung schreibt das Spiel eine Sicherung, rund 100 MB und eine halbe
-Sekunde. Es gibt sechs Plätze (`zurueck-a.rsworld` bis `-f`), und zu jedem belegten führt eine Zeile im Menü. Die Regeln
-stehen in `tasks.rs`:
+Sekunde. Es gibt sechs Plätze (`zurueck-a.rsworld` bis `-f`) und einen siebten, den nur das Beenden beschreibt (`-g`).
+Zu jedem belegten führt eine Zeile im Menü, außer zu dem mit der Welt im Bild. Die Regeln stehen in `tasks.rs`:
 
 - Ein Tausch geht erst hinaus, wenn die Sicherung und ein F5 davor geschrieben sind (`Tasks::change_due`). Scheitert
   eins davon, etwa an einer vollen Platte, bleibt die Welt. Ein Zeitsprung läuft trotzdem, die Meldung an seinem Ende
   sagt, dass es davor nicht zurückgeht.
 - Geschrieben wird auf einen freien Platz, sonst auf den einer Insel, auf der nur Zeit verging, dann auf den, den der
-  Spieler hergab, und zuletzt dorthin, wo mit dem Tausch ohnehin ein Weg endet. Nie aber auf den, aus dem gerade geladen
-  wird. Ein Weg wird eine Sicherung erst, wenn die andere Welt im Bild oder die Zeit vergangen ist. Fehlt deren Datei, ist
-  sie beschädigt oder bricht der Sprung vor dem ersten Jahr ab, bleibt alles, wie es war. Nur bei sechs belegten Plätzen
-  ist fort, worauf die Sicherung geschrieben wurde: eine Insel ohne Striche, die hergegebene oder, wenn das Spiel nicht
+  Spieler hergab, und zuletzt dorthin, wo mit dem Tausch
+  ohnehin ein Weg endet. Nie aber auf den, aus dem gerade geladen wird. Scheitert es, behält der Spieler, was er hergab.
+  Ein Weg wird eine Sicherung erst, wenn die andere Welt im Bild oder die Zeit vergangen ist. Fehlt deren Datei, ist sie
+  beschädigt oder bricht der Sprung vor dem ersten Jahr ab, bleibt alles, wie es war. Nur bei sechs belegten Plätzen ist
+  fort, worauf die Sicherung geschrieben wurde: eine Insel ohne Striche, die hergegebene oder, wenn das Spiel nicht
   fragen musste, der Stand vor dem letzten Sprung.
 - Jede Welt zählt nach dem, was mit ihr verloren ginge (`Worth`): nichts, wenn sie ist, wie ihr Seed sie macht, dann die
   vergangene Zeit, dann die Striche. Das Geringere überschreibt nie das Größere.
 - Ein Sprung oder Wechsel braucht zwei Plätze, für die Welt davor und die danach (`Tasks::crowded`). Fehlt einer, wählt
-  der Spieler, und die Wahl gilt nur für diesen Sprung oder Wechsel. Hat eine geformte Welt im Bild gar keinen Platz,
+  der Spieler, und die Wahl gilt nur für diesen einen Versuch. Hat eine geformte Welt im Bild gar keinen Platz,
   fragt das Spiel auch ohne Sprung danach, bis er für diese Welt einmal ablehnt (`Tasks::asks_room`). Keine Frage gibt
-  es, wenn sie auch ohne Platz wiederkommt, weil der Spielstand sie hat (`Tasks::returns`).
+  es, wenn sie auch ohne Platz wiederkommt, weil der Spielstand sie hat (`Tasks::returns`). Das nächste F5 hebt den dann
+  auf (`Tasks::doubt_save`), und liegt dort schon einer, fragt das Spiel doch.
 - Welche Einträge dieselbe Welt sind, sagt eine laufende Nummer (`Left::line`), nicht die Insel und das Jahr.
-- Mit dem Spielstand und dem davor liegen höchstens acht Dateien da, rund 870 MB, während des Schreibens eine neunte:
+- Mit dem Spielstand und dem davor liegen höchstens neun Dateien da, rund 970 MB, während des Schreibens eine zehnte:
   Die alte Fassung weicht erst, wenn die neue ganz dasteht. Auch der Spielstand davor weicht erst nach dem F5, das ihn
   ersetzt (`saves::settle`).
 - Aufheben heißt nur, dass die Datei einen zweiten Namen bekommt. Wo das nicht geht, etwa auf FAT und exFAT, kopiert das
@@ -170,7 +182,10 @@ stehen in `tasks.rs`:
   Sekunden dauern, gemessen ist es nicht.
 - Beim Beenden schreibt das Spiel, was noch in keiner Datei steht, auch nach „Beenden“ im Dock und beim Abmelden, wo es
   nicht fragt. Ein bestätigtes „Speichern und beenden“, das noch auf das Ende eines Sprungs wartet, holt es nach. Mitten
-  in Sprung oder Tausch zählt die Sicherung davor, und nur wenn sie scheiterte, der Stand mitten daraus.
+  in Sprung oder Tausch zählt die Sicherung davor, und nur wenn sie scheiterte oder danach noch ein Strich fiel, der
+  Stand mitten daraus. Hat eine geformte Welt dann keinen Platz, kommt sie auf den siebten (`Tasks::reserve`). Ist auch
+  der vom letzten Mal belegt, fragt das Spiel, bevor der Spieler etwas formt. Fort ist sie also nur, wenn er für sie
+  keine hergeben wollte.
 - `Tasks::order` sagt, welche Sicherungen danach zählen: zuerst die Welt im Bild, wenn F5 sie nicht hat, dann die, aus
   der man zuletzt kam, dann die andere Insel, dann die wartenden, und die geformten vor allen übrigen. Gelöscht wird
   beim Beenden nur, was dort fehlt: eine unberührte Insel, ein Stand, den der Spielstand auch hat, und das Jahr vor dem
@@ -179,18 +194,25 @@ stehen in `tasks.rs`:
 - Dieselbe Reihenfolge steht schon während der Sitzung im Datum der Dateien (`saves::rank`). Deshalb bietet der Start
   nach einem Absturz dieselben Wege an wie nach dem Beenden. Eine Insel, auf der nur Zeit verging, trägt ein Datum Ende
   1993, was gar nicht zählt, den 1. Januar 1990. Beides geht auch auf FAT und exFAT, die erst 1980 beginnen. Nimmt ein
-  Dateisystem gar kein Datum an, zählt nach einem Absturz die jüngste Datei am meisten.
-- Die nächste Sitzung bietet alle an, mit Insel, Jahr und Alter aus der Datei (`saves::describe`).
+  Dateisystem gar kein Datum an, zählt nach einem Absturz die jüngste Datei am meisten. Das Alter im Menü kommt vom
+  Erstelldatum. macOS zieht es mit, wenn das Änderungsdatum davor liegt, darum setzt das Spiel es dort gleich zurück.
+- Die nächste Sitzung bietet alle an, mit Insel, Jahr und Alter aus der Datei (`saves::describe`). Eine Datei, die keine
+  Welt oder die eines anderen Programmstands ist, heißt nur „Zur Sicherung vom letzten Mal“.
+- Lässt sich der Spielstand nicht laden, zählt er nicht mehr als Fassung einer Welt (`Tasks::lose_save`): Ihre Sicherung
+  bleibt liegen, und die Welt im Bild gilt als ungesichert.
 - Den Ordner hält immer nur ein Spiel (`saves::open`). Ein zweites daneben sichert nichts von selbst, sonst überschriebe
   es die Welten des ersten, und sagt das beim Start. Dort hält nur `F5` eine Welt fest: Eine geformte weicht erst, wenn
-  sie gespeichert ist, auch vor `F9`, und die Frage beim Beenden verspricht nichts. Ebenso, wenn sich der Ordner nicht
-  beschreiben lässt, nur scheitert dann auch `F5` und nennt den Grund.
-- Abläufe wie `--check`, `--lapse` und `--demo` sichern, ordnen und löschen nichts und halten den Ordner nicht. Das Spiel
-  daneben merkt nichts von ihnen.
+  sie gespeichert ist, auch vor `F9` und nach einem Sprung, und die Frage beim Beenden verspricht nichts. Ebenso, wenn
+  sich der Ordner nicht beschreiben lässt, nur scheitert dann auch `F5` und nennt den Grund. Sein Menü zeigt die Plätze,
+  wie sie beim Start lagen. Schreibt das erste Spiel danach auf einen, führt die Zeile in dessen neue Welt.
+- Abläufe wie `--check`, `--lapse` und `--demo` sichern, ordnen und löschen nichts und halten den Ordner nicht. Das
+  Spiel daneben merkt nichts von ihnen.
 
 Gegen Absturz und Stromausfall sichert sich eine veränderte Welt außerdem von selbst, wenn die letzte Datei fünf Minuten
-alt ist (`Tasks::autosave_due`). Sie nimmt den Platz, zu dem kein Weg führt, und behält ihn. Stirbt das Spiel beim
-Schreiben, bleibt ein Bruchstück neben der heilen Datei liegen, der nächste Start räumt es weg (`saves::sweep`).
+alt ist (`Tasks::autosave_due`). Sie nimmt einen freien Platz und behält ihn. Ist keiner frei, weicht eine Insel, auf
+der nur Zeit verging, nie aber „Zurück ins Jahr …“, und für eine geformte Welt fragt das Spiel. Solange eine Frage offen
+ist, sichert sich nichts von selbst, auch nicht im laufenden Zeitraffer. Stirbt das Spiel beim Schreiben, bleibt ein
+Bruchstück neben der heilen Datei liegen, der nächste Start räumt es weg (`saves::sweep`).
 
 Gemessen mit der echten Simulation auf der agentbox (Gitter 720, 2026-12-24, Median und Maximum):
 

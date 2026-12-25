@@ -29,6 +29,9 @@ const TOOL_GAP: f32 = 6.0;
 const BAR_HEIGHT: f32 = 28.0;
 const MENU_WIDTH: f32 = 226.0;
 const WORLDS_WIDTH: f32 = 400.0;
+/// So lange (s) steht eine Frage, bevor sie Klicks und Esc nimmt. Sie kommt auch von selbst, mitten ins Bild, und der Klick
+/// galt dann noch dem Gelände.
+pub const CHOICE_REST: f64 = 0.7;
 const ROW: f32 = 32.0;
 
 const TEXT: Color32 = Color32::from_rgb(236, 242, 247);
@@ -117,10 +120,13 @@ pub fn show(ctx: &Context, hud: &Hud, state: &mut State, hidden: bool, out: &mut
         }
     }
     messages(ctx, hud, state, hidden, out);
+    let (now, choice) = (ctx.input(|i| i.time), hud.choice.as_ref().filter(|_| !state.leaving));
+    let since = choice.map(|_| state.chosen_from.unwrap_or(now));
+    state.chosen_from = since;
     if state.leaving {
         leave(ctx, hud, state, out);
-    } else if let Some(choice) = &hud.choice {
-        choose(ctx, choice, out);
+    } else if let (Some(choice), Some(since)) = (choice, since) {
+        choose(ctx, hud, choice, now - since >= CHOICE_REST, out);
     }
 }
 
@@ -430,7 +436,7 @@ fn jump_menu(ctx: &Context, hud: &Hud, state: &mut State, out: &mut Vec<Request>
     let mut foot = String::from("So schnell der Rechner kann. Esc bricht ab, was bis dahin geschah, bleibt.");
     // Während eines Sprungs führt keine Zeile irgendwohin, und im kleinen Fenster steht unten schon sein Fortschritt.
     let ways = if hud.jump.is_none() { &hud.rewind[..] } else { &[] };
-    let names = worlds(&ways.iter().map(|entry| (entry.name.as_str(), entry.at)).collect::<Vec<_>>());
+    let names = worlds(ways);
     if let Some(k) = ways.iter().position(|entry| entry.ends) {
         let [name, age] = &names[k];
         let twin = names.iter().filter(|[other, _]| other == name).count() > 1;
@@ -628,7 +634,7 @@ fn leave(ctx: &Context, hud: &Hud, state: &mut State, out: &mut Vec<Request>) {
             _ if hud.unguarded => "Ohne Speichern ist verloren, was seit dem letzten F5 geschah.",
             (_, Some(_)) => {
                 "Speichern bricht den Zeitsprung ab. Ohne Speichern liegt beim nächsten Start die Welt davor im Menü \
-                 Zeitsprung, falls sie verändert war."
+                 Zeitsprung, falls sie verändert war und nicht im Spielstand steht."
             }
             _ => "Ohne Speichern liegt eine veränderte Welt beim nächsten Start im Menü Zeitsprung.",
         };
@@ -669,8 +675,8 @@ fn take_all(ctx: &Context) {
     ctx.data_mut(|d| d.get_temp_mut_or_default::<super::Panels>(shown()).places.push(Rect::EVERYTHING));
 }
 
-/// Eine Welt ginge verloren: Der Spieler sagt, ob und welche.
-fn choose(ctx: &Context, choice: &Choice, out: &mut Vec<Request>) {
+/// Eine Welt ginge verloren: Der Spieler sagt, ob und welche. Vorher (`ready`) nimmt sie keine Antwort.
+fn choose(ctx: &Context, hud: &Hud, choice: &Choice, ready: bool, out: &mut Vec<Request>) {
     let frame = glass().inner_margin(18.0);
     egui::Modal::new(id("wahl")).frame(frame).backdrop_color(Color32::from_black_alpha(90)).show(ctx, |ui| {
         let p = ui.painter().clone();
@@ -680,17 +686,20 @@ fn choose(ctx: &Context, choice: &Choice, out: &mut Vec<Request>) {
         let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
         text(&p, rect.min, Align2::LEFT_TOP, choice.title, bold(17.0), TEXT);
         p.galley(rect.min + vec2(0.0, 28.0), galley, DIM);
-        let names = worlds(&choice.rows.iter().map(|(name, at, _)| (name.as_str(), *at)).collect::<Vec<_>>());
+        // Die Nummern gleicher Namen sind die im Menü, sonst gäbe er die falsche her.
+        let names = worlds(&hud.rewind);
         for (k, line) in choice.rows.iter().enumerate() {
+            let on = hud.rewind.iter().position(|entry| Some(entry.way) == line.1);
+            let name = on.map_or([line.0.clone(), String::new()], |on| names[on].clone());
             let place = Rect::from_min_size(rect.min + vec2(0.0, top + k as f32 * ROW), vec2(WORLDS_WIDTH, ROW - 2.0));
             p.rect_filled(place, 7, HOVER);
-            if world_row(ui, place, line, &names[k], true) {
+            if world_row(ui, place, line, &name, ready) {
                 out.push(Request::Act(Action::Yield(line.2)));
             }
         }
         let place = Rect::from_min_max(rect.max - vec2(92.0, 32.0), rect.max);
         p.rect_filled(place, 7, ACCENT);
-        if press(ui, place, "Abbrechen", true).clicked() {
+        if press(ui, place, "Abbrechen", ready).clicked() {
             out.push(Request::Act(Action::Yield(Yield::Nothing)));
         }
         text(&p, place.center(), Align2::CENTER_CENTER, "Abbrechen", plain(13.0), Color32::from_rgb(14, 22, 30));

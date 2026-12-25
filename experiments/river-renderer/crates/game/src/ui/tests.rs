@@ -1,5 +1,6 @@
 //! Die Oberfläche ohne Fenster und GPU: Sie bekommt dieselben Aufrufe wie im Spiel.
 
+use super::panels::CHOICE_REST;
 use super::*;
 use crate::game::{Choice, Leap};
 use crate::notice::Notice;
@@ -62,6 +63,12 @@ impl Bench {
 
     fn usual() -> Bench {
         Bench::new([1280.0, 720.0], 1.0)
+    }
+
+    /// So viele Sekunden vergehen.
+    fn wait(&mut self, seconds: f64) {
+        self.ui.started -= std::time::Duration::from_secs_f64(seconds);
+        self.settle();
     }
 
     /// Aufbau ohne Bild.
@@ -378,29 +385,67 @@ fn rows_of_one_name_lead_to_their_own_worlds() {
         let ways = [Way::Last, Way::Other, Way::Waiting(3), Way::Waiting(4)];
         let name = "Insel 1337, Jahr 0";
         b.hud.rewind = ways.iter().zip(at.iter().cycle()).map(|(&way, &at)| Entry { at, ..entry(way, name) }).collect();
-        let choices = [Yield::World(3), Yield::World(4), Yield::Shown];
-        let rows: Vec<_> = choices.iter().zip(at.iter().cycle()).map(|(&to, &at)| (name.into(), at, to)).collect();
+        // Die Frage lässt eine aus und nennt die übrigen wie das Menü.
+        let choices =
+            [(Way::Other, Yield::World(1)), (Way::Waiting(3), Yield::World(3)), (Way::Waiting(4), Yield::World(4))];
+        let rows: Vec<_> = choices.iter().map(|&(way, to)| (name.into(), Some(way), to)).collect();
         let choice = Choice { title: "Welche?", text: "Eine davon.".into(), rows };
         // Nach den Orten auf dem Schirm, nicht nach der Kennung: Die Zeilen stehen in ihrer Reihenfolge.
         let rows = |b: &mut Bench| -> Vec<Pos2> {
             let all = b.texts().into_iter().filter(|(text, _)| text.starts_with(name));
             all.map(|(_, r)| r.center()).collect()
         };
+        let says = |b: &mut Bench| -> Vec<String> {
+            let all = b.texts().into_iter().map(|(text, _)| text);
+            all.filter(|text| text.starts_with(name) || text.starts_with("vor ")).collect()
+        };
+        let mut menu = Vec::new();
         for (k, &way) in ways.iter().enumerate() {
             b.click("Zeitsprung");
             b.settle();
             let at = rows(&mut b)[k];
+            menu = says(&mut b);
             assert_eq!(b.click_at(at), Some(act(Action::Rewind(way))), "Zeile {k}");
             b.settle();
         }
-        for (k, &answer) in choices.iter().enumerate() {
+        for (k, &(_, answer)) in choices.iter().enumerate() {
             b.hud.choice = Some(Choice { rows: choice.rows.clone(), text: choice.text.clone(), ..choice });
             b.settle();
-            let at = rows(&mut b)[k];
+            let (at, asks) = (rows(&mut b)[k], says(&mut b));
+            assert!(menu.ends_with(&asks) && asks.len() < menu.len(), "{asks:?} heißen im Menü {menu:?}");
+            b.wait(CHOICE_REST);
             assert_eq!(b.click_at(at), Some(act(Action::Yield(answer))), "Antwort {k}");
             b.hud.choice = None;
             b.settle();
         }
+    }
+}
+
+/// Die Frage kommt von selbst, während der Spieler formt: Der Klick, der noch dem Gelände galt, gibt keine Welt her und sagt
+/// nicht ab. Auch nicht, wenn „Beenden?“ sie eine Weile verdeckte.
+#[test]
+fn a_click_meant_for_the_land_answers_no_question() {
+    let rows = vec![("Insel 1337, Jahr 0".into(), None, Yield::World(3)), ("Keine".into(), None, Yield::Shown)];
+    let choice = Choice { title: "Welche?", text: "Eine davon.".into(), rows };
+    let ids = [panels::key(&choice.rows[0]), panels::key(&choice.rows[1]), "Abbrechen".into()];
+    for (k, id) in ids.iter().enumerate() {
+        let mut b = Bench::usual();
+        b.hud.choice = Some(choice.clone());
+        b.settle();
+        for _ in 0..2 {
+            assert_eq!(b.click(id), [], "{id}: gleich nach dem Erscheinen");
+            b.wait(0.8 * CHOICE_REST);
+            assert_eq!(b.click(id), [], "{id}: zu früh");
+            assert_eq!(b.ui.escape(&b.hud), None, "Esc zu früh");
+            b.ui.state.leaving = true;
+            b.wait(CHOICE_REST);
+            b.settle();
+            b.ui.state.leaving = false;
+            b.settle();
+        }
+        b.wait(CHOICE_REST);
+        let answer = [Yield::World(3), Yield::Shown, Yield::Nothing][k];
+        assert_eq!(b.click(id), act(Action::Yield(answer)), "{id}");
     }
 }
 
@@ -820,7 +865,7 @@ fn entry(way: Way, name: &str) -> Entry {
 fn longest_ways() -> Vec<Entry> {
     let at = std::time::SystemTime::now().checked_sub(std::time::Duration::from_secs(1234 * 86_400));
     let long = |way| Entry { at, ..entry(way, "Insel 4294967295, Jahr 1.000.000") };
-    let ways = [Way::Last, Way::Other].into_iter().chain((2..crate::saves::SLOTS).map(Way::Waiting));
+    let ways = [Way::Last, Way::Other].into_iter().chain((2..crate::saves::PLACES).map(Way::Waiting));
     ways.map(long).chain([entry(Way::Former, "Zum aufgehobenen Spielstand")]).collect()
 }
 
@@ -853,7 +898,9 @@ fn texts(shape: &egui::Shape, out: &mut Vec<(String, Rect)>) {
 fn the_longest_question_can_be_read() {
     for (size, scale) in WINDOWS {
         let mut b = Bench::new(size, scale);
-        let worlds = longest_ways().into_iter().enumerate().map(|(k, entry)| (entry.name, entry.at, Yield::World(k)));
+        b.hud.rewind = longest_ways();
+        let ways = b.hud.rewind.iter().filter(|entry| entry.way != Way::Former).enumerate();
+        let worlds = ways.map(|(k, entry)| (entry.name.clone(), Some(entry.way), Yield::World(k)));
         let rows = worlds.chain([("Keine, die im Bild hält nur F5 fest".into(), None, Yield::Shown)]).collect();
         let text = "Alle 6 Plätze für Sicherungen sind belegt. Für den Weg zurück vor den Sprung fehlt einer. Was hier weicht, \
                     ist fort.";
@@ -871,7 +918,7 @@ fn the_longest_question_can_be_read() {
             }
         }
         let names: Vec<_> = all.iter().filter(|(text, _)| text.starts_with("Insel")).map(|(text, _)| text).collect();
-        assert_eq!(names.len(), crate::saves::SLOTS);
+        assert_eq!(names.len(), crate::saves::PLACES);
         assert!(names.iter().enumerate().all(|(k, name)| !names[k + 1..].contains(name)), "{names:?}");
     }
 }

@@ -68,12 +68,10 @@ pub fn way_back(ends: Option<bool>) -> &'static str {
     }
 }
 
-/// Was am Ende eines Zeitsprungs zu sagen ist, und ob es ein Fehler ist. `back`: Führt ein Weg davor? `unsaved`: weshalb
-/// nicht.
-pub fn jump_ended(year: f64, back: bool, unsaved: Option<String>) -> (String, bool) {
+/// Was am Ende eines Zeitsprungs zu sagen ist, und ob es ein Fehler ist. `back`: was davor führt. `unsaved`: weshalb nichts.
+pub fn jump_ended(year: f64, back: &str, unsaved: Option<String>) -> (String, bool) {
     let error = unsaved.is_some();
-    let back = way_back(back.then_some(true)).into();
-    let back = unsaved.map_or(back, |e| format!(". Davor geht es nicht zurück: {e}"));
+    let back = unsaved.map_or(back.into(), |e| format!(". Davor geht es nicht zurück: {e}"));
     (format!("Zeitsprung zu Ende: Jahr {}{back}", years(year)), error)
 }
 
@@ -107,10 +105,10 @@ mod tests {
     fn the_end_of_a_jump_says_how_to_get_back() {
         let ended = |back, unsaved: Option<&str>| jump_ended(1000.0, back, unsaved.map(String::from));
         let says = |rest: &str| format!("Zeitsprung zu Ende: Jahr 1.000{rest}");
-        assert_eq!(ended(false, Some("Platte voll")), (says(". Davor geht es nicht zurück: Platte voll"), true));
-        assert_eq!(ended(false, None), (says(""), false), "abgebrochen, bevor er begann");
+        assert_eq!(ended("", Some("Platte voll")), (says(". Davor geht es nicht zurück: Platte voll"), true));
+        assert_eq!(ended("", None), (says(""), false), "abgebrochen, bevor er begann");
         let back = ". Im Menü Zeitsprung geht es zurück, bis zum nächsten Sprung oder Wechsel";
-        assert_eq!(ended(true, None), (says(back), false));
+        assert_eq!(ended(way_back(Some(true)), None), (says(back), false));
     }
 
     /// Sie endet mit dem, wovon sie handelt, und nur damit.

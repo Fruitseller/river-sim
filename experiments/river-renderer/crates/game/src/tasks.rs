@@ -6,7 +6,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use sim::{Failed, Stamp};
 
-use crate::saves::SLOTS;
+use crate::saves::{RESERVE, SLOTS};
 use crate::ui::format::years;
 
 /// So viel Spielzeit kostet ein Absturz, dazu die Zeit, bis der Pinsel ruht. Je Sicherung rund 108 MB, also gut 1 GB in
@@ -20,6 +20,8 @@ pub struct Jump {
     pub years: f64,
     /// Abgebrochen; das laufende Stück rechnet noch zu Ende.
     pub cancelled: bool,
+    /// Ein Strich fiel mitten hinein, den die Sicherung davor nicht hat.
+    pub struck: bool,
 }
 
 /// Die Welt wird gerade ausgetauscht.
@@ -160,7 +162,7 @@ pub enum Saving {
     Game(f64),
     /// Sicherung einer solchen Welt vor einem Zeitsprung oder Tausch, auf diesen Platz.
     Backup(usize, Worth),
-    /// Von selbst, für den Fall eines Absturzes, auf diesen Platz. „Zurück“ führt nie dorthin.
+    /// Von selbst, für den Fall eines Absturzes oder beim Beenden, auf diesen Platz.
     Auto(usize, Worth),
 }
 
@@ -200,14 +202,21 @@ pub struct Tasks {
     /// Wege wich ([`Tasks::shelve`]).
     rest: Vec<Left>,
     /// Es war kein Platz frei, und der Spieler hat gewählt: Diese Welt darf weichen, oder (`None`) die im Bild geht ohne
-    /// Sicherung. Gilt für einen Sprung, einen Tausch oder die nächste Sicherung.
+    /// Sicherung. Gilt nur für den Sprung, den Tausch oder die Sicherung, vor der das Spiel fragte, und erlischt mit ihr,
+    /// auch wenn nichts daraus wird.
     given: Option<Option<usize>>,
     /// Die Welt im Bild soll keine verdrängen, auch wenn sie dann nur mit F5 erhalten bleibt.
     declined: bool,
+    /// Seit dem letzten Sprung kam kein Strich dazu.
+    leapt: bool,
+    /// Das Spiel endet gerade ([`Tasks::close`]).
+    closing: bool,
     /// Führt [`Way::Former`] irgendwohin?
     former: bool,
     /// Den Spielstand lud oder schrieb diese Sitzung, oder der davor ist aufgehoben.
     known: bool,
+    /// s. [`Tasks::doubt_save`].
+    doubt: bool,
     /// Die Welt vor dem laufenden Sprung oder Tausch. Ein Weg wird sie erst, wenn die Zeit vergangen oder die andere
     /// Welt da ist.
     kept: Option<Left>,
@@ -276,7 +285,7 @@ impl Tasks {
     }
 
     pub fn begin_jump(&mut self, from: f64, years: f64) {
-        self.jump = Some(Jump { from, years, cancelled: false });
+        self.jump = Some(Jump { from, years, cancelled: false, struck: false });
     }
 
     /// `false`: Es läuft keiner.
@@ -288,6 +297,9 @@ impl Tasks {
     /// weil er gleich wieder abgebrochen wurde, führt „Zurück“ dorthin, wohin es davor führte.
     pub fn end_jump(&mut self, year: f64) -> bool {
         let given = self.given.take().flatten();
+        let doubt = std::mem::take(&mut self.doubt);
+        self.known &= !(doubt && self.jump.is_some_and(|jump| jump.from < year));
+        self.leapt |= self.jump.is_some_and(|jump| jump.from < year);
         let kept = self.jump.take().and_then(|_| self.kept.take());
         let Some(left) = kept.filter(|l| l.world.is_some_and(|w| w.year < year)) else { return false };
         given.into_iter().for_each(|slot| self.forget(slot));
@@ -315,14 +327,14 @@ impl Tasks {
     /// Die andere Welt ist im Bild, auf dieser Insel, oder sie kommt nicht mehr.
     pub fn end_change(&mut self, island: i64) -> Option<Arrived> {
         let change = self.change.take()?;
-        self.given.take().flatten().into_iter().for_each(|slot| self.forget(slot));
         let from = match change {
             Change::Rewind { way, .. } => self.left(way),
             Change::Island(_) | Change::Load { .. } => None,
         };
+        self.given.take().flatten().into_iter().for_each(|slot| self.forget(slot));
         let saved = self.listed().find(|(_, l)| self.loads(change, l)).map(|(_, l)| l);
         from.into_iter().chain(saved).for_each(|l| self.forget(l.slot));
-        self.known |= matches!(change, Change::Load { .. });
+        self.known = (self.known || matches!(change, Change::Load { .. })) && !std::mem::take(&mut self.doubt);
         self.own = from.filter(Left::counts).map(|l| (l.slot, l.worth));
         let back = self.kept.take().map(|mut left| {
             self.forget_twin(left);
@@ -410,14 +422,16 @@ impl Tasks {
         way == Way::Last && self.last.is_some_and(|l| !l.outlasts(Some(self.line), true))
     }
 
-    /// Diese geformten Welten halten einen Platz, wenn `wish` geschieht, außer der im Bild und der, in die es geht.
+    /// Diese geformten Welten halten einen Platz, wenn `wish` geschieht, außer der im Bild und der, in die es geht. Bleibt der
+    /// Spieler, wo er ist, hält auch [`Way::Last`] den seinen, gleich wohin er führt: Das Spiel versprach ihn bis zum
+    /// nächsten Sprung oder Wechsel.
     fn lasting(&self, wish: Wish) -> impl Iterator<Item = (Way, Left)> {
         self.listed().filter(move |(way, left)| {
             let to = matches!(wish, Wish::Change(Change::Rewind { way: to, .. }) if to == *way);
-            // Bleibt der Spieler, wo er ist, hält auch der Stand vor dem letzten Sprung den seinen.
             let stays = *way != Way::Last || left.outlasts(Some(self.line), self.shaped);
             let saved = matches!(wish, Wish::Change(change) if self.loads(change, left));
-            left.worth == Worth::Built && !to && !saved && (wish == Wish::Keep || stays)
+            let keeps = wish == Wish::Keep && *way == Way::Last;
+            keeps || left.worth == Worth::Built && !to && !saved && stays
         })
     }
 
@@ -429,19 +443,26 @@ impl Tasks {
     /// Fehlt der Welt im Bild für `wish` ein Platz, ohne dass der Spieler schon gewählt hat? Ein Sprung braucht zwei, für
     /// davor und danach, und ein Tausch auch, für beide Welten.
     pub fn crowded(&self, worth: Worth, wish: Wish) -> bool {
-        let (needs, to) = match wish {
-            Wish::Keep => (1, None),
-            Wish::Jump(_) => (2, None),
-            Wish::Change(change) => (2, self.target(change)),
-        };
-        // Gab er eben die her, in die es jetzt geht, hat er für diesen Tausch noch nicht gewählt.
-        let chosen = self.given.is_some_and(|given| given.is_none() || given != to);
-        worth == Worth::Built && !chosen && self.lasting(wish).count() + needs > SLOTS
+        let needs = if wish == Wish::Keep { 1 } else { 2 };
+        worth == Worth::Built && !self.answered() && self.lasting(wish).count() + needs > SLOTS
     }
 
-    /// Ist zu fragen, welche für die Welt im Bild weicht? Vor einem Sprung oder Tausch jedes Mal, sonst nur einmal.
-    pub fn asks_room(&self, worth: Worth) -> bool {
-        !self.declined && !self.saving() && !self.leaving() && self.crowded(worth, Wish::Keep)
+    /// Ist zu fragen, welche für die Welt im Bild weicht? Vor einem Sprung oder Tausch jedes Mal, sonst nur einmal, sobald
+    /// sie geformt ist und keinen Platz hat. Nicht gleich nach einem Sprung: Eben hat er vielleicht für den gewählt, und an
+    /// ihr hängt nur die Zeit. Dann erst beim nächsten Strich, oder wenn eine Sicherung fällig ist, und nach einer
+    /// gescheiterten auch.
+    ///
+    /// Ist auch der Platz fürs Beenden belegt, fragt es, bevor er etwas formt: Sonst wäre das im Dock ohne ein Wort fort.
+    pub fn asks_room(&self, here: Stamp, now: Instant) -> bool {
+        let open = self.free() && !self.declined && !self.saving() && !self.leaving();
+        let soon = !self.failing && !self.leapt || self.autosave_due(here, now);
+        let short = self.empty().is_none() && self.crowded(self.worth(here), Wish::Keep);
+        open && (soon && self.unsaved(here) && short || self.homeless(Worth::Built))
+    }
+
+    /// Diese gibt der Spieler für die Welt im Bild her, an der noch nichts hängt.
+    pub fn clear(&mut self, slot: usize) {
+        self.forget(slot);
     }
 
     /// Unter diesen kann der Spieler wählen, mit ihrem Platz.
@@ -458,12 +479,14 @@ impl Tasks {
 
     /// Er hat gewählt: Diese weicht, sobald es so weit ist. `None`: Die im Bild geht ohne Sicherung.
     pub fn give(&mut self, slot: Option<usize>) {
-        self.given = Some(slot);
+        // Nach einer Antwort soll er auch erfahren, wenn nichts daraus wurde.
+        (self.given, self.told) = (Some(slot), false);
     }
 
     /// Bliebe beim Beenden nichts von der Welt im Bild, weil auf allen Plätzen mehr liegt?
     pub fn homeless(&self, worth: Worth) -> bool {
-        worth > Worth::Fresh && self.spare(worth).is_none() && !self.last.is_some_and(|l| l.past)
+        let none = self.spare(worth, true).or(self.reserve(worth)).is_none();
+        worth > Worth::Fresh && none && !self.last.is_some_and(|l| l.past)
     }
 
     /// Er will keine hergeben.
@@ -471,24 +494,52 @@ impl Tasks {
         self.declined = true;
     }
 
-    /// Kommt die Welt im Bild nach `wish` auch ohne einen Platz wieder? F9 bringt sie, solange der Spielstand sie hat, und
-    /// ersetzt ihn ein F5 auf einer anderen Insel, hebt es ihn vorher auf ([`Tasks::doubt_save`]). Liegt dort schon
-    /// einer, wäre der dafür fort.
-    pub fn returns(&self, here: Stamp, wish: Wish) -> bool {
-        let leaves = matches!(wish, Wish::Change(Change::Island(_) | Change::Rewind { .. }));
+    /// Bringt F9 genau die Welt im Bild?
+    pub fn reloads(&self, here: Stamp) -> bool {
         // Auch die Datei, mit der das Spiel begann, hat vielleicht diesen Stand. Die bringt F9 nicht.
-        self.save_line == Some(self.line) && self.filed(here) && !(leaves && self.former)
+        self.save_line == Some(self.line) && self.filed(here)
     }
 
-    /// Ein F5 ersetzte jetzt den einzigen Stand dieser Welt: Es soll ihn vorher aufheben.
+    /// Kommt die Welt im Bild nach `wish` auch ohne einen Platz wieder? F9 bringt sie, solange der Spielstand sie hat, und
+    /// das nächste F5 hebt ihn vorher auf ([`Tasks::doubt_save`]). Liegt dort schon einer, wäre der dafür fort.
+    pub fn returns(&self, here: Stamp, wish: Wish) -> bool {
+        let loads = matches!(wish, Wish::Change(Change::Load { .. }));
+        self.reloads(here) && (loads || !self.former)
+    }
+
+    /// Geht die Welt im Bild ohne Sicherung, hat nur der Spielstand sie: Das nächste F5 soll ihn vorher aufheben. Bleibt sie
+    /// doch, oder steht sie auch in einer Sicherung, ist das hinfällig.
     pub fn doubt_save(&mut self) {
-        self.known = false;
+        self.doubt = true;
     }
 
-    /// Das Spiel endet. Hat die Welt im Bild keinen Platz, bekommt sie den ihrer Vergangenheit.
+    /// Der Spielstand lässt sich nicht laden, oder er ist fort. Was nur er hatte, steht in keiner Datei.
+    pub fn lose_save(&mut self) {
+        if self.own.is_none() && self.save_line == Some(self.line) {
+            self.expose();
+        }
+        self.save_line = None;
+        self.unfile();
+    }
+
+    /// Die Welt im Bild steht in keiner Datei mehr. Eine unberührte gäbe ihr Seed noch her.
+    fn expose(&mut self) {
+        let seeded = self.seeded;
+        self.safe.iter_mut().filter(|(safe, _)| seeded != Some(safe.state)).for_each(|(safe, _)| safe.state = u64::MAX);
+    }
+
+    /// Keine Sicherung ist mehr überflüssig, weil der Spielstand sie auch hätte.
+    fn unfile(&mut self) {
+        let left = [&mut self.last, &mut self.other, &mut self.kept].into_iter().flatten().chain(&mut self.rest);
+        left.filter_map(|l| l.world.as_mut()).for_each(|w| w.filed = false);
+    }
+
+    /// Das Spiel endet. Hat die Welt im Bild keinen Platz, bekommt sie den ihrer Vergangenheit, und sonst den dafür
+    /// freigehaltenen ([`Tasks::reserve`]).
     pub fn close(&mut self) {
+        self.closing = true;
         if self.empty().is_none() {
-            self.last.take_if(|l| l.past);
+            self.own = self.last.take_if(|l| l.past).map(|l| (l.slot, l.worth));
         }
     }
 
@@ -510,7 +561,7 @@ impl Tasks {
     /// Ersetzte ein F5 jetzt einen Spielstand, den diese Sitzung nicht kennt? Dann ist er vorher aufzuheben: Sie
     /// beginnt immer mit einer Insel, auch wenn einer daliegt. Schreibt schon eines, hat das ihn aufgehoben.
     pub fn strange_save(&self) -> bool {
-        !self.known && !self.saving_game()
+        (!self.known || self.doubt) && !self.saving_game()
     }
 
     /// Was von der Sicherung auf diesem Platz zu sagen ist, soweit sie beim Start schon dalag.
@@ -526,7 +577,8 @@ impl Tasks {
 
     /// Ein Strich trifft die Welt im Bild, auch wenn die Simulation ihn noch nicht meldet.
     pub fn touch(&mut self) {
-        (self.built, self.shaped) = (true, true);
+        (self.built, self.shaped, self.leapt) = (true, true, false);
+        self.jump.iter_mut().for_each(|jump| jump.struck = true);
     }
 
     /// Was an der Welt im Bild hängt.
@@ -541,7 +593,9 @@ impl Tasks {
     /// Lohnt vor einem Sprung (`leaps`) oder Tausch eine Sicherung? Wer eine Insel verlässt, die weniger zählt als die, zu
     /// der [`Way::Last`] führt, braucht keinen Weg zurück. Vor einen Sprung will er immer zurück, die andere wartet dann.
     pub fn worth_keeping(&self, worth: Worth, leaps: bool) -> bool {
-        self.given != Some(None) && self.spare(worth).is_some() && (leaps || self.last.is_none_or(|l| l.worth <= worth))
+        self.given != Some(None)
+            && self.spare(worth, true).is_some()
+            && (leaps || self.last.is_none_or(|l| l.worth <= worth))
     }
 
     /// Ein Platz, auf dem nichts liegt, was zählt, zuerst der mit der vorigen Fassung der Welt im Bild. Nie einer, zu dem
@@ -552,18 +606,27 @@ impl Tasks {
     }
 
     /// Platz für die nächste Sicherung. Sind alle belegt, weicht von selbst nur eine Insel, auf der bloß Zeit verging,
-    /// zuerst eine wartende, und mit F9 die, die der Spielstand auch hat. Eine andere geformte erst, wenn der Spieler sie
-    /// hergibt. Zuletzt, was mit dem Tausch ohnehin endet, der Stand vor dem letzten Sprung oder der Versuch davor:
-    /// Scheitert der Tausch, fehlte dieser Weg. Und alle erst, wenn die neue geschrieben ist ([`Tasks::end_save`]).
-    fn spare(&self, worth: Worth) -> Option<usize> {
+    /// zuerst eine wartende. Eine geformte erst, wenn der Spieler sie hergibt. Zuletzt, was mit dem Tausch ohnehin endet, der
+    /// Stand vor dem letzten Sprung oder der Versuch davor: Scheitert der Tausch, fehlte dieser Weg. Und alle erst, wenn die
+    /// neue geschrieben ist ([`Tasks::end_save`]).
+    ///
+    /// `leaves`: Die Welt im Bild springt, weicht oder das Spiel endet. Sonst weicht [`Way::Last`] nie von selbst.
+    fn spare(&self, worth: Worth, leaves: bool) -> Option<usize> {
         let to = self.change.and_then(|change| self.target(change));
         let may = |l: &Left| Some(l.slot) != to && l.worth <= worth;
-        let yields = |l: &Left| l.worth < Worth::Built || self.change.is_some_and(|change| self.loads(change, l));
+        let yields = |(way, l): &(Way, Left)| may(l) && l.worth < Worth::Built && (leaves || *way != Way::Last);
         let ends = |l: &Left| self.change.is_some() && !l.outlasts(Some(self.line), self.shaped);
         self.empty()
-            .or_else(|| self.listed().map(|(_, l)| l).filter(|l| may(l) && yields(l)).last().map(|l| l.slot))
-            .or(self.given.flatten().filter(|slot| Some(*slot) != to))
+            .or_else(|| self.listed().filter(yields).last().map(|(_, l)| l.slot))
+            .or(self.given.flatten())
             .or_else(|| self.last.filter(|l| may(l) && ends(l)).map(|l| l.slot))
+    }
+
+    /// Endet das Spiel, bevor der Spieler sagte, welche Welt weicht, kommt eine geformte hierhin. Nicht, wenn er für sie
+    /// keine hergeben wollte.
+    fn reserve(&self, worth: Worth) -> Option<usize> {
+        let free = self.listed().all(|(_, l)| l.slot != RESERVE);
+        (worth == Worth::Built && !self.declined && free).then_some(RESERVE)
     }
 
     /// Aus dem Platz lädt dieser Tausch.
@@ -577,14 +640,13 @@ impl Tasks {
         self.saving.push_back(Saving::Game(seen));
         self.built = true;
         // Es ersetzt die Datei, in der sie auch stehen. Gleich wie es ausgeht: Lieber liegt eine Welt doppelt da.
-        let left = [&mut self.last, &mut self.other, &mut self.kept].into_iter().flatten().chain(&mut self.rest);
-        left.filter_map(|l| l.world.as_mut()).for_each(|w| w.filed = false);
+        self.unfile();
     }
 
     /// Vor einem Zeitsprung oder Tausch ist die Sicherung unterwegs, auf den Platz, den das liefert. `None`: Es ist keiner
     /// frei, und keine beginnt. Das sagt vorher schon [`Tasks::worth_keeping`].
     pub fn begin_backup(&mut self, worth: Worth) -> Option<usize> {
-        let slot = self.spare(worth)?;
+        let slot = self.spare(worth, true)?;
         self.saving.push_back(Saving::Backup(slot, worth));
         Some(slot)
     }
@@ -595,6 +657,7 @@ impl Tasks {
         let (line, shaped) = (Some(self.line), self.shaped);
         let left = Left { slot, worth, world: Some(world), past: false, line, shaped };
         self.own = left.counts().then_some((slot, worth));
+        self.doubt = false;
         if !self.free() {
             self.kept = Some(left);
         }
@@ -618,7 +681,8 @@ impl Tasks {
     pub fn end_save(&mut self, done: bool) -> Option<Saving> {
         let ended = self.saving.pop_front();
         match ended {
-            Some(Saving::Game(_)) => self.saved = done,
+            // Ein F5, das gelingt, sagt nichts über die nächste Sicherung.
+            Some(Saving::Game(_)) => (self.saved, self.failing) = (done, self.failing || !done),
             Some(_) => self.failing = !done,
             None => {}
         }
@@ -684,7 +748,7 @@ impl Tasks {
         if matches!(self.change, Some(Change::Load { .. })) {
             self.save_line = Some(self.line);
         }
-        (self.shaped, self.declined) = (false, false);
+        (self.shaped, self.declined, self.leapt) = (false, false, false);
         (self.safe, self.built) = (Some((here, now)), worth == Worth::Built);
         self.seeded = (worth == Worth::Fresh).then_some(here.state);
     }
@@ -702,10 +766,12 @@ impl Tasks {
         !known && self.obstacle().is_none() && self.leaving != Leaving::Done
     }
 
-    /// Sie ist unterwegs, auf den Platz, den das liefert: nie der Rückweg, der bleibt, wie er war. `None`: Auf allen
-    /// anderen liegt, was mehr zählt.
+    /// Sie ist unterwegs, auf den Platz, den das liefert. `None`: Auf allen liegt, was mehr zählt, oder wohin ein Weg führt,
+    /// den das Spiel versprach.
     pub fn begin_autosave(&mut self, worth: Worth) -> Option<usize> {
-        let slot = self.spare(worth)?;
+        let reserve = || self.reserve(worth).filter(|_| self.closing);
+        let slot = self.spare(worth, self.closing).or_else(reserve)?;
+        self.given = None;
         self.saving.push_back(Saving::Auto(slot, worth));
         Some(slot)
     }
@@ -762,7 +828,7 @@ impl Tasks {
 
     /// Die alte Welt bleibt. Laden hatte sie angehalten, sie läuft weiter.
     pub fn drop_change(&mut self) -> Option<bool> {
-        (self.kept, self.given) = (None, None);
+        (self.kept, self.given, self.doubt) = (None, None, false);
         let ran = |c| matches!(c, Change::Load { running: true } | Change::Rewind { running: true, .. });
         self.change.take().is_some_and(ran).then_some(true)
     }
@@ -772,21 +838,24 @@ impl Tasks {
     pub fn lost(&mut self, what: Failed) -> Option<bool> {
         match what {
             Failed::Part | Failed::Full => None,
-            // Ein Teil der Zeit verging vielleicht.
-            Failed::Jump => {
-                self.end_jump(f64::INFINITY);
-                None
+            // Ein Teil der Zeit verging vielleicht, und die Sicherung davor hat die Welt nicht mehr, wie sie ist.
+            Failed::Jump | Failed::Step => {
+                if self.end_jump(f64::INFINITY) {
+                    self.expose();
+                }
+                (what == Failed::Step).then_some(false)
             }
-            Failed::Step => {
-                self.end_jump(f64::INFINITY);
-                Some(false)
+            Failed::World => {
+                if matches!(self.change, Some(Change::Load { .. })) {
+                    self.lose_save();
+                }
+                self.drop_change()
             }
-            Failed::World => self.drop_change(),
             Failed::Save => {
                 self.end_save(false);
                 // Der Tausch wartete auf dieses Speichern. Ein späteres F5 kann es noch gutmachen, die Sicherung
                 // nicht: F9 brächte sonst einen älteren Spielstand als den, den der Spieler eben schreiben wollte.
-                if self.saving_game() { None } else { self.drop_change() }
+                if self.saving_game() || self.change.is_none() { None } else { self.drop_change() }
             }
             Failed::Thread => {
                 (self.jump, self.change, self.given, self.gone) = (None, None, None, true);
@@ -839,6 +908,7 @@ impl Tasks {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::saves::PLACES;
 
     /// Ein Fehler beendet nur, was in der Simulation wirklich endete.
     #[test]
@@ -950,7 +1020,7 @@ mod tests {
     struct Walk {
         t: Tasks,
         now: Instant,
-        disk: [Option<Place>; SLOTS],
+        disk: [Option<Place>; PLACES],
         here: Place,
         game: Place,
         count: u32,
@@ -970,7 +1040,7 @@ mod tests {
         /// Der aufgehobene Spielstand.
         former: Option<Place>,
         /// Diese ging ohne Platz und ohne Frage, weil der Spielstand sie hatte.
-        trusted: Option<Place>,
+        trusted: Vec<Place>,
     }
 
     /// Die Schritte bis hierher, für die Meldung, wenn etwas nicht stimmt.
@@ -992,7 +1062,7 @@ mod tests {
             let mut w = Walk {
                 t: Tasks::default(),
                 now: Instant::now(),
-                disk: [None; SLOTS],
+                disk: [None; PLACES],
                 here,
                 game,
                 count: 10,
@@ -1005,7 +1075,7 @@ mod tests {
                 opened: loaded.then_some(here),
                 from_file: loaded,
                 former: None,
-                trusted: None,
+                trusted: Vec::new(),
             };
             for &(slot, shaped) in start {
                 let place = (20 + slot as i64, 1);
@@ -1035,7 +1105,8 @@ mod tests {
             self.t.worth(self.stamp())
         }
 
-        /// Ein Schritt nach `code`, `idle` = darin vergeht nur Zeit. `asked`: Das Spiel fragte, und `pick` war die Antwort.
+        /// Ein Schritt nach `code`, `idle` = darin vergeht nur Zeit. `asked`: Das Spiel fragte, und `pick` war die Antwort: 0 und 1
+        /// geben eine Welt her, reihum jede, 2 keine.
         /// `None`: Den gibt es hier nicht, oder ein anderer Code spielt dasselbe.
         fn step(&self, code: usize, pick: usize, idle: bool, asked: &mut bool, what: &Trail) -> Option<Walk> {
             // Was davor geschieht, der Weg hinaus, ob die Sicherung gelingt, und ob die andere Welt kommt.
@@ -1043,7 +1114,25 @@ mod tests {
             if action < 2 && comes {
                 return None;
             }
+            // Die kaputte Datei kommt erst wieder, wenn F5 sie ersetzt.
+            const BROKEN: Place = (0, 0);
+            if action == 2 && comes && self.game == BROKEN && before != 4 {
+                return None;
+            }
             let (now, mut w) = (self.now, self.clone());
+            let gives_up = |rivals: Vec<(usize, Entry)>| {
+                let k = pick * (rivals.len() / 2) + code;
+                (pick < 2).then(|| rivals[k % rivals.len()].0)
+            };
+            // Auch der Platz fürs Beenden ist belegt: Es fragt, bevor hier etwas entsteht.
+            if w.t.homeless(Worth::Built) && w.t.asks_room(w.stamp(), now) {
+                *asked = true;
+                assert!(!w.t.unsaved(w.stamp()), "{what}: hat schon etwas geformt");
+                match gives_up(w.t.rivals(Wish::Keep, 0, 0.0)) {
+                    None => w.t.decline(),
+                    Some(slot) => w.t.clear(slot),
+                }
+            }
             if before > 0 {
                 let shaped = !idle || w.built.contains(&w.here);
                 w.here.1 = w.next();
@@ -1057,14 +1146,13 @@ mod tests {
             let worth = w.worth();
             assert_eq!(worth == Worth::Built, w.built.contains(&w.here), "{what}");
             if before == 2 || before == 3 {
-                if w.t.asks_room(worth) {
-                    *asked = true;
+                if w.t.asks_room(w.stamp(), now + AUTOSAVE) {
                     let rivals = w.t.rivals(Wish::Keep, 0, 0.0);
-                    assert_eq!(rivals.len(), SLOTS, "{what}: fragt, obwohl etwas frei ist");
-                    match pick {
-                        2 => w.t.decline(),
-                        k => {
-                            let slot = rivals[k * (SLOTS - 1)].0;
+                    assert!(rivals.len() >= SLOTS, "{what}: fragt, obwohl etwas frei ist");
+                    *asked = true;
+                    match gives_up(rivals) {
+                        None => w.t.decline(),
+                        Some(slot) => {
                             w.spared.extend(w.disk[slot]);
                             w.t.give(Some(slot));
                         }
@@ -1074,9 +1162,14 @@ mod tests {
                 assert!(slot.is_some() || worth < Worth::Built || w.t.declined, "{what}: die Welt im Bild hat keinen");
                 if let Some(slot) = slot {
                     let on = w.t.listed().find(|(_, l)| l.slot == slot);
-                    let on = on.filter(|(_, l)| l.worth == Worth::Built).and_then(|_| w.disk[slot]);
+                    let promised = |(way, l): &(Way, Left)| l.worth == Worth::Built || *way == Way::Last;
+                    let on = on.filter(promised).and_then(|_| w.disk[slot]);
                     assert!(on.is_none_or(|on| w.spared.contains(&on)), "{what}: ungefragt über {on:?}");
                     w.t.end_save(before == 2);
+                    if before == 3 {
+                        w.t.autosave_failed(now);
+                        w.spared.clear();
+                    }
                     if before == 2 {
                         w.t.secured(w.stamp(), now);
                         w.disk[slot] = Some(w.here);
@@ -1127,22 +1220,21 @@ mod tests {
             let (mut gives, mut bare) = (None, crowded && returns);
             if crowded && !returns {
                 *asked = true;
-                let rivals = w.t.rivals(wish, 0, 0.0);
-                match pick {
-                    2 => {
+                match gives_up(w.t.rivals(wish, 0, 0.0)) {
+                    None => {
                         bare = true;
                         w.t.give(None);
                     }
-                    k => {
-                        let slot = rivals[k * (rivals.len() - 1)].0;
+                    Some(slot) => {
                         gives = w.disk[slot];
                         assert!(gives != Some(to) || change.is_none(), "{what}: bietet das Ziel an");
                         w.t.give(Some(slot));
                     }
                 }
-            } else if bare && !matches!(change, Some(Change::Load { .. }) | None) {
+            }
+            if returns && !loads {
                 w.t.doubt_save();
-                w.trusted = Some(w.here);
+                w.trusted.extend((bare || !saves).then_some(w.here));
             }
             change.into_iter().for_each(|c| w.t.begin_change(c));
             let kept = !(crowded && returns) && w.t.worth_keeping(worth, change.is_none());
@@ -1163,7 +1255,7 @@ mod tests {
                 let may = |(way, l, on): &(Way, Left, Place)| {
                     let given = gives == Some(*on) || w.spared.contains(on);
                     let trial = *way == Way::Last && (l.past || w.struck && on.0 == w.here.0);
-                    let ends = change.is_some() && trial && offered.is_none() || loads && *on == w.game;
+                    let ends = change.is_some() && trial && offered.is_none();
                     l.worth < Worth::Built || was_free.is_none() && (given || ends)
                 };
                 assert!(on.is_none_or(may), "{what}: ungefragt über {on:?}");
@@ -1177,7 +1269,6 @@ mod tests {
                     w.t.backed_up(slot, worth, world);
                 } else {
                     w.t.lost(Failed::Save);
-                    // Vor einem Sprung nimmt `game.rs` nur die Antwort an.
                     assert!(change.is_none() || w.t.free(), "eine Welt weicht ungesichert");
                 }
             } else if change.is_none() {
@@ -1215,6 +1306,10 @@ mod tests {
                     if to == left { w.past.push(left) } else { w.past.clear() }
                 } else {
                     w.t.lost(Failed::World);
+                    if loads {
+                        w.trusted.retain(|p| *p != w.game);
+                        w.game = BROKEN;
+                    }
                 }
             }
             w.check(&was, worth, what);
@@ -1242,15 +1337,16 @@ mod tests {
             let found = w.t.listed().any(|(_, l)| w.disk[l.slot] == Some(left));
             assert!(!goes || !written || found, "{what}: {left:?} ist fort");
             // Und wer ohne Platz ging, weil der Spielstand die Welt hatte, auch: Kein F5 ersetzt sie, ohne sie aufzuheben.
-            w.trusted.take_if(|trusted| w.here == *trusted);
-            assert!(w.trusted.is_none_or(|p| w.game == p || w.former == Some(p)), "{what}: {:?} ist fort", w.trusted);
-            // Was der Spieler als Nächstes formt, hat seinen Platz, soweit es davor einen hatte.
-            assert!(!roomy || room(&w.t), "{what}: kein Platz mehr");
-            if w.t.given.is_none() {
-                w.spared.clear();
-            }
+            w.trusted.retain(|trusted| w.here != *trusted);
+            let there = |p: &Place| w.game == *p || w.former == Some(*p);
+            assert!(w.trusted.iter().all(there), "{what}: {:?} ist fort", w.trusted);
+            // Was der Spieler als Nächstes formt, hat seinen Platz, soweit es davor einen hatte. Vor den Sprung einer Insel ohne
+            // Striche führt aber auch ein Weg, und den gibt nur er her.
+            let promised = w.t.last.is_some_and(|l| l.worth < Worth::Built);
+            assert!(!roomy || room(&w.t) || promised, "{what}: kein Platz mehr");
+            w.spared.clear();
             w.ends(what);
-            assert!(w.t.free() && !w.t.saving() && w.t.given.is_none_or(|_| before == 3), "{what}");
+            assert!(w.t.free() && !w.t.saving() && w.t.given.is_none(), "{what}");
             Some(w)
         }
 
@@ -1278,14 +1374,18 @@ mod tests {
                 let (mut t, mut disk) = (self.t.clone(), self.disk);
                 let own = t.own.is_some_and(|(slot, _)| disk[slot] == Some(self.here));
                 let mut homeless = false;
-                if quits && self.here.1 != 0 && !own && !self.in_file(self.here) && worth > Worth::Fresh {
+                // Wie `Game::finish`.
+                if quits && t.unsaved(self.stamp()) {
                     homeless = t.homeless(worth);
                     t.close();
                     let slot = t.begin_autosave(worth);
                     assert_eq!(slot.is_none(), homeless, "{what}: die Frage beim Beenden verspricht etwas anderes");
-                    let asks = t.declined || t.crowded(worth, Wish::Keep);
-                    assert!(slot.is_some() || worth < Worth::Built || asks, "{what}: die Welt im Bild ist fort");
+                    let lost = slot.is_none() && worth == Worth::Built;
+                    assert!(!lost || t.declined, "{what}: die Welt im Bild ist fort");
                     slot.into_iter().for_each(|slot| disk[slot] = Some(self.here));
+                } else if quits {
+                    let lies = own || self.in_file(self.here) || worth == Worth::Fresh;
+                    assert!(lies, "{what}: die Welt im Bild steht in keiner Datei, und das Spiel weiß es nicht");
                 }
                 let offers: Vec<_> = t.order().iter().map(|&(slot, _)| disk[slot].unwrap()).collect();
                 assert!(offers.iter().all(|p| !self.untouched.contains(p)), "{what}: bietet Unberührtes an");
@@ -1317,6 +1417,8 @@ mod tests {
             &[(3, true), (0, true), (2, true), (1, true), (4, true)],
             &[(3, true), (0, true), (2, true), (1, true), (5, true), (4, true)],
         ];
+        // Auch der Platz fürs Ende ist belegt.
+        const FULL: &[(usize, bool)] = &[(6, true), (3, true), (0, true), (2, true), (1, true), (5, true), (4, true)];
         const IDLE: [[bool; 3]; 3] = [[false; 3], [true; 3], [false, true, true]];
         fn walk(w: &Walk, idle: &[bool], before: &Trail) -> usize {
             let Some((&first, rest)) = idle.split_first() else { return 1 };
@@ -1341,7 +1443,7 @@ mod tests {
         }
         let mut walks: Vec<_> = STARTS.iter().flat_map(|start| IDLE.map(|idle| (*start, idle, false))).collect();
         // Das Spiel begann mit einer Datei, die nicht der Spielstand ist.
-        walks.extend([(STARTS[1], IDLE[0], true), (STARTS[4], IDLE[0], true)]);
+        walks.extend([(STARTS[1], IDLE[0], true), (STARTS[4], IDLE[0], true), (FULL, IDLE[0], false)]);
         std::thread::scope(|s| {
             for (start, idle, loaded) in &walks {
                 s.spawn(move || {
@@ -1423,6 +1525,98 @@ mod tests {
             assert!([(0, true), (1, true)].iter().all(|left| order.contains(left)), "Jahr {year}: {order:?}");
         }
         assert_eq!(t.begin_autosave(Worth::Built), Some(5 - t.left(Way::Last).unwrap().slot));
+    }
+
+    /// „Zurück ins Jahr …“ bleibt bis zum nächsten Sprung oder Wechsel, auch wenn sonst nichts frei ist: Die automatische
+    /// Sicherung nimmt den Platz nicht, sie wartet, und für eine geformte Welt fragt das Spiel.
+    #[test]
+    fn an_autosave_leaves_the_way_before_the_jump() {
+        let mut t = Tasks::default();
+        t.adopt(&shaped(&[1, 2, 3, 4, 5]), false);
+        t.meet(stand(1, 0), false, Instant::now());
+        let slot = t.begin_backup(Worth::Fresh).unwrap();
+        t.begin_jump(0.0, 9.0);
+        t.end_save(true);
+        t.backed_up(slot, Worth::Fresh, world(0));
+        assert!(t.end_jump(9.0));
+        assert!(!t.asks_room(stand(1, 9), Instant::now()) && t.begin_autosave(Worth::Aged).is_none());
+        t.touch();
+        assert!(t.asks_room(stand(1, 10), Instant::now()) && t.begin_autosave(Worth::Built).is_none());
+        assert_eq!(names(&t, 1337, 9.0)[0], "Zurück ins Jahr 0");
+    }
+
+    /// F5, noch ein F5, und während es schreibt, geht der Spieler ohne Sicherung: Nur der Spielstand hat diese Welt, und das
+    /// nächste F5 hebt sie auf, auch wenn das vorige erst danach fertig wird.
+    #[test]
+    fn a_save_under_way_leaves_the_doubt() {
+        let now = Instant::now();
+        for jumps in [false, true] {
+            let mut t = Tasks::default();
+            t.adopt(&shaped(&[0, 1, 2, 3, 4, 5]), false);
+            t.meet(stand(1, 0), false, now);
+            t.touch();
+            let wish = if jumps { Wish::Jump(9.0) } else { Wish::Change(Change::Island(3)) };
+            t.begin_save(0.0);
+            t.end_save(true);
+            t.secured(stand(1, 1), now);
+            t.begin_save(0.0);
+            assert!(t.crowded(Worth::Built, wish) && t.returns(stand(1, 1), wish));
+            t.doubt_save();
+            if jumps {
+                t.begin_jump(0.0, 9.0)
+            } else {
+                t.begin_change(Change::Island(3))
+            }
+            t.end_save(true);
+            t.secured(stand(1, 1), now);
+            if jumps {
+                t.end_jump(9.0);
+            } else {
+                t.end_change(3);
+            }
+            assert!(t.strange_save(), "Sprung: {jumps}");
+            // Danach gilt der Spielstand wieder als bekannt.
+            t.begin_save(0.0);
+            t.end_save(true);
+            assert!(!t.strange_save());
+        }
+    }
+
+    /// Bricht die Simulation im Sprung ab, hat keine Datei den Stand im Bild, auch wenn die Sicherung davor gerade gelang.
+    #[test]
+    fn a_failed_jump_leaves_the_world_unsaved() {
+        let mut t = Tasks::default();
+        t.meet(stand(1, 0), false, Instant::now());
+        t.touch();
+        let slot = t.begin_backup(Worth::Built).unwrap();
+        t.begin_jump(0.0, 9.0);
+        t.end_save(true);
+        t.secured(stand(1, 1), Instant::now());
+        t.backed_up(slot, Worth::Built, world(0));
+        assert_eq!(t.lost(Failed::Step), Some(false));
+        assert!(t.unsaved(stand(1, 1)) && !t.filed(stand(1, 1)));
+    }
+
+    /// Der Spieler gab eine Welt her, doch die Sicherung dafür scheiterte. Danach geht er in genau diese und schaut nur: Ihre
+    /// Datei bleibt, beim Beenden und danach.
+    #[test]
+    fn a_world_given_up_in_vain_stays() {
+        let now = Instant::now();
+        let mut t = Tasks::default();
+        t.adopt(&shaped(&[0, 1, 2, 3, 4, 5]), false);
+        t.meet(stand(1, 0), false, now);
+        t.touch();
+        let (way, given) = (Way::Waiting(3), t.left(Way::Waiting(3)).unwrap().slot);
+        t.give(Some(given));
+        assert_eq!(t.begin_autosave(Worth::Built), Some(given));
+        t.end_save(false);
+        assert!(t.autosave_failed(now) && t.failing());
+        assert!(!t.asks_room(stand(1, 1), now), "fragt gleich wieder");
+        assert!(t.asks_room(stand(1, 1), now + AUTOSAVE), "die nächste Sicherung fragt wieder");
+        t.begin_change(Change::Rewind { way, running: false });
+        t.meet(stand(2, 0), false, now);
+        t.end_change(1337);
+        assert_eq!(t.order().first(), Some(&(given, true)), "ihre Datei zählt nicht mehr");
     }
 
     /// Nach einem Absturz ist die erste Taste F9: Die unberührte Startinsel wird nicht gesichert, und der Weg zur
@@ -1584,6 +1778,9 @@ mod tests {
         t.begin_autosave(Worth::Built);
         t.end_save(true);
         assert!(!t.failing());
+        t.begin_save(0.0);
+        t.end_save(false);
+        assert!(t.failing(), "scheitert F5, scheitert wohl auch die Sicherung beim Beenden");
     }
 
     /// Das Programm endet ohne Frage: Was in keiner Datei steht, ist dann noch zu schreiben, auch wenn ein F5 gerade
@@ -1717,23 +1914,13 @@ mod tests {
         assert_eq!((t.begin_autosave(Worth::Built), kept(&t)), (Some(3), vec![3, 2, 0, 1]));
         let mut t = Tasks::default();
         t.adopt(&[&shaped(&[2, 0, 1, 3, 5])[..], &[(4, false)]].concat(), false);
-        assert!(!t.asks_room(Worth::Built));
+        assert!(!t.crowded(Worth::Built, Wish::Keep));
         assert_eq!((t.begin_autosave(Worth::Built), kept(&t)), (Some(4), vec![4, 2, 0, 1, 3, 5]));
-        // Hergegeben, und dann doch der Weg dorthin: Die Sicherung davor überschriebe, was gleich geladen wird.
-        let mut t = Tasks::default();
-        t.adopt(&shaped(&[2, 0, 1, 3, 5, 4]), false);
-        t.give(Some(2));
-        let there = Change::Rewind { way: Way::Other, running: false };
-        assert!(
-            t.crowded(Worth::Built, Wish::Change(there)) && !t.crowded(Worth::Built, Wish::Change(Change::Island(3)))
-        );
-        t.begin_change(there);
-        assert_eq!(t.begin_backup(Worth::Built), None);
         let mut t = Tasks::default();
         t.adopt(&shaped(&[2, 0, 1, 3, 5, 4]), false);
         assert_eq!((t.begin_autosave(Worth::Aged), t.worth_keeping(Worth::Aged, true)), (None, false));
         assert_eq!((t.begin_backup(Worth::Built), t.saving()), (None, false), "ungefragt");
-        assert!(t.asks_room(Worth::Built) && !t.asks_room(Worth::Aged));
+        assert!(t.crowded(Worth::Built, Wish::Keep) && !t.crowded(Worth::Aged, Wish::Keep));
         t.give(Some(1));
         assert_eq!((t.begin_autosave(Worth::Built), kept(&t)), (Some(1), vec![1, 2, 0, 3, 5, 4]));
     }
@@ -1881,12 +2068,12 @@ mod tests {
                 t.begin_change(Change::Island(3));
                 assert_eq!(t.begin_backup(Worth::Built), Some(3));
                 t.lost(Failed::Save);
-                assert_eq!(t.begin_autosave(Worth::Built), None, "erlaubt war es nur für diesen Tausch");
-                t.give(Some(3));
             } else {
                 assert_eq!(t.begin_autosave(Worth::Built), Some(3));
                 t.end_save(false);
             }
+            assert_eq!(t.begin_autosave(Worth::Built), None, "erlaubt war es nur für diesen Versuch");
+            t.give(Some(3));
             assert_eq!(kept(&t), ALL, "Tausch: {backup}");
             assert_eq!(t.begin_autosave(Worth::Built), Some(3), "der nächste Versuch");
             assert_eq!(kept(&t), [3, 2, 0, 1, 5, 4], "sie schreibt noch");

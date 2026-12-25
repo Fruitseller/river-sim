@@ -14,10 +14,15 @@ pub fn file() -> PathBuf {
 /// Plätze für Sicherungen, je rund 108 MB: vier geformte Inseln, die Welt im Bild und ihr Stand vor dem letzten Sprung.
 /// Ohne Sprung passt noch eine fünfte. Danach fragt das Spiel, welche weicht (`Tasks::crowded`).
 pub const SLOTS: usize = 6;
+/// Und einer dazu, den nur das Beenden beschreibt: Das Dock und das Abmelden fragen nicht, welche weicht
+/// (`Tasks::close`).
+pub const RESERVE: usize = SLOTS;
+/// Alle zusammen.
+pub const PLACES: usize = SLOTS + 1;
 
 /// Eine Sicherung neben dem Spielstand und im selben Format. Was auf welchem Platz liegt, weiß `Tasks`.
 pub fn back(file: &Path, slot: usize) -> PathBuf {
-    file.with_file_name(format!("zurueck-{}.rsworld", ["a", "b", "c", "d", "e", "f"][slot]))
+    file.with_file_name(format!("zurueck-{}.rsworld", ["a", "b", "c", "d", "e", "f", "g"][slot]))
 }
 
 /// Der Spielstand, den das letzte F5 über einen fremden ersetzte.
@@ -60,29 +65,34 @@ pub fn settle(file: &Path, done: bool) -> bool {
     std::fs::rename(aside(file), former(file)).is_ok()
 }
 
-/// So lang ist der Kopf eines Spielstands (`WorldSnapshot.headerLength`).
+/// So lang ist der Kopf eines Spielstands (`WorldSnapshot.headerLength`), und so beginnt er: Marke und Formatversion.
 const HEAD: u64 = 28;
+const MAGIC: &[u8] = b"RIVERSIM";
+const VERSION: u32 = 12;
 
 /// Die Plätze, auf denen frühere Sitzungen Sicherungen ließen, die wichtigste zuerst, und ob ein Strich sie formte
 /// ([`rank`]). Eine ohne Rang entstand gerade erst, aus der Welt im Bild. Was keinen mehr hatte, fehlt.
 pub fn left(file: &Path) -> Vec<(usize, bool)> {
     let written = |slot| Some((std::fs::metadata(back(file, slot)).ok()?.modified().ok()?, slot));
-    let mut all: Vec<_> = (0..SLOTS).filter_map(written).filter(|(at, _)| *at > year(21)).collect();
+    let mut all: Vec<_> = (0..PLACES).filter_map(written).filter(|(at, _)| *at > year(21)).collect();
     all.sort_by(|a, b| b.cmp(a));
     all.into_iter().map(|(at, slot)| (slot, at > year(25))).collect()
 }
 
-/// Insel, Jahr und Alter der Sicherung auf diesem Platz, ohne die 100 MB zu lesen. `None`: Der Anfang ist nicht der einer
-/// Welt. Das Datum der Datei sagt nur ihren Rang ([`rank`]), wann sie entstand, sagt das System extra. macOS zieht das nach,
-/// wenn ein älterer Rang kommt: Was vor 2000 liegt, ist keine Auskunft.
+/// Insel, Jahr und Alter der Sicherung auf diesem Platz, ohne die 100 MB zu lesen. `None`: Es ist keine Welt oder die eines
+/// anderen Programmstands. Das Datum der Datei sagt nur ihren Rang ([`rank`]), wann sie entstand, sagt das System extra. Was vor 2000 liegt,
+/// ist keine Auskunft.
 pub fn describe(file: &Path, slot: usize) -> Option<(u32, f64, Option<SystemTime>)> {
     let mut f = File::open(back(file, slot)).ok()?;
     let mut read = |skip: u64| {
         let mut bytes = [0; 12];
         f.seek(SeekFrom::Current(skip as i64)).and_then(|_| f.read_exact(&mut bytes)).ok().map(|()| bytes)
     };
+    if read(0)?[..] != [MAGIC, &VERSION.to_le_bytes()].concat() {
+        return None;
+    }
     // Hinter dem Kopf die Einstellungen, davor ihre Länge, dann Seed und Jahr (`WorldSnapshot.encode`).
-    let long = u32::from_le_bytes(read(HEAD)?[..4].try_into().ok()?);
+    let long = u32::from_le_bytes(read(HEAD - 12)?[..4].try_into().ok()?);
     let world = read(u64::from(long).checked_sub(8)?)?;
     let (seed, year) = world.split_at(4);
     let year = f64::from_le_bytes(year.try_into().ok()?);
@@ -106,15 +116,29 @@ fn year(after: u64) -> SystemTime {
 pub fn rank(file: &Path, order: &[(usize, bool)]) {
     // Auch der erste liegt etwas zurück: Die Uhr der Dateien geht einige Millisekunden nach.
     let now = SystemTime::now();
-    for slot in 0..SLOTS {
+    for slot in 0..PLACES {
         let place = order.iter().position(|(s, _)| *s == slot);
         let at = place.map_or(year(20), |k| {
             let youngest = if order[k].1 { now } else { year(24) };
             youngest - Duration::from_secs(10 * (k as u64 + 1))
         });
         // Auf manchen Plätzen liegt nichts.
-        let _ = File::options().write(true).open(back(file, slot)).and_then(|f| f.set_modified(at));
+        let _ = File::options().write(true).open(back(file, slot)).and_then(|f| date(&f, at));
     }
+}
+
+/// Setzt das Datum der Datei. Läge es vor dem ihrer Entstehung, zöge macOS dieses mit, und die Welt hätte beim nächsten Start
+/// kein Alter mehr: Es kommt danach wieder hin.
+fn date(file: &File, at: SystemTime) -> std::io::Result<()> {
+    #[cfg(target_os = "macos")]
+    let born = file.metadata().and_then(|m| m.created());
+    file.set_modified(at)?;
+    #[cfg(target_os = "macos")]
+    if let Ok(born) = born {
+        use std::os::macos::fs::FileTimesExt;
+        file.set_times(std::fs::FileTimes::new().set_created(born))?;
+    }
+    Ok(())
 }
 
 /// Legt den Ordner für `file` an.
@@ -167,7 +191,7 @@ pub fn claim(file: &Path) -> Result<Option<File>, String> {
 /// das Bruchstück liegen, bis zu 100 MB: unter Linux als `.dat.nosync…`, unter macOS als `welt.rsworld.sb-…`. Nur
 /// aufrufen, wem der Ordner gehört ([`claim`]).
 pub fn sweep(file: &Path) {
-    let targets = (0..SLOTS).map(|slot| back(file, slot)).chain([file.into()]);
+    let targets = (0..PLACES).map(|slot| back(file, slot)).chain([file.into()]);
     let mac: Vec<_> = targets.filter_map(|f| Some(format!("{}.sb-", f.file_name()?.display()))).collect();
     let ours = |path: &Path| {
         let mut start = [0; 8];
@@ -203,11 +227,11 @@ mod tests {
     #[test]
     fn backups_lie_beside_the_save() {
         let file = Path::new("/s/welt.rsworld");
-        let mut all: Vec<_> = (0..SLOTS).map(|slot| back(file, slot)).chain([file.into(), former(file)]).collect();
+        let mut all: Vec<_> = (0..PLACES).map(|slot| back(file, slot)).chain([file.into(), former(file)]).collect();
         assert!(all.iter().all(|f| f.parent() == file.parent()));
         all.sort();
         all.dedup();
-        assert_eq!(all.len(), SLOTS + 2);
+        assert_eq!(all.len(), PLACES + 2);
     }
 
     #[test]
@@ -253,6 +277,50 @@ mod tests {
         rank(&file, &[(0, true), (2, true), (1, true)]);
         assert_eq!(slots(), [2, 1], "eine fehlt");
         assert_eq!(std::fs::read_to_string(back(&file, 1)).unwrap(), "neu");
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// Das Menü nennt Insel und Jahr nur, wenn die Datei eine Welt dieses Programms ist: Aus einer fremden läse es irgendetwas.
+    #[test]
+    fn only_a_world_names_its_island() {
+        let folder = std::env::temp_dir().join(format!("riversim-kopf-{}", std::process::id()));
+        let file = folder.join("welt.rsworld");
+        prepare(&file).unwrap();
+        let world = |magic: &[u8], version: u32| {
+            let sum = [0; HEAD as usize - 12];
+            let (settings, long) = ([7; 20], 20_u32.to_le_bytes());
+            let (seed, year) = (1337_u32.to_le_bytes(), 250_f64.to_le_bytes());
+            std::fs::write(
+                back(&file, 0),
+                [magic, &version.to_le_bytes(), &sum, &long, &settings, &seed, &year].concat(),
+            )
+        };
+        for (magic, version, is) in [(MAGIC, VERSION, true), (MAGIC, VERSION - 1, false), (b"RIVERSEE", VERSION, false)]
+        {
+            world(magic, version).unwrap();
+            let says = describe(&file, 0).map(|(island, year, _)| (island, year));
+            assert_eq!(says, is.then_some((1337, 250.0)), "{magic:?} {version}");
+        }
+        let swift = include_str!("../../../../../SimCore/Sources/SimCore/WorldSnapshot.swift");
+        assert!(swift.contains(&format!("static let version: UInt32 = {VERSION}\n")));
+        assert!(swift.contains(&format!("Array(\"{}\".utf8)", str::from_utf8(MAGIC).unwrap())));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// Der Rang ändert nicht, wie alt eine Sicherung ist, auch wenn sie eine Weile nichts zählte. Nur macOS verschöbe das.
+    #[test]
+    fn the_rank_of_a_backup_leaves_its_age() {
+        let folder = std::env::temp_dir().join(format!("riversim-alter-{}", std::process::id()));
+        let file = folder.join("welt.rsworld");
+        prepare(&file).unwrap();
+        std::fs::write(back(&file, 0), "Welt").unwrap();
+        // Nicht jedes Dateisystem kennt es.
+        let born = || std::fs::metadata(back(&file, 0)).unwrap().created().ok();
+        let before = born();
+        for order in [&[][..], &[(0, false)], &[(0, true)]] {
+            rank(&file, order);
+            assert_eq!(born(), before, "{order:?}");
+        }
         std::fs::remove_dir_all(folder).unwrap();
     }
 
