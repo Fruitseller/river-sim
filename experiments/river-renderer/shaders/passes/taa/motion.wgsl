@@ -15,6 +15,17 @@ struct Moving {
     cloud: f32,
 }
 
+// Verlässlichkeit eines Pixels mit durchscheinender Luft vor dem Grund (Wolken senken HDR.a): Zieht sie in der
+// Kamerafahrt anders als er, passt kein Verlauf zu beiden. Ihr Weg ist unbekannt, auf halber Strecke geschätzt.
+fn trust_through_air(trust: f32, world: vec3<f32>) -> f32 {
+    if (trust >= 1.0) {
+        return trust;
+    }
+    let air = mix(frame.camera_pos.xyz, world, 0.5);
+    let slip = length((motion_between(air, air) - motion_between(world, world)) * frame.viewport.xy);
+    return trust * (1.0 - min(16.0 * (1.0 - trust), 1.0) * smoothstep(0.5, 2.0, slip));
+}
+
 fn visible_motion(pix: vec2<i32>, opaque_depth: f32, water: vec4<f32>) -> Moving {
     let forward = depth_at(pix) > opaque_depth;
     if (water.w > 0.5) {

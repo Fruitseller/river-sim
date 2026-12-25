@@ -7,14 +7,18 @@ use block2::RcBlock;
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::{AnyClass, ProtocolObject};
 use objc2_foundation::NSOperatingSystemVersion;
-use objc2_metal::{MTLCommandBuffer, MTLCommandBufferStatus, MTLCommandQueue, MTLDevice, MTLPixelFormat, MTLTexture};
+use objc2_metal::{
+    MTLBlitCommandEncoder, MTLCommandBuffer, MTLCommandBufferStatus, MTLCommandEncoder, MTLCommandQueue, MTLDevice,
+    MTLOrigin, MTLPixelFormat, MTLSize, MTLTexture,
+};
 use objc2_metal_fx::{
     MTLFXFrameInterpolator, MTLFXFrameInterpolatorBase, MTLFXFrameInterpolatorDescriptor, MTLFXTemporalScaler,
     MTLFXTemporalScalerBase, MTLFXTemporalScalerDescriptor,
 };
 use wgpu::hal::api::Metal;
 
-use super::{Between, Spans, Support, Upscale};
+use super::{Between, MARGIN, Receipt, Spans, Support, Upscale};
+use crate::memory::Tracked;
 use crate::targets::{DEPTH_FORMAT, HDR_FORMAT, MOTION_FORMAT};
 
 type Device = Retained<ProtocolObject<dyn MTLDevice>>;
@@ -111,6 +115,38 @@ fn submit<E: 'static>(
     })
 }
 
+/// Kopiert die `w`×`h` Pixel von `from` in die linke obere Ecke der größeren Textur `to` und wiederholt daneben
+/// deren Rand ([`MARGIN`]). Eine Kopie allein ließe dort die Tiefe eines älteren Bilds stehen, und schreiben wie die
+/// anderen Eingaben (`fx.wgsl`) kann ein Compute-Pass eine Tiefe nicht.
+fn copy_padded(
+    buffer: &ProtocolObject<dyn MTLCommandBuffer>,
+    from: &ProtocolObject<dyn MTLTexture>,
+    to: &ProtocolObject<dyn MTLTexture>,
+    [w, h]: [usize; 2],
+) {
+    let Some(blit) = buffer.blitCommandEncoder() else { return };
+    let copy = |[x, y]: [usize; 2], [width, height]: [usize; 2], [to_x, to_y]: [usize; 2]| {
+        if width == 0 || height == 0 {
+            return;
+        }
+        let (at, size) = (MTLOrigin { x, y, z: 0 }, MTLSize { width, height, depth: 1 });
+        // SAFETY: gleiches Format, das Rechteck liegt in beiden; der Befehlspuffer hält die Texturen.
+        unsafe {
+            blit.copyFromTexture_sourceSlice_sourceLevel_sourceOrigin_sourceSize_toTexture_destinationSlice_destinationLevel_destinationOrigin(
+                from, 0, 0, at, size, to, 0, 0, MTLOrigin { x: to_x, y: to_y, z: 0 },
+            );
+        }
+    };
+    copy([0, 0], [w, h], [0, 0]);
+    let margin = MARGIN as usize;
+    let (right, below) = ((to.width() - w).min(margin).min(w), (to.height() - h).min(margin).min(h));
+    (0..right).for_each(|k| copy([w - 1, 0], [1, h], [w + k, 0]));
+    (0..below).for_each(|k| copy([0, h - 1], [w, 1], [0, h + k]));
+    // Die Ecke ist nur verschoben: Ihre eine Tiefe zu wiederholen, wären 64 Kopien.
+    copy([w - right, h - below], [right, below], [w, h]);
+    blit.endEncoding();
+}
+
 fn take(spans: &Mutex<Spans>) -> Spans {
     std::mem::take(&mut *spans.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
 }
@@ -120,7 +156,8 @@ pub struct Upscaler {
     raw: Retained<ProtocolObject<dyn MTLFXTemporalScaler>>,
     input: [u32; 2],
     output: [u32; 2],
-    spans: Arc<Mutex<Spans>>,
+    /// Die Tiefe in der Größe `input`, s. `Upscale::depth`.
+    depth: Texture,
     broken: Arc<AtomicBool>,
 }
 
@@ -157,7 +194,18 @@ impl Upscaler {
         };
         // SAFETY: reine Eigenschaft.
         unsafe { raw.setDepthReversed(true) };
-        Some(Upscaler { raw, input, output, spans: Default::default(), broken: Default::default() })
+        let depth = texture(&gpu.texture_own(&wgpu::TextureDescriptor {
+            label: Some("metalfx depth"),
+            size: wgpu::Extent3d { width: input[0], height: input[1], depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: DEPTH_FORMAT,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        }))?;
+        Some(Upscaler { raw, input, output, depth, broken: Default::default() })
     }
 
     pub fn fits(&self, input: [u32; 2], output: [u32; 2]) -> bool {
@@ -165,20 +213,29 @@ impl Upscaler {
         output == self.output && small(0) && small(1)
     }
 
-    /// Eigener Befehlspuffer, eingereicht. `false`: nichts gerechnet.
-    pub fn encode(&self, queue: &wgpu::Queue, u: &Upscale) -> bool {
-        let size = u.color.size();
+    /// Eigener Befehlspuffer, eingereicht, seine Zeit nach `receipt`. `false`: nichts gerechnet.
+    pub fn encode(&self, queue: &wgpu::Queue, u: &Upscale, receipt: &Receipt) -> bool {
+        let size = u.depth.size();
+        let full = |t: &wgpu::Texture| [t.width(), t.height()] == self.input;
+        debug_assert!([u.color, u.motion, u.reactive].into_iter().all(full), "Eingaben nicht in Baugröße");
         let [Some(color), Some(depth), Some(motion), Some(reactive), Some(output)] =
             [u.color, u.depth, u.motion, u.reactive, u.output].map(texture)
         else {
             return false;
         };
-        submit(queue, "MetalFX Temporal", &self.spans, &self.broken, self.raw.clone(), |buffer| {
+        let sent = submit(queue, "MetalFX Temporal", receipt, &self.broken, self.raw.clone(), |buffer| {
+            let depth = match full(u.depth) {
+                true => &depth,
+                false => {
+                    copy_padded(buffer, &depth, &self.depth, [size.width as usize, size.height as usize]);
+                    &self.depth
+                }
+            };
             // SAFETY: Formate und Größen nach `Upscale`; der Befehlspuffer hält die Texturen.
             unsafe {
                 let s = &self.raw;
                 s.setColorTexture(Some(&color));
-                s.setDepthTexture(Some(&depth));
+                s.setDepthTexture(Some(depth));
                 s.setMotionTexture(Some(&motion));
                 s.setReactiveMaskTexture(Some(&reactive));
                 s.setOutputTexture(Some(&output));
@@ -191,7 +248,13 @@ impl Upscaler {
                 s.setReset(u.reset);
                 s.encodeToCommandBuffer(buffer);
             }
-        })
+        });
+        if sent {
+            // SAFETY: Der Befehlspuffer eben beschreibt jedes Pixel. wgpu sieht das nicht und löschte die
+            // Textur sonst vor dem ersten Lesen.
+            unsafe { u.output.mark_externally_initialized() };
+        }
+        sent
     }
 
     /// Die GPU hat ein Bild abgebrochen: Ausgabe und Verlauf sind nicht mehr zu gebrauchen, ab jetzt gilt der
@@ -200,9 +263,9 @@ impl Upscaler {
         self.broken.load(Ordering::Relaxed)
     }
 
-    /// GPU-Zeiten der seit dem letzten Aufruf fertigen Bilder.
-    pub fn take_times(&self) -> Spans {
-        take(&self.spans)
+    /// Als wäre das geschehen, nur für Tests.
+    pub fn give_up(&self) {
+        self.broken.store(true, Ordering::Relaxed);
     }
 }
 
@@ -289,7 +352,7 @@ impl Interpolator {
         self.broken.load(Ordering::Relaxed)
     }
 
-    /// S. [`Upscaler::take_times`].
+    /// GPU-Zeiten der seit dem letzten Aufruf fertigen Bilder.
     pub fn take_times(&self) -> Spans {
         take(&self.spans)
     }

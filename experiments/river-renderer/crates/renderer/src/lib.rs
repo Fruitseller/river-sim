@@ -401,7 +401,7 @@ impl Renderer {
 
     /// Was `metalfx::Between` zum zuletzt gezeichneten Bild braucht; `None`, solange `between` aus ist.
     pub fn moved(&self) -> Option<Moved> {
-        let passes::moving::Moving { motion, .. } = self.passes.moving.latest()?;
+        let motion = self.passes.moving.latest()?;
         let j = self.uniforms.jitter;
         Some(Moved {
             motion,
@@ -411,9 +411,32 @@ impl Renderer {
         })
     }
 
-    /// Schloss das letzte Bild an das davor an? Sonst gehört seine Bewegung zu nichts.
+    /// Schloss das letzte Bild an das davor an? Sonst gehört seine Bewegung zu nichts. Ob MetalFX ausfiel und noch das
+    /// vorige Bild dasteht, zeigt sich erst nach [`Renderer::finish`].
     pub fn follows(&self) -> bool {
-        self.uniforms.jitter.w > 0.0
+        self.uniforms.jitter.w > 0.0 && !self.passes.taa.fx.failed()
+    }
+
+    /// Kam das letzte Bild von MetalFX statt vom eigenen TAAU?
+    pub fn metalfx(&self) -> bool {
+        self.passes.taa.fx.running()
+    }
+
+    /// Wer das letzte Bild auf Ausgabegröße brachte, für Protokolle.
+    pub fn upscaler(&self) -> &'static str {
+        let taa = passes::taa::active(&self.switches, self.accumulated.is_some());
+        match (taa, self.targets.view[0] == self.targets.size[0]) {
+            _ if self.metalfx() => "MetalFX Temporal",
+            (true, false) => "TAAU (eigenes, Schärfung im Komposit)",
+            (true, true) => "TAA nativ",
+            (false, true) => "keine, nativ",
+            (false, false) => "bilinear",
+        }
+    }
+
+    /// Als hätte die GPU ein Bild von MetalFX abgebrochen, nur für Tests.
+    pub fn give_up_metalfx(&self) {
+        self.passes.taa.fx.give_up();
     }
 
     /// Größe von G-Buffer und HDR (`render_scale`).
@@ -800,7 +823,9 @@ impl Renderer {
     /// Reicht den Rest des letzten Bilds ein (`halves`), falls er noch fehlt. Vorher liest niemand, was es schreibt:
     /// `output`, [`Renderer::moved`] und die Verläufe, die ein Nachfolger übernimmt.
     pub fn finish(&mut self, gpu: &Gpu) -> Option<wgpu::SubmissionIndex> {
-        let submission = gpu.queue.submit([self.rest.take()?]);
+        let rest = self.rest.take()?;
+        self.passes.taa.fx.submit(&gpu.queue);
+        let submission = gpu.queue.submit([rest]);
         if let Some(t) = &self.timer {
             t.submitted(&gpu.queue);
         }
@@ -871,9 +896,13 @@ impl Renderer {
         uniforms.sun_dir.w = most + if before < 1.0 { fields::rest::MOST + now * self.swap_most } else { 0.0 };
         uniforms.camera.w = self.focus;
         uniforms.sun_color.w = self.lod_texel();
-        uniforms.jitter.z = if taa { scale.log2() } else { 0.0 };
+        let metalfx = self.passes.taa.prepare(gpu, &self.shaders, &self.layouts, &self.switches, &self.targets, taa);
+        let bias = if metalfx { self.switches.get("metalfx_bias") } else { 0.0 };
+        uniforms.jitter.z = if taa { scale.log2() + bias } else { 0.0 };
         // Neuer Stand (Schalter, Shader): das gesammelte Vorbild zeigt etwas anderes.
         let same = self.seen.as_deref().is_some_and(|old| self.switches.same_except(old, CONTINUOUS));
+        // Fällt MetalFX aus, ist der Verlauf des TAAU so alt wie sein letztes eigenes Bild. Ohne TAA fragt ihn niemand.
+        let same = same && (metalfx || !taa || !self.passes.taa.stale());
         uniforms.jitter.w = match (self.prev_view_proj.is_some() && same, std::mem::take(&mut self.continued)) {
             (false, _) => 0.0,
             (true, false) => 1.0,

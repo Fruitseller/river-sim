@@ -323,10 +323,11 @@ fn shot(args: &Args) -> anyhow::Result<()> {
     save_png(&out, size, offscreen.read(&gpu))?;
     let [iw, ih] = renderer.internal_size();
     println!(
-        "{} ({}×{}, intern {iw}×{ih}, {}) [{}]",
+        "{} ({}×{}, intern {iw}×{ih}, {}, {}) [{}]",
         out.display(),
         size[0],
         size[1],
+        renderer.upscaler(),
         gpu.describe(),
         renderer.switches.describe()
     );

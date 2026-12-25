@@ -8,6 +8,7 @@
 //! letzten Passes (0).
 
 use crate::memory::Tracked;
+use crate::metalfx::Receipt;
 use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -142,9 +143,18 @@ struct Slot {
     names: RefCell<Vec<&'static str>>,
     /// So viele Passe hat die erste Hälfte, und wann (ns) sie eingereicht war, s. [`GpuTimer::halved`].
     seam: Cell<Option<(usize, f64)>>,
+    outside: RefCell<Vec<Outside>>,
     serial: Cell<u64>,
     phase: Cell<Phase>,
     done: RefCell<Arc<AtomicBool>>,
+}
+
+/// Arbeit in einem Befehlspuffer neben wgpu (`metalfx`): Sie misst sich selbst.
+struct Outside {
+    /// So viele Pässe des Bilds kamen vorher.
+    at: usize,
+    name: &'static str,
+    receipt: Receipt,
 }
 
 pub struct GpuTimer {
@@ -189,6 +199,7 @@ impl GpuTimer {
             readback: buffer("timestamp readback", U::MAP_READ | U::COPY_DST),
             names: Default::default(),
             seam: Default::default(),
+            outside: Default::default(),
             serial: Default::default(),
             phase: Cell::new(Phase::Free),
             done: Default::default(),
@@ -210,6 +221,7 @@ impl GpuTimer {
         if let Some(k) = free {
             self.slots[k].names.borrow_mut().clear();
             self.slots[k].seam.set(None);
+            self.slots[k].outside.borrow_mut().clear();
             self.slots[k].serial.set(self.count.get());
         }
         self.current.set(free);
@@ -261,6 +273,13 @@ impl GpuTimer {
         })
     }
 
+    /// Arbeit neben wgpu, die hier hineingehört; steht als eigener Posten zwischen den Pässen, sobald `receipt` voll ist.
+    pub(crate) fn outside(&self, name: &'static str, receipt: Receipt) {
+        let Some(slot) = self.current.get().map(|k| &self.slots[k]) else { return };
+        let at = slot.names.borrow().len();
+        slot.outside.borrow_mut().push(Outside { at, name, receipt });
+    }
+
     /// Nummer des zuletzt gezeichneten Bilds, s. `collect_numbered`.
     pub fn serial(&self) -> u64 {
         self.count.get()
@@ -308,10 +327,17 @@ impl GpuTimer {
             }
             let read = || slot.readback.get_mapped_range(0..bytes).ok().map(|r| bytemuck::pod_collect_to_vec(&r));
             let ticks: Option<Vec<u64>> = if count > 0 { read() } else { None };
-            if let Some(ticks) = ticks {
+            if let Some(mut ticks) = ticks {
                 slot.readback.unmap();
                 let (seam, handed) = slot.seam.get().unzip();
-                let times = frame_times(&slot.names.borrow(), &ticks, seam, self.ended.get(), self.period_ns);
+                let mut names = slot.names.borrow().clone();
+                for o in slot.outside.borrow().iter().rev() {
+                    let span = o.receipt.lock().unwrap_or_else(std::sync::PoisonError::into_inner).last().copied();
+                    if let Some(span) = span {
+                        insert_span(&mut names, &mut ticks, (o.at, o.name), span, self.period_ns);
+                    }
+                }
+                let times = frame_times(&names, &ticks, seam, self.ended.get(), self.period_ns);
                 self.ended.set(ticks.iter().copied().fold(self.ended.get(), u64::max));
                 let total = times.last().map_or(0.0, |t| t.1);
                 let ns = |t: u64| t as f64 * self.period_ns as f64;
@@ -336,6 +362,18 @@ impl GpuTimer {
         }
         out
     }
+}
+
+/// Stellt eine Zeitspanne (s, dieselbe Uhr wie die Stempel) als Pass an die Stelle `at`.
+fn insert_span(
+    names: &mut Vec<&'static str>,
+    ticks: &mut Vec<u64>,
+    (at, name): (usize, &'static str),
+    (from, to): (f64, f64),
+    period_ns: f32,
+) {
+    names.insert(at, name);
+    ticks.splice(2 * at..2 * at, [from, to].map(|s| (s * 1e9 / period_ns as f64).round() as u64));
 }
 
 /// Metal lässt die Vertex-Arbeit eines Passes neben den Fragmenten des
@@ -444,5 +482,14 @@ mod tests {
         assert_eq!(total(Some(0)), ("gesamt", 24.5));
         let ticks = [0, 7_000_000, 6_500_000, 20_000_000];
         assert_eq!(frame_times(&["a", "b"], &ticks, Some(1), 0, 1.0)[2], ("gesamt", 20.0));
+    }
+
+    /// Der Pass dahinter beginnt schon mit seinen Vertices, während die fremde Arbeit läuft: Sie
+    /// zählt trotzdem nur einmal.
+    #[test]
+    fn work_beside_wgpu_is_a_line_of_its_own() {
+        let (mut names, mut ticks) = (vec!["a", "b"], vec![2_000_000, 6_000_000, 6_500_000, 9_000_000]);
+        insert_span(&mut names, &mut ticks, (1, "x"), (6e-3, 8e-3), 1.0);
+        assert_eq!(frame_times(&names, &ticks, None, 0, 1.0), [("a", 4.0), ("x", 2.0), ("b", 1.0), ("gesamt", 7.0)]);
     }
 }

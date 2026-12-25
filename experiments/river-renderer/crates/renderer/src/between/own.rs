@@ -190,7 +190,7 @@ impl Own {
         drawn: &Renderer,
     ) -> bool {
         self.pair = None;
-        if drawn.uniforms.jitter.w == 0.0 {
+        if !drawn.follows() {
             return false;
         }
         let from = Drawn {

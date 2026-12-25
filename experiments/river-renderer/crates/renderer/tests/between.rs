@@ -101,17 +101,17 @@ struct Rig {
 impl Rig {
     /// `name`: Die Tests laufen im selben Prozess nebeneinander, jeder braucht seinen Ordner.
     fn new(gpu: &Arc<Gpu>, name: &str) -> (Rig, Camera) {
-        Rig::with(gpu, name, "between=1")
+        Rig::with(gpu, name, &["between=1"])
     }
 
-    fn with(gpu: &Arc<Gpu>, name: &str, set: &str) -> (Rig, Camera) {
+    fn with(gpu: &Arc<Gpu>, name: &str, sets: &[&str]) -> (Rig, Camera) {
         let dir = std::env::temp_dir().join(format!("rr-between-{name}-{}", std::process::id()));
         scene::synth::write(&dir, 64).unwrap();
         let scene = scene::Scene::load(&dir).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
         let camera = Camera::from_scene(&scene.manifest.camera);
         let mut switches = renderer::default_switches();
-        switches.set_from_arg(set).unwrap();
+        sets.iter().for_each(|s| switches.set_from_arg(s).unwrap());
         let shaders = renderer::resources::shaders();
         let r = Renderer::new(gpu, scene, switches, &shaders, Offscreen::FORMAT, SIZE).unwrap();
         (Rig { gpu: gpu.clone(), r, off: Offscreen::new(&gpu.device, SIZE) }, camera)
@@ -119,10 +119,21 @@ impl Rig {
 
     /// Zeichnet nach `flow` und lässt ihn urteilen.
     fn draw(&mut self, flow: &mut Flow, camera: &Camera, k: usize, plan: Option<Plan>) -> Verdict {
+        let now = self.begin(flow, camera, k);
+        self.decide(flow, now, plan)
+    }
+
+    /// Zeichnet nach `flow`, mit `halves` erst zur Hälfte. Wie im Spiel steht der [`Moment`] schon jetzt fest.
+    fn begin(&mut self, flow: &mut Flow, camera: &Camera, k: usize) -> Moment {
         let view = flow.target(SIZE, 0.0);
         self.r.render(&self.gpu, camera, k as f32 * HZ60, HZ60, &view);
+        moment(*camera, self.r.follows())
+    }
+
+    fn decide(&mut self, flow: &mut Flow, now: Moment, plan: Option<Plan>) -> Verdict {
+        self.r.finish(&self.gpu);
         assert!(flow.wait(), "der eigene Interpolator entsteht nicht");
-        flow.judge(Some(moment(*camera, self.r.follows())), Some(&self.r), plan, false)
+        flow.judge(Some(now), Some(&self.r), plan, false)
     }
 
     fn read(&self, flow: &mut Flow, which: Picture) -> Vec<u8> {
@@ -136,17 +147,19 @@ impl Rig {
 #[test]
 fn motion_for_metalfx_comes_with_the_switch() {
     let Some(gpu) = gpu() else { return };
-    let (mut rig, camera) = Rig::with(&gpu, "schalter", "between=0");
-    let made = gpu.programs.made();
-    let mut render = |between| {
-        rig.r.switches.set("between", between).unwrap();
-        rig.r.render(&gpu, &camera, 0.0, HZ60, &rig.off.view);
-        (rig.r.moved().is_some(), gpu.programs.made() > made)
-    };
+    let (mut rig, camera) = Rig::with(&gpu, "schalter", &["between=0"]);
     let there = cfg!(target_os = "macos");
-    assert_eq!(render(0.0), (false, false));
-    assert_eq!(render(1.0), (there, there));
-    assert_eq!(render(0.0), (false, there));
+    for (name, on) in [("between", 1.0), ("metalfx", 2.0)] {
+        let made = gpu.programs.made();
+        let mut render = |value| {
+            rig.r.switches.set(name, value).unwrap();
+            rig.r.render(&gpu, &camera, 0.0, HZ60, &rig.off.view);
+            (rig.r.moved().is_some() || rig.r.metalfx(), gpu.programs.made() > made)
+        };
+        assert_eq!(render(0.0), (false, false), "{name}");
+        assert_eq!(render(on), (there, there), "{name}");
+        assert_eq!(render(0.0), (false, there), "{name}");
+    }
     renderer::gpu::check_errors().unwrap();
 }
 
@@ -157,7 +170,9 @@ fn a_cut_costs_one_picture_between() {
     let Some(gpu) = gpu() else { return };
     let (mut rig, start) = Rig::new(&gpu, "schnitt");
     let path = Path { start, turn: [0.012, 0.0] };
-    for metal in [true, false] {
+    // Zuletzt löst auch MetalFX das Bild auf.
+    for (metal, upscaler) in [(true, 0.0), (false, 0.0), (true, 2.0)] {
+        rig.r.switches.set("metalfx", upscaler).unwrap();
         let mut flow = Flow::new(&gpu, Offscreen::FORMAT, metal).unwrap();
         let mut before = Vec::new();
         for k in 0..10 {
@@ -196,6 +211,36 @@ fn a_cut_costs_one_picture_between() {
         assert!(flow.camera(Picture::Real).is_none());
         flow.target([320, 180], 0.0);
         assert!(!flow.fits(SIZE));
+        assert_eq!(rig.r.metalfx(), upscaler > 0.0 && renderer::metalfx::support(&gpu.device).temporal);
+    }
+    renderer::gpu::check_errors().unwrap();
+}
+
+/// Fällt MetalFX mitten in einem Bild aus, steht noch das vorige da: Dazwischen gibt es nichts, auch wenn das Spiel vor
+/// der zweiten Hälfte noch nichts davon weiß.
+#[test]
+fn a_picture_metalfx_did_not_finish_is_no_new_one() {
+    let Some(gpu) = gpu() else { return };
+    if !renderer::metalfx::support(&gpu.device).temporal {
+        return;
+    }
+    let (mut rig, start) = Rig::with(&gpu, "ausfall", &["between=1", "metalfx=2"]);
+    rig.r.halves = true;
+    let path = Path { start, turn: [0.012, 0.0] };
+    let mut flow = Flow::new(&gpu, Offscreen::FORMAT, false).unwrap();
+    for k in 0..8 {
+        let now = rig.begin(&mut flow, &path.camera(k as f32), k);
+        if k == 5 {
+            assert!(now.follows);
+            rig.r.give_up_metalfx();
+        }
+        let wanted = match k {
+            0 => Verdict::Begin(Why::Start),
+            // Danach beginnt das TAAU ohne Verlauf.
+            5 | 6 => Verdict::Begin(Why::History),
+            _ => Verdict::Between,
+        };
+        assert_eq!(rig.decide(&mut flow, now, plan(1)), wanted, "Bild {k}");
     }
     renderer::gpu::check_errors().unwrap();
 }
@@ -210,7 +255,11 @@ fn a_picture_between_shows_what_lies_between() {
     let has_metal = renderer::metalfx::support(&gpu.device).between;
     const LAST: usize = 9;
     let mut worst = Vec::new();
-    for turn in [[0.015, 0.0], [0.0, 0.015]] {
+    // Zuletzt dasselbe mit Bildern, die MetalFX aufgelöst hat.
+    for (turn, upscaler) in [([0.015, 0.0], 0.0), ([0.0, 0.015], 0.0), ([0.015, 0.0], 2.0), ([0.0, 0.015], 2.0)] {
+        for t in [&mut rig, &mut truth] {
+            t.r.switches.set("metalfx", upscaler).unwrap();
+        }
         let path = Path { start, turn };
         for (metal, n) in [(true, 1), (false, 1), (false, 2)] {
             if metal && !has_metal {
@@ -248,7 +297,9 @@ fn a_picture_between_shows_what_lies_between() {
                     .collect();
                 let got = rig.read(&mut flow, Picture::Middle(t));
                 let [got, mixed] = [got, mixed].map(|p| apart(&p, wanted));
-                eprintln!("Drehung {turn:?}, MetalFX {metal}, Phase {t:.2}: {got:.2}, gemischt {mixed:.2}");
+                eprintln!(
+                    "Drehung {turn:?}, metalfx={upscaler}, MetalFX dazwischen {metal}, Phase {t:.2}: {got:.2}, gemischt {mixed:.2}"
+                );
                 worst.push(got / mixed);
                 let camera = flow.camera(Picture::Middle(t)).unwrap();
                 let there = along(&path.camera((LAST - 1) as f32), &path.camera(LAST as f32), t);

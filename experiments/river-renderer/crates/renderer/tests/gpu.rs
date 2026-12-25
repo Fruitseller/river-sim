@@ -2051,6 +2051,289 @@ fn a_successor_continues_the_picture() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+const METALFX: &[&str] = &["taa=1", "metalfx=2", "render_scale=0.67", "sharpen=0"];
+
+/// Wie `rig`, mit MetalFX statt des TAAU.
+fn metalfx_rig(name: &str, sets: &[&str]) -> Option<Rig> {
+    on_metalfx(rig(name, &[METALFX, sets].concat())?)
+}
+
+/// `None` ohne macOS; dort muss das Gerät es können.
+fn on_metalfx(mut t: Rig) -> Option<Rig> {
+    let able = renderer::metalfx::support(&t.gpu.device).temporal;
+    assert!(able || !cfg!(target_os = "macos"), "dieses Gerät kann MetalFX Temporal nicht, der Test prüft nichts");
+    if !able {
+        return None;
+    }
+    let camera = t.camera;
+    t.frame(&camera);
+    assert!(t.r.metalfx(), "mit `metalfx=2` kommt schon das erste Bild von MetalFX");
+    Some(t)
+}
+
+/// Dasselbe Maß wie beim TAAU. Ein falsches Vorzeichen des Jitters fiele hier auf: Das Bild würde weich.
+#[test]
+fn metalfx_converges_to_reference_and_holds_still() {
+    let Some(mut t) = metalfx_rig("metalfx", &["stress=1", "air_mist=0"]) else { return };
+    let camera = t.camera;
+    t.r.start_accumulation();
+    let reference = (0..64).map(|_| t.frame(&camera)).last().unwrap();
+    assert!(!t.r.metalfx(), "das Referenzbild bleibt ungefiltert");
+    t.r.stop_accumulation();
+    t.r.switches.set("taa", 0.0).unwrap();
+    let single = t.frame(&camera);
+    t.r.switches.set("taa", 1.0).unwrap();
+    let frames: Vec<_> = (0..64).map(|_| t.frame(&camera)).collect();
+    let (raw, resolved) = (rmse(&single, &reference), rmse(&frames[63], &reference));
+    let calm = rmse(&frames[62], &frames[63]);
+    eprintln!("Einzelbild {raw:.2}, MetalFX {resolved:.2}, Bild zu Bild {calm:.2}");
+    assert!(resolved < 0.6 * raw, "{resolved} gegen {raw}");
+    assert!(calm < 0.25 * raw, "{calm} gegen {raw}");
+    assert!(t.r.metalfx(), "nach dem Referenzbild rechnet wieder MetalFX");
+}
+
+/// Die Kamera kreist um die Mitte der Welt, nah und fern ziehen verschieden weit. Mit falscher Bewegung wäre das Bild
+/// verschmiert, also kaum besser als eines ohne Verlauf. Zweiter Fall: durchscheinende Wolkenbänke, die anders ziehen
+/// als der Grund dahinter; dort darf der Verlauf nur nicht schaden. Beide Schranken sind geschätzt.
+#[test]
+fn metalfx_follows_a_circling_camera() {
+    let banks = ["clouds=0", "cloud_banks=5", "cloud_shift=140"];
+    for (name, sets, most) in [("metalfx-kreis", &["stress=1"][..], 0.8), ("metalfx-baenke", &banks[..], 1.05)] {
+        // Bewachsen und feucht: Ohne Feuchte gäbe es keine Bänke.
+        let t = green_rig(name, &[METALFX, &["bloom=0"], sets].concat());
+        let Some(mut t) = t.and_then(on_metalfx) else { return };
+        let mut camera = t.camera;
+        let mut last = Vec::new();
+        for _ in 0..32 {
+            camera.world_from_camera = Mat4::from_rotation_y(0.01) * camera.world_from_camera;
+            last = t.frame(&camera);
+        }
+        assert!(t.r.metalfx());
+        t.r.mark_history_lost();
+        let single = t.frame(&camera);
+        t.r.start_accumulation();
+        let reference = (0..64).map(|_| t.frame(&camera)).last().unwrap();
+        let (moved, lost) = (rmse(&last, &reference), rmse(&single, &reference));
+        eprintln!("{name}: in Fahrt {moved:.2}, ohne Verlauf {lost:.2}");
+        assert!(moved < most * lost, "{name}: {moved} gegen {lost}");
+    }
+}
+
+/// Der Betrieb (`metalfx=1`): Der Skalierer übernimmt mitten im Lauf vom TAAU, nach einer neuen Fenstergröße noch
+/// einmal. Sein erstes Bild ist so gut wie eines ohne Verlauf.
+#[test]
+fn metalfx_takes_over_with_a_clean_picture() {
+    // `metalfx_rig` prüft das Gerät, danach geht es ohne Warten weiter.
+    let Some(mut t) = metalfx_rig("metalfx-betrieb", &["stress=1", "cloud_grow=4"]) else { return };
+    let camera = t.camera;
+    t.r.switches.set("metalfx", 0.0).unwrap();
+    t.frame(&camera);
+    t.r.switches.set("metalfx", 1.0).unwrap();
+    for size in [SIZE, [400, 240]] {
+        t.r.resize(&t.gpu, size);
+        t.off = Offscreen::new(&t.gpu.device, size);
+        t.frame(&camera);
+        assert!(!t.r.metalfx(), "die Größe muss erst stehen");
+        let since = std::time::Instant::now();
+        let first = loop {
+            let picture = t.frame(&camera);
+            if t.r.metalfx() {
+                break picture;
+            }
+            assert!(since.elapsed().as_secs() < 10, "{size:?}: MetalFX übernimmt nicht");
+        };
+        assert_eq!(t.r.frame_uniforms().jitter.w, 1.0, "das Bild schließt an das des TAAU an");
+        t.r.mark_history_lost();
+        let single = t.frame(&camera);
+        let reference = (0..64).map(|_| t.frame(&camera)).last().unwrap();
+        let (taken, lost) = (rmse(&first, &reference), rmse(&single, &reference));
+        eprintln!("Übernahme bei {size:?}: {taken:.2}, ohne Verlauf {lost:.2}");
+        assert!(taken < 1.1 * lost, "{size:?}: {taken} gegen {lost}");
+    }
+}
+
+/// Über 0,75 ist der Skalierer größer gebaut als für die geregelten Stufen. Der andere hat keinen Verlauf, auch wenn das
+/// Bild an das vorige anschließt.
+#[test]
+fn metalfx_starts_over_when_its_build_size_changes() {
+    let Some(mut t) = metalfx_rig("metalfx-baugroesse", &["render_scale=1"]) else { return };
+    let camera = t.camera;
+    (0..8).for_each(|_| drop(t.frame(&camera)));
+    let _ = t.r.trace.take();
+    t.r.set_scale(Some(0.67));
+    t.frame(&camera);
+    let (_, events) = t.r.trace.take();
+    assert!(t.r.metalfx() && t.r.frame_uniforms().jitter.w == 1.0);
+    assert!(events.iter().any(|e| e.contains("MetalFX beginnt einen Verlauf")), "{events:?}");
+}
+
+/// Ohne TAA fragt niemand nach dessen altem Verlauf: Die Bilder schließen weiter aneinander an.
+#[test]
+fn pictures_still_follow_when_taa_goes_off_after_metalfx() {
+    let Some(mut t) = metalfx_rig("metalfx-ohne-taa", &[]) else { return };
+    let camera = t.camera;
+    t.r.switches.set("taa", 0.0).unwrap();
+    (0..2).for_each(|_| drop(t.frame(&camera)));
+    assert!(!t.r.metalfx() && t.r.follows());
+}
+
+/// Die geregelte Auflösung wechselt ohne Neuanlage und ohne Verlust des Verlaufs.
+#[test]
+fn metalfx_keeps_its_history_across_internal_sizes() {
+    let Some(mut t) = metalfx_rig("metalfx-aufloesung", &["stress=1", "cloud_grow=4"]) else { return };
+    let camera = t.camera;
+    t.r.set_scale(Some(0.75));
+    let before = (0..64).map(|_| t.frame(&camera)).last().unwrap();
+    t.r.mark_history_lost();
+    let lost = rmse(&t.frame(&camera), &before);
+    for (scale, size) in [(0.5, [160, 90]), (0.67, [214, 121]), (0.75, [240, 135])] {
+        t.r.set_scale(Some(0.75));
+        (0..64).for_each(|_| drop(t.frame(&camera)));
+        let _ = t.r.trace.take();
+        t.r.set_scale(Some(scale));
+        let kept = rmse(&t.frame(&camera), &before);
+        assert_eq!(t.r.internal_size(), size);
+        let (_, events) = t.r.trace.take();
+        assert!(!events.iter().any(|e| e.contains("MetalFX")), "{events:?}");
+        eprintln!("0,75 → {scale}: {kept:.2}, ohne Verlauf {lost:.2}");
+        assert!(kept < 0.35 * lost, "{scale}: {kept} gegen {lost}");
+    }
+    assert!(t.r.metalfx());
+}
+
+/// Der Verlauf steckt im Skalierer: Der Nachfolger bekommt ihn, statt neu zu beginnen.
+#[test]
+fn metalfx_continues_with_the_next_world() {
+    let Some(mut a) = metalfx_rig("metalfx-vorgaenger", &["stress=1", "cloud_grow=4"]) else { return };
+    let camera = a.camera;
+    let dir = std::env::temp_dir().join(format!("rr-gpu-test-metalfx-{}", std::process::id()));
+    scene::synth::write(&dir, 64).unwrap();
+    let scene = scene::Scene::load(&dir).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    let before = (0..64).map(|_| a.frame(&camera)).last().unwrap();
+    let next = a.frame(&camera);
+    let calm = rmse(&next, &before);
+    let (set, carry, memory) = (a.r.switches.clone(), Some(a.r.carry()), &mut Default::default());
+    let shaders = renderer::resources::shaders();
+    let mut b = Renderer::following(&a.gpu, scene, set, &shaders, Offscreen::FORMAT, SIZE, carry, memory).unwrap();
+    while !b.advance(&a.gpu, &camera, 4.0) {}
+    b.continue_from(&a.r);
+    a.r = b;
+    let kept = rmse(&a.frame(&camera), &next);
+    a.r.mark_history_lost();
+    let lost = rmse(&a.frame(&camera), &next);
+    eprintln!("Tausch {kept:.2}, Bild zu Bild {calm:.2}, ohne Verlauf {lost:.2}");
+    assert!(kept < 2.0 * calm + 0.3 && kept < 0.2 * lost, "{kept} (ruhig {calm}, ohne Verlauf {lost})");
+    assert!(a.r.metalfx());
+}
+
+/// In zwei Hälften (`Renderer::halves`) wartet auch MetalFX auf `finish`, und das Bild bleibt dasselbe.
+#[test]
+fn metalfx_in_two_halves_is_the_same_picture() {
+    let sets = ["stress=1", "cloud_grow=4"];
+    let Some(mut whole) = metalfx_rig("metalfx-ganz", &sets) else { return };
+    let mut halves = metalfx_rig("metalfx-haelften", &sets).unwrap();
+    halves.r.halves = true;
+    let mut camera = whole.camera;
+    for n in 0..12 {
+        camera.world_from_camera = Mat4::from_rotation_y(0.01) * camera.world_from_camera;
+        whole.r.render(&whole.gpu, &camera, n as f32 / 60.0, 1.0 / 60.0, &whole.off.view);
+        halves.r.render(&halves.gpu, &camera, n as f32 / 60.0, 1.0 / 60.0, &halves.off.view);
+        assert!(halves.r.metalfx());
+        if n != 5 {
+            assert!(halves.r.finish(&halves.gpu).is_some(), "der Rest fehlte noch");
+            assert_same(&whole.off.read(&whole.gpu), &halves.off.read(&halves.gpu), &format!("Bild {n}"));
+        }
+    }
+    renderer::gpu::check_errors().unwrap();
+}
+
+/// MetalFX rechnet neben wgpu und steht trotzdem als eigener Posten in der Zeittabelle.
+#[test]
+fn metalfx_has_its_own_line_in_the_times() {
+    let Some(mut t) = metalfx_rig("metalfx-zeiten", &[]) else { return };
+    t.r.timer = renderer::timer::GpuTimer::new(&t.gpu.device, &t.gpu.queue);
+    if t.r.timer.is_none() {
+        return;
+    }
+    let camera = t.camera;
+    let mut seen = 0;
+    for _ in 0..30 {
+        t.frame(&camera);
+        for times in t.r.timer.as_ref().unwrap().collect(&t.gpu.device, &t.gpu.queue) {
+            let at = |name| times.iter().position(|(n, _)| *n == name).unwrap_or_else(|| panic!("{name}: {times:?}"));
+            let (fx, fill, end) = (at("post/metalfx"), at("post/metalfx in"), times.len() - 1);
+            assert!(fill < fx && fx < at("post/tonemap"), "{times:?}");
+            // Ginge die Uhr von Metal vor, bliebe für das Tonemapping nichts.
+            assert!(times[fx].1 > 0.0 && times[at("post/tonemap")].1 > 0.0, "{times:?}");
+            let sum: f64 = times[..end].iter().map(|t| t.1).sum();
+            assert!(sum <= times[end].1 * 1.001, "Summe {sum}: {times:?}");
+            seen += 1;
+        }
+    }
+    assert!(seen > 20, "{seen} Bilder gemessen");
+}
+
+/// Fällt MetalFX aus, übernimmt das TAAU ohne seinen alten Verlauf: Der zeigt, was vor der Übernahme zu sehen war.
+#[test]
+fn taau_starts_over_when_metalfx_gives_up() {
+    let Some(mut t) = metalfx_rig("metalfx-ausfall", &["stress=1", "cloud_grow=4"]) else { return };
+    let camera = t.camera;
+    t.r.switches.set("metalfx", 0.0).unwrap();
+    let away = Camera { world_from_camera: camera.world_from_camera * glam::Mat4::from_rotation_y(0.5), ..camera };
+    (0..32).for_each(|_| drop(t.frame(&away)));
+    t.r.switches.set("metalfx", 2.0).unwrap();
+    (0..32).for_each(|_| drop(t.frame(&camera)));
+    assert!(t.r.metalfx());
+    t.r.give_up_metalfx();
+    let fallen = t.frame(&camera);
+    assert!(!t.r.metalfx());
+    assert_eq!(t.r.frame_uniforms().jitter.w, 0.0, "das TAAU führt einen fremden Verlauf fort");
+    let next = t.frame(&camera);
+    assert_eq!(t.r.frame_uniforms().jitter.w, 1.0, "danach sammelt es wieder");
+    assert!(fallen != next && !t.r.metalfx());
+}
+
+/// Ein Kameraschnitt ohne `mark_history_lost`, gedreht oder mit verschobenem Auge: Vom Bild davor bleibt nichts stehen.
+#[test]
+fn metalfx_shows_nothing_of_the_picture_before_a_cut() {
+    let Some(mut t) = metalfx_rig("metalfx-schnitt", &["stress=1", "cloud_grow=4"]) else { return };
+    let camera = t.camera;
+    let reference = (0..64).map(|_| t.frame(&camera)).last().unwrap();
+    let aside = Vec3::X * 0.5 * camera.position().length();
+    for (turn, shift) in [(0.3, Vec3::ZERO), (1.5, Vec3::ZERO), (std::f32::consts::PI, Vec3::ZERO), (0.0, aside)] {
+        let cut = Mat4::from_rotation_translation(glam::Quat::from_rotation_y(turn), shift);
+        let away = Camera { world_from_camera: camera.world_from_camera * cut, ..camera };
+        let mut after = |lost: bool| {
+            (0..32).for_each(|_| drop(t.frame(&away)));
+            if lost {
+                t.r.mark_history_lost();
+            }
+            rmse(&t.frame(&camera), &reference)
+        };
+        let (cut, lost) = (after(false), after(true));
+        eprintln!("Schnitt um {turn:.1} und {shift:.1}: {cut:.2}, ohne Verlauf {lost:.2}");
+        assert!(cut < 1.1 * lost, "{turn}, {shift}: {cut} gegen {lost}");
+    }
+    assert!(t.r.metalfx());
+}
+
+/// Solange der Skalierer entsteht, ist das Bild das des TAAU: ohne den Mip-Versatz für MetalFX, ohne dessen
+/// Pässe.
+#[test]
+fn taau_stays_itself_until_metalfx_is_ready() {
+    let shot = |sets: &[&str]| {
+        let mut t = rig("metalfx-aufbau", &[&["taa=1", "render_scale=0.67", "stress=1"], sets].concat())?;
+        let camera = t.camera;
+        // Gebaut wird erst, wenn die Größe 300 ms steht; so lange braucht ein Bild hier nicht.
+        let picture = t.frame(&camera);
+        assert!(!t.r.metalfx());
+        Some(picture)
+    };
+    let (Some(own), Some(waiting)) = (shot(&[]), shot(&["metalfx=1", "metalfx_bias=-2"])) else { return };
+    assert_same(&own, &waiting, "TAAU während des Aufbaus");
+}
+
 /// Nach einem langen Bild (Hänger, Zeitsprung) steht das neue Licht schneller im Bild
 /// als mit demselben Verlauf nach einem kurzen: nichts zieht nach. Maß ist die mittlere
 /// Helligkeit; der RMSE wäre vor allem das Rauschen des kurzen Verlaufs.

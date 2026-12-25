@@ -77,7 +77,7 @@ pub struct Passes {
     // post
     accumulate: accumulate::AccumulatePass,
     pub moving: moving::MovingPass,
-    taa: taa::TaaPass,
+    pub taa: taa::TaaPass,
     dof: dof::DofPass,
     bloom: bloom::BloomPass,
     tonemap: tonemap::TonemapPass,
@@ -323,7 +323,7 @@ impl Passes {
         // Bloom-Ebenen → Schärfen, Zusammensetzen und Tonemapping in einem Vollbild.
         self.moving.record(encoder, ctx, self.water.surface_out());
         let resolved = self.taa.record(encoder, ctx, self.water.surface_out());
-        let source = match resolved {
+        let source = match &resolved {
             Some(history) => history,
             None if ctx.accumulate => self.accumulate.record(encoder, ctx),
             None => &ctx.targets.hdr,

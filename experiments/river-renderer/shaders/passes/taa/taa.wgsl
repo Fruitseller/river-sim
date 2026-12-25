@@ -195,16 +195,7 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
     let world = world_from_depth(pixel_uv(near_pix), max(near_depth, 1e-7));
     let moving = visible_motion(near_pix, textureLoad(opaque_depth, near_pix, 0), textureLoad(water_surface, near_pix, 0));
     let motion = moving.motion;
-    if (trust < 1.0) {
-        // Durchscheinende Luft vor dem Grund (nur Wolken senken HDR.a): zieht sie in
-        // der Kamerafahrt anders als er, passt kein Verlauf zu beiden. Ihr Weg ist
-        // unbekannt, auf halber Strecke geschätzt.
-        let eye = frame.camera_pos.xyz;
-        let air = mix(eye, world, 0.5);
-        let slip = length((motion_between(air, air) - motion_between(world, world)) * frame.viewport.xy);
-        trust *= 1.0 - min(16.0 * (1.0 - trust), 1.0) * smoothstep(0.5, 2.0, slip);
-    }
-    trust *= 1.0 - moving.reactive;
+    trust = trust_through_air(trust, world) * (1.0 - moving.reactive);
     let prev_uv = uv - motion;
     let inside = all(prev_uv > vec2<f32>(0.0)) && all(prev_uv < vec2<f32>(1.0));
     // Eine Wolke hat keine Tiefe im Puffer: gegen die des Grunds geprüft, flöge ihr

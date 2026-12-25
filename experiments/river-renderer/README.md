@@ -153,7 +153,7 @@ synth_budget surface_rock surface_material surface_micro surface_top relief_res 
 surface_detail surface_space surface_near surface_loose surface_moss surface_gust surface_shade surface_debug aue_ground boulders water water_* vegetation veg_meadow
 veg_size veg_symbol veg_river_sight veg_thin veg_full veg_budget veg_prune veg_occlude veg_aggregate veg_fade
 veg_leaf_split veg_leaf_face veg_turf_light veg_aue veg_wind veg_sheen veg_ao veg_ao_baked veg_debug sun sky_light debug_view
-sun_disk stress taa taa_frames taa_clip dof dof_tilt bloom sharpen exposure tonemap`, Licht und Luft s. u. `debug_view`: 1 Albedo,
+sun_disk stress taa taa_frames taa_clip metalfx metalfx_reactive metalfx_bias dof dof_tilt bloom sharpen exposure tonemap`, Licht und Luft s. u. `debug_view`: 1 Albedo,
 2 Normale, 3 Tiefe, 4 Klasse, 5 Rauheit, 6 Bewegung (|Pixel| / 16), 7 Sonnen-
 Sichtbarkeit, 8 Himmelslicht, 9 Abpraller, 10 Offenheit, 11 Geschichte der Aue (§ Aue), 12 zeitliche Verlässlichkeit (HDR.a). `height_res` und `sun_res`
 gelten ab Start bzw. `R`. Eigene Kamera für shot, bench und path: `--eye x,y,z
@@ -842,6 +842,13 @@ begrenzter Schärfung auf das Fenster hoch (`fs_scaled`). Die Regelung (`pace.rs
 
 **Optik:** `--look klar|natur|diorama` setzt Tiefenschärfe, Bloom und Schärfung
 zusammen (`LOOKS` in `passes/compose/mod.rs`); ohne gilt `dof=0`.
+
+**MetalFX** (Versuch, nur macOS ab 14.4): `metalfx=1` lässt Apples Skalierer statt des TAAU auflösen
+(`passes/taa/fx.rs`, Brücke `metalfx/`). Er entsteht im Hintergrund, sobald die Bildgröße 300 ms steht. Bis
+dahin, ohne Unterstützung, unter `render_scale` 0,5 und nach einem Abbruch der GPU rechnet das TAAU. Nach einem
+Abbruch gibt es erst mit neuer Größe, Welt oder Schalterstellung einen neuen Versuch. Referenzbild und Prüfansicht
+bleiben ungefiltert. `metalfx=2` wartet auf ihn (Prüfläufe, `--still` immer). `metalfx_reactive` schwächt die reaktive
+Maske ab (0 = keine), `metalfx_bias` verschiebt die Mip-Stufe.
 
 **Vertrag fürs TAAU** (Regeln: `shaders/passes/taa/taa.wgsl`):
 

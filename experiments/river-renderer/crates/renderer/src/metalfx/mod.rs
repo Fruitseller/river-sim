@@ -26,6 +26,7 @@ use none as imp;
 pub use imp::{Interpolator, Upscaler, support};
 
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::sync::{Arc, Mutex};
 
 /// Was Gerät und System können.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -36,11 +37,16 @@ pub struct Support {
     pub between: bool,
 }
 
-/// Eingaben von [`Upscaler::encode`]. `color`, `depth`, `motion` und `reactive` haben die interne
-/// Auflösung, höchstens die, für die der Upscaler gebaut ist.
+/// So viele Pixel neben dem Bild wiederholen die Eingaben des Upscalers dessen Rand, sonst stünde dort ein altes.
+pub const MARGIN: u32 = 8;
+
+/// Eingaben von [`Upscaler::encode`]. `color`, `motion` und `reactive` haben die Größe, für die der
+/// Upscaler gebaut ist (Apple verlangt es so), das Bild steht darin links oben, daneben [`MARGIN`]. Wie
+/// groß es ist, sagt `depth`.
 pub struct Upscale<'a> {
     /// Rgba16Float, linear.
     pub color: &'a wgpu::Texture,
+    /// In interner Auflösung. wgpu kopiert Tiefen nur ganz, deshalb füllt der Upscaler sie selbst auf.
     pub depth: &'a wgpu::Texture,
     /// Rg16Float, s. Modulkopf.
     pub motion: &'a wgpu::Texture,
@@ -117,6 +123,9 @@ impl<T: Send + 'static> Soon<T> {
 
 /// GPU-Zeiten (Beginn und Ende in s, Uhr wie `mach_absolute_time`) fertiger Befehlspuffer.
 pub type Spans = Vec<(f64, f64)>;
+
+/// Die Zeit EINES Befehlspuffers: leer, bis er fertig ist.
+pub type Receipt = Arc<Mutex<Spans>>;
 
 #[cfg(test)]
 mod tests {

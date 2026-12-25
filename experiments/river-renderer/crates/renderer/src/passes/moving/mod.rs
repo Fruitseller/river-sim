@@ -1,5 +1,5 @@
-//! Bewegung und Reaktivität des fertigen Bilds als zwei Texturen (Stufe `post`, vor dem TAAU), für
-//! die, die unsere Shader nicht einbinden können: MetalFX (`crate::metalfx`). Shader, Pipeline und Texturen
+//! Bewegung des fertigen Bilds als Textur (Stufe `post`, vor dem TAAU), für die Zwischenbilder von
+//! MetalFX (`crate::metalfx`), die unsere Shader nicht einbinden können. Shader, Pipeline und Textur
 //! entstehen erst mit dem Schalter dafür.
 
 use std::cell::RefCell;
@@ -19,49 +19,31 @@ pub const SWITCHES: &[Switch] = &[Switch {
           4 erzwingt 40 echte und 120 gezeigte, ebenfalls ohne MetalFX)",
 }];
 
-const REACTIVE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
-
 pub fn wanted(switches: &Switches) -> bool {
     switches.on("between")
 }
 
-/// Beide in interner Auflösung. Bewegung: uv jetzt − uv im Vorbild, ohne Jitter.
-#[derive(Clone)]
-pub struct Moving {
-    pub motion: wgpu::Texture,
-    /// 1 = Verlauf hier nicht benutzen.
-    pub reactive: wgpu::Texture,
-}
-
-impl Moving {
-    fn new(device: &wgpu::Device, size: wgpu::Extent3d) -> Moving {
-        let texture = |label, format| {
-            device.texture(&wgpu::TextureDescriptor {
-                label: Some(label),
-                size,
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING,
-                view_formats: &[],
-                texture_binding_view_dimension: None,
-            })
-        };
-        Moving {
-            motion: texture("moving motion", MOTION_FORMAT),
-            reactive: texture("moving reactive", REACTIVE_FORMAT),
-        }
-    }
+fn texture(device: &wgpu::Device, size: wgpu::Extent3d) -> wgpu::Texture {
+    device.texture(&wgpu::TextureDescriptor {
+        label: Some("moving motion"),
+        size,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: MOTION_FORMAT,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    })
 }
 
 pub struct MovingPass {
     device: wgpu::Device,
-    /// Nur auf macOS: Anderswo gibt es keinen Abnehmer, und nicht jede GPU schreibt R8Unorm.
+    /// Nur auf macOS: Anderswo gibt es keinen Abnehmer.
     write: Option<ImageCompute>,
     /// `write` ist gebaut oder nicht zu haben.
     tried: bool,
-    latest: RefCell<Option<Moving>>,
+    latest: RefCell<Option<wgpu::Texture>>,
 }
 
 impl MovingPass {
@@ -97,17 +79,17 @@ impl MovingPass {
             return;
         };
         let size = ctx.targets.depth.texture().size();
-        let m = match latest.take() {
-            Some(m) if m.motion.size() == size => latest.insert(m),
-            _ => latest.insert(Moving::new(&self.device, size)),
+        let motion = match latest.take() {
+            Some(m) if m.size() == size => latest.insert(m),
+            _ => latest.insert(texture(&self.device, size)),
         };
-        let [motion, reactive] = [&m.motion, &m.reactive].map(|t| t.create_view(&Default::default()));
-        let views = [&ctx.targets.scene_depth, water, &motion, &reactive];
+        let views = [&ctx.targets.scene_depth, water, &motion.create_view(&Default::default())];
         write.run(encoder, ctx, &ctx.targets.read_hdr, &views, ctx.targets.size);
     }
 
-    /// Zum zuletzt aufgezeichneten Bild, `None`, wenn niemand sie braucht.
-    pub fn latest(&self) -> Option<Moving> {
+    /// Bewegung im zuletzt aufgezeichneten Bild, interne Auflösung: uv jetzt − uv im Vorbild, ohne
+    /// Jitter. `None`, wenn niemand sie braucht.
+    pub fn latest(&self) -> Option<wgpu::Texture> {
         self.latest.borrow().clone()
     }
 }
@@ -116,12 +98,7 @@ fn build(device: &wgpu::Device, shaders: &ShaderLib, layouts: &Layouts) -> anyho
     if !cfg!(target_os = "macos") {
         return Ok(None);
     }
-    let types = [
-        tex_entry(0, wgpu::TextureSampleType::Depth),
-        water_entry(1),
-        storage_entry(2, MOTION_FORMAT),
-        storage_entry(3, REACTIVE_FORMAT),
-    ];
+    let types = [tex_entry(0, wgpu::TextureSampleType::Depth), water_entry(1), storage_entry(2, MOTION_FORMAT)];
     ImageCompute::build(device, shaders, layouts, "post/moving", "passes/moving/moving.wgsl", "cs_main", &types)
         .map(Some)
 }

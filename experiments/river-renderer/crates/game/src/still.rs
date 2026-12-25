@@ -34,8 +34,12 @@ pub fn numbers<const N: usize>(text: &str, by: char) -> anyhow::Result<[f32; N]>
 }
 
 impl Still {
-    pub fn run(&self, world: &Path, view: Option<usize>, switches: Switches, shaders: &Path) -> anyhow::Result<()> {
+    pub fn run(&self, world: &Path, view: Option<usize>, mut switches: Switches, shaders: &Path) -> anyhow::Result<()> {
         ensure!(self.size.iter().all(|&s| (64..=8192).contains(&s)), "--size {:?}", self.size);
+        // Sonst hinge das Bild daran, wann der Skalierer fertig ist.
+        if switches.on("metalfx") {
+            switches.set("metalfx", 2.0).map_err(anyhow::Error::msg)?;
+        }
         std::fs::create_dir_all(&self.out)?;
         let scene = scene::Scene::load(world).with_context(|| format!("Szene {}", world.display()))?;
         let ground = Ground::new(&scene)?;
@@ -71,6 +75,7 @@ impl Still {
             image::codecs::jpeg::JpegEncoder::new_with_quality(to, 93)
                 .encode_image(&image::DynamicImage::from(image).to_rgb8())?;
             println!("{}", file.display());
+            eprintln!("{name}: {}", renderer.upscaler());
         }
         // Erst danach: Das Messen lässt das Wasser laufen, die Bilder sollen ohne `--timings` dieselben sein.
         let mut time = self.time;

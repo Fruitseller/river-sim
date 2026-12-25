@@ -284,6 +284,8 @@ impl Flow {
         let takes_metal = self.takes_metal(plan);
         let Some(m) = &mut self.made else { return Verdict::Real(Why::Loading) };
         m.newest = 1 - m.newest;
+        // `now` entstand bei einem Bild in zwei Hälften vor der zweiten; erst jetzt steht fest, ob es wirklich da ist.
+        let now = now.map(|now| Moment { follows: now.follows && drawn.is_none_or(Renderer::follows), ..now });
         self.moments = [self.moments[1], now];
         self.ready = false;
         let fed = std::mem::take(&mut self.fed);

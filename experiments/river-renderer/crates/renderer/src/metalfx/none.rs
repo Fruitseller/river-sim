@@ -1,6 +1,6 @@
 //! Ohne macOS gibt es kein MetalFX: gleiche Namen wie `apple.rs`, nichts davon lässt sich bauen.
 
-use super::{Between, Spans, Support, Upscale};
+use super::{Between, Receipt, Spans, Support, Upscale};
 use std::convert::Infallible;
 
 pub fn support(_: &wgpu::Device) -> Support {
@@ -18,11 +18,11 @@ impl Upscaler {
         match self.0 {}
     }
 
-    pub fn encode(&self, _: &wgpu::Queue, _: &Upscale) -> bool {
+    pub fn encode(&self, _: &wgpu::Queue, _: &Upscale, _: &Receipt) -> bool {
         match self.0 {}
     }
 
-    pub fn take_times(&self) -> Spans {
+    pub fn give_up(&self) {
         match self.0 {}
     }
 

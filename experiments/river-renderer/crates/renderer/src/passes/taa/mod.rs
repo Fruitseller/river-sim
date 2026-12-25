@@ -10,10 +10,14 @@
 //! - `HDR.a` ist die zeitliche Verlässlichkeit: 1 ruhig, 0 reaktiv (Glitzern,
 //!   Gischt, ziehende Wolken); reaktive Pixel vergessen schneller.
 
+pub mod fx;
+
 use crate::memory::Tracked;
 use std::cell::{Cell, RefCell};
 
-use crate::frame::{FrameCtx, ImageCompute, PassInit, post_texture, storage_entry, tex_entry};
+use crate::Gpu;
+use crate::frame::{FrameCtx, ImageCompute, Layouts, PassInit, post_texture, storage_entry, tex_entry};
+use crate::shader::ShaderLib;
 use crate::switches::{Switch, Switches};
 use crate::targets::{DEPTH_FORMAT, HDR_FORMAT, Targets};
 
@@ -26,6 +30,13 @@ pub const SWITCHES: &[Switch] = &[
         default: 1.0,
         doc: "neuer Weltstand: 1 = das Bild blendet über den Verlauf hinein, 0 = geänderte Stellen sofort neu",
     },
+    Switch {
+        name: "metalfx",
+        default: 0.0,
+        doc: "Versuch: MetalFX Temporal statt des eigenen TAAU (nur macOS), 2 = auf den Aufbau warten (Prüfläufe)",
+    },
+    Switch { name: "metalfx_reactive", default: 1.0, doc: "MetalFX: Stärke der reaktiven Maske, 0 = keine" },
+    Switch { name: "metalfx_bias", default: 0.0, doc: "MetalFX: zusätzlicher Mip-Versatz, negativ = schärfer" },
 ];
 
 /// Läuft das TAA in diesem Bild? Referenzbild und Prüfansichten bleiben ungefiltert.
@@ -43,6 +54,9 @@ pub struct TaaPass {
     resolve: ImageCompute,
     sized: Sized,
     latest: Cell<usize>,
+    pub fx: fx::Fx,
+    /// Das vorige Bild kam von `fx`, der Verlauf hier ist älter.
+    stale: Cell<bool>,
 }
 
 #[derive(Clone)]
@@ -98,6 +112,8 @@ impl TaaPass {
             resolve,
             sized: Sized::new(init.device, init.targets),
             latest: Cell::new(0),
+            fx: fx::Fx::new(init)?,
+            stale: Cell::new(false),
         })
     }
 
@@ -109,17 +125,45 @@ impl TaaPass {
     pub fn continue_from(&mut self, old: &TaaPass) {
         self.sized = old.sized.clone();
         self.latest = old.latest.clone();
+        self.stale = old.stale.clone();
+        self.fx.continue_from(&old.fx);
     }
 
-    /// Das aufgelöste Bild in Ausgabegröße, `None` ohne TAA.
+    /// Vor jedem Bild: Wer löst es auf? `true` = MetalFX. `active` wie [`active`].
+    pub fn prepare(
+        &mut self,
+        gpu: &Gpu,
+        shaders: &ShaderLib,
+        layouts: &Layouts,
+        switches: &Switches,
+        targets: &Targets,
+        active: bool,
+    ) -> bool {
+        self.fx.prepare(gpu, shaders, layouts, switches, targets, active)
+    }
+
+    /// Der Verlauf ist nicht der des vorigen Bilds und darf nicht weitergeführt werden.
+    pub fn stale(&self) -> bool {
+        self.stale.get()
+    }
+
+    /// Das aufgelöste Bild in Ausgabegröße, `None` ohne TAA. Rechnet MetalFX (`fx`), ist `encoder` danach
+    /// ein neuer, und der alte wartet auf [`fx::Fx::submit`].
     pub fn record(
         &self,
         encoder: &mut wgpu::CommandEncoder,
         ctx: &FrameCtx,
         water: &wgpu::TextureView,
-    ) -> Option<&wgpu::TextureView> {
+    ) -> Option<wgpu::TextureView> {
         if !active(ctx.switches, ctx.accumulate) {
             return None;
+        }
+        if let Some(image) = self.fx.record(&self.device, encoder, ctx, water) {
+            self.stale.set(true);
+            return Some(image);
+        }
+        if ctx.uniforms.jitter.w == 0.0 {
+            self.stale.set(false);
         }
         let t = ctx.targets;
         let (from, to) = (self.latest.get(), 1 - self.latest.get());
@@ -137,6 +181,6 @@ impl TaaPass {
             depth.size(),
         );
         self.latest.set(to);
-        Some(&history[to])
+        Some(history[to].clone())
     }
 }

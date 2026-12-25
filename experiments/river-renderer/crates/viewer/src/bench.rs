@@ -293,13 +293,7 @@ impl Meter {
 
     fn report(&self, gpu: &Gpu, renderer: &Renderer, mode: &str, json: Option<&str>) -> anyhow::Result<()> {
         let ([w, h], [iw, ih]) = (renderer.size(), renderer.internal_size());
-        let taa = renderer::passes::taa::active(&renderer.switches, false);
-        let upscaler = match (taa, w == iw) {
-            (true, false) => "TAAU (eigenes, Schärfung im Komposit)",
-            (true, true) => "TAA nativ",
-            (false, true) => "keine, nativ",
-            (false, false) => "bilinear",
-        };
+        let upscaler = renderer.upscaler();
         println!(
             "{} | Ausgabe {w}×{h}, intern {iw}×{ih}, {upscaler} | {mode}{}{}",
             gpu.describe(),
