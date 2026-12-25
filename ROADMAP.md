@@ -564,6 +564,10 @@ Messreihen `docs/dt-invariance-measurements.md`):
   Stempel-Weg des Wasserfelds und das Band-Mesh samt Farben, UVs und Kantenhöhen. Vom
   `RiverRibbonRenderer` bleibt, welche Zellen ein Band deckt (`RiverBands`). `simperf --hash` und alle
   Felder der Brücke blieben bit-gleich. Holen aus `e6439904`.
+- **Hintergrund-Schritt der Brücke** (offen): `rsb_begin_step`, `rsb_step_ready`,
+  `rsb_step_in_flight` und `rsb_finish_step`, darunter `WorldSession.beginStep` und
+  `BackgroundJob`. Das Spiel nutzt ihn nicht, sein Sim-Thread (`crates/sim`) ruft `rsb_step`;
+  Aufrufer sind nur Tests und `crates/simbridge/examples/live.rs`. Der Ausbau bricht die ABI.
 - ERLEDIGT (Aug 2026): `streamPower` (detachment-limitierte Grid-Inzision) und
   `thermalPass` (Schwellen-Talus) ENTFERNT — beide waren seit ihrer Ablösung
   unreferenziert. Im Produktionspfad übernimmt die fluviale Makro-Inzision
