@@ -1004,9 +1004,14 @@ impl Game {
         );
     }
 
-    /// Druck der linken Maustaste im Gelände.
+    /// Druck der linken Maustaste im Gelände. Im Himmel und neben der Welt steht kein Ring, dort beginnt auch kein
+    /// Strich: Er formte, sobald der Zeiger beim Ziehen Land trifft.
     pub fn press(&mut self) {
-        if self.show_rim { self.begin_stroke() } else { self.toggle_rim() }
+        if !self.show_rim {
+            self.toggle_rim();
+        } else if self.pointer().is_some() {
+            self.begin_stroke();
+        }
     }
 
     /// Ein Stand, der noch gebaut wird, bekommt es beim Eintreffen (`receive`).
@@ -1141,7 +1146,8 @@ impl Game {
     fn hit(&self, (eye, ray): (Vec3, Vec3)) -> Option<Vec3> {
         let s = self.shown.as_ref()?;
         let world = &s.renderer.scene().manifest.world;
-        let p = eye + ray * s.ground.trace(eye, ray, world.world_size * 6.0)?;
+        // Null: Das Auge ist im Flug unter dem Boden. Ein Klick formte sonst dort, wo es steht, egal wohin er zeigt.
+        let p = eye + ray * s.ground.trace(eye, ray, world.world_size * 6.0).filter(|&t| t > 0.0)?;
         // Neben dem Gitter liegt nur Meer.
         let edge = world.world_size * 0.5;
         (p.x.abs() <= edge && p.z.abs() <= edge).then_some(p)
@@ -2112,6 +2118,31 @@ mod tests {
         }
         game.next_mood();
         assert!(game.shown.as_ref().unwrap().renderer.switches.on("shower"), "der Regen bleibt aus");
+        let _ = std::fs::remove_file(log);
+    }
+
+    /// Ohne Ring beim Druck kein Strich, auch wenn der Zeiger danach auf Land kommt.
+    #[test]
+    fn a_press_without_a_ring_shapes_nothing() {
+        let Some(_turn) = crate::gpu_turn() else { return };
+        let (mut game, _packets, log) = playing(island("himmel"), "himmel");
+        let land = Some(Vec2::new(32.0, 18.0));
+        for eye in [Vec3::new(0.0, 100.0, 0.0), Vec3::new(0.0, -100.0, 0.0)] {
+            let above = eye.y > 0.0;
+            assert_eq!(game.hit((eye, Vec3::NEG_Y)).is_some(), above, "von oben trifft er, von unten nicht");
+            assert!(game.hit((eye, Vec3::Y)).is_none());
+        }
+        // Weit draußen vor der Insel: Der Zeiger liegt neben der Welt.
+        let target = game.camera.orbit.target;
+        game.camera.orbit.target = Vec3::new(1e3, 0.0, 1e3);
+        game.cursor = land;
+        assert!(game.pointer().is_none());
+        game.press();
+        assert!(!game.stroking(), "der Druck neben der Welt beginnt einen Strich");
+        game.camera.orbit.target = target;
+        assert!(game.pointer().is_some());
+        game.press();
+        assert!(game.stroking(), "auf Land formt der Druck");
         let _ = std::fs::remove_file(log);
     }
 
