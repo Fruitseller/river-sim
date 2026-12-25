@@ -19,6 +19,23 @@ const WINDOWS: [([f32; 2], f32); 5] = [
     ([760.0, 520.0], 2.0),
 ];
 
+/// Maus, Controller, Controller mit gehaltenem LT.
+const PADS: [Option<bool>; 3] = [None, Some(false), Some(true)];
+
+const PANELS: [&str; 11] = [
+    "zeit",
+    "werkzeuge",
+    "leiste",
+    "menü sprung",
+    "menü welt",
+    "menü kamera",
+    "menü bild",
+    "hilfe",
+    "sprung",
+    "tausch",
+    "tasten",
+];
+
 /// Breiter wird die Zeile nicht.
 const EXTRA: Extra = Extra { real: 60, shown: 240, later: 88 };
 
@@ -37,7 +54,7 @@ struct Bench {
     scale: f32,
 }
 
-fn hud() -> Hud {
+pub(crate) fn hud() -> Hud {
     Hud {
         ready: true,
         year: 23_456.0,
@@ -52,7 +69,9 @@ fn hud() -> Hud {
         strength: 1.0,
         stroking: false,
         flying: false,
+        view: 0,
         marked: false,
+        rim: true,
         jump: None,
         rewind: Vec::new(),
         choice: None,
@@ -83,7 +102,7 @@ impl Bench {
 
     /// So viele Sekunden vergehen, wegen der Rundung etwas mehr. Sonst steht die Uhr der Oberfläche.
     fn wait(&mut self, seconds: f64) {
-        self.ui.clock += seconds + 1e-6;
+        self.ui.pass(seconds);
         self.settle();
     }
 
@@ -135,7 +154,7 @@ impl Bench {
         let mut input = RawInput { screen_rect: Some(screen), ..Default::default() };
         input.viewports.entry(ViewportId::ROOT).or_default().native_pixels_per_point = Some(self.scale);
         let (hud, state) = (&self.hud, &mut self.ui.state);
-        let output = self.ui.ctx.run_ui(input, |ui| panels::show(ui.ctx(), hud, state, false, &mut Vec::new()));
+        let output = self.ui.ctx.run_ui(input, |ui| panels::show(ui.ctx(), hud, state, &mut Vec::new()));
         let mut all = Vec::new();
         output.shapes.iter().for_each(|s| texts(&s.shape, &mut all));
         all.retain(|(text, _)| !text.is_empty());
@@ -373,18 +392,23 @@ fn menus_open_act_and_close() {
         ("Zeitsprung", "Insel 42, Jahr 500", Action::Rewind(Way(1))),
         ("Kamera", "Gemerkter Blick", Action::Recall),
         ("Kamera", "Neu merken", Action::Mark),
+        ("Bild", "Anderes Licht", Action::Mood),
+        ("Bild", "Anderer Wind", Action::Wind),
+        ("Bild", "Pinselring", Action::Rim),
+        ("Bild", "Zwischenbilder", Action::Between),
     ];
     let way = |name: &str, action| if let Action::Rewind(way) = action { Some(entry(way, name)) } else { None };
     let ways: Vec<_> = cases.iter().filter_map(|&(_, name, action)| way(name, action)).collect();
     for (menu, entry, action) in cases {
-        let entry = way(entry, action).map_or(entry.into(), |way| panels::key(&way));
+        let entry = way(entry, action).map_or(entry.into(), |entry| panels::key(&entry.way));
         let mut b = Bench::usual();
         b.hud.rewind = ways.clone();
         b.hud.marked = true;
         assert_eq!(b.click(menu), []);
         b.settle();
         assert_eq!(b.click(&entry), act(action), "{entry}");
-        assert!(b.ui.state.menu.is_none(), "{menu} bleibt offen");
+        // Licht und Wind probiert man durch.
+        assert_eq!(b.ui.state.menu, (menu == "Bild").then_some(Menu::Picture), "{menu}, {entry}");
     }
     // Ohne gemerkten Blick merkt F4 einen, und neu zu merken gibt es nichts.
     let mut b = Bench::usual();
@@ -840,9 +864,11 @@ fn hidden_means_the_whole_picture_is_ground() {
 #[test]
 fn panels_fit_side_by_side() {
     for (size, scale) in WINDOWS {
-        let menus = [None, Some(Menu::Jump), Some(Menu::World), Some(Menu::Camera)];
-        for (open, changing) in menus.into_iter().flat_map(|m| [(m, false), (m, true)]) {
+        let menus = [None, Some(Menu::Jump), Some(Menu::World), Some(Menu::Camera), Some(Menu::Picture)];
+        let cases = menus.into_iter().flat_map(|m| [(m, false), (m, true)]);
+        for ((open, changing), pad) in cases.flat_map(|c| PADS.map(|pad| (c, pad))) {
             let mut b = Bench::new(size, scale);
+            b.ui.pad(pad);
             b.hud.year = 1_234_567.0;
             // Beides zugleich gibt es nicht (`Worlds::go`).
             if changing {
@@ -854,10 +880,8 @@ fn panels_fit_side_by_side() {
             (b.ui.state.menu, b.ui.state.help) = (open, open.is_none());
             b.settle();
             let screen = Rect::from_min_size(Pos2::ZERO, egui::vec2(size[0], size[1]));
-            let names =
-                ["zeit", "werkzeuge", "leiste", "menü sprung", "menü welt", "menü kamera", "hilfe", "sprung", "tausch"];
-            let all: Vec<(&str, Rect)> = names.iter().filter_map(|n| Some((*n, b.panel(n)?))).collect();
-            assert_eq!(all.len(), 5, "{size:?} {open:?}: {all:?}");
+            let all: Vec<(&str, Rect)> = PANELS.iter().filter_map(|n| Some((*n, b.panel(n)?))).collect();
+            assert_eq!(all.len(), 5 + usize::from(pad.is_some() && open.is_some()), "{size:?} {open:?}: {all:?}");
             for (k, (name, r)) in all.iter().enumerate() {
                 assert!(screen.contains_rect(*r), "{name} ragt hinaus: {r} in {screen}");
                 for (other, o) in &all[k + 1..] {
@@ -889,7 +913,7 @@ fn the_time_card_names_only_a_certain_year() {
         let mut seen = String::new();
         for _ in 0..3 {
             let mut output = ctx.run_ui(RawInput::default(), |ui| {
-                panels::show(ui.ctx(), &hud, &mut state, false, &mut Vec::new());
+                panels::show(ui.ctx(), &hud, &mut state, &mut Vec::new());
             });
             seen.clear();
             output.shapes.iter().for_each(|s| collect(&s.shape, &mut seen));
@@ -907,9 +931,10 @@ fn the_font_knows_every_letter() {
     let ctx = Context::default();
     panels::style(&ctx);
     let mut seen = String::new();
-    for (k, menu) in [None, Some(Menu::Jump), Some(Menu::World), Some(Menu::Camera)].into_iter().enumerate() {
+    let menus = [None, Some(Menu::Jump), Some(Menu::World), Some(Menu::Camera), Some(Menu::Picture)];
+    for ((k, menu), pad) in menus.into_iter().enumerate().flat_map(|m| PADS.map(|pad| (m, pad))) {
         let leaving = k == 0;
-        let mut state = State { menu, help: k == 0, leaving, used: k == 1, frame_ms: 16.7, ..State::default() };
+        let mut state = State { menu, help: k == 0, leaving, used: k == 1, frame_ms: 16.7, pad, ..State::default() };
         let mut hud = hud();
         (hud.flying, hud.running, hud.settling) = (true, k == 0, k == 1);
         hud.until = (k == 1).then_some(23_796.0);
@@ -921,7 +946,7 @@ fn the_font_knows_every_letter() {
         (hud.tool, hud.effective) = (k, k);
         for _ in 0..3 {
             let mut output = ctx.run_ui(RawInput::default(), |ui| {
-                panels::show(ui.ctx(), &hud, &mut state, false, &mut Vec::new());
+                panels::show(ui.ctx(), &hud, &mut state, &mut Vec::new());
             });
             output.shapes.iter().for_each(|s| collect(&s.shape, &mut seen));
             output.textures_delta.clear();
@@ -939,6 +964,123 @@ fn the_font_knows_every_letter() {
     let missing: std::collections::BTreeSet<char> =
         ctx.fonts_mut(|f| seen.chars().filter(|c| *c != '\n' && !f.has_glyph(&font, *c)).collect());
     assert!(missing.is_empty(), "fehlt in der Schrift: {missing:?}");
+}
+
+/// Nennt der Text etwas, das es am Controller nicht gibt?
+fn names_a_key(text: &str) -> bool {
+    text.split(|c: char| !c.is_alphanumeric()).any(|word| {
+        // Auch „F{}“, wo die Zahl erst eingesetzt wird.
+        let number = word.strip_prefix('F').is_some_and(|n| n.is_empty() || n.parse::<u8>().is_ok());
+        number || ["Esc", "Tab", "Shift", "Strg", "Leertaste", "Klick", "Mausrad", "Maustaste"].contains(&word)
+    })
+}
+
+/// Meldungen und Fragen schreibt das Spiel für die Tastatur. Mit dem Controller nennen sie, was es dort gibt.
+#[test]
+fn messages_name_what_the_controller_has() {
+    let source = [include_str!("../game.rs"), include_str!("../worlds.rs"), include_str!("../journal.rs")];
+    let mut seen = 0;
+    for line in source.iter().flat_map(|s| s.split("\n#[cfg(test)]").next().unwrap().lines()) {
+        // Nur Texte: Ein Kommentar darf jede Taste nennen.
+        let text = line.split_once("//").map_or(line, |(code, _)| code);
+        if text.contains('"') && names_a_key(text) {
+            seen += 1;
+            assert!(!names_a_key(&pad::reword(text)), "{text}");
+        }
+    }
+    assert!(seen > 5, "{seen}");
+}
+
+/// A drückt den Knopf, der gewählt war, auch wenn er inzwischen anders heißt oder woanders steht. Ist er fort, drückt es
+/// keinen: Der oberste wäre ein Zeitsprung.
+#[test]
+fn a_choice_stays_with_its_entry() {
+    let mut b = Bench::usual();
+    b.ui.pad(Some(false));
+    b.hud.rewind = [entry(Way(7), "Zurück ins Jahr 10"), entry(Way(3), "Vor ins Jahr 900")].into();
+    b.ui.open_menu();
+    b.ui.turn_menu(-1);
+    b.settle();
+    b.ui.step(Dir::Up);
+    let confirm = |b: &mut Bench| {
+        b.ui.confirm();
+        b.build()
+    };
+    b.hud.rewind = vec![entry(Way(3), "Zurück ins Jahr 900")];
+    b.settle();
+    assert_eq!(confirm(&mut b), act(Action::Rewind(Way(3))));
+    b.ui.open_menu();
+    b.ui.turn_menu(-1);
+    b.settle();
+    b.ui.step(Dir::Up);
+    b.hud.rewind.clear();
+    b.settle();
+    assert_eq!(confirm(&mut b), []);
+    b.settle();
+    b.ui.step(Dir::Down);
+    assert_eq!(confirm(&mut b), act(Action::Jump(crate::game::JUMPS[0])));
+}
+
+/// Die Tasten stehen da, solange der Controller führt, und bei allem zuerst, wie es weitergeht.
+#[test]
+fn the_bar_tells_what_the_buttons_do_now() {
+    for (size, scale) in WINDOWS {
+        let mut b = Bench::new(size, scale);
+        assert!(b.panel("tasten").is_none(), "neben der Maus stört sie");
+        let shown = |b: &mut Bench, want: &str| {
+            b.settle();
+            let bar = b.panel("tasten").unwrap();
+            let all: Vec<_> = b.texts().into_iter().filter(|(_, r)| bar.contains_rect(*r)).map(|(t, _)| t).collect();
+            assert!(all.iter().any(|t| t == want), "{size:?} mal {scale}: {want} fehlt in {all:?}");
+        };
+        b.ui.pad(Some(false));
+        shown(&mut b, "Anheben");
+        shown(&mut b, "Menü");
+        shown(&mut b, "Fein zielen, mehr");
+        b.hud.jump = Some(leap(0.5, 100.0));
+        shown(&mut b, "Sprung abbrechen");
+        b.hud.jump = None;
+        b.hud.flying = true;
+        shown(&mut b, "Flug beenden");
+        b.ui.pad(Some(true));
+        shown(&mut b, "Zielen");
+        // Unter den Karten links sieht er es nicht.
+        b.ui.mark(Some(Vec2::splat(60.0 * scale)));
+        shown(&mut b, "Ziel in die Mitte");
+        b.ui.pad(Some(false));
+        shown(&mut b, "Ziel in die Mitte");
+        b.ui.mark(None);
+        b.ui.open_menu();
+        shown(&mut b, "Schließen");
+        b.ui.state = State { leaving: true, pad: Some(false), ..State::default() };
+        shown(&mut b, "Zurück");
+        // Zuschauen heißt das ganze Bild, eine Frage braucht trotzdem ihre Tasten.
+        b.ui.toggle_hidden();
+        shown(&mut b, "Zurück");
+        b.ui.state.leaving = false;
+        b.settle();
+        assert!(b.panel("tasten").is_none());
+    }
+}
+
+/// Wer mit dem Controller ein Werkzeug wählt, liest eine Weile, was es tut. Mit der Maus steht das am Knopf.
+#[test]
+fn a_picked_tool_explains_itself() {
+    let mut b = Bench::usual();
+    let mut pick = |pad, tool: usize| {
+        b.ui.pad(pad);
+        b.hud.tool = tool;
+        b.settle();
+        b.build();
+        let told = |b: &mut Bench| b.texts().iter().any(|(t, _)| t == TOOLS[tool].about);
+        let first = told(&mut b);
+        b.ui.pass(5.0);
+        b.build();
+        [first, told(&mut b)]
+    };
+    assert_eq!(pick(Some(false), 2), [true, false]);
+    assert_eq!(pick(Some(false), 2), [false, false], "nichts gewählt");
+    assert_eq!(pick(None, 3), [false, false]);
 }
 
 /// Die Panels lassen das Bild frei.
@@ -989,8 +1131,9 @@ fn texts(shape: &egui::Shape, out: &mut Vec<(String, Rect)>) {
 /// Die Frage mit allen Plätzen und den längsten Namen passt in jedes Fenster, und keine zwei Zeilen lesen sich gleich.
 #[test]
 fn the_longest_question_can_be_read() {
-    for (size, scale) in WINDOWS {
+    for ((size, scale), pad) in WINDOWS.into_iter().flat_map(|w| PADS.map(|pad| (w, pad))) {
         let mut b = Bench::new(size, scale);
+        b.ui.pad(pad);
         b.hud.rewind = longest_ways();
         let worlds = b.hud.rewind.iter().map(|entry| (entry.name.clone(), Yield::World(entry.way)));
         let rows = worlds.chain([("Keine, der Spielstand davor ist dann fort".into(), Yield::Shown)]).collect();
@@ -1022,8 +1165,8 @@ fn every_text_can_be_read() {
     for (size, scale) in WINDOWS {
         let opens = [(None, false), (None, true)]
             .into_iter()
-            .chain([Menu::Jump, Menu::World, Menu::Camera].map(|m| (Some(m), false)));
-        for (menu, help) in opens {
+            .chain([Menu::Jump, Menu::World, Menu::Camera, Menu::Picture].map(|m| (Some(m), false)));
+        for ((menu, help), pad) in opens.flat_map(|o| PADS.map(|pad| (o, pad))) {
             for (flying, busy) in [(false, 0), (true, 0), (true, 1), (true, 2)] {
                 let mut b = Bench::new(size, scale);
                 b.hud.flying = flying;
@@ -1034,20 +1177,21 @@ fn every_text_can_be_read() {
                 b.hud.extra =
                     Some(if flying { Err(lacks().max_by_key(|why| why.chars().count()).unwrap()) } else { Ok(EXTRA) });
                 (b.ui.state.menu, b.ui.state.help) = (menu, help);
+                b.ui.pad(pad);
                 for message in longest_messages() {
                     b.hud.notice = Some(message);
                     b.settle();
-                    let what = format!("{size:?} mal {scale}, {menu:?}, Hilfe {help}, Vorgang {busy}");
+                    let what =
+                        format!("{size:?} mal {scale}, {menu:?}, Hilfe {help}, Vorgang {busy}, Controller {pad:?}");
                     let screen = Rect::from_min_size(Pos2::ZERO, egui::vec2(size[0], size[1]));
                     let card = b.panel("meldung").unwrap();
                     assert!(screen.contains_rect(card), "{what}: {card} ragt hinaus");
-                    let names = ["zeit", "werkzeuge", "leiste", "menü sprung", "menü welt", "menü kamera", "hilfe"];
-                    let panels: Vec<(&str, Rect)> =
-                        names.into_iter().chain(["sprung", "tausch"]).filter_map(|n| Some((n, b.panel(n)?))).collect();
+                    let panels: Vec<(&str, Rect)> = PANELS.into_iter().filter_map(|n| Some((n, b.panel(n)?))).collect();
                     let below = panels.iter().find(|(_, r)| r.intersects(card));
                     assert!(below.is_none(), "{what}: Meldung {card} liegt auf {below:?}");
                     let all = b.texts();
                     for (k, (text, r)) in all.iter().enumerate() {
+                        assert!(pad.is_none() || !names_a_key(text), "{what}: „{text}“ nennt eine Taste der Tastatur");
                         // Die Hilfe ist eng: Ihre Zeilen dürfen auch nicht in den Innenrand laufen.
                         let room = |(name, p): &(&str, Rect)| {
                             if *name == "hilfe" { p.shrink2(egui::vec2(11.0, 0.0)) } else { *p }

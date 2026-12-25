@@ -127,6 +127,15 @@ entpackt, das erweiterte Attribute verliert); dann mit dem Finder (Doppelklick
 auf das ZIP) entpacken und `codesign --verify --deep --strict RiverSim.app`
 prüfen.
 
+## Eingabeüberwachung
+
+Steckt in einem Controller auch eine Tastatur (vermutlich beim Xbox Elite Series 2 über Bluetooth) oder in einer
+Tastatur ein Joystick, fragt macOS beim Start oder beim Verbinden, ob RiverSim Tasten mitlesen darf. Ohne Freigabe liest
+das Spiel dieses Gerät nicht, und war es beim Start schon da, auch keinen anderen Controller. Es sagt das im Bild.
+**Systemeinstellungen → Datenschutz & Sicherheit → Eingabeüberwachung** → RiverSim erlauben, neu starten. Wegen der
+Ad-hoc-Signatur gilt die Freigabe vermutlich nur für diese eine Version. Beides ist aus den Quellen von Apple und
+`gilrs` gelesen, nicht am Gerät geprüft.
+
 ## Verschiebbare Ressourcen
 
 Alle Ordner sucht EIN Helfer, `crates/renderer/src/resources.rs`: **Umgebungsvariable →

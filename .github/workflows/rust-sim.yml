@@ -130,6 +130,15 @@ jobs:
           cargo test --release --locked -p renderer -p game -p columns --features game/bridge --test gpu --bin rc --no-run
           echo "::notice title=GPU-Tests nicht gelaufen::Die in game zählen oben trotzdem als bestanden. Lokal: RR_GPU_TESTS=1 cargo test --release"
 
+      # Echte Controller liest `game` unter Linux nur mit diesem Feature, macOS und Windows immer. Ohne diesen Schritt fiele
+      # ein Fehler dort erst dem Release auf.
+      - name: Lesen der Controller
+        if: matrix.teil == 'rest'
+        run: |
+          scripts/ci-apt.sh libudev-dev pkg-config
+          cd experiments/river-renderer
+          cargo test --release --locked -p game --features bridge,gamepad pad::source
+
       # Nur ein Teil speichert, die Abhängigkeiten sind in beiden dieselben: Die von `sim`
       # stecken alle in `game`. Und nur `main`: Den Eintrag eines PRs läse kein anderer, je 382 MB
       # verdrängten sie die gemeinsamen (Limit 10 GB). PRs nehmen den letzten von `main`.

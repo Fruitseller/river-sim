@@ -1,12 +1,14 @@
-//! Sieht jemand zu? Davon hängen zwei Dinge ab, beide nur unter macOS:
+//! Sieht jemand zu? Davon hängen drei Dinge ab, alle nur unter macOS:
 //!
-//! - **Zuschauen** (Fenster zu sehen, Schirm an, und die Welt bewegt sich): Das Spiel meldet macOS
-//!   eine Tätigkeit des Nutzers (`NSProcessInfo.beginActivity`). Ohne sie darf macOS eine App, die
-//!   es für unbeteiligt hält, auf Priorität 4 setzen (App Nap): Ein Weltstand braucht dann zehnmal
-//!   so lang, und der Hauptfaden wacht bis 0,2 s zu spät auf.
+//! - **Zuschauen** (Fenster zu sehen, Schirm an, und die Welt bewegt sich oder vor weniger als 60 s
+//!   kam eine Eingabe vom Controller): Das Spiel meldet macOS eine Tätigkeit des Nutzers
+//!   (`NSProcessInfo.beginActivity`). Ohne sie darf macOS eine App, die es für unbeteiligt hält, auf
+//!   Priorität 4 setzen (App Nap): Ein Weltstand braucht dann zehnmal so lang, und der Hauptfaden
+//!   wacht bis 0,2 s zu spät auf.
 //! - **Niemand da** (Fenster ganz verdeckt oder minimiert, Schirm aus): Die Meldung endet, das
 //!   Spiel zeichnet nicht und hält die Simulation an. macOS darf es dann drosseln, und der Rechner
 //!   darf einschlafen; auch beim Zuschauen verhindert das Spiel den Ruhezustand nicht.
+//! - **Spielen mit dem Controller**: Jede Eingabe schiebt den Ruhezustand auf wie eine Taste, s. [`Presence::used`].
 //!
 //! `RR_ACTIVITY=0` lässt die Meldung weg (Vergleich).
 //!
@@ -20,6 +22,9 @@ pub struct Presence {
     activity: Option<objc2::rc::Retained<objc2_foundation::NSObject>>,
     #[cfg(target_os = "macos")]
     window: Option<objc2::rc::Retained<objc2_app_kit::NSWindow>>,
+    /// Zuletzt gemeldet, dass jemand spielt, s. `used`.
+    #[cfg(target_os = "macos")]
+    declared: Option<(std::time::Instant, u32)>,
     /// Außerhalb von macOS, was winit zuletzt meldete.
     covered: bool,
 }
@@ -35,6 +40,8 @@ impl Presence {
             activity: None,
             #[cfg(target_os = "macos")]
             window: mac::ns_window(window).inspect(|w| mac::ask_before_quitting(w)),
+            #[cfg(target_os = "macos")]
+            declared: None,
             covered: false,
         }
     }
@@ -52,6 +59,22 @@ impl Presence {
             return mac::seen(window);
         }
         !self.covered
+    }
+
+    /// Jemand spielt mit dem Controller. macOS zählt für den Ruhezustand des Schirms nur Maus und Tastatur, ohne diese
+    /// Meldung ginge er mitten im Spiel aus. Sie verschiebt ihn um die eingestellte Zeit, wie eine Taste.
+    pub fn used(&mut self, now: std::time::Instant) {
+        #[cfg(target_os = "macos")]
+        {
+            const EVERY: std::time::Duration = std::time::Duration::from_secs(10);
+            let due = self.declared.is_none_or(|(at, _)| now.duration_since(at) > EVERY);
+            if due && self.allowed {
+                let id = self.declared.map_or(0, |(_, id)| id);
+                self.declared = Some((now, mac::declare_user(id)));
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = now;
     }
 
     /// Meldet die Tätigkeit an oder ab. `true`, wenn sich das geändert hat.
@@ -120,6 +143,21 @@ mod mac {
     unsafe extern "C" {
         fn CGMainDisplayID() -> u32;
         fn CGDisplayIsAsleep(display: u32) -> u32;
+    }
+
+    #[link(name = "IOKit", kind = "framework")]
+    unsafe extern "C" {
+        /// `name` ist ein `CFString`, das ist dasselbe Objekt wie ein `NSString`.
+        fn IOPMAssertionDeclareUserActivity(name: *const NSString, kind: u32, id: *mut u32) -> i32;
+    }
+
+    /// Jemand ist da. `id` = die Kennung der vorigen Meldung, 0 = keine; liefert die neue.
+    pub fn declare_user(id: u32) -> u32 {
+        const LOCAL: u32 = 0;
+        let (name, mut id) = (NSString::from_str("River Sim: Controller"), id);
+        // SAFETY: Name und Kennung leben bis zum Ende des Aufrufs, mehr behält er nicht.
+        unsafe { IOPMAssertionDeclareUserActivity(&*name, LOCAL, &mut id) };
+        id
     }
 
     #[link(name = "Foundation", kind = "framework")]

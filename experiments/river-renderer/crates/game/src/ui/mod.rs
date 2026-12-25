@@ -3,10 +3,12 @@
 //! liefern [`Request`]s, sie ändern das Spiel nie selbst. Wem ein Mausklick gehört,
 //! entscheidet allein [`Ui::press`]: entweder der Oberfläche oder dem Gelände, bis die Taste
 //! wieder losgelassen ist. Auch bei langsamen Bildern gilt der Klick dem, was nach allem davor an
-//! seinem Ort liegt: Das Fenster baut die Oberfläche vorher ohne Bild fertig ([`Ui::settled`]).
+//! seinem Ort liegt: Das Fenster baut die Oberfläche vorher ohne Bild fertig ([`Ui::settled`]). Mit dem Controller wählt
+//! der Spieler einen Knopf und drückt ihn mit A, s. `pad.rs` hier und in `crate::pad`.
 
 pub mod format;
 mod icons;
+mod pad;
 mod paint;
 mod panels;
 
@@ -19,7 +21,10 @@ use renderer::timer::GpuTimer;
 use crate::game::{Action, Hud};
 use crate::worlds::{Choice, Yield};
 
+pub use pad::Dir;
 pub use paint::Paint;
+#[cfg(test)]
+pub use panels::CHOICE_REST;
 #[cfg(any(test, target_os = "macos"))]
 pub use panels::{radius_place, tool_place};
 
@@ -35,6 +40,15 @@ enum Menu {
     Jump,
     World,
     Camera,
+    Picture,
+}
+
+/// Wem Tasten und Sticks des Controllers gelten: dem Gelände, einem Menü oder der Hilfe, einer Frage.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Surface {
+    World,
+    Menu,
+    Question,
 }
 
 /// Losgelassen an unbekanntem Ort (Zeiger außerhalb, Fokus verloren): Dort liegt kein Knopf, es
@@ -61,7 +75,7 @@ struct State {
     choosing: bool,
     /// Seit wann (s) genau diese im Bild steht.
     chosen_from: Option<(f64, Choice)>,
-    /// Wann (s) der letzte Klick eine Frage schloss. Er war vielleicht der erste eines Doppelklicks.
+    /// Wann (s) der letzte Klick eine Frage schloss, oder A ein Menü. Er war vielleicht der erste eines Doppelklicks.
     clicked_away: Option<f64>,
     /// Der Regler für den Radius ist gefasst.
     sizing: bool,
@@ -69,6 +83,47 @@ struct State {
     used: bool,
     /// Mittlere Bildzeit (ms), für die Hilfe.
     frame_ms: f32,
+    /// Der Controller führt; `true` = LT hält seine zweite Ebene.
+    pad: Option<bool>,
+    /// Dorthin zielt er.
+    mark: Option<Pos2>,
+    /// Das Werkzeug im letzten Aufbau, und wann (s) der Spieler es wählte.
+    tool: usize,
+    picked: Option<f64>,
+    /// Ganz ausgeblendet (Tab); Fehler und laufende Vorgänge bleiben.
+    hidden: bool,
+}
+
+impl State {
+    fn surface(&self) -> Surface {
+        if self.leaving || self.choosing {
+            Surface::Question
+        } else if !self.hidden && (self.help || self.menu.is_some()) {
+            // Eine offene Hilfe kommt mit der Oberfläche zurück.
+            Surface::Menu
+        } else {
+            Surface::World
+        }
+    }
+
+    fn hide(&mut self, on: bool) {
+        (self.hidden, self.menu, self.used) = (on, None, true);
+    }
+
+    /// Das Panel, dessen Knöpfe der Controller erreicht.
+    fn group(&self) -> Option<Id> {
+        let name = match self.menu {
+            _ if self.leaving => "beenden",
+            _ if self.choosing => "wahl",
+            _ if self.help => "hilfe",
+            Some(Menu::Jump) => "menü sprung",
+            Some(Menu::World) => "menü welt",
+            Some(Menu::Camera) => "menü kamera",
+            Some(Menu::Picture) => "menü bild",
+            None => return None,
+        };
+        Some(id(name))
+    }
 }
 
 /// Menü, Hilfe, „Beenden?", eine andere Frage, ausgeblendet.
@@ -101,9 +156,10 @@ pub struct Ui {
     cursor: Option<Pos2>,
     held: Held,
     shift: bool,
-    /// Ganz ausgeblendet (Tab); Fehler und laufende Vorgänge bleiben.
-    hidden: bool,
     state: State,
+    /// Knöpfe, die der Controller im letzten Aufbau erreichte, der gewählte, und ob A ihn gerade drückt.
+    spots: Vec<pad::Spot>,
+    focus: pad::Focus,
     scale: f32,
     parts: Vec<ClippedPrimitive>,
     textures: TexturesDelta,
@@ -131,8 +187,9 @@ impl Ui {
             cursor: None,
             held: Held::Nobody,
             shift: false,
-            hidden: false,
             state: State::default(),
+            spots: Vec::new(),
+            focus: pad::Focus::default(),
             scale: 1.0,
             parts: Vec::new(),
             textures: TexturesDelta::default(),
@@ -156,14 +213,24 @@ impl Ui {
             ..Default::default()
         };
         input.viewports.entry(ViewportId::ROOT).or_default().native_pixels_per_point = Some(scale);
-        let (mut wanted, hidden, state) = (Vec::new(), self.hidden, &mut self.state);
+        let (mut wanted, now, state) = (Vec::new(), self.time(), &mut self.state);
         (state.sizing, state.choosing) = (false, hud.choice.is_some());
+        if state.choosing && state.pad.is_some() {
+            // Sonst träfe ein doppeltes A nach der Antwort das Menü dahinter, und darin steht „Speichern“ oben.
+            (state.menu, state.help) = (None, false);
+        }
+        let menu = state.surface() == Surface::Menu;
+        self.ctx.data_mut(|d| d.insert_temp(pad::focus(), self.focus));
         let output = self.ctx.run_ui(input, |ui| {
-            panels::show(ui.ctx(), hud, state, hidden, &mut wanted);
+            panels::show(ui.ctx(), hud, state, &mut wanted);
         });
         self.textures.append(output.textures_delta);
         self.parts = self.ctx.tessellate(output.shapes, output.pixels_per_point);
         self.state.used |= !wanted.is_empty();
+        if std::mem::take(&mut self.focus.click) && menu && self.surface() == Surface::World {
+            self.state.clicked_away = Some(now);
+        }
+        self.choose();
         let open = self.open();
         self.changed = std::mem::replace(&mut self.built, open) != open;
         self.asked = !wanted.is_empty();
@@ -172,7 +239,7 @@ impl Ui {
     }
 
     fn open(&self) -> Open {
-        (self.state.menu, self.state.help, self.state.leaving, self.state.choosing, self.hidden)
+        (self.state.menu, self.state.help, self.state.leaving, self.state.choosing, self.state.hidden)
     }
 
     /// Steht alles, was offen ist, an seinem Platz?
@@ -183,7 +250,10 @@ impl Ui {
     /// Ist jeder Klick verarbeitet, und zeigen die Panels, was daraus folgt? Vor einem Druck baut
     /// das Fenster die Oberfläche, bis es so ist, sonst ginge er ins Leere.
     pub fn settled(&self) -> bool {
-        self.steady() && !self.asked && !self.events.iter().any(|e| matches!(e, Event::PointerButton { .. }))
+        self.steady()
+            && !self.asked
+            && !self.focus.click
+            && !self.events.iter().any(|e| matches!(e, Event::PointerButton { .. }))
     }
 
     pub fn draw(
@@ -215,7 +285,7 @@ impl Ui {
 
     /// Ist die Oberfläche aus? Dann schaut der Spieler nur zu.
     pub fn hidden(&self) -> bool {
-        self.hidden
+        self.state.hidden
     }
 
     /// Liegt dieser Ort (Bildschirm-Pixel) auf der Oberfläche?
@@ -290,8 +360,8 @@ impl Ui {
         true
     }
 
-    /// Folgt dieser Druck so schnell auf einen, der eine Frage schloss, dass er zu ihm gehört?
-    fn doubles(&self) -> bool {
+    /// Folgt dieser Druck so schnell auf einen, der eine Frage (mit A auch ein Menü) schloss, dass er zu ihm gehört?
+    pub fn doubles(&self) -> bool {
         self.state.clicked_away.is_some_and(|at| self.time() - at < panels::CHOICE_REST)
     }
 
@@ -306,6 +376,12 @@ impl Ui {
         return self.clock;
         #[cfg(not(test))]
         self.started.elapsed().as_secs_f64()
+    }
+
+    /// So viele Sekunden vergehen, sonst steht in den Tests die Uhr.
+    #[cfg(test)]
+    pub fn pass(&mut self, seconds: f64) {
+        self.clock += seconds + 1e-6;
     }
 
     /// Losgelassen. `true`: Der Klick gehörte der Oberfläche.
@@ -323,12 +399,83 @@ impl Ui {
     }
 
     pub fn toggle_help(&mut self) {
-        (self.state.help, self.state.menu, self.hidden) = (!self.state.help || self.hidden, None, false);
+        let s = &mut self.state;
+        (s.help, s.menu, s.hidden) = (!s.help || s.hidden, None, false);
     }
 
     pub fn toggle_hidden(&mut self) {
-        self.hidden = !self.hidden;
-        (self.state.menu, self.state.used) = (None, true);
+        self.state.hide(!self.state.hidden);
+    }
+
+    /// Führt der Controller, `Some(true)` = in seiner zweiten Ebene?
+    pub fn pad(&mut self, leads: Option<bool>) {
+        self.state.pad = leads;
+    }
+
+    /// Dorthin zielt der Controller (Bildschirm-Pixel).
+    pub fn mark(&mut self, at: Option<Vec2>) {
+        self.state.mark = at.map(|p| self.logical(p));
+    }
+
+    pub fn surface(&self) -> Surface {
+        self.state.surface()
+    }
+
+    /// Höhe durch Breite des Fensters.
+    pub fn aspect(&self) -> f32 {
+        let screen = self.ctx.content_rect();
+        screen.height() / screen.width()
+    }
+
+    /// Hält fest, welche Knöpfe der Controller jetzt erreicht. Ein Menü beginnt auf dem obersten, eine Frage auf dem letzten,
+    /// denn der ändert nichts. Verschwindet der gewählte, fängt eine Frage wieder dort an. Im Menü ist dann keiner gewählt:
+    /// Ein A, das ihm noch galt, träfe sonst einen anderen.
+    fn choose(&mut self) {
+        let all = self.ctx.data_mut(|d| d.remove_temp::<Vec<pad::Spot>>(pad::spots())).unwrap_or_default();
+        let group = self.state.group().filter(|_| self.state.pad.is_some());
+        self.spots = all.into_iter().filter(|s| Some(s.place.0) == group).collect();
+        let mut free = self.spots.iter().filter(|s| s.free);
+        if self.surface() == Surface::Question {
+            if !free.clone().any(|s| Some(s.place) == self.focus.on) {
+                self.focus.on = free.next_back().map(|s| s.place);
+            }
+        } else if self.focus.on.map(|on| on.0) != group {
+            self.focus.on = self.first();
+        }
+    }
+
+    /// Der oberste freie Knopf.
+    fn first(&self) -> Option<pad::Place> {
+        let free = self.spots.iter().filter(|s| s.free);
+        free.min_by(|a, b| a.rect.top().total_cmp(&b.rect.top())).map(|s| s.place)
+    }
+
+    /// Wählt den nächsten Knopf in dieser Richtung.
+    pub fn step(&mut self, dir: Dir) {
+        let around = self.surface() == Surface::Menu;
+        self.focus.on = match self.focus.on.filter(|on| self.spots.iter().any(|s| s.place == *on)) {
+            Some(from) => pad::next(&self.spots, from, dir, around).or(Some(from)),
+            None => self.first(),
+        };
+    }
+
+    /// Drückt den gewählten Knopf, im nächsten Aufbau.
+    pub fn confirm(&mut self) {
+        self.focus.click = self.focus.on.is_some();
+    }
+
+    /// Öffnet das Menü, in dem Speichern oben steht.
+    pub fn open_menu(&mut self) {
+        (self.state.menu, self.state.help) = (Some(Menu::World), false);
+        (self.state.used, self.state.hidden) = (true, false);
+    }
+
+    /// Das Menü daneben, in der Reihenfolge der Leiste. Zuletzt kommt die Hilfe.
+    pub fn turn_menu(&mut self, by: isize) {
+        let all = panels::BAR.map(|(_, menu)| menu);
+        let now = all.iter().position(|m| *m == self.state.menu).unwrap_or(0) as isize;
+        self.state.menu = all[(now + by).rem_euclid(all.len() as isize) as usize];
+        self.state.help = self.state.menu.is_none();
     }
 
     /// Esc schließt, was offen ist, und sagt ab, wonach gefragt ist, dann bricht es den Zeitsprung ab, erst dann fragt es, ob
@@ -347,7 +494,7 @@ impl Ui {
         } else if hud.jump.is_some() {
             return Some(Request::Act(Action::CancelJump));
         } else {
-            (s.leaving, self.hidden) = (true, false);
+            (s.leaving, s.hidden) = (true, false);
         }
         None
     }
@@ -359,7 +506,7 @@ impl Ui {
             return Some(Request::Quit);
         }
         let s = &mut self.state;
-        (s.leaving, s.help, s.menu, self.hidden) = (true, false, None, false);
+        (s.leaving, s.help, s.menu, s.hidden) = (true, false, None, false);
         None
     }
 
@@ -382,4 +529,4 @@ fn id(name: &str) -> Id {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

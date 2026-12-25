@@ -9,6 +9,7 @@ target/release/riversim                             # neue Insel, Seed 1337 (--s
 target/release/riversim welt.rsworld                # ab einem Spielstand
 target/release/riversim --check                     # Echtzeit-Prüfung, Pflicht vor jeder Abgabe
 target/release/riversim --input                     # Maus, Tasten und Oberfläche im Fenster (macOS)
+target/release/riversim --pad                       # Controller mit gespielten Eingaben im Fenster, ohne Gerät
 target/release/riversim --demo bilder/ --ui         # Strich und Zeitraffer als Bilder, mit Oberfläche
 ```
 
@@ -40,6 +41,45 @@ neue Insel und kein Spielstand.
 | `I` | Zwischenbilder für diese Sitzung aus, wieder an (experimentell), siehe unten |
 | Esc | schließt, was offen ist, dann bricht es den Zeitsprung ab, dann fragt es nach dem Beenden |
 | Fenster schließen, Cmd+Q | fragt sofort nach dem Beenden |
+
+### Controller
+
+Das ganze Spiel geht ohne Maus und Tastatur. Nur auf der Tastatur liegen `R` und `M`, beide für Entwickler. Die Tasten
+heißen hier wie auf einem Xbox-Controller, auf anderen zählt dieselbe Lage. Was sie gerade tun, steht unten im Bild.
+
+| Eingabe | allein | mit gehaltenem LT |
+| --- | --- | --- |
+| Linker Stick | bewegen | fein zielen, die Kamera steht |
+| Rechter Stick | drehen und neigen | ebenso, langsamer |
+| RT oder A | formen, solange gedrückt | ebenso |
+| X halten | wie Shift: Anheben wird Absenken, im Flug schnell | ebenso |
+| LB, RB | Radius | Stärke |
+| Steuerkreuz ← → | Werkzeug | Tempo |
+| Steuerkreuz ↑ ↓ | Abstand, im freien Flug die Höhe | ebenso |
+| Y | Zeitraffer an, aus | freier Flug |
+| Ansicht | die nächste nach Diorama, Tal, Nah | gemerkter Blick (`F4`) |
+| Menü | Menüs, zuerst Welt mit Speichern und Laden | ebenso |
+| B | ausgeblendete Oberfläche zurückholen, Zeitsprung abbrechen, Flug beenden | ebenso |
+| R3 | Ziel zurück in die Bildmitte | ebenso |
+
+In Menüs und Fragen wählt A, B schließt, Steuerkreuz oder linker Stick bewegen die Auswahl, LB und RB wechseln das
+Menü. Eine Frage beginnt auf dem Knopf, der nichts ändert. Licht, Wind, Pinselring, Zwischenbilder und Zuschauen stehen
+im Menü Bild.
+
+Der Pinsel zielt mit dem Controller auf eine feste Stelle im Bild, am Anfang die Mitte. Es führt, wer zuletzt etwas tat:
+Die Maus übernimmt, sobald sie sich deutlich bewegt, klickt oder das Rad dreht, der Controller mit jeder Taste und jedem
+deutlich gekippten Stick. RT und A formen dabei noch nicht, denn vorher stand kein Ring dort. Hat noch niemand Maus oder
+Tastatur angefasst, führt ein angeschlossener Controller von selbst. Tasten der Tastatur gelten immer. Verliert das
+Fenster den Fokus, geht ein Menü auf oder reißt die Verbindung ab, gilt alles als losgelassen.
+
+Gelesen wird mit `gilrs`, samt seiner Liste bekannter Controller. Fehlt einer, meldet das Spiel seinen Namen. Seine
+Tasten gelten dann nach einer geratenen Belegung, bis eine Zeile im Format von SDL in `SDL_GAMECONTROLLERCONFIG` ihn
+ergänzt. Die fertige App sieht die Variable nur beim Start im Terminal:
+`SDL_GAMECONTROLLERCONFIG=… RiverSim.app/Contents/MacOS/RiverSim`. Unter Linux braucht der Bau `libudev-dev` und das
+Feature `gamepad` (`--features bridge,gamepad`), sonst gibt es dort keinen Controller. Unter macOS verlangen manche Geräte
+eine Freigabe, s. `docs/RELEASE.md` § Eingabeüberwachung.
+
+### Sichern, zurück und wiederfinden
 
 „Beenden“ im Spiel sichert bei offenem Fenster, was noch in keiner Datei steht. Gelingt das nicht, sagt es das und
 bleibt offen. Wer danach noch einmal „Beenden“ wählt, geht ohne diese Sicherung. „Beenden“ im Dock und das Abmelden
@@ -103,7 +143,7 @@ Das Eis unter dem Pinsel stammt aus dem letzten vollen Weltstand und ist im Zeit
 die Höhen im Bild. Umgekehrt trifft ein Hieb die Simulation, die dem Bild etwas voraus ist.
 
 Oben rechts stehen Zeitsprung (+100 bis +100.000 Jahre, mit Fortschritt und Abbruch), Welt (Seed,
-speichern, laden, neue Insel, beenden), Kamera und Hilfe. Es gibt einen Spielstand:
+speichern, laden, neue Insel, beenden), Kamera, Bild (Licht, Wind, Ring, Zwischenbilder, zuschauen) und Hilfe. Es gibt einen Spielstand:
 `~/Library/Application Support/io.github.fruitseller.riversim/welt.rsworld`, unter Linux
 `$XDG_DATA_HOME` bzw. `~/.local/share`, mit `RR_SAVES` in einem anderen Ordner.
 
@@ -119,7 +159,8 @@ und Wolken.
 | Datei | Inhalt |
 | --- | --- |
 | `tools.rs` | Tabelle der sechs Werkzeuge und die Regel, welche Hiebe ein Strich schickt. Ein neues Werkzeug ist eine Zeile |
-| `ui/` | Oberfläche. `mod.rs` entscheidet, wem ein Klick gehört, `panels.rs` malt, `paint.rs` ist der wgpu-Pass für egui |
+| `ui/` | Oberfläche. `mod.rs` entscheidet, wem ein Klick gehört, `panels.rs` malt, `pad.rs` Auswahl und Tastenhinweise für den Controller, `paint.rs` ist der wgpu-Pass für egui |
+| `pad.rs`, `pad/` | Controller: was Sticks und Tasten bewirken. `source.rs` liest die Geräte, `check.rs` ist `--pad` |
 | `game.rs` | Das Spiel ohne Fenster: gezeigter Stand, Strich, Zeitraffer, Weltwechsel. `Action` ändert es, `Hud` beschreibt es |
 | `notice.rs` | Meldungen: wie lange sie stehen und wann sie nicht mehr stimmen. Ohne GPU prüfbar |
 | `worlds.rs` | Zeitsprung, Weltwechsel, Speichern und Beenden: was davor gesichert wird, wohin, und wann das Spiel fragt. Ohne GPU und Fenster. `worlds/model.rs` spielt es in den Tests gegen einen Ordner im Speicher |
@@ -364,11 +405,12 @@ Ist das Fenster ganz verdeckt, minimiert oder der Schirm aus, zeichnet das Spiel
 Simulation an; der Zeitraffer läuft weiter, sobald wieder etwas zu sehen ist. Prüfabläufe geben nach
 10 s ohne Sicht mit „ungültig“ auf.
 
-Solange sich im sichtbaren Fenster etwas bewegt, meldet `presence.rs` macOS eine Tätigkeit des
-Nutzers. Ohne sie setzte App Nap das Spiel bei dunklem Schirm nach 30 s auf Priorität 4: 248 Bilder
+Solange sich im sichtbaren Fenster etwas bewegt, und 60 s nach jeder Eingabe am Controller, meldet
+`presence.rs` macOS eine Tätigkeit des Nutzers. Ohne sie setzte App Nap das Spiel bei dunklem Schirm nach 30 s auf Priorität 4: 248 Bilder
 über 50 ms in 40 s, ein Weltstand bis 10,9 s. Mit ihr: 1 Bild, höchstens 2,0 s (Welt 1337, 60 J./s,
 am Netz, 23.12.2026). `RR_ACTIVITY=0` schaltet sie zum Vergleich ab. Den Ruhezustand des Rechners
-hält sie nicht auf.
+hält sie nicht auf. Eingaben am Controller schieben ihn und den des Schirms auf wie eine Taste, denn macOS
+zählt dafür sonst nur Maus und Tastatur.
 
 ## Hänger-Protokoll
 

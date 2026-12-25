@@ -59,7 +59,7 @@ fn light_frames(budget: f32) -> u32 {
 }
 /// Größter Zeitschritt der Bewegungen (s). Die Strömungssimulation läuft bei Lücken ab
 /// 1 s neu ein; ungekappt zöge ein Ruck damit den nächsten nach sich.
-const MAX_DT: f32 = 0.1;
+pub const MAX_DT: f32 = 0.1;
 
 /// Ein Strich, der noch nicht im Bild ist. Folgen Klicks schnell aufeinander, zählt der erste.
 struct Pending {
@@ -104,6 +104,14 @@ pub enum Action {
     Mark,
     /// Zum gemerkten Blick, dort zurück; ohne einen merken.
     Recall,
+    /// Nächste Lichtstimmung.
+    Mood,
+    /// Nächste Windstärke.
+    Wind,
+    /// Pinselring zeigen, verbergen.
+    Rim,
+    /// Zwischenbilder an, aus.
+    Between,
 }
 
 /// Laufender Zeitsprung in der Anzeige.
@@ -141,8 +149,12 @@ pub struct Hud {
     pub strength: f32,
     pub stroking: bool,
     pub flying: bool,
+    /// Zuletzt gewählte Ansicht.
+    pub view: usize,
     /// Gibt es auf dieser Insel einen gemerkten Blick?
     pub marked: bool,
+    /// Zeigt das Spiel den Pinselring?
+    pub rim: bool,
     pub jump: Option<Leap>,
     /// Die Menüeinträge für [`Action::Rewind`].
     pub rewind: Vec<Entry>,
@@ -312,6 +324,8 @@ pub struct Game {
     told: Option<Told>,
     /// So oft führte eine Taste zu einem anderen Blick ([`About::View`]).
     views: u32,
+    /// Die zuletzt gewählte Ansicht, am Anfang das Diorama.
+    chosen_view: usize,
     /// Weltstände, deren Bau scheiterte: in Folge, und in der ganzen Sitzung.
     failed_builds: u32,
     faults: u32,
@@ -443,6 +457,7 @@ impl Game {
             ordered: Instant::now(),
             told: None,
             views: 0,
+            chosen_view: 0,
             failed_builds: 0,
             faults: 0,
             failed: None,
@@ -565,7 +580,9 @@ impl Game {
             strength: self.strength,
             stroking: self.stroke.is_some(),
             flying: self.camera.flying(),
+            view: self.chosen_view,
             marked: self.camera.marked(self.island()),
+            rim: self.show_rim,
             jump: self.worlds.jump().map(progress),
             change: self.worlds.change().map(|wish| match wish {
                 Wish::Island(_) => "Neue Insel entsteht",
@@ -612,7 +629,7 @@ impl Game {
             Action::View(k) => {
                 // Die Kamera fährt von selbst: Ein gehaltener Strich zöge quer über die Insel mit.
                 self.end_stroke();
-                self.views += 1;
+                (self.views, self.chosen_view) = (self.views + 1, k);
                 self.preset(k, false);
             }
             Action::Fly => {
@@ -624,6 +641,10 @@ impl Game {
             Action::Yield(what) => self.worlds.answer(what, &self.facts()),
             Action::Mark => self.recall(true),
             Action::Recall => self.recall(false),
+            Action::Mood => self.next_mood(),
+            Action::Wind => self.next_wind(),
+            Action::Rim => self.toggle_rim(),
+            Action::Between => self.toggle_between(),
         }
         self.carry_out();
     }
@@ -656,7 +677,7 @@ impl Game {
         }
     }
 
-    fn tell(&mut self, text: impl Into<String>, error: bool) {
+    pub fn tell(&mut self, text: impl Into<String>, error: bool) {
         self.note(text.into(), error, About::Event);
     }
 
@@ -819,12 +840,8 @@ impl Game {
         self.set_running(self.running);
     }
 
-    /// Eine Stufe größer oder kleiner: über 3 in Schritten von 2, darunter von 0,6.
     pub fn change_radius(&mut self, larger: bool) {
-        let fine = self.radius < 2.9 || (self.radius < 3.1 && !larger);
-        let step = if fine { 0.6 } else { 2.0 };
-        let radius = self.radius + if larger { step } else { -step };
-        self.set_radius(if radius < 3.0 && !fine { 3.0 } else { radius });
+        self.set_radius(radius_step(self.radius, larger));
     }
 
     /// Speicher-Aufstellung nach stderr und ins Protokoll.
@@ -873,12 +890,12 @@ impl Game {
         let Some(s) = &self.shown else { return };
         let aspect = self.size[0] as f32 / self.size[1] as f32;
         if let Err(e) = self.camera.preset(&PRESETS[index], s.renderer.scene(), &s.ground, aspect, jump) {
-            self.tell(format!("Ansicht F{}: {e:#}", index + 1), true);
+            self.tell(format!("Ansicht {}: {e:#}", crate::camera::NAMES[index]), true);
         }
     }
 
     /// Nächste Lichtstimmung; nach der letzten wieder das Licht vom Start.
-    pub fn next_mood(&mut self) {
+    fn next_mood(&mut self) {
         self.mood = mood_after(&self.base, self.mood);
         self.set_weather();
         let name = self.mood.checked_sub(1).map_or("wie beim Start", |k| KEY_MOODS[k]);
@@ -886,7 +903,7 @@ impl Game {
     }
 
     /// Nächste Windstärke; nach der letzten wieder der Wind, den das Licht mitbringt.
-    pub fn next_wind(&mut self) {
+    fn next_wind(&mut self) {
         self.wind = (self.wind + 1) % (KEY_WINDS.len() + 1);
         self.set_weather();
         let name = self.wind.checked_sub(1).map_or("normal", |k| KEY_WINDS[k].0);
@@ -993,7 +1010,7 @@ impl Game {
     }
 
     /// Ohne Ring formt nichts: Ein laufender Strich endet, und der nächste Druck holt den Ring nur zurück (`press`).
-    pub fn toggle_rim(&mut self) {
+    fn toggle_rim(&mut self) {
         self.show_rim = !self.show_rim;
         if !self.show_rim {
             self.end_stroke();
@@ -1807,6 +1824,14 @@ fn attach(scene: &mut scene::Scene, name: &str, by: &[f32]) {
         desc: "Von Strichen bewegt (Welteinheiten)".into(),
     };
     scene.buffers.insert(name.into(), buffer);
+}
+
+/// Eine Stufe größer oder kleiner: über 3 in Schritten von 2, darunter von 0,6.
+pub fn radius_step(radius: f32, larger: bool) -> f32 {
+    let fine = radius < 2.9 || (radius < 3.1 && !larger);
+    let step = if fine { 0.6 } else { 2.0 };
+    let next = radius + if larger { step } else { -step };
+    if next < 3.0 && !fine { 3.0 } else { next }.clamp(*RADIUS.start(), *RADIUS.end())
 }
 
 /// `Game::reach` nach `dt` Sekunden, wenn der Blick jetzt auf etwas im Abstand `to` liegt. Streift der Zeiger für ein

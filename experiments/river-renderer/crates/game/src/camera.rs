@@ -58,13 +58,14 @@ pub enum Preset {
 }
 
 /// F1 Diorama, F2 Tal, F3 Nah.
+pub const NAMES: [&str; 3] = ["Diorama", "Tal", "Nah"];
 pub const PRESETS: [Preset; 3] = [
     Preset::Land { fill: 0.85, pitch: 0.62 },
     Preset::River { dist: 30.0, pitch: 0.40, upstream: 12.0 },
     Preset::River { dist: 22.0, pitch: 0.52, upstream: 4.0 },
 ];
 
-/// Gedrückte Richtungen, je −1…1.
+/// Gedrückte Richtungen, je −1…1. Ein halb gekippter Stick bewegt langsamer, zwei Tasten zugleich nicht schneller.
 #[derive(Clone, Copy, Default)]
 pub struct Drive {
     pub right: f32,
@@ -419,13 +420,14 @@ impl GameCamera {
         if let Some(f) = &mut self.fly {
             let m = f.camera().world_from_camera;
             let v = m.x_axis.truncate() * d.right - m.z_axis.truncate() * d.forward + Vec3::Y * d.up;
-            f.pos += v.normalize_or_zero() * self.world / 15.0 * if d.fast { 4.0 } else { 1.0 } * dt;
+            let most = Vec3::new(d.right, d.forward, d.up).length().min(1.0);
+            f.pos += v.normalize_or_zero() * most * self.world / 15.0 * if d.fast { 4.0 } else { 1.0 } * dt;
             return;
         }
         let edge = self.edge();
         let o = &mut self.orbit;
         let (s, c) = o.yaw.sin_cos();
-        let v = (Vec2::new(c, -s) * d.right + Vec2::new(-s, -c) * d.forward).normalize_or_zero();
+        let v = (Vec2::new(c, -s) * d.right + Vec2::new(-s, -c) * d.forward).clamp_length_max(1.0);
         let xz = o.target.with_y(0.0) + Vec3::new(v.x, 0.0, v.y) * o.dist * PAN * dt;
         let xz = Vec2::new(xz.x.clamp(-edge, edge), xz.z.clamp(-edge, edge));
         if v != Vec2::ZERO {
@@ -656,6 +658,28 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
         let g = Ground::new(&s).unwrap();
         (s, g)
+    }
+
+    /// Ein halb gekippter Stick bewegt halb so schnell. Zwei Tasten zugleich sind nicht schneller als eine.
+    #[test]
+    fn a_half_tilted_stick_moves_at_half_speed() {
+        let (s, g) = synth("stick");
+        for flying in [false, true] {
+            let far = |right, forward| {
+                let mut cam = GameCamera::new();
+                cam.preset(&PRESETS[0], &s, &g, 1.6, true).unwrap();
+                if flying {
+                    cam.toggle_fly(&g);
+                }
+                let place = |c: &GameCamera| if flying { c.camera(&g).position() } else { c.orbit.target.with_y(0.0) };
+                let from = place(&cam);
+                cam.step(Drive { right, forward, ..Drive::default() }, &g, 0.05);
+                place(&cam).distance(from)
+            };
+            let (whole, half, both) = (far(0.0, 1.0), far(0.0, 0.5), far(1.0, 1.0));
+            assert!(whole > 0.1, "fliegt {flying}: {whole}");
+            assert!((half / whole - 0.5).abs() < 0.01 && (both / whole - 1.0).abs() < 0.01, "{whole} {half} {both}");
+        }
     }
 
     /// F1: alles Land liegt im Bild, in einer Richtung genau bis 85 %.

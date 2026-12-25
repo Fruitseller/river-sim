@@ -6,7 +6,7 @@
 
 use std::time::{Duration, Instant};
 
-use renderer::shown::{self, Image, Shown, Summary};
+use renderer::shown::{Image, Shown, Summary};
 
 use crate::journal::Journal;
 
@@ -35,9 +35,10 @@ impl Age {
         Age { shown, since: Instant::now(), toll: Toll::default() }
     }
 
-    /// In jedem Ereignis von winit, das eine Eingabe ist.
-    pub fn input(&mut self) {
-        self.shown.input(shown::event_time());
+    /// Bei jeder Eingabe, `at` = wann sie geschah (`shown::event_time`). Beim Controller ist es, wann das Spiel sie
+    /// abholte: Ihr Alter erscheint damit bis zu einen Bildabstand zu klein.
+    pub fn input(&mut self, at: f64) {
+        self.shown.input(at);
     }
 
     /// Jüngste Eingabe bis jetzt.

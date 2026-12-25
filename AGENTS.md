@@ -48,6 +48,8 @@ cargo clippy --release --all-targets                # muss ohne Warnung bleiben
 
 - **Ohne `--features bridge` spielt `riversim` eine Attrappe** ohne Abfluss und Erosion. `simbridge`
   steht nicht in `default-members`, damit `cargo` ohne `-p` kein Swift braucht.
+- Unter Linux liest nur ein Bau mit `--features bridge,gamepad` echte Controller, er braucht `libudev-dev`. Wer
+  `crates/game/src/pad/source.rs` ändert, fährt dort auch clippy damit.
 - Immer `--release`, auch für Tests und clippy: `target/debug` wäre ein zweiter Build von mehreren GiB.
 - Shader liest das Programm zur Laufzeit aus `shaders/`, eine Shader-Änderung braucht keinen Neubau.
 - Ändern sich Abhängigkeiten, `THIRD-PARTY-LICENSES.txt` neu erzeugen (dort `docs/RELEASE.md`

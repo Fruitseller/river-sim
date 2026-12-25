@@ -160,6 +160,10 @@ cat > "$contents/Info.plist" <<PLIST
     </array>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <key>LSApplicationCategoryType</key>
+    <string>public.app-category.simulation-games</string>
+    <key>LSSupportsGameMode</key>
+    <true/>
 </dict>
 </plist>
 PLIST

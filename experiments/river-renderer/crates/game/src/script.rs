@@ -1,6 +1,7 @@
 //! Das Spiel ohne Menschen: `--check` prüft die Bildzeiten im echten Fenster mit
 //! Wanduhr, `--demo` spielt Strich und Zeitraffer vor (Fenster oder Bilder), `--input`
-//! schickt dem Fenster Maus- und Tastenereignisse und prüft ihre Wirkung.
+//! schickt dem Fenster Maus- und Tastenereignisse und prüft ihre Wirkung, `--pad` ebenso
+//! gespielte Meldungen eines Controllers.
 
 use std::time::{Duration, Instant};
 
@@ -47,6 +48,7 @@ enum Act {
     Hang,
     #[cfg(target_os = "macos")]
     Input(usize),
+    Pad(usize),
 }
 
 /// Schmaler Durchlass vom Fluss (`from`) zum Altarm (`to`), Welt-xz.
@@ -254,6 +256,14 @@ impl Script {
         Script::new(phases)
     }
 
+    /// Controller-Prüfung, s. `pad/check.rs`.
+    pub fn pad() -> Script {
+        let start = [phase("Laden", Act::Nothing, Until::Ready), phase("Start", Act::View(2), Until::After(1.0))];
+        let cases = crate::pad::check::CASES.iter().enumerate();
+        let cases = cases.map(|(k, case)| phase(case.name, Act::Pad(k), Until::After(case.seconds)));
+        Script::new(start.into_iter().chain(cases).collect())
+    }
+
     fn new(phases: Vec<Phase>) -> Script {
         Script {
             phases,
@@ -346,15 +356,19 @@ impl Script {
         }
         game.journal.say(format!("{:>22}: {}{verdict}{paced}", p.name, describe(v)));
         v.clear();
-        #[cfg(target_os = "macos")]
-        if let Act::Input(k) = p.act {
-            match crate::events::CASES[k].check(game) {
-                Ok(seen) => game.journal.say(format!("{:>22}  ok: {seen}", "")),
-                Err(e) => {
-                    game.journal.say(format!("{:>22}  FEHLT: {e}", ""));
-                    self.failures.push(format!("{}: {e}", p.name));
-                }
+        let checked = match p.act {
+            #[cfg(target_os = "macos")]
+            Act::Input(k) => Some(crate::events::CASES[k].check(game)),
+            Act::Pad(k) => Some(crate::pad::check::CASES[k].check(game)),
+            _ => None,
+        };
+        match checked {
+            Some(Ok(seen)) => game.journal.say(format!("{:>22}  ok: {seen}", "")),
+            Some(Err(e)) => {
+                game.journal.say(format!("{:>22}  FEHLT: {e}", ""));
+                self.failures.push(format!("{}: {e}", p.name));
             }
+            None => {}
         }
         if p.shot.is_some()
             && let Some((at, before)) = &self.mark
@@ -451,6 +465,7 @@ impl Script {
             }
             #[cfg(target_os = "macos")]
             Act::Input(k) => crate::events::CASES[k].start(game),
+            Act::Pad(k) => crate::pad::check::CASES[k].start(game),
             Act::Nothing | Act::Drive => {}
         }
     }

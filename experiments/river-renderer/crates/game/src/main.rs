@@ -16,6 +16,7 @@ mod machine;
 mod mock;
 mod notice;
 mod outlook;
+mod pad;
 mod presence;
 mod refill;
 mod saves;
@@ -51,13 +52,14 @@ use winit::window::{Window, WindowId};
 use age::Age;
 use game::{Action, Game};
 use journal::Journal;
+use pad::source::Source;
 use script::{Script, Step};
 use trail::Trail;
 use twice::Twice;
 use ui::{Request, Ui};
 
 const USAGE: &str =
-    "riversim [<export>] [--check [sekunden] | --demo [ordner] | --input] [--vsync 0] [--seed zahl] [--set name=wert]... [--shaders ordner]
+    "riversim [<export>] [--check [sekunden] | --demo [ordner] | --input | --pad] [--vsync 0] [--seed zahl] [--set name=wert]... [--shaders ordner]
   ohne <export>     die echte Simulation, Seed 1337 (ohne Feature `bridge`: eine kleine Testszene)
   <welt.rsworld>    die echte Simulation ab diesem Spielstand (nur mit Feature `bridge`)
   <export>          Attrappe: ein Szenen-Export oder ein Ordner mit mehreren Ständen derselben Welt
@@ -67,6 +69,7 @@ const USAGE: &str =
   --cut x0,z0,x1,z1,s   mit „Absenken“ (Radius 0,6) in s Sekunden vom ersten zum zweiten Ort graben
   --out ordner      Ablauf ohne Fenster, Bilder dorthin; mit --clip auch ein Film (ffmpeg)
   --input           Eingabe-Prüfung im Fenster: Maus, Tasten, Trackpad (nur macOS)
+  --pad             Controller-Prüfung im Fenster mit gespielten Eingaben, ohne Gerät
   --strokes n       Pinsel-Prüfung im Fenster: n Striche. Fehler, wenn ein Bild über 50 ms dauert
                     oder es mehr Übernahmen als Striche gibt
   --rate 10|30|60   mit --lapse: Tempo; dazu mit --out: Kamera steht (--view), Tick-Kurve nach kurve.csv
@@ -101,6 +104,14 @@ Bedienung (im Spiel: H)
   R                 Shader neu laden                  M          Speicher-Aufstellung
   L                 nächste Lichtstimmung             G          Wind: normal, Sturm, still, leicht
   B                 Pinselring zeigen/verbergen       I          Zwischenbilder an/aus (experimentell)
+Controller (Xbox-Namen, sonst zählt die Lage; Hinweise stehen unten im Bild)
+  linker Stick      bewegen                           RT oder A  formen
+  rechter Stick     drehen, neigen                    X halten   Anheben <-> Absenken, im Flug schnell
+  Steuerkreuz       auf, ab: Abstand, im Flug Höhe    LB RB      Pinselradius
+                    links, rechts: Werkzeug           Y          Zeitraffer an/aus
+  LT halten         linker Stick zielt fein; LB RB Stärke, links rechts Tempo, Y freier Flug, Ansicht gemerkter Blick
+  Ansicht           Diorama, Tal, Nah                 Menü       Menüs: A wählt, B schließt, LB RB wechseln
+  R3                Ziel in die Mitte                 B          Oberfläche zeigen, Sprung abbrechen, Flug beenden
 Spielstand: ein Platz im Datenordner des Systems (RR_SAVES = anderer Ordner), daneben
             bis zu sieben Sicherungen, die das Spiel selbst schreibt (Menü Zeitsprung),
             und als weggelegt-1.rsworld (die jüngste) bis -3 Welten, die einer anderen
@@ -135,6 +146,7 @@ struct Options {
     clip: bool,
     ui: bool,
     input: bool,
+    pad: bool,
     vsync: bool,
     memory: bool,
     /// Bilder der Vorführung hierhin, ohne Fenster.
@@ -165,6 +177,7 @@ impl Options {
             clip: false,
             ui: false,
             input: false,
+            pad: false,
             vsync: true,
             memory: false,
             asked: false,
@@ -204,6 +217,7 @@ impl Options {
                 "--brush" => o.brush = true,
                 "--from-start" => o.whole = true,
                 "--input" => o.input = true,
+                "--pad" => o.pad = true,
                 "--cut" => o.cut = Some(value().context("--cut x0,z0,x1,z1,sekunden")?.parse()?),
                 "--out" => o.out = Some(value().context("--out ordner")?.into()),
                 "--clip" => o.clip = true,
@@ -276,6 +290,9 @@ impl Options {
         }
         if let Some(cut) = self.cut {
             return Some(Script::cut(cut));
+        }
+        if self.pad {
+            return Some(Script::pad());
         }
         #[cfg(target_os = "macos")]
         if self.input {
@@ -592,6 +609,7 @@ struct State {
     paint: ui::Paint,
     keys: HashSet<KeyCode>,
     control_click: ControlClick,
+    hand: Hand,
     modifiers: ModifiersState,
     /// Gewischte Strecke mit Alt, die noch keine Stufe des Radius ergab (logische Pixel).
     wiped: f32,
@@ -611,6 +629,82 @@ struct State {
     age: Option<Age>,
     /// Jetzt beenden.
     quit: bool,
+}
+
+/// Der Controller, und was aus der Maus wird, solange er führt.
+struct Hand {
+    source: Source,
+    control: pad::Control,
+    /// Bis zum Neustart kommt nichts mehr von ihm, und der Spieler weiß es noch nicht.
+    blind: bool,
+    leads: bool,
+    /// Griff jemand zu Maus oder Tastatur, seit er zuletzt führte?
+    elsewhere: bool,
+    /// Hält er X? Das ist sein Shift.
+    inverts: bool,
+    /// Letzte Eingabe.
+    used: Option<Instant>,
+    /// Ort der Maus, und wo sie stand, als er übernahm.
+    mouse: Option<Vec2>,
+    parked: Option<Vec2>,
+    /// Wann sie zuletzt fuhr, solange er führt, und wann sich das Rad drehte.
+    moved: Option<Instant>,
+    wheeled: Option<Instant>,
+}
+
+impl Hand {
+    /// So weit (logische Pixel) muss die Maus fahren, um wieder zu führen: Am Tisch zu wackeln reicht nicht.
+    const NUDGE: f32 = 6.0;
+    /// Stand sie so lange still, zählt der Weg von vorn: Viele kleine Stöße sind keine Bewegung.
+    const RESTS: Duration = Duration::from_millis(500);
+    /// Folgt ein Radereignis so schnell auf das vorige, ist es noch derselbe Wisch oder sein Nachlauf.
+    const COASTS: Duration = Duration::from_millis(200);
+    /// So lange nach der letzten Eingabe sieht jemand zu.
+    const WATCHES: Duration = Duration::from_secs(60);
+
+    fn new(source: Source) -> Hand {
+        Hand {
+            source,
+            control: pad::Control::default(),
+            blind: false,
+            leads: false,
+            elsewhere: false,
+            inverts: false,
+            used: None,
+            mouse: None,
+            parked: None,
+            moved: None,
+            wheeled: None,
+        }
+    }
+
+    /// Die Maus steht jetzt hier. Fuhr sie weit genug, um wieder zu führen? `scale` = Pixel je logischem.
+    fn pushed(&mut self, to: Vec2, now: Instant, scale: f32) -> bool {
+        let from = self.mouse.replace(to);
+        if self.moved.replace(now).is_none_or(|t| now - t > Hand::RESTS) {
+            self.parked = from;
+        }
+        self.parked.get_or_insert(to).distance(to) >= Hand::NUDGE * scale
+    }
+
+    /// Greift jemand mit diesem Ereignis zu Maus oder Tastatur? Der Ort, den ein Fenster meldet, wenn es unter der ruhenden
+    /// Maus aufgeht, ist keiner, und der Nachlauf des Trackpads auch nicht.
+    fn meant(&mut self, event: &WindowEvent, now: Instant) -> bool {
+        match event {
+            WindowEvent::CursorMoved { position: p, .. } => {
+                self.mouse.is_some_and(|m| m != Vec2::new(p.x as f32, p.y as f32))
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                let coasts = self.wheeled.replace(now).is_some_and(|t| now - t < Hand::COASTS);
+                let still = match delta {
+                    MouseScrollDelta::LineDelta(x, y) => (*x, *y) == (0.0, 0.0),
+                    MouseScrollDelta::PixelDelta(d) => (d.x, d.y) == (0.0, 0.0),
+                };
+                !coasts && !still
+            }
+            _ => true,
+        }
+    }
 }
 
 /// Der Schirm, auf dem das Fenster liegt.
@@ -716,7 +810,7 @@ impl ApplicationHandler for App {
                 }
                 let scripted = now.elapsed();
                 // Ein Ablauf ohne Eingaben setzt es selbst.
-                if self.script.is_none() || self.options.input {
+                if self.script.is_none() || self.options.input || self.options.pad {
                     s.game.watching = s.ui.hidden();
                 }
                 s.redraw(now, scripted);
@@ -768,7 +862,12 @@ impl ApplicationHandler for App {
             } else if s.rest.over() && s.twice.is_none() {
                 s.game.receive_after_frame();
             }
-            if s.presence.watch(seen && s.game.active()) {
+            if !seen {
+                // Auch ohne Bild: Sonst staut sich, was der Controller meldet.
+                s.hand(Instant::now(), false);
+            }
+            let plays = s.hand.used.is_some_and(|t| t.elapsed() < Hand::WATCHES);
+            if s.presence.watch(seen && (plays || s.game.active())) {
                 s.game.journal.event("Tätigkeit an- oder abgemeldet");
             }
             if seen {
@@ -838,6 +937,14 @@ impl State {
             let set = &options.switches;
             game.pace = Some(renderer::pace::Pace::new(id, hertz, set.on("dyn_scale"), set.get("dyn_min")));
         }
+        let source = match options.script() {
+            Some(_) if options.pad => Source::Played,
+            Some(_) => Source::Nobody,
+            None => Source::open().unwrap_or_else(|why| {
+                game.journal.write(&format!("Keine Controller: {why}"));
+                Source::Nobody
+            }),
+        };
         let age = options.switches.on("screen_age").then(|| Age::new(screen.watch(display(&window).1)));
         // Aus dem Terminal gestartet, kann das Fenster hinten liegen. Dann meldet das System keinen Verlust des Fokus.
         let front = Front { away: !window.has_focus(), back: None };
@@ -850,6 +957,7 @@ impl State {
             game,
             keys: HashSet::new(),
             control_click: ControlClick::default(),
+            hand: Hand::new(source),
             modifiers: ModifiersState::empty(),
             wiped: 0.0,
             turning: false,
@@ -928,17 +1036,23 @@ impl State {
         if let WindowEvent::Resized(_) = event {
             self.break_off();
         }
-        if let Some(age) = self.age.as_mut().filter(|_| !scripted)
-            && matches!(
-                event,
-                E::KeyboardInput { .. }
-                    | E::CursorMoved { .. }
-                    | E::MouseInput { .. }
-                    | E::MouseWheel { .. }
-                    | E::PinchGesture { .. }
-            )
-        {
-            age.input();
+        let by_hand = matches!(
+            event,
+            E::KeyboardInput { .. }
+                | E::CursorMoved { .. }
+                | E::MouseInput { .. }
+                | E::MouseWheel { .. }
+                | E::PinchGesture { .. }
+        );
+        if by_hand && !scripted {
+            if let Some(age) = &mut self.age {
+                age.input(shown::event_time());
+            }
+            let meant = self.hand.meant(&event, Instant::now());
+            if self.hand.leads && !self.reclaims(&event, meant) {
+                return;
+            }
+            self.hand.elsewhere |= meant;
         }
         let g = &mut self.game;
         match event {
@@ -961,11 +1075,12 @@ impl State {
             WindowEvent::KeyboardInput { event, .. } => self.key(event),
             WindowEvent::ModifiersChanged(m) => {
                 self.modifiers = m.state();
-                g.invert = self.modifiers.shift_key();
+                g.invert = self.modifiers.shift_key() || self.hand.inverts;
                 self.ui.shift(g.invert);
             }
             WindowEvent::CursorMoved { position: PhysicalPosition { x, y }, .. } => {
                 let to = Vec2::new(x as f32, y as f32);
+                self.hand.mouse = Some(to);
                 let from = g.cursor.replace(to);
                 g.trail.add(shown::event_time(), to);
                 if let Some(from) = from.filter(|_| self.turning) {
@@ -977,7 +1092,9 @@ impl State {
                 g.moved = Instant::now();
                 self.hover();
             }
+            WindowEvent::CursorLeft { .. } if self.hand.leads => self.hand.mouse = None,
             WindowEvent::CursorLeft { .. } if !self.turning => {
+                self.hand.mouse = None;
                 g.cursor = None;
                 g.trail = Trail::default();
                 g.lift_stroke();
@@ -1053,7 +1170,8 @@ impl State {
     /// Strich und beim Drehen. Umgekehrt sieht sie den Zeiger nicht, solange er malt oder dreht.
     fn hover(&mut self) {
         let g = &mut self.game;
-        let busy = self.turning || g.stroking();
+        // Mit dem Controller steht der Zeiger still, und die Knöpfe haben ihre eigene Auswahl.
+        let busy = self.turning || g.stroking() || self.hand.leads;
         g.covered = self.ui.holds() || g.cursor.is_some_and(|c| self.ui.blocks(Some(c), c, self.screen.size()));
         self.ui.pointer(g.cursor.filter(|_| !busy));
     }
@@ -1087,6 +1205,69 @@ impl State {
             Request::Act(action) => self.game.act(action),
             Request::Quit => self.quit = true,
         }
+    }
+
+    /// Einmal je Bild, und ohne Bild ab und zu: Was der Controller seit dem letzten Mal tat. Liefert, wohin er gerade bewegt.
+    fn hand(&mut self, now: Instant, seen: bool) -> pad::Motion {
+        for event in self.hand.source.mouse() {
+            self.input(event, false);
+        }
+        for (why, blind) in self.hand.source.errors() {
+            self.game.journal.write(&format!("FEHLER beim Lesen der Controller: {why}"));
+            self.hand.blind |= blind;
+        }
+        // Erst wenn es jemand sieht und kein anderer Fehler dasteht.
+        if self.hand.blind && seen && self.game.ready() && !self.game.hud().notice.is_some_and(|n| n.error) {
+            self.hand.blind = false;
+            self.game.tell(pad::source::barred("die Controller"), true);
+        }
+        let signals = self.hand.source.signals();
+        let ours = self.hand.source.ours(&self.window);
+        let mut control = std::mem::take(&mut self.hand.control);
+        let motion = control.turn(signals, self, now, seen && ours);
+        self.hand.control = control;
+        // Auch bei dunklem Schirm: Ein Druck soll ihn wecken wie eine Taste.
+        if ours && self.hand.leads && self.hand.control.busy() {
+            self.hand.used = Some(now);
+            self.presence.used(now);
+            if let Some(age) = &mut self.age {
+                age.input(shown::now());
+            }
+        }
+        // Auch eine Drehung um null vergisst, was eine Raste des Rads an der Grenze übrig ließ.
+        if motion.turn != Vec2::ZERO {
+            self.game.camera.turn(motion.turn);
+        }
+        if motion.away != 0.0 {
+            self.game.camera.zoom(0.0, motion.away.exp());
+        }
+        motion
+    }
+
+    /// Der Controller führt, und an Maus oder Tastatur geschieht etwas: Übernimmt die Maus? Tasten gelten neben ihm. Der
+    /// Klick, der übernimmt, holt nur den Zeiger zurück: Vorher war er nicht zu sehen. `meant`: s. [`Hand::meant`].
+    fn reclaims(&mut self, event: &WindowEvent, meant: bool) -> bool {
+        match event {
+            WindowEvent::CursorMoved { position: PhysicalPosition { x, y }, .. } => {
+                if !self.hand.pushed(Vec2::new(*x as f32, *y as f32), Instant::now(), self.game.scale) {
+                    return false;
+                }
+                pad::Desk::lead(self, false);
+            }
+            WindowEvent::MouseInput { state, button, .. } => {
+                if *state == ElementState::Pressed {
+                    pad::Desk::lead(self, false);
+                    if *button == MouseButton::Left {
+                        self.ui.swallow();
+                    }
+                }
+                return false;
+            }
+            WindowEvent::MouseWheel { .. } if !meant => return false,
+            WindowEvent::MouseWheel { .. } | WindowEvent::PinchGesture { .. } => pad::Desk::lead(self, false),
+            _ => {}
+        }
+        true
     }
 
     fn key(&mut self, event: KeyEvent) {
@@ -1142,10 +1323,10 @@ impl State {
                 self.break_off();
                 self.game.reload_shaders();
             }
-            KeyCode::KeyL => g.next_mood(),
-            KeyCode::KeyG => g.next_wind(),
-            KeyCode::KeyB => g.toggle_rim(),
-            KeyCode::KeyI => g.toggle_between(),
+            KeyCode::KeyL => g.act(Action::Mood),
+            KeyCode::KeyG => g.act(Action::Wind),
+            KeyCode::KeyB => g.act(Action::Rim),
+            KeyCode::KeyI => g.act(Action::Between),
             KeyCode::F1 => g.act(Action::View(0)),
             KeyCode::F2 => g.act(Action::View(1)),
             KeyCode::F3 => g.act(Action::View(2)),
@@ -1163,13 +1344,14 @@ impl State {
     /// Ein Bild, begonnen bei `now`; davon ging `scripted` für den Prüfablauf drauf.
     fn redraw(&mut self, now: Instant, scripted: Duration) {
         self.front.frame(now);
+        let hand = self.hand(now, true);
         // Unter einer Frage steht die Kamera, auch wenn die Taste schon vorher gedrückt war.
         let held = |code| f32::from(!self.ui.asking() && self.keys.contains(&code));
         let axis = |plus, minus| held(plus) - held(minus);
         self.game.drive = camera::Drive {
-            right: axis(KeyCode::KeyD, KeyCode::KeyA),
-            forward: axis(KeyCode::KeyW, KeyCode::KeyS),
-            up: axis(KeyCode::KeyE, KeyCode::KeyQ),
+            right: axis(KeyCode::KeyD, KeyCode::KeyA) + hand.right,
+            forward: axis(KeyCode::KeyW, KeyCode::KeyS) + hand.forward,
+            up: axis(KeyCode::KeyE, KeyCode::KeyQ) + hand.up,
             fast: self.game.invert,
         };
         let since = Instant::now();
@@ -1231,6 +1413,85 @@ impl State {
     }
 }
 
+impl pad::Desk for State {
+    fn hud(&self) -> game::Hud {
+        self.game.hud()
+    }
+
+    fn ui(&mut self) -> &mut Ui {
+        &mut self.ui
+    }
+
+    fn settle(&mut self) {
+        State::settle(self);
+    }
+
+    fn request(&mut self, what: Request) {
+        State::request(self, what);
+    }
+
+    fn tell(&mut self, text: String, error: bool) {
+        self.game.tell(text, error);
+    }
+
+    fn leads(&self) -> bool {
+        self.hand.leads
+    }
+
+    /// Was die andere Hand hielt, ist damit losgelassen.
+    fn lead(&mut self, on: bool) {
+        if std::mem::replace(&mut self.hand.leads, on) == on {
+            return;
+        }
+        self.game.end_stroke();
+        self.game.trail = Trail::default();
+        self.ui.release(None);
+        (self.turning, self.control_click) = (false, ControlClick::default());
+        self.window.set_cursor_visible(!on);
+        if on {
+            (self.hand.elsewhere, self.hand.parked) = (false, self.hand.mouse);
+        } else {
+            pad::Desk::invert(self, false);
+            self.game.cursor = self.hand.mouse;
+            self.ui.pad(None);
+        }
+        self.hover();
+    }
+
+    fn elsewhere(&self) -> bool {
+        self.hand.elsewhere
+    }
+
+    fn aim(&mut self, at: Option<Vec2>) {
+        let g = &mut self.game;
+        let to = at.map(|at| at * Vec2::from(g.size().map(|s| s as f32)));
+        self.ui.mark(to);
+        if std::mem::replace(&mut g.cursor, to) != to {
+            match to {
+                Some(to) => g.trail.add(shown::now(), to),
+                None => g.trail = Trail::default(),
+            }
+            g.moved = Instant::now();
+        }
+        self.hover();
+    }
+
+    fn invert(&mut self, on: bool) {
+        self.hand.inverts = on;
+        self.game.invert = on || self.modifiers.shift_key();
+        self.ui.shift(self.game.invert);
+    }
+
+    fn shape(&mut self, on: bool) {
+        if !on {
+            self.game.end_stroke();
+        } else {
+            self.game.moved = Instant::now();
+            self.game.press();
+        }
+    }
+}
+
 /// Macht Cmd (macOS) oder Strg aus dem Buchstaben einen Befehl? Solange ein Strg+Klick dreht, gehört Strg zur Maus: S
 /// fährt dann rückwärts und überschreibt nicht den Spielstand. Beim Drehen mit der rechten Taste bleibt Strg+S ein Befehl.
 fn commands(held: ModifiersState, control_click: bool) -> bool {
@@ -1277,6 +1538,49 @@ fn gpu_turn() -> Option<std::sync::MutexGuard<'static, ()>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Der Controller führt. Die Maus übernimmt mit einer Bewegung, nicht mit vielen kleinen Stößen.
+    #[test]
+    fn only_a_real_move_of_the_mouse_takes_over() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let to = |x| Vec2::new(x, 0.0);
+        let mut h = Hand::new(Source::Nobody);
+        for k in 0..50 {
+            assert!(!h.pushed(to(k as f32 * 2.0), at(k * 1000), 1.0), "Stoß {k}");
+        }
+        assert!(!h.pushed(to(101.0), at(100_000), 1.0));
+        assert!(!h.pushed(to(103.0), at(100_020), 1.0));
+        assert!(h.pushed(to(105.0), at(100_040), 1.0), "sieben Pixel in einem Zug");
+        // Auf einem feinen Schirm sind es mehr Pixel.
+        let mut h = Hand::new(Source::Nobody);
+        h.pushed(to(0.0), at(0), 2.0);
+        assert!(!h.pushed(to(10.0), at(10), 2.0) && h.pushed(to(12.0), at(20), 2.0));
+    }
+
+    /// Wo die Maus steht, wenn das Fenster aufgeht, ist kein Griff nach ihr, und der Nachlauf des Trackpads auch nicht.
+    #[test]
+    fn an_opening_window_and_a_coasting_wheel_mean_nothing() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let device_id = winit::event::DeviceId::dummy();
+        let moved = |x: f64| WindowEvent::CursorMoved { device_id, position: PhysicalPosition::new(x, 5.0) };
+        let wheel = |y: f64| WindowEvent::MouseWheel {
+            device_id,
+            delta: MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, y)),
+            phase: winit::event::TouchPhase::Moved,
+        };
+        let mut h = Hand::new(Source::Nobody);
+        assert!(!h.meant(&moved(3.0), at(0)));
+        h.mouse = Some(Vec2::new(3.0, 5.0));
+        assert!(!h.meant(&moved(3.0), at(1)) && h.meant(&moved(4.0), at(2)));
+        assert!(!h.meant(&wheel(0.0), at(1000)), "zwei Finger liegen nur auf");
+        assert!(h.meant(&wheel(4.0), at(2000)));
+        for k in 1..100 {
+            assert!(!h.meant(&wheel(4.0), at(2000 + 16 * k)), "derselbe Wisch");
+        }
+        assert!(h.meant(&wheel(4.0), at(5000)));
+    }
 
     /// Der Klick, der das Fenster holt, formt nicht, jeder weitere schon.
     #[test]

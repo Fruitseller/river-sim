@@ -80,6 +80,10 @@ Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0); the full license text 
 in experiments/river-renderer/THIRD-PARTY-LICENSES.txt.
 
 
+The game reads controllers with the crate gilrs, which embeds the button layouts of the
+SDL_GameControllerDB (https://github.com/mdqinc/SDL_GameControllerDB) in the RiverSim app.
+That list is distributed under the zlib License, copyright (C) 1997-2025 Sam Lantinga.
+
 The fonts experiments/river-renderer/crates/game/assets/Inter-Medium.otf and
 Inter-SemiBold.otf (embedded in the RiverSim app) are subsets of Inter
 (https://github.com/rsms/inter), distributed under the SIL Open Font License,

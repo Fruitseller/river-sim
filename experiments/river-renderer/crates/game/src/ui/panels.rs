@@ -11,7 +11,7 @@ use sim::Tool;
 
 use super::format::{decimal, radius, worlds, years};
 use super::icons::{self, Icon};
-use super::{Menu, NOWHERE, Request, State, id};
+use super::{Menu, NOWHERE, Request, State, id, pad};
 use crate::game::{Action, Hud, JUMPS, RADIUS, SPEEDS, STRENGTH};
 use crate::notice::until;
 use crate::outlook;
@@ -19,8 +19,8 @@ use crate::tools::TOOLS;
 use crate::worlds::{Choice, Ends, Yield};
 
 /// Abstand der Panels zum Fensterrand und voneinander.
-const EDGE: f32 = 14.0;
-const GAP: f32 = 8.0;
+pub const EDGE: f32 = 14.0;
+pub const GAP: f32 = 8.0;
 const PAD: f32 = 12.0;
 /// Inhalt der linken Karten.
 const WIDTH: f32 = 258.0;
@@ -34,11 +34,13 @@ const WORLDS_WIDTH: f32 = 400.0;
 /// So lange (s) steht eine Frage, bevor sie Klicks und Esc nimmt. Sie kommt auch von selbst, mitten ins Bild, und der Klick
 /// galt dann noch dem Gelände.
 pub const CHOICE_REST: f64 = 0.7;
+/// So lange (s) steht nach einer Wahl mit dem Controller da, was das Werkzeug tut.
+const ABOUT: f64 = 4.0;
 const ROW: f32 = 32.0;
 
-const TEXT: Color32 = Color32::from_rgb(236, 242, 247);
-const DIM: Color32 = Color32::from_rgb(152, 166, 180);
-const ACCENT: Color32 = Color32::from_rgb(199, 237, 255);
+pub const TEXT: Color32 = Color32::from_rgb(236, 242, 247);
+pub const DIM: Color32 = Color32::from_rgb(152, 166, 180);
+pub const ACCENT: Color32 = Color32::from_rgb(199, 237, 255);
 const WARM: Color32 = Color32::from_rgb(255, 206, 130);
 const ALARM: Color32 = Color32::from_rgb(255, 150, 130);
 /// Vormultipliziert: (13, 18, 25) mit 86 % Deckkraft.
@@ -53,11 +55,11 @@ fn strong() -> FontFamily {
     FontFamily::Name("stark".into())
 }
 
-fn plain(size: f32) -> FontId {
+pub fn plain(size: f32) -> FontId {
     FontId::new(size, FontFamily::Proportional)
 }
 
-fn bold(size: f32) -> FontId {
+pub fn bold(size: f32) -> FontId {
     FontId::new(size, strong())
 }
 
@@ -102,12 +104,15 @@ pub fn radius_place() -> Pos2 {
     pos2(EDGE + PAD + 0.5 * (60.0 + WIDTH - 64.0), bottom - 24.0 - 11.0)
 }
 
-pub fn show(ctx: &Context, hud: &Hud, state: &mut State, hidden: bool, out: &mut Vec<Request>) {
+pub fn show(ctx: &Context, hud: &Hud, state: &mut State, out: &mut Vec<Request>) {
     if !hud.ready {
-        loading(ctx, hud);
+        loading(ctx, hud, state);
         return;
     }
-    if !hidden {
+    if !state.hidden {
+        if let Some(at) = state.mark.filter(|_| state.pad.is_some()) {
+            pad::mark(ctx, at);
+        }
         time(ctx, hud, out);
         tools(ctx, hud, state, out);
         bar(ctx, state);
@@ -115,13 +120,14 @@ pub fn show(ctx: &Context, hud: &Hud, state: &mut State, hidden: bool, out: &mut
             Some(Menu::Jump) => jump_menu(ctx, hud, state, out),
             Some(Menu::World) => world_menu(ctx, hud, state, out),
             Some(Menu::Camera) => camera_menu(ctx, hud, state, out),
+            Some(Menu::Picture) => picture_menu(ctx, hud, state, out),
             None => {}
         }
         if state.help {
             help(ctx, hud, state);
         }
     }
-    messages(ctx, hud, state, hidden, out);
+    messages(ctx, hud, state, out);
     let (now, choice) = (ctx.input(|i| i.time), hud.choice.as_ref().filter(|_| !state.leaving));
     // Eine andere Frage, oder dieselbe mit anderen Zeilen, wartet wieder, bis der Spieler sie gelesen haben kann.
     let since = choice.map(|new| match state.chosen_from.take() {
@@ -133,7 +139,7 @@ pub fn show(ctx: &Context, hud: &Hud, state: &mut State, hidden: bool, out: &mut
     if state.leaving {
         leave(ctx, hud, state, out);
     } else if let (Some(choice), Some((since, _))) = (choice, &state.chosen_from) {
-        choose(ctx, hud, choice, now - since >= CHOICE_REST, out);
+        choose(ctx, hud, state, choice, now - since >= CHOICE_REST, out);
     } else {
         return;
     }
@@ -173,12 +179,12 @@ fn card(ctx: &Context, name: &str, anchor: Align2, offset: Vec2, size: Vec2, con
     });
 }
 
-fn glass() -> Frame {
+pub fn glass() -> Frame {
     let shadow = Shadow { offset: [0, 3], blur: 14, spread: 0, color: Color32::from_black_alpha(70) };
     Frame::new().fill(GLASS).stroke(Stroke::new(1.0, RIM)).corner_radius(12).inner_margin(PAD - 1.0).shadow(shadow)
 }
 
-fn text(p: &Painter, at: Pos2, align: Align2, what: impl ToString, font: FontId, color: Color32) -> Rect {
+pub fn text(p: &Painter, at: Pos2, align: Align2, what: impl ToString, font: FontId, color: Color32) -> Rect {
     p.text(at, align, what, font, color)
 }
 
@@ -193,7 +199,12 @@ fn plate(ui: &Ui, rect: Rect, r: &Response, chosen: bool) {
 }
 
 fn press(ui: &Ui, rect: Rect, name: &str, enabled: bool) -> Response {
-    ui.interact(rect, id(name), if enabled { Sense::click() } else { Sense::hover() })
+    pad::offer(ui, ui.interact(rect, id(name), if enabled { Sense::click() } else { Sense::hover() }), enabled)
+}
+
+/// Tasten stehen nur da, solange niemand mit dem Controller spielt.
+fn key_name<'a>(state: &State, key: &'a str) -> &'a str {
+    if state.pad.is_some() { "" } else { key }
 }
 
 /// Zeile eines Menüs: links der Name, rechts die Taste.
@@ -318,7 +329,15 @@ fn tools(ctx: &Context, hud: &Hud, state: &mut State, out: &mut Vec<Request>) {
                 color,
             );
             let key = place.center_bottom() - vec2(0.0, 7.5);
-            text(&p, key, Align2::CENTER_CENTER, k + 1, plain(9.5), if chosen { ACCENT } else { DIM });
+            let number = (k + 1).to_string();
+            text(
+                &p,
+                key,
+                Align2::CENTER_CENTER,
+                key_name(state, &number),
+                plain(9.5),
+                if chosen { ACCENT } else { DIM },
+            );
             if r.clicked() {
                 out.push(Request::Act(Action::Tool(k)));
             }
@@ -331,11 +350,13 @@ fn tools(ctx: &Context, hud: &Hud, state: &mut State, out: &mut Vec<Request>) {
         let spec = &TOOLS[hud.effective];
         let line = rect.top() + TOOL.y + 16.0;
         text(&p, pos2(rect.left(), line), Align2::LEFT_CENTER, spec.name, bold(14.0), TEXT);
+        let key = if state.pad.is_some() { "X" } else { "Shift" };
         let hint = match spec.shift {
-            Some(_) if hud.effective != hud.tool => "Shift gedrückt".into(),
+            Some(_) if hud.effective != hud.tool => format!("{key} gedrückt"),
             // Im Flug ist Shift das Tempo.
+            Some(_) if hud.flying && state.pad.is_some() => String::new(),
             Some(other) if hud.flying => format!("{}: {}", other + 1, TOOLS[other].name),
-            Some(other) => format!("Shift: {}", TOOLS[other].name),
+            Some(other) => format!("{key}: {}", TOOLS[other].name),
             None => String::new(),
         };
         text(&p, pos2(rect.right(), line), Align2::RIGHT_CENTER, hint, plain(11.5), DIM);
@@ -379,22 +400,25 @@ fn tools(ctx: &Context, hud: &Hud, state: &mut State, out: &mut Vec<Request>) {
 
 // --- Rechts: Menüs ---------------------------------------------------------------------
 
+/// Die Leiste. Ohne Menü ist es die Hilfe.
+pub const BAR: [(&str, Option<Menu>); 5] = [
+    ("Zeitsprung", Some(Menu::Jump)),
+    ("Welt", Some(Menu::World)),
+    ("Kamera", Some(Menu::Camera)),
+    ("Bild", Some(Menu::Picture)),
+    ("Hilfe", None),
+];
+
 fn bar(ctx: &Context, state: &mut State) {
-    let entries = [
-        ("Zeitsprung", Some(Menu::Jump)),
-        ("Welt", Some(Menu::World)),
-        ("Kamera", Some(Menu::Camera)),
-        ("Hilfe", None),
-    ];
     let widths =
-        entries.map(|(name, _)| ctx.fonts_mut(|f| f.layout_no_wrap(name.into(), plain(13.0), TEXT).size().x) + 22.0);
-    let width = widths.iter().sum::<f32>() + 4.0 * (entries.len() - 1) as f32;
+        BAR.map(|(name, _)| ctx.fonts_mut(|f| f.layout_no_wrap(name.into(), plain(13.0), TEXT).size().x) + 22.0);
+    let width = widths.iter().sum::<f32>() + 4.0 * (BAR.len() - 1) as f32;
     let area = Area::new(id("leiste")).order(Order::Middle).anchor(Align2::RIGHT_TOP, vec2(-EDGE, EDGE));
     show_panel(ctx, area, |ui| {
         glass().inner_margin(5.0).show(ui, |ui| {
             let (rect, _) = ui.allocate_exact_size(vec2(width, BAR_HEIGHT), Sense::hover());
             let mut x = rect.left();
-            for ((name, menu), width) in entries.into_iter().zip(widths) {
+            for ((name, menu), width) in BAR.into_iter().zip(widths) {
                 let place = Rect::from_min_size(pos2(x, rect.top()), vec2(width, BAR_HEIGHT));
                 x += width + 4.0;
                 let r = press(ui, place, name, true);
@@ -446,7 +470,7 @@ fn open(hud: &Hud) -> bool {
 
 fn jump_menu(ctx: &Context, hud: &Hud, state: &mut State, out: &mut Vec<Request>) {
     let free = free(hud);
-    let mut foot = String::from("So schnell der Rechner kann. Esc bricht ab, was bis dahin geschah, bleibt.");
+    let mut foot = pad::words(state, "So schnell der Rechner kann. Esc bricht ab, was bis dahin geschah, bleibt.");
     // Während eines Sprungs führt keine Zeile irgendwohin, und im kleinen Fenster steht unten schon sein Fortschritt.
     let ways = if hud.jump.is_none() { &hud.rewind[..] } else { &[] };
     let names = worlds(ways);
@@ -464,7 +488,7 @@ fn jump_menu(ctx: &Context, hud: &Hud, state: &mut State, out: &mut Vec<Request>
             row(ui, place(JUMPS.len()), "Zurück vor den Sprung", "", false, false);
         }
         for (k, entry) in ways.iter().enumerate() {
-            if world_row(ui, place(JUMPS.len() + k), entry, &names[k], free) {
+            if world_row(ui, place(JUMPS.len() + k), &entry.way, &names[k], free) {
                 out.push(Request::Act(Action::Rewind(entry.way)));
                 state.menu = None;
             }
@@ -486,22 +510,26 @@ fn world_menu(ctx: &Context, hud: &Hud, state: &mut State, out: &mut Vec<Request
         let entries =
             [("Speichern", "F5", Action::Save), ("Laden", "F9", Action::Load), ("Neue Insel", "", Action::NewIsland)];
         for (k, (name, key, action)) in entries.into_iter().enumerate() {
-            if row(ui, place(k), name, key, free, false) {
+            if row(ui, place(k), name, key_name(state, key), free, false) {
                 out.push(Request::Act(action));
                 state.menu = None;
             }
         }
-        if row(ui, place(3), "Spiel beenden", "Esc", true, false) {
+        if row(ui, place(3), "Spiel beenden", key_name(state, "Esc"), true, false) {
             (state.menu, state.leaving) = (None, true);
         }
     });
 }
 
 fn camera_menu(ctx: &Context, hud: &Hud, state: &mut State, out: &mut Vec<Request>) {
-    let foot = if hud.flying { "W A S D fliegen, Q E tiefer und höher, Shift schnell." } else { "" };
+    let foot = match (hud.flying, state.pad) {
+        (false, _) => "",
+        (true, None) => "W A S D fliegen, Q E tiefer und höher, Shift schnell.",
+        (true, Some(_)) => "Linker Stick fliegt, Steuerkreuz tiefer und höher, X schnell.",
+    };
     menu(ctx, "menü kamera", MENU_WIDTH, "Ansichten", foot, 6, |ui, place| {
-        for (k, name) in ["Diorama", "Tal", "Nah"].into_iter().enumerate() {
-            if row(ui, place(k), name, &format!("F{}", k + 1), true, false) {
+        for (k, name) in crate::camera::NAMES.into_iter().enumerate() {
+            if row(ui, place(k), name, key_name(state, &format!("F{}", k + 1)), true, false) {
                 out.push(Request::Act(Action::View(k)));
                 state.menu = None;
             }
@@ -511,13 +539,33 @@ fn camera_menu(ctx: &Context, hud: &Hud, state: &mut State, out: &mut Vec<Reques
             ("Neu merken", "Shift F4", Action::Mark, hud.marked),
         ];
         for (k, (name, key, action, enabled)) in marks.into_iter().enumerate() {
-            if row(ui, place(3 + k), name, key, enabled, false) {
+            if row(ui, place(3 + k), name, key_name(state, key), enabled, false) {
                 out.push(Request::Act(action));
                 state.menu = None;
             }
         }
-        if row(ui, place(5), "Freier Flug", "F", true, hud.flying) {
+        if row(ui, place(5), "Freier Flug", key_name(state, "F"), true, hud.flying) {
             out.push(Request::Act(Action::Fly));
+        }
+    });
+}
+
+fn picture_menu(ctx: &Context, hud: &Hud, state: &mut State, out: &mut Vec<Request>) {
+    menu(ctx, "menü bild", MENU_WIDTH, "Was zu sehen ist", "", 5, |ui, place| {
+        let entries = [
+            ("Anderes Licht", "L", Action::Mood, false),
+            ("Anderer Wind", "G", Action::Wind, false),
+            ("Pinselring", "B", Action::Rim, hud.rim),
+            ("Zwischenbilder", "I", Action::Between, hud.extra.is_some()),
+        ];
+        for (k, (name, key, action, on)) in entries.into_iter().enumerate() {
+            if row(ui, place(k), name, key_name(state, key), true, on) {
+                out.push(Request::Act(action));
+            }
+        }
+        let back = if state.pad.is_some() { "zurück mit B" } else { "Tab" };
+        if row(ui, place(4), "Nur zuschauen", back, true, false) {
+            state.hide(true);
         }
     });
 }
@@ -543,7 +591,8 @@ const KEYS: [(&str, &str); 16] = [
 
 fn help(ctx: &Context, hud: &Hud, state: &mut State) {
     let foot = if hud.extra.is_some() { 36.0 } else { 22.0 };
-    let size = vec2(330.0, 30.0 + KEYS.len() as f32 * 19.5 + foot);
+    let rows = if state.pad.is_some() { pad::HELP.len() } else { KEYS.len() };
+    let size = vec2(330.0, 30.0 + rows as f32 * 19.5 + foot);
     let offset = vec2(-EDGE, EDGE + BAR_HEIGHT + 10.0 + GAP);
     card(ctx, "hilfe", Align2::RIGHT_TOP, offset, size, |ui, rect| {
         let p = ui.painter().clone();
@@ -553,8 +602,12 @@ fn help(ctx: &Context, hud: &Hud, state: &mut State) {
         plate(ui, close, &r, false);
         text(&p, close.center(), Align2::CENTER_CENTER, "×", plain(17.0), DIM);
         state.help = !r.clicked();
-        for (k, (key, what)) in KEYS.iter().enumerate() {
-            let y = rect.top() + 38.0 + k as f32 * 19.5;
+        let line = |k: usize| rect.top() + 38.0 + k as f32 * 19.5;
+        for (k, row) in pad::HELP.into_iter().enumerate().filter(|_| state.pad.is_some()) {
+            pad::help_row(&p, pos2(rect.left(), line(k)), 112.0, row);
+        }
+        for (k, (key, what)) in KEYS.iter().enumerate().filter(|_| state.pad.is_none()) {
+            let y = line(k);
             text(&p, pos2(rect.left(), y), Align2::LEFT_CENTER, key, plain(12.5), ACCENT);
             text(&p, pos2(rect.left() + 142.0, y), Align2::LEFT_CENTER, what, plain(12.5), TEXT);
         }
@@ -603,8 +656,10 @@ fn banner(ctx: &Context, name: &str, rise: f32, what: &str, color: Color32) {
     });
 }
 
-fn messages(ctx: &Context, hud: &Hud, state: &State, hidden: bool, out: &mut Vec<Request>) {
-    let mut rise = EDGE;
+fn messages(ctx: &Context, hud: &Hud, state: &mut State, out: &mut Vec<Request>) {
+    // Eine Frage steht auch da, wenn die Oberfläche aus ist.
+    let shown = !state.hidden || state.surface() == super::Surface::Question;
+    let mut rise = EDGE + if shown { pad::bar(ctx, hud, state) } else { 0.0 };
     if let Some(jump) = hud.jump {
         card(ctx, "sprung", Align2::CENTER_BOTTOM, vec2(0.0, -rise), vec2(390.0, 28.0), |ui, rect| {
             let p = ui.painter().clone();
@@ -637,21 +692,31 @@ fn messages(ctx: &Context, hud: &Hud, state: &State, hidden: bool, out: &mut Vec
         rise += 33.0 + GAP;
     }
     // Auch danach will er lesen, ob F5 gelang.
-    if let Some(n) = hud.notice.as_ref().filter(|n| n.error || !hidden) {
-        banner(ctx, "meldung", rise, &n.text, if n.error { ALARM } else { TEXT });
-    } else if !state.used && !hidden && hud.change.is_none() && hud.jump.is_none() && hud.failed.is_none() {
+    let now = ctx.input(|i| i.time);
+    if std::mem::replace(&mut state.tool, hud.tool) != hud.tool {
+        state.picked = Some(now);
+    }
+    if let Some(n) = hud.notice.as_ref().filter(|n| n.error || !state.hidden) {
+        banner(ctx, "meldung", rise, &pad::words(state, &n.text), if n.error { ALARM } else { TEXT });
+    } else if state.pad.is_some() {
+        // Den Satz am Knopf liest nur, wer mit der Maus darauf zeigt.
+        if state.surface() == super::Surface::World && !state.hidden && state.picked.is_some_and(|t| now - t < ABOUT) {
+            banner(ctx, "werkzeug", rise, TOOLS[hud.tool].about, DIM);
+        }
+    } else if !state.used && !state.hidden && hud.change.is_none() && hud.jump.is_none() && hud.failed.is_none() {
         let hint = "Links formen · rechts drehen · Leertaste Zeitraffer · H Hilfe";
         banner(ctx, "hinweis", rise, hint, DIM);
     }
 }
 
-fn loading(ctx: &Context, hud: &Hud) {
+fn loading(ctx: &Context, hud: &Hud, state: &State) {
     let p = ctx.layer_painter(egui::LayerId::background());
     let at = ctx.content_rect().center() + vec2(0.0, 56.0);
     match &hud.failed {
         None => _ = text(&p, at, Align2::CENTER_TOP, "Die Insel entsteht …", plain(14.0), DIM),
         Some(e) => {
-            let galley = p.layout(format!("Fehler: {e}\n\nEsc beendet das Spiel."), plain(14.0), ALARM, 560.0);
+            let end = pad::words(state, "Esc beendet das Spiel.");
+            let galley = p.layout(format!("Fehler: {e}\n\n{end}"), plain(14.0), ALARM, 560.0);
             p.galley(at - vec2(0.5 * galley.size().x, 0.0), galley, ALARM);
         }
     }
@@ -724,11 +789,11 @@ fn take_all(ctx: &Context) {
 }
 
 /// Eine Welt ginge verloren: Der Spieler sagt, ob und welche. Vorher (`ready`) nimmt sie keine Antwort.
-fn choose(ctx: &Context, hud: &Hud, choice: &Choice, ready: bool, out: &mut Vec<Request>) {
+fn choose(ctx: &Context, hud: &Hud, state: &State, choice: &Choice, ready: bool, out: &mut Vec<Request>) {
     let frame = glass().inner_margin(18.0);
     egui::Modal::new(id("wahl")).frame(frame).backdrop_color(Color32::from_black_alpha(90)).show(ctx, |ui| {
         let p = ui.painter().clone();
-        let galley = p.layout(choice.text.clone(), plain(13.0), DIM, WORLDS_WIDTH);
+        let galley = p.layout(pad::words(state, &choice.text), plain(13.0), DIM, WORLDS_WIDTH);
         let top = 28.0 + galley.size().y + 12.0;
         let size = vec2(WORLDS_WIDTH, top + choice.rows.len() as f32 * ROW + 40.0);
         let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
@@ -738,7 +803,7 @@ fn choose(ctx: &Context, hud: &Hud, choice: &Choice, ready: bool, out: &mut Vec<
         let names = worlds(&hud.rewind);
         for (k, line) in choice.rows.iter().enumerate() {
             let on = hud.rewind.iter().position(|entry| Yield::World(entry.way) == line.1);
-            let name = on.map_or([line.0.clone(), String::new()], |on| names[on].clone());
+            let name = on.map_or([pad::words(state, &line.0), String::new()], |on| names[on].clone());
             let place = Rect::from_min_size(rect.min + vec2(0.0, top + k as f32 * ROW), vec2(WORLDS_WIDTH, ROW - 2.0));
             p.rect_filled(place, 7, HOVER);
             if world_row(ui, place, line, &name, ready) {
