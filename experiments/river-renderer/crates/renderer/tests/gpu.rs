@@ -1880,7 +1880,7 @@ fn accumulation_and_resize_keep_the_image() {
     t.r.render(&t.gpu, &camera, 0.0, 0.0, &small.view);
     let px = small.read(&t.gpu);
     renderer::gpu::check_errors().unwrap();
-    assert_eq!(t.r.internal_size(), [240, 135], "das Referenzbild ist beendet");
+    assert_eq!(t.r.internal_size(), [240, 135], "das Referenzbild folgt der neuen Größe nicht");
     assert!((mean(&px) - mean(&first)).abs() < 4.0, "{} gegen {}", mean(&px), mean(&first));
     t.r.stop_accumulation();
     t.r.resize(&t.gpu, SIZE);

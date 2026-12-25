@@ -43,7 +43,8 @@ Bildschirmaufnahme), entstanden vor dem neuen Wasser und Licht.
 cargo build --release                  # Binärdatei target/release/rr
 cargo test --release                   # ohne GPU: Loader, Präprozessor, Kamera, alle Shader (naga)
 RR_GPU_TESTS=1 cargo test --release    # zusätzlich GPU-Rauchtest (Synth-Szene offscreen)
-# dazu die Prüfungen am echten Export (voller Pfad) und des Speichers, einzeln und mit Messwerten:
+# dazu die Prüfungen am echten Export (voller Pfad) und des Speichers (nur Metal, unter Linux
+# `--skip ten_takeovers` anhängen), einzeln und mit Messwerten:
 RR_GPU_TESTS=1 RR_TEST_EXPORT=$PWD/<ordner> cargo test --release -p renderer --test gpu -- --include-ignored --nocapture --test-threads=1
 cargo clippy --release --all-targets   # muss ohne Warnung bleiben; kein zweites target/debug (2–4 GB)
 ```
