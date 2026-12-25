@@ -1,40 +1,18 @@
 import XCTest
 
-// Gate für Mess-, Sweep- und Diagnose-Tests (Issue #52).
-//
-// Diese Tests prüfen nichts (oder fast nichts), sondern DRUCKEN die Tabellen,
-// die in `docs/*-measurements.md` und in den Kalibrier-Kommentaren von
-// `Config.swift` stehen. Sie kosten den Großteil der Suiten-Laufzeit — teils
-// zwölf 20.000-Jahre-Läufe für eine einzige Zeile. In der Pflichtsuite (jeder
-// Push, jeder PR) haben sie damit nichts verloren: sie können gar nicht rot
-// werden, aber sie treiben die CI-Zeit.
-//
-// EIN Schalter für alle: `RS_MEASURE=1`. Vorher gab es drei (`RS_MEASURE`,
-// `RS_SWEEP`, `RS_EVAP_MEASURE`) und ein Dutzend ungegateter Diagnose-Tests —
-// wer eine Messreihe reproduzieren wollte, musste erst herausfinden, welcher
-// Schalter gerade gemeint ist.
+// Gate für Messläufe (Issue #52): Sie prüfen nichts, sondern DRUCKEN die Tabellen
+// für `docs/*-measurements.md` und kosten zu viel Laufzeit für die Pflichtsuite.
 //
 //     RS_MEASURE=1 swift test -c release --package-path SimCore \
 //         --filter testSplittingScalesWithDropRateDiagnostic
 //
-// Konvention, von `MeasurementGateTests` erzwungen: Der Methodenname endet auf
-// `Diagnostic` GENAU DANN, wenn die Methode `try skipUnlessMeasuring()` aufruft.
-// Beide Richtungen sind nötig — sonst schleicht sich entweder ein ungegateter
-// Messlauf in die Pflichtsuite, oder ein echter Wächter verschwindet still
-// hinter dem Schalter. Das `try` gehört zur Konvention: `try?` verschluckt den
-// geworfenen Skip (s. `gatesOnMeasurement`).
+// `MeasurementGateTests` erzwingt: Der Methodenname endet auf `Diagnostic` GENAU
+// DANN, wenn die Methode `try skipUnlessMeasuring()` aufruft. Sonst liefe ein
+// Messlauf in der Pflichtsuite mit, oder ein Wächter verschwände still.
 
 extension XCTestCase {
-    /// Überspringt den Test, außer `RS_MEASURE` steht **exakt** auf `1`.
-    ///
-    /// Bewusst der Gleichheitsvergleich und nicht „gesetzt?": ein versehentlich
-    /// exportiertes `RS_MEASURE=0` (Shell-History, CI-Env-Default) würde sonst die
-    /// ~270 s teuren Messläufe zurück in die Pflichtsuite holen — genau der
-    /// Zustand, den das Gate abstellt. `1` ist der einzige Wert, den Doku und
-    /// Aufrufe im Repo nennen (AGENTS.md, docs/ci-measurements.md); jeder andere
-    /// Wert ist ein Versehen und zählt als „aus". Der Konventions-Wächter unten
-    /// prüft nur „Diagnostic ↔ skipUnlessMeasuring()", nie den Wert — der muss
-    /// hier stimmen.
+    /// Überspringt den Test, außer `RS_MEASURE` steht **exakt** auf `1`: ein
+    /// exportiertes `RS_MEASURE=0` soll die Messläufe nicht einschalten.
     func skipUnlessMeasuring(file: StaticString = #filePath, line: UInt = #line) throws {
         try XCTSkipUnless(
             ProcessInfo.processInfo.environment["RS_MEASURE"] == "1",
@@ -43,27 +21,15 @@ extension XCTestCase {
     }
 }
 
-/// Spült den Textausgabepuffer nach einer gedruckten Messzeile — damit die
-/// Tabellen auch bei einem Absturz noch im Log stehen.
-///
-/// Swift 6 (Issue #201): `fflush(stdout)` geht im Swift-6-Modus nicht mehr
-/// plattformneutral — unter Linux importiert Glibc `stdout` als veränderliche
-/// globale Variable, und schon die Referenz darauf ist eine
-/// Nebenläufigkeits-Fehler (unter Darwin ist `stdout` eine Konstante, deshalb
-/// kompilierte der lokale Bau). `fflush(nil)` spült laut C-Standard ALLE
-/// offenen Ausgabeströme und nennt die Globalle überhaupt nicht; im
-/// Test-Harness ist das praktisch `stdout` allein (`stderr` ist ungepuffert).
+/// Spült die Ausgabe nach einer Messzeile, damit die Tabelle auch bei einem Absturz
+/// im Log steht. `nil` statt `stdout`: das ist unter Linux eine veränderliche
+/// globale Variable, die Swift 6 nicht zulässt.
 func flushStdout() {
     fflush(nil)
 }
 
-/// Wächter über die Konvention selbst: Ohne ihn wäre „alle Messläufe sind
-/// gegatet" eine Review-Zusage statt einer geprüften Eigenschaft, und genau das
-/// war der Zustand, den Issue #52 abgestellt hat.
-///
-/// Der Test liest die Testquellen als Text. Reflexion über die Testmethoden
-/// wäre der direktere Weg, steht aber nur unter dem ObjC-Runtime (Darwin) zur
-/// Verfügung — die Pflichtsuite läuft auf Linux.
+/// Wächter über die Konvention. Liest die Testquellen als Text, weil es Reflexion
+/// über Testmethoden nur unter Darwin gibt.
 final class MeasurementGateTests: XCTestCase {
     func testDiagnosticSuffixAndGateAgreeInEveryTestFile() throws {
         var offenders: [String] = []
@@ -144,30 +110,9 @@ final class MeasurementGateTests: XCTestCase {
 
     // MARK: - Hilfen
 
-    /// Ruft dieser Methodenkörper das Gate WIRKSAM auf?
-    ///
-    /// Bewusst nicht `body.contains("skipUnlessMeasuring()")`: dieser Test ist der
-    /// Wächter über „kein Messlauf hängt ungegatet in der Pflichtsuite“, und ein
-    /// Textfund allein belegt das nicht. Drei Schreibweisen sahen für den
-    /// `contains`-Scanner wie ein Gate aus und sind keins:
-    ///
-    /// - `try? skipUnlessMeasuring()` — `XCTSkipUnless` signalisiert den Skip durch
-    ///   WERFEN, `try?` verschluckt ihn. Der ~270 s teure Messlauf liefe dann
-    ///   vollständig, obwohl `RS_MEASURE` aus ist, und der Wächter hier hätte ihn
-    ///   als gegatet abgesegnet. Genau dieser Fehler stand real im Baum
-    ///   (`try? XCTSkipIf` in `EndorheicEvaporation`).
-    /// - eine auskommentierte Zeile oder der Name in einer Zeichenkette,
-    /// - dieselbe Zeile innerhalb eines mehrzeiligen `"""`-Literals.
-    ///
-    /// Gelesen wird deshalb der CODE-Teil jeder Zeile (`SourceProbe`, kennt
-    /// Zeichenketten und Kommentare — dieser Lexer war die Vorlage der Probe,
-    /// seit Issue #83 liegt er dort) und darin die Anweisung als Ganzes: `try`,
-    /// der Aufrufname, eine Argumentliste, Zeilenende. Leerraum und die explizit
-    /// gesetzten Default-Argumente (`file:`/`line:`) sind damit erlaubt — sie
-    /// ändern die Wirkung nicht, und ein Autor, der sie notiert, soll nicht an
-    /// einem CI-Bruch über eine Schreibweise rätseln. Am Zeilenanfang bleibt es
-    /// verankert: ein Gate in einem `if`-Zweig oder in `XCTAssertNoThrow(…)`
-    /// wirkt eben NICHT zuverlässig und soll auffallen.
+    /// Ruft dieser Methodenkörper das Gate WIRKSAM auf? Nur als eigene Anweisung am
+    /// Zeilenanfang: `try?` verschluckt den geworfenen Skip, und in einem Kommentar,
+    /// einer Zeichenkette oder einem `if` wirkt der Aufruf nicht (verlässlich).
     private func gatesOnMeasurement(_ body: String) -> Bool {
         SourceProbe(body).codeLinesWithoutStrings.contains { line in
             line.trimmingCharacters(in: .whitespaces)
