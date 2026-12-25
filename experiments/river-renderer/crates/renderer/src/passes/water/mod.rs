@@ -79,7 +79,7 @@ pub const SWITCHES: &[Switch] = &[
     Switch { name: "water_splash", default: 1.0, doc: "Nasser, dunkler Fels um Fälle und Schnellen (Stärke)" },
     Switch { name: "water_spray", default: 1.0, doc: "Gischt an Fällen, Aufschlägen und Felsküsten (Stärke)" },
     Switch { name: "water_veil", default: 1.0, doc: "Fetzen fallenden Wassers vor dem Fels (Deckung)" },
-    Switch { name: "water_veil_count", default: 1.0, doc: "Menge der Fetzen am Fall (Filmstufe 3), wirkt nach R" },
+    Switch { name: "water_veil_count", default: 1.0, doc: "Menge der Fetzen am Fall (Filmstufe 3), gilt ab Start" },
     Switch { name: "water_foam_life", default: 2.6, doc: "Lebensdauer des Schaums im Fluss (s)" },
     Switch { name: "water_swell", default: 1.0, doc: "Höhe der Dünung vor der Küste" },
     Switch {

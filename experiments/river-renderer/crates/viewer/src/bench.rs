@@ -8,7 +8,7 @@
 //!
 //! `--window 1` misst im maximierten Fenster mit Präsentation (`--vsync 1` für
 //! den VSync-Fall), sonst offscreen. `--path name` fährt eine Kamerafahrt ab.
-//! `--wall 1` gibt dem Renderer die Wanduhr wie `rr view` statt fester 1/60 s je Bild:
+//! `--wall 1` gibt dem Renderer die Wanduhr wie im Spiel statt fester 1/60 s je Bild:
 //! nur so zeigen sich Hänger, die ein langes Bild selbst auslöst. Das Aufwärmen dauert dann
 //! mindestens `WALL_WARMUP`, beginnt im Fenster mit dem ersten sichtbaren Bild und steht als
 //! eigene Zeile da; Bilder über `SLOW` nennen CPU-Abschnitte und Ereignisse.
@@ -419,6 +419,17 @@ mod window {
     /// So lange muss die Fenstergröße stehen, bevor gemessen wird.
     const STEADY: u32 = 30;
 
+    /// Kennung und Bildrate des Schirms, auf dem das Fenster liegt, für `renderer::pace`.
+    fn display(window: &Window) -> (Option<u32>, f64) {
+        let monitor = window.current_monitor();
+        let hertz = monitor.as_ref().and_then(|m| m.refresh_rate_millihertz()).map_or(60.0, |h| h as f64 / 1e3);
+        #[cfg(target_os = "macos")]
+        let id = monitor.map(|m| winit::platform::macos::MonitorHandleExtMacOS::native_id(&m));
+        #[cfg(not(target_os = "macos"))]
+        let id = None;
+        (id, hertz)
+    }
+
     pub fn run(args: &Args) -> anyhow::Result<()> {
         let event_loop = EventLoop::new()?;
         event_loop.set_control_flow(ControlFlow::Poll);
@@ -457,7 +468,7 @@ mod window {
             renderer.first_frame(&gpu, &lens);
             let mut meter = Meter::new(args, &renderer, lens)?;
             if vsync {
-                let (display, hertz) = crate::view::display(&window);
+                let (display, hertz) = display(&window);
                 let set = &renderer.switches;
                 meter.pacer = Some(Pace::new(display, hertz, set.on("dyn_scale"), set.get("dyn_min")));
             }

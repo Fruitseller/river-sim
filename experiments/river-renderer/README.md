@@ -50,7 +50,7 @@ Die Simulation live statt aus dem Export (Swift nötig, deshalb nur mit `-p simb
 `crates/simbridge/README.md`. Der Sim-Thread für das Spiel darüber: `crates/sim`.
 
 Shader liegen in `shaders/` und werden zur LAUFZEIT gelesen: eine Shader-Änderung
-braucht keinen Neubau (`rr view`: Taste `R`). Anderer Ordner: `--shaders <ordner>`
+braucht keinen Neubau (im Spiel: Taste `R`). Anderer Ordner: `--shaders <ordner>`
 oder `RR_SHADERS`. Alle Ordner (Shader, Scans, Fahrten, Cache) sucht `renderer::resources`:
 Umgebungsvariable, App-Bundle (`../Resources/…`), neben dem Programm, Quellbaum.
 
@@ -63,11 +63,9 @@ Umgebungsvariable, App-Bundle (`../Resources/…`), neben dem Programm, Quellbau
 E=…/exports/1337-nah
 target/release/rr shot  $E --out bild.png [--size 1728x1052] [--set sun=0 --set debug_view=2]
 target/release/rr shot  $E --out nah.png --orbit 15,13,5,0.5,0.32 --time 12   # eigene Kamera, Zeitpunkt
-target/release/rr view  $E                        # Fenster, Start an der Export-Kamera
 target/release/rr bench $E --seconds 10           # nur ohne fremde GPU-Last
 target/release/rr path  $E --path fluss --mp4 fluss.mp4 [--out bildfolge/] [--resolved orbits.json]
 target/release/rr flicker $E --path fluss --from 2 --to 2.3 --reference 32   # Flimmern je Klasse
-target/release/rr sweep $E --out folge/ --frames 40 --arc 0.4 --zoom 0.97   # LOD-Sprünge
 target/release/rr side  links.png rechts.png --out neben.jpg [--width 1600]
 target/release/rr synth ordner/ [--n 256]
 scripts/shots.sh ausgabe/ [rr-Argumente…]         # Abgabe-Bilder nah, tal, diorama; Exporte: record --views 1
@@ -88,18 +86,14 @@ target/release/rr path  $E --path kamera --orbit 17,10,20,2.27,0.45 --to 9 --mp4
   (Referenzbild ohne Aliasing, Gegenprobe fürs TAAU; ohne `render_scale` und
   TAAU). `--timings` misst danach die Bildzeit des NORMALEN Bilds.
   `--orbit x,z,abstand,yaw,pitch` oder `--eye … --look …` setzt eine eigene Kamera
-  (auch `bench`, `sweep`), `--time s` den Zeitpunkt der Wellen.
-- **view**: WASD fahren, Q/E runter/hoch, Shift schneller, Maustaste ziehen =
-  umsehen, `R` Shader neu laden (bei Fehler bleibt der alte Stand, Meldung mit
-  Datei:Zeile), `Tab` Schalter wählen, Leertaste schalten, `C` zurück zur
-  Export-Kamera, `P` Kamera drucken, Esc beendet. Titelzeile: Bildzeit (CPU).
+  (auch `bench`), `--time s` den Zeitpunkt der Wellen.
 - **bench** rendert fortlaufend bei eingefrorener Szene, Bilder überlappen wie im
   Betrieb (höchstens zwei unterwegs). `Bildzeit (Takt)` ist die Wanduhr von Bild
   zu Bild ohne Zeitstempel und damit die Zahl der Abnahme (Mittel, Median, p95,
   p99); darunter in einem zweiten Abschnitt die GPU-Zeit je Pass, `Rest` =
   Kopien und Lücken, Feld-Stufen einmalig. `--window 1` misst im maximierten
   Fenster mit Präsentation (`--vsync 1` mit VSync), `--wall 1` mit laufender Wanduhr
-  wie `view` (sonst 1/60 s je Bild; nur so zeigen sich Hänger, die ein langes Bild
+  wie im Spiel (sonst 1/60 s je Bild; nur so zeigen sich Hänger, die ein langes Bild
   selbst auslöst, s. `max`; die ersten 2 s stehen getrennt als `Anlauf`), `--path name` über eine Kamerafahrt, `--json datei` schreibt alles samt Auflösungen, Schaltern und
   VSync-Zustand. Im Fenster gibt macOS auch ohne VSync höchstens die
   Schirmrate ab (120 Hz ≙ 8,33 ms), und die GPU taktet darunter herunter: auch
@@ -112,14 +106,12 @@ target/release/rr path  $E --path kamera --orbit 17,10,20,2.27,0.45 --to 9 --mp4
   Ausschnitt in Sekunden, `--fps`, `--accumulate N` für die Referenzfahrt.
 - **flicker**, **steady** beziffern Unruhe (s. Flimmern messen), Ergebnis als JSON
   (`--json`), das Fehlerbild nur mit `--map`.
-- **sweep**: langsame Fahrt um den Blickpunkt (`--ramp schalter=a:b` fährt einen
-  Schalter), meldet je Bild den Unterschied zum vorigen.
 
-Schalter: `--set name=wert`, im Viewer per Taste. Die Liste druckt jeder Lauf, was sie tun, steht je
+Schalter: `--set name=wert`. Die Liste druckt jeder Lauf, was sie tun, steht je
 Modul in `SWITCHES`. `debug_view`: 1 Albedo,
 2 Normale, 3 Tiefe, 4 Klasse, 5 Rauheit, 6 Bewegung (|Pixel| / 16), 7 Sonnen-
 Sichtbarkeit, 8 Himmelslicht, 9 Abpraller, 10 Offenheit, 11 Geschichte der Aue (§ Aue), 12 zeitliche Verlässlichkeit (HDR.a). `height_res` und `sun_res`
-gelten ab Start bzw. `R`. Eigene Kamera für shot, bench und path: `--eye x,y,z
+gelten ab Start. Eigene Kamera für shot, bench und path: `--eye x,y,z
 --look x,y,z` (Welt). `rr path` und `rr bench` lassen mit `--sun von:bis` die Sonne
 wandern (Grad Höhe).
 
@@ -134,7 +126,7 @@ einen Rechner:
   (`RR_GATE=`), dann laufen die Befehle direkt. Ende 75 heißt „jetzt nicht"; mit `RR_RESUME=1` später erneut gestartet, rechnen
   `shots.sh` und `motion.sh` nur, was noch fehlt. Eigene `cargo`-, `rr`-, `rc`- und
   `ffmpeg`-Aufrufe gehen denselben Weg: `. scripts/gate.sh; heavy <GiB> <befehl …>`.
-- **`rr` direkt:** Jeder rendernde Befehl außer `view` startet sich selbst durch die
+- **`rr` direkt:** Jeder rendernde Befehl startet sich selbst durch die
   Schleuse neu (`RR_GATE`, sonst die neben dem Export) und gibt deren Exit-Code zurück.
   Ohne Schleuse, etwa im frischen Klon, gilt nur die Sperre `/tmp/rr-schwer.lock` und die
   Akkugrenze (`RR_MIN_BATT`, 25 %). Fremdes, etwa ffmpeg, startet `rr locked <befehl…>`;
@@ -192,7 +184,7 @@ Gruppe 1). Die Funktionen von `light.wgsl` und `air.wgsl` stehen dort im Kopf. W
   den Himmel grau. Prüfgröße: besonntes Land im Bild wie in den Zielbildern rund 2,5
   Blenden über dem Schatten (p80/p15). Werden Schatten schwarz, ist zuerst die Tonkurve
   verdächtig, nicht das Licht: `--set tonemap=0` zeigt die Szene linear.
-- **Stimmungen:** `--mood nachmittag|abend|morgen|sturm|tag|gegenlicht|schauer` (shot, bench, path, view und das
+- **Stimmungen:** `--mood nachmittag|abend|morgen|sturm|tag|gegenlicht|schauer` (alles, was `rr` rendert, und das
   Spiel samt `--still`). `nachmittag` IST die Vorgabe, die übrigen sind Schaltersätze über dem Abend
   (`set_mood`); keine lässt etwas von der vorigen stehen. Im Spiel wechselt
   Taste `L` Nachmittag → `abend` → `morgen` (Wolkenmeer) → `sturm` (dunkle Front mit Lichtlücken, starker Wind) →
@@ -287,8 +279,7 @@ Welt stehen ortsfest in EINEM Puffer; die Kamera wählt nur aus.
   welcher Ton), `succession.wgsl` (Aue, Altarme) und `community` in `meadow.wgsl` (Bodengesellschaften).
   Wo Wasser ist, erfährt sie nur aus `cs_seed` in `shore.wgsl`.
 - **WO Wald steht**, sagt allein `forest`, die Waldmaske der Sim (`SimRender.ForestCanopyMask`). Wächter:
-  `trees_follow_the_forest_mask`. Messen: `rr cover <export> --out bild.png` (Rot
-  Baumdichte, Grün gedeckter Anteil, Blau Maske; `--aggregate 1`: mit den Bestands-Körpern der Ferne).
+  `trees_follow_the_forest_mask`.
 - **Wie es arbeitet**, steht im Code: `blades.rs` (Halme), `common/meadow_tone.wgsl` (Farbe der Wiese),
   `turf_sun` in `passes/light/light.wgsl` (Licht im Halmfeld), `library.rs` (Meshes, Laub-Elemente und ihr
   Rang), `cull.wgsl` (Detail nach Bildfläche), `clumps.rs` (Bestands-Körper), `crown.wgsl` (Kronenfeld),
@@ -300,7 +291,7 @@ Welt stehen ortsfest in EINEM Puffer; die Kamera wählt nur aus.
   `draw_depth_only(pass, ctx)` im Tiefenpass; Muster `Renderer::vegetation_depth`.
 
 Prüfen: `--set debug_view=1 --set veg_debug=1` (Art), `2` (Alter); Bestands-Körper sind
-magenta. `rr sweep … --arc 0 --zoom 1 --ramp veg_budget=0.45:0.3` zeigt nur LOD-Wechsel.
+magenta. Was ein LOD-Wechsel ändert, zeigen zwei `rr shot` mit `--set veg_budget=0.45` und `0.3`.
 
 ## Oberfläche (Gelände, Fels, Material)
 

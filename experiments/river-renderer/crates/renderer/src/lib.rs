@@ -472,28 +472,6 @@ impl Renderer {
             .collect()
     }
 
-    /// Tiefe der Vegetation senkrecht von oben über dem Quadrat ab `corner` (xz).
-    pub fn vegetation_from_above(
-        &self,
-        gpu: &Gpu,
-        corner: [f32; 2],
-        size: f32,
-        texels: u32,
-        aggregate: f32,
-    ) -> Vec<f32> {
-        let half = size * 0.5;
-        let c = glam::Vec3::new(corner[0] + half, 0.0, corner[1] + half);
-        let look = glam::camera::rh::view::look_at_mat4(c + glam::Vec3::Y * 100.0, c, glam::Vec3::NEG_Z);
-        // Reverse-Z: near und far vertauscht, 200 Einheiten tief.
-        let ortho = glam::Mat4::from_cols(
-            glam::Vec4::X / half,
-            glam::Vec4::Y / half,
-            glam::Vec4::Z / 200.0,
-            glam::Vec4::new(0.0, 0.0, 1.0, 1.0),
-        );
-        self.vegetation_depth(gpu, ortho * look, texels, texels as f32 / size, aggregate)
-    }
-
     /// Stufe 0 eines Felds aus Rgba8 oder R32Float, zeilenweise.
     pub fn read_field(&self, gpu: &Gpu, name: &str) -> anyhow::Result<Vec<u8>> {
         let t = self.fields.get(name)?.texture;

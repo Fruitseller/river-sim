@@ -20,11 +20,10 @@ use crate::switches::Switch;
 pub const PASS: &str = "fields/height";
 const PASS_SYNTH: &str = "fields/height_synth";
 
-pub const SWITCHES: &[Switch] = &[Switch {
-    name: "height_res",
-    default: 4096.0,
-    doc: "Kantenlänge des Höhenfelds (Zweierpotenz), wirkt beim Start und nach R",
-}];
+pub const SWITCHES: &[Switch] =
+    &[Switch {
+        name: "height_res", default: 4096.0, doc: "Kantenlänge des Höhenfelds (Zweierpotenz), gilt ab Start"
+    }];
 
 /// Schalter, von denen Höhe, Min/Max und `terrain_maps` zur Laufzeit abhängen;
 /// alle anderen lassen diese Felder unverändert (`height_res` wirkt nur in `new`).

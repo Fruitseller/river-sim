@@ -2,17 +2,13 @@
 //!
 //! ```text
 //! rr shot    <export> --out bild.png [--size BxH] [--set name=wert]… [--accumulate N] [--timings]
-//!            [--time sekunden] [--eye x,y,z --look x,y,z | --orbit x,z,abstand,yaw,pitch]   (eigene Kamera, auch bench, path, sweep)
+//!            [--time sekunden] [--eye x,y,z --look x,y,z | --orbit x,z,abstand,yaw,pitch]   (eigene Kamera, auch bench, path)
 //!            [--after <export>[,<export>…]]   frühere Stände derselben Welt: ihr Wald wächst weiter
 //!            [--brush x,z,radius,höhe[/…]]    Pinselstriche, die der Stand noch nicht kennt (auch bench, path)
-//! rr view    <export> [--set name=wert]…
 //! rr bench   <export> [--seconds N] [--size BxH] [--path name] [--window 1 [--vsync 1]] [--json datei]
 //! rr path    <export> [--path name|datei.json] [--out ordner] [--mp4 datei] [--resolved datei.json]
 //! rr flicker <export> [--path name] [--reference N] [--frames ordner] [--json datei] [--map bild.png]
-//! rr swap    <folge> [--orbit …] [--json datei] [--maps ordner]   (was beim Wechsel des Weltstands springt)
-//! rr sweep   <export> --out ordner [--frames N] [--arc grad] [--zoom faktor] [--ramp schalter=a:b] [--orbit …]
 //! rr glide   <Stand> --to <Stand>[,<Stand>…] [--gap 2.5] [--mp4 datei] [--curve datei.csv]   Zeitraffer als Film und Kurve
-//! rr cover   <export> [--out deckung.png] [--aggregate 0..1]  Kronendeckung von oben
 //! rr steady  <export> --path name <name>=<ordner|mp4>… [--sections 0,5,9]
 //! rr locked  <befehl…>
 //! rr side    <links.png> <rechts.png> --out bild.jpg [--width 1600]
@@ -22,7 +18,6 @@
 //! Allgemein: `--shaders <ordner>` (Vorgabe: shaders/ des Checkouts bzw. `RR_SHADERS`).
 
 mod bench;
-mod cover;
 mod film;
 mod flicker;
 mod glide;
@@ -30,9 +25,6 @@ mod lock;
 mod path;
 mod side;
 mod steady;
-mod swap;
-mod sweep;
-mod view;
 
 use std::path::{Path, PathBuf};
 
@@ -147,8 +139,7 @@ impl Args {
 const USAGE: &str =
     "rr shot    <export> --out bild.png [--size BxH] [--set name=wert]... [--accumulate N] [--time S] [--timings] [--after <export>[,<export>...]]
            [--eye x,y,z --look x,y,z | --orbit x,z,abstand,yaw,pitch] [--mood nachmittag|abend|morgen|sturm|tag|gegenlicht|schauer]
-           [--look klar|natur|diorama] [--quality spiel|film] (auch bench, path, sweep; --mood, --look und --quality überall)
-rr view    <export> [--set name=wert]...
+           [--look klar|natur|diorama] [--quality spiel|film] (auch bench, path; --mood, --look und --quality überall)
 rr bench   <export> [--seconds N] [--warmup N] [--path name] [--window 1 [--vsync 1]] [--wall 1] [--sun von:bis] [--json datei]
 rr path    <export> [--path name|datei.json] [--out ordner] [--mp4 datei [--mp4-width B] [--crf N]] [--big 1] [--resolved datei.json] [--accumulate N]
 rr film    <export> --mood abend --list paths/film-abend.json --out ordner [--samples N] [--only name,...] [--stills 1] [--crf N]
@@ -157,10 +148,7 @@ rr steady  <export> --path name <name>=<ordner|mp4>... [--sections 0,5,9] [--eve
 rr locked  <befehl…>                    (fremden Befehl unter der gemeinsamen Sperre /tmp/rr-schwer.lock ausführen)
 rr foreign [pid]                        (Zahl laufender fremder Renderer, ohne Verwandte von pid)
     Fahrten (paths/*.json, `kamera` = stehende Kamera, auch mit --orbit): [--fps N] [--from s] [--to s]; path auch [--sun von:bis]
-rr swap    <folge> [--orbit ...] [--size BxH] [--max N] [--twin 1] [--cold 1] [--json datei] [--maps ordner]
-rr sweep   <export> --out ordner [--frames N] [--arc grad] [--zoom faktor] [--ramp schalter=a:b] [--orbit ...]
 rr glide   <Stand> --to <Stand>[,<Stand>...] [--gap S] [--fps N] [--mp4 datei] [--curve datei.csv] [--orbit ...]
-rr cover   <export> [--out deckung.png]
 rr side    <links.png> <rechts.png> --out bild.jpg [--width 1600]
 rr synth   <ordner> [--n 256]
 <export> = Export-Ordner oder `synth`; --shaders <ordner> überschreibt shaders/";
@@ -182,12 +170,8 @@ fn main() -> anyhow::Result<()> {
         "film" => film::run(&args),
         "flicker" => flicker::run(&args),
         "steady" => steady::run(&args),
-        "view" => view::run(&args),
         "bench" => bench::run(&args),
-        "swap" => swap::run(&args),
-        "sweep" => sweep::run(&args),
         "glide" => glide::run(&args),
-        "cover" => cover::run(&args),
         "side" => side::run(&args),
         "synth" => {
             let dir = args.positional.first().context("Zielordner fehlt")?;

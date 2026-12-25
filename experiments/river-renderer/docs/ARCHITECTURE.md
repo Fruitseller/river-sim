@@ -44,7 +44,7 @@ können:
   `shaders/common/*.wgsl`. Wer dort etwas ändert, hält die
   Änderung klein und additiv.
 - **Ein Schalter lebt nur in der Testphase.** Solange ein Verfahren erprobt wird, darf es im selben Build
-  abschaltbar sein (`--set name=0|1|wert`, im Viewer per Taste). Nach der Abnahme durch den Eigner geht der
+  abschaltbar sein (`--set name=0|1|wert`). Nach der Abnahme durch den Eigner geht der
   Schalter samt unterlegenem Zweig raus. Bleiben darf, was Gütestufen oder Stimmungen setzen, was ein
   Test an- oder abstellt, um etwas anderes getrennt zu prüfen (`channel_carve=0`), und was nur der Diagnose
   dient (`debug_view`). Ein Test, der nur den Schalter selbst prüft, ist kein Grund. Den Vergleich mit/ohne,

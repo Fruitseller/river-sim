@@ -1,5 +1,5 @@
 //! Kamera des Spiels: Orbit um einen Blickpunkt auf dem Gelände mit den Ansichten F1–F3, dazu der
-//! freie Flug aus `rr view` und der gemerkte Blick (F4).
+//! freie Flug und der gemerkte Blick (F4).
 //!
 //! F4 merkt den Blick, von anderswo führt es dorthin und dort wieder zurück. F2 und F3 suchen sich den
 //! größten Fluss jedes Mal neu, und nach 500 Jahren ist das oft ein anderer. Der gemerkte Blick steht

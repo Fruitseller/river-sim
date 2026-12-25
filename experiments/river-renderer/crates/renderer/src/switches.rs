@@ -1,6 +1,6 @@
-//! Feature-Schalter: Name → f32, im selben Build umschaltbar (`--set name=wert`,
-//! im Viewer per Taste). Jeder Pass deklariert seine Schalter als
-//! `pub const SWITCHES: &[Switch]`; `passes::SWITCHES` sammelt sie.
+//! Feature-Schalter: Name → f32, im selben Build umschaltbar (`--set name=wert`).
+//! Jeder Pass deklariert seine Schalter als `pub const SWITCHES: &[Switch]`;
+//! `passes::SWITCHES` sammelt sie.
 //!
 //! In WGSL heißt Schalter `foo_bar` → Konstante `SW_FOO_BAR` (virtuelle Datei
 //! `generated/switches.wgsl`, eingebunden von `common/frame.wgsl`), gelesen mit
@@ -88,18 +88,6 @@ impl Switches {
         self.get(name) != 0.0
     }
 
-    /// Schaltet Ein/Aus: 0 → Vorgabe (bzw. 1, wenn die Vorgabe 0 ist), sonst 0.
-    pub fn toggle(&mut self, k: usize) {
-        let d = self.decls[k].default;
-        self.values[k] = if self.values[k] != 0.0 {
-            0.0
-        } else if d != 0.0 {
-            d
-        } else {
-            1.0
-        };
-    }
-
     pub fn uniform(&self) -> [[f32; 4]; MAX_SWITCHES / 4] {
         let mut out = [[0.0; 4]; MAX_SWITCHES / 4];
         for (k, v) in self.values.iter().enumerate() {
@@ -130,14 +118,12 @@ mod tests {
     const B: &[Switch] = &[Switch { name: "exposure", default: 1.5, doc: "Belichtung" }];
 
     #[test]
-    fn set_get_toggle_and_uniform() {
+    fn set_get_and_uniform() {
         let mut s = Switches::new(&[A, B]);
         s.set_from_arg("exposure=2.5").unwrap();
         assert_eq!(s.get("exposure"), 2.5);
-        s.toggle(0);
+        s.set_from_arg("sun=0").unwrap();
         assert!(!s.on("sun"));
-        s.toggle(0);
-        assert_eq!(s.get("sun"), 1.0);
         assert_eq!(s.uniform()[0][1], 2.5);
         assert!(s.wgsl().contains("const SW_EXPOSURE: u32 = 1u;"));
         assert!(s.set_from_arg("sunn=0").unwrap_err().contains("bekannt: sun, exposure"));

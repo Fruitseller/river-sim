@@ -49,7 +49,7 @@ pub const SWITCHES: &[Switch] = &[
     Switch { name: "sun_radius", default: 0.35, doc: "Winkelradius der Sonne in Grad (physikalisch 0.267)" },
     Switch { name: "sun_glow", default: 1.0, doc: "Hof um die Sonnenscheibe (Stärke), 0 = aus" },
     Switch { name: "sun_penumbra", default: 1.0, doc: "Halbschatten über die Sonnenscheibe, 0 = harte Kante" },
-    Switch { name: "sun_res", default: 4096.0, doc: "Kantenlänge der Schattenhöhen (1024…8192), wirkt nach R" },
+    Switch { name: "sun_res", default: 4096.0, doc: "Kantenlänge der Schattenhöhen (1024…8192), gilt ab Start" },
     Switch { name: "air_haze", default: 0.08, doc: "Optische Dicke des Dunsts bei 550 nm (klar 0.05, dunstig 0.3)" },
     Switch {
         name: "camera_kelvin",
@@ -102,7 +102,7 @@ pub const SWITCHES: &[Switch] = &[
     Switch {
         name: "shower",
         default: 0.0,
-        doc: "Abziehender Schauer mit Sonnenfenster (Stärke), 0 = aus; Einschalten wirkt nach R",
+        doc: "Abziehender Schauer mit Sonnenfenster (Stärke), 0 = aus; Einschalten geht nur beim Start",
     },
     Switch { name: "shower_t", default: -1.0, doc: "Stand des Schauers 0…1, -1 = aus der Bildzeit" },
     Switch { name: "shower_start", default: 0.0, doc: "Bildzeit, zu der der Schauer bei 0 steht (s)" },
@@ -123,7 +123,7 @@ pub const SWITCHES: &[Switch] = &[
     Switch { name: "light_budget", default: 4.0, doc: "Indirektes Licht je Bild (rund ms), 0 = alles in einem Bild" },
     Switch { name: "crown_self", default: 1.0, doc: "Selbstverschattung im Laub (Faktor)" },
     Switch { name: "tree_shadow", default: 1.0, doc: "Schattenkarte der Bäume im Bildausschnitt, 0 = nur Kronenfeld" },
-    Switch { name: "tree_shadow_res", default: 3072.0, doc: "Kantenlänge der Baum-Schattenkarte, wirkt nach R" },
+    Switch { name: "tree_shadow_res", default: 3072.0, doc: "Kantenlänge der Baum-Schattenkarte, gilt ab Start" },
     Switch { name: "white_world", default: 0.0, doc: "Albedo überall = Wert (z. B. 0.4): nur das Licht beurteilen" },
 ];
 

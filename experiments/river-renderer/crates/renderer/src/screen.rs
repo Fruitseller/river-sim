@@ -3,7 +3,7 @@
 use crate::Gpu;
 use crate::shown::Shown;
 
-/// Fensterfläche samt Konfiguration (`rr view`, `rr bench --window 1`, Spiel).
+/// Fensterfläche samt Konfiguration (`rr bench --window 1`, Spiel).
 pub struct Screen {
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,

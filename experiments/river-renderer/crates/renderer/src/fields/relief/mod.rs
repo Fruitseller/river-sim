@@ -63,7 +63,7 @@ pub const SWITCHES: &[Switch] = &[
         default: 1.0,
         doc: "Nach einem Strich backt das Relief dort sofort den Fels des neuen Bodens (0 = erst mit dem nächsten Stand)",
     },
-    Switch { name: "relief_res", default: 2048.0, doc: "Fensterkante der Relief-Stufen in Texeln, wirkt nach R" },
+    Switch { name: "relief_res", default: 2048.0, doc: "Fensterkante der Relief-Stufen in Texeln, gilt ab Start" },
     Switch { name: "relief_levels", default: 4.0, doc: "Relief-Stufen um die Kamera über der Weltstufe (0…4)" },
     Switch {
         name: "relief_budget",

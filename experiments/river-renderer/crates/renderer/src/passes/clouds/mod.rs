@@ -16,11 +16,7 @@ use crate::targets::{HDR_FORMAT, Targets};
 pub const SWITCHES: &[Switch] = &[
     // Volle Auflösung kostete im Marsch 16 ms, halbe 1,9 / 5,1 / 3,2 (nah / tal / diorama; M4 Max,
     // 3456×2104, 2026-12-21, zeitweise unter Fremdlast).
-    Switch {
-        name: "cloud_quality",
-        default: 0.0,
-        doc: "Wolken: 0 halbe Auflösung, 1 volle, wirkt beim Start und nach R",
-    },
+    Switch { name: "cloud_quality", default: 0.0, doc: "Wolken: 0 halbe Auflösung, 1 volle, gilt ab Start" },
     Switch { name: "cloud_steps", default: 0.7, doc: "Schrittdichte des Wolken-Marschs (Film: 2), 0.5…4" },
     Switch { name: "cloud_temporal", default: 1.0, doc: "Wolken in halber Auflösung über vier Bilder schärfen" },
 ];
