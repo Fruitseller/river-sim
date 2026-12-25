@@ -478,7 +478,7 @@ fn median(mut v: Vec<f32>) -> Option<f32> {
 /// `f(0..count)` auf allen Plätzen (`crew::share`), Ergebnis in Reihenfolge: hängt nicht von der
 /// Aufteilung ab. Wer fertig ist, holt sich den nächsten Block: Bänke füllen nur einen
 /// kleinen Teil des Rasters, feste Anteile ließen die meisten Kerne warten.
-fn par_map<T: Send>(count: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
+pub(crate) fn par_map<T: Send>(count: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
     let block = count.div_ceil(16 * crate::crew::seats()).max(1);
     let mut out: Vec<T> = Vec::with_capacity(count);
     // Jeder schreibt gleich an seinen Platz: aus Stücken zusammengesetzt kostete das Kopieren auf

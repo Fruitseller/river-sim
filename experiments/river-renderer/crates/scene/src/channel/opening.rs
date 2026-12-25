@@ -8,10 +8,13 @@
 //! neue Stand. Wohin ein Lauf wandert (`drift.rs`), steht daneben in einem eigenen Feld: Der Shader rechnet
 //! beide Uhren und mischt erst sie. In einem Feld stellte die Naht dazwischen Nadeln ins Gelände.
 
+use std::ops::Range;
+
 use super::drift::{self, Before, Move};
-use super::raster::half_bits;
+use super::raster::{by_strips, half_bits, parallel};
 use super::station::Station;
 use super::{Input, lerp, smoothstep};
+use crate::floodplain::par_map;
 
 /// So lange (Anteil des Übergangs) öffnet sich ein Querschnitt an einem Punkt.
 pub const DURATION: f32 = 0.35;
@@ -39,7 +42,7 @@ const NARROW: f32 = 0.4;
 /// Kleinere Läufe (Zellen Einzugsgebiet) öffnen kein Bett.
 const FLOW: [f32; 2] = [300.0, 900.0];
 
-/// Kante (Zellen) der Kacheln, nach denen `field` ruhige Gegenden auslässt.
+/// Kante (Zellen) der Kacheln, nach denen `field` ruhige Gegenden auslässt. Je Kachelzeile rechnet ein Faden.
 const TILE: usize = 16;
 
 /// Kantenlänge des Felds je Sim-Zelle.
@@ -66,6 +69,13 @@ struct Fresh {
     rill: bool,
 }
 
+impl Fresh {
+    /// So weit (Zellen) um ihn nimmt ihn ein Texel auf.
+    fn reach(&self) -> f32 {
+        self.half + if self.rill { RILL } else { REACH }
+    }
+}
+
 /// Was ein Texel sammelt: Beginn, Gewicht des neuen Betts samt Umland, samt Böschung, nur seiner Rinne,
 /// Gewicht eines verlassenen Betts samt Umland, nur seines Wassers, Gewicht eines, aus dem auch kein Lauf
 /// herausgewandert ist, Gewicht eines Laufs, der an seinem Ort bleibt, dasselbe weit auslaufend, Wasser eines
@@ -85,6 +95,121 @@ struct Texel {
     shuts: [f32; 2],
 }
 
+impl Texel {
+    /// Von nichts berührt.
+    const BARE: Texel = Texel {
+        start: 1.0 - DURATION,
+        opens: 0.0,
+        bed: 0.0,
+        rill: 0.0,
+        closes: 0.0,
+        water: 0.0,
+        lone: 0.0,
+        stays: 0.0,
+        around: 0.0,
+        left: 0.0,
+        shuts: [0.0; 2],
+    };
+
+    /// Nimmt einen Stützpunkt einer neuen Strecke auf, `d` Zellen neben ihm.
+    fn open(&mut self, f: &Fresh, d: f32) {
+        let beside = (d - f.half).max(0.0);
+        let bank = BANK * (d / f.half).min(1.0).powi(2);
+        // Bis zum Rand der Reichweite holt jeder Punkt den spätesten Beginn ein: Dort zählt
+        // der Stützpunkt nicht mehr, und das Feld bleibt stetig.
+        let start = f.start + bank;
+        let late = start + (1.0 - DURATION - start).max(0.0) * smoothstep(0.0, REACH, beside);
+        self.start = self.start.min(late);
+        let core = if f.rill { RILL } else { CORE };
+        self.rill = self.rill.max(f.weight * (1.0 - smoothstep(-0.3 * f.half, core, d - f.half)));
+        if !f.rill {
+            self.opens = self.opens.max(f.weight * (1.0 - smoothstep(FADE, REACH, beside)));
+            self.bed = self.bed.max(f.weight * (1.0 - smoothstep(0.0, FADE, beside)));
+        }
+    }
+
+    /// Dasselbe mit einem Stützpunkt eines verlassenen Betts, `half` (Zellen) seine halbe Breite, dahinter Gewicht,
+    /// dasselbe nur ohne wandernden und ohne jeden Lauf daneben, Beginn.
+    fn close(&mut self, half: f32, [w, lone, left, shuts]: [f32; 4], d: f32) {
+        let near = w * (1.0 - smoothstep(1.0, REACH, d - half));
+        self.closes = self.closes.max(near);
+        self.shuts = [self.shuts[0] + near * shuts, self.shuts[1] + near];
+        self.water = self.water.max(w * (1.0 - smoothstep(0.0, 2.0, d - half)));
+        self.lone = self.lone.max(lone * (1.0 - smoothstep(1.0, FADE, d - half)));
+        self.left = self.left.max(left * (1.0 - smoothstep(0.0, 2.0, d - half)));
+    }
+
+    /// Dasselbe mit einem Stützpunkt eines Laufs, der mit dem Gewicht `w` an seinem Ort bleibt.
+    fn stay(&mut self, half: f32, w: f32, d: f32) {
+        self.stays = self.stays.max(w * (1.0 - smoothstep(0.0, 2.5, d - half)));
+        self.around = self.around.max(w * (1.0 - smoothstep(0.0, FADE, d - half)));
+    }
+
+    /// Hier öffnet oder schließt sich etwas.
+    fn changes(&self) -> bool {
+        self.opens.max(self.rill).max(self.closes) > 0.0
+    }
+
+    /// Was von ihm in `Opening` steht, wenn er alles gesammelt hat; `k`: seine Nummer im ganzen Feld.
+    fn clock(mut self, input: &Input, before: &Wet, drift: &[[f32; 5]], k: usize) -> ([u16; 2], [u16; 4]) {
+        let size = input.n * FINE;
+        let calm = ([0.0, 1.0].map(half_bits), [0; 4]);
+        let [i, j] = [k % size, k / size].map(|t| (t as f32 + 0.5) / FINE as f32 - 0.5);
+        let [x, z, arrives, inner, leaves] = drift::sample(drift, input.n, i, j);
+        if !self.changes() && [x, z] == [0.0; 2] {
+            return calm;
+        }
+        // Eine Uhr je Ort: Wohin ein Lauf wandert, zöge das neue Bett eines Zubringers ihn sonst
+        // auseinander. Vor dessen neuem Ufer öffnet es sich wie jedes andere, dahinter nur seine
+        // Rinne durch das stehende Land, damit er unterwegs nicht abreißt.
+        let moved = smoothstep(0.0, 0.25, x.hypot(z));
+        let beyond = 1.0 - moved * (1.0 - smoothstep(1.0, 1.4, arrives));
+        let meets = smoothstep(0.4, 0.8, inner).max(smoothstep(0.7, 0.95, arrives));
+        // Wo vorher Land lag, trägt kein altes Wasser die neue Rinne: Sie geht nach ihrer eigenen Uhr auf, auch auf
+        // dem Weg eines wandernden Laufs. Sonst bliebe ein Arm, über den er nur hinwegzieht, bis zuletzt zu. In dessen
+        // neuem Bett nicht: Dort ist sie offen, ehe das Ufer kommt, sonst stünde altes Land im Fluss.
+        let ashore = if self.rill > 0.0 { smoothstep(0.0, 1.0, before.smooth_distance([i, j])) } else { 0.0 };
+        let dry = ashore * (1.0 - smoothstep(0.4, 0.8, inner));
+        // Wo der wandernde Fluss vorher wie nachher fließt, ist die Rinne längst nass. Mit eigener Uhr eilte ihr Spiegel
+        // seinem voraus, und an ihrem Rand stürzte er wie an einem Wehr.
+        self.rill *= 1.0 - moved * (1.0 - ashore) * smoothstep(0.8, 1.0, leaves);
+        // Im alten Wasser steht die Rinne offen, bis das Ufer sie erreicht: Danach zeigt sie das neue Hauptbett.
+        let due = lerp(1.0 - moved * (1.0 - arrives.clamp(0.05, 1.0)), 1.0, self.rill * dry);
+        let start = self.start.min((1.0 - DURATION) * due);
+        let takes = DURATION.min(due - start);
+        // Ein Anschluss, den kein Lauf mitnimmt, bleibt auch neben einem wandernden Lauf offen, bis der neue
+        // Weg trägt. Nur wohin dessen Ufer noch kommt, gilt dessen Uhr: Bis dahin steht dort ohnehin das Alte.
+        let swept = moved * smoothstep(0.0, 0.1, arrives) * (1.0 - smoothstep(1.0, 1.4, arrives));
+        let shuts = (self.closes * beyond).max(self.lone * (1.0 - swept));
+        // Wo beides zusammentrifft, geht die neue Rinne vor. Ihre Böschung weicht dem alten Wasser, ihr Umland auch
+        // dessen Umland, sonst verlandete das alte Bett, ehe das neue offen ist.
+        let new = (self.opens * beyond * (1.0 - shuts))
+            .max(self.bed * beyond * (1.0 - self.water.min(shuts)))
+            .max(self.rill * beyond.max(moved * meets).max(dry));
+        let old = shuts * (1.0 - new);
+        let share = if new + old > 0.0 { new / (new + old) } else { 1.0 };
+        // Wo ein Lauf bleibt, gilt in seinem Wasser die Uhr aller. Nur eine neue Rinne, die in ihn mündet, geht vor. Liegt
+        // er im alten Bett, läuft seine Uhr weit in dessen Verlanden aus. In einen verlassenen Arm, der neben ihm
+        // abzweigt, reicht sie nicht: Der verlandete sonst an seinem Anfang zuerst.
+        let stays = self.stays * (1.0 - self.rill);
+        let w = new * (1.0 - stays) + old * (1.0 - stays.max(self.around * (1.0 - self.left) * (1.0 - self.rill)));
+        let late = if self.shuts[1] > 0.0 { self.shuts[0] / self.shuts[1] } else { CLOSES };
+        let (start, takes) = (lerp(late, start, share), lerp(DURATION, takes, share));
+        // Wo ein Bett aufgeht, rutscht nichts. In der Rinne bleibt der Versatz: An ihrem Saum stünde sonst
+        // ein Grat im Hauptfluss.
+        let slides = 1.0 - smoothstep(0.0, 0.15, (self.opens * beyond).max(shuts));
+        // Unmerklich wenig Versatz ist keiner: Wo auch kein Bett aufgeht, spart sich der Shader alles Weitere.
+        let seen = smoothstep(0.5 * drift::LEAST, 1.5 * drift::LEAST, x.hypot(z));
+        let bed = [w * start, 1.0 - w * (1.0 - takes)].map(half_bits);
+        if seen == 0.0 && bed == calm.0 {
+            return calm;
+        }
+        // `+ 0.0` macht aus −0 eine 0: Das Feld ruht dort Bit für Bit.
+        let [x, z] = [x, z].map(|v| v * slides * seen + 0.0);
+        (bed, [x, z, arrives.max(TOUCHED), leaves].map(half_bits))
+    }
+}
+
 /// Beide Felder je Texel (Halbfloat-Bits) auf `size`² über dem Sim-Raster, leer ohne Übergang.
 #[derive(Default)]
 pub struct Opening {
@@ -100,45 +225,10 @@ pub struct Opening {
 /// Lauf wandert. Wandernde Läufe öffnen kein Bett.
 pub(super) fn field(input: &Input, before: &Wet, old: &Before, now: &[Vec<Station>], moves: &[Vec<Move>]) -> Opening {
     let drift = drift::field(input, now, moves);
-    let fresh: Vec<Fresh> =
-        now.iter().zip(moves).flat_map(|(run, moves)| stretches(input, before, old, &drift, run, moves)).collect();
+    let fresh = par_map(now.len(), |r| stretches(input, before, old, &drift, &now[r], &moves[r]));
+    let fresh: Vec<Fresh> = fresh.into_iter().flatten().collect();
     if fresh.is_empty() && drift.is_empty() {
         return Opening::default();
-    }
-    let size = input.n * FINE;
-    let mut at = vec![
-        Texel {
-            start: 1.0 - DURATION,
-            opens: 0.0,
-            bed: 0.0,
-            rill: 0.0,
-            closes: 0.0,
-            water: 0.0,
-            lone: 0.0,
-            stays: 0.0,
-            around: 0.0,
-            left: 0.0,
-            shuts: [0.0; 2],
-        };
-        size * size
-    ];
-    for f in &fresh {
-        for (k, d) in around(input.n, FINE, f.pos, f.half + if f.rill { RILL } else { REACH }) {
-            let t = &mut at[k];
-            let beside = (d - f.half).max(0.0);
-            let bank = BANK * (d / f.half).min(1.0).powi(2);
-            // Bis zum Rand der Reichweite holt jeder Punkt den spätesten Beginn ein: Dort zählt
-            // der Stützpunkt nicht mehr, und das Feld bleibt stetig.
-            let start = f.start + bank;
-            let late = start + (1.0 - DURATION - start).max(0.0) * smoothstep(0.0, REACH, beside);
-            t.start = t.start.min(late);
-            t.rill =
-                t.rill.max(f.weight * (1.0 - smoothstep(-0.3 * f.half, if f.rill { RILL } else { CORE }, d - f.half)));
-            if !f.rill {
-                t.opens = t.opens.max(f.weight * (1.0 - smoothstep(FADE, REACH, beside)));
-                t.bed = t.bed.max(f.weight * (1.0 - smoothstep(0.0, FADE, beside)));
-            }
-        }
     }
     let runs = Before::new(input, now.iter().map(|r| &r[..]));
     // Woher die wandernden Läufe kommen, nur ihre Mitte: Das Bett, das stehen bleibt, überlappt den Anfang des
@@ -153,29 +243,50 @@ pub(super) fn field(input: &Input, before: &Wet, old: &Before, now: &[Vec<Statio
             * smoothstep(APART[0], APART[1], runs.beside(s)[1] / input.cell)
             * smoothstep(FLOW[0], FLOW[1], s.discharge)
     };
-    for (s, w, shuts) in old.lines().iter().flat_map(|line| shutting(line, leaves)) {
-        let c = [0, 1].map(|c| (s.pos[c] - input.origin[c]) / input.cell);
-        let half = s.half[0].max(s.half[1]) / input.cell;
-        let lone = w * smoothstep(APART[0], APART[1], sources.beside(s)[0] / input.cell);
-        let left = w * smoothstep(0.0, 1.0, runs.near(s, 0.0)[1] / input.cell);
-        for (k, d) in around(input.n, FINE, c, half + REACH) {
-            let near = w * (1.0 - smoothstep(1.0, REACH, d - half));
-            at[k].closes = at[k].closes.max(near);
-            at[k].shuts = [at[k].shuts[0] + near * shuts, at[k].shuts[1] + near];
-            at[k].water = at[k].water.max(w * (1.0 - smoothstep(0.0, 2.0, d - half)));
-            at[k].lone = at[k].lone.max(lone * (1.0 - smoothstep(1.0, FADE, d - half)));
-            at[k].left = at[k].left.max(left * (1.0 - smoothstep(0.0, 2.0, d - half)));
-        }
-    }
-    // Kacheln, in denen sich etwas öffnet oder schließt. Die meisten Läufe der Welt liegen in keiner.
+    // Ort und halbe Breite (Zellen), Gewicht, dasselbe nur ohne wandernden und ohne jeden Lauf daneben, Beginn.
+    let closing = par_map(old.lines().len(), |line| {
+        let stamps = shutting(&old.lines()[line], leaves).into_iter().map(|(s, w, shuts)| {
+            let c = [0, 1].map(|c| (s.pos[c] - input.origin[c]) / input.cell);
+            let half = s.half[0].max(s.half[1]) / input.cell;
+            let lone = w * smoothstep(APART[0], APART[1], sources.beside(s)[0] / input.cell);
+            let left = w * smoothstep(0.0, 1.0, runs.near(s, 0.0)[1] / input.cell);
+            (c, half, [w, lone, left, shuts])
+        });
+        stamps.collect::<Vec<_>>()
+    })
+    .concat();
+    let size = input.n * FINE;
     let tiles = input.n.div_ceil(TILE);
+    // Texelzeilen einer Kachelzeile; die letzte kann kürzer sein.
+    let rows = |strip: usize| strip * TILE * FINE..((strip + 1) * TILE * FINE).min(size);
+    // Je Kachelzeile ihre Texel und die Kacheln, in denen sich etwas öffnet oder schließt. Die meisten Läufe der Welt
+    // liegen in keiner.
+    let (at, busy): (Vec<Vec<Texel>>, Vec<Vec<bool>>) = par_map(tiles, |strip| {
+        let rows = rows(strip);
+        let mut at = vec![Texel::BARE; rows.len() * size];
+        for f in &fresh {
+            for (k, d) in around(input.n, FINE, &rows, f.pos, f.reach()) {
+                at[k].open(f, d);
+            }
+        }
+        for &(c, half, closing) in &closing {
+            for (k, d) in around(input.n, FINE, &rows, c, half + REACH) {
+                at[k].close(half, closing, d);
+            }
+        }
+        let mut busy = vec![false; tiles];
+        for (k, _) in at.iter().enumerate().filter(|(_, t)| t.changes()) {
+            busy[k % size / FINE / TILE] = true;
+        }
+        (at, busy)
+    })
+    .into_iter()
+    .unzip();
+    let busy = busy.concat();
     let tile = |c: [f32; 2]| c.map(|v| (v.max(0.0) as usize / TILE).min(tiles - 1));
-    let mut busy = vec![false; tiles * tiles];
-    for (k, _) in at.iter().enumerate().filter(|(_, t)| t.opens.max(t.rill).max(t.closes) > 0.0) {
-        busy[k / size / FINE / TILE * tiles + k % size / FINE / TILE] = true;
-    }
     // Ein Lauf, der an seinem Ort bleibt, ist an beiden Enden nass: Zwischen ihnen hält ihn die gemeinsame Uhr nass,
     // die eines Betts daneben senkte seinen Spiegel vor seinem Boden.
+    let mut staying = Vec::new();
     for (s, m) in now.iter().zip(moves).flat_map(|(run, moves)| run.iter().zip(moves)) {
         let w = m.1 * drift::stands(m.0);
         let c = [0, 1].map(|c| (s.pos[c] - input.origin[c]) / input.cell);
@@ -183,70 +294,28 @@ pub(super) fn field(input: &Input, before: &Wet, old: &Before, now: &[Vec<Statio
         let [[i0, j0], [i1, j1]] = [-1.0, 1.0].map(|side| tile(c.map(|v| v + side * (half + FADE))));
         let near = || (j0..=j1).any(|j| (i0..=i1).any(|i| busy[j * tiles + i]));
         if w > 0.0 && s.speed > 0.0 && near() {
-            for (k, d) in around(input.n, FINE, c, half + FADE) {
-                at[k].stays = at[k].stays.max(w * (1.0 - smoothstep(0.0, 2.5, d - half)));
-                at[k].around = at[k].around.max(w * (1.0 - smoothstep(0.0, FADE, d - half)));
-            }
+            staying.push((c, half, w));
         }
     }
-    let calm = ([0.0, 1.0].map(half_bits), [0; 4]);
-    let bits = |(k, mut t): (usize, Texel)| {
-        let [i, j] = [k % size, k / size].map(|t| (t as f32 + 0.5) / FINE as f32 - 0.5);
-        let [x, z, arrives, inner, leaves] = drift::sample(&drift, input.n, i, j);
-        if t.opens.max(t.rill).max(t.closes) == 0.0 && [x, z] == [0.0; 2] {
-            return calm;
-        }
-        // Eine Uhr je Ort: Wohin ein Lauf wandert, zöge das neue Bett eines Zubringers ihn sonst
-        // auseinander. Vor dessen neuem Ufer öffnet es sich wie jedes andere, dahinter nur seine
-        // Rinne durch das stehende Land, damit er unterwegs nicht abreißt.
-        let moved = smoothstep(0.0, 0.25, x.hypot(z));
-        let beyond = 1.0 - moved * (1.0 - smoothstep(1.0, 1.4, arrives));
-        let meets = smoothstep(0.4, 0.8, inner).max(smoothstep(0.7, 0.95, arrives));
-        // Wo vorher Land lag, trägt kein altes Wasser die neue Rinne: Sie geht nach ihrer eigenen Uhr auf, auch auf
-        // dem Weg eines wandernden Laufs. Sonst bliebe ein Arm, über den er nur hinwegzieht, bis zuletzt zu. In dessen
-        // neuem Bett nicht: Dort ist sie offen, ehe das Ufer kommt, sonst stünde altes Land im Fluss.
-        let ashore = if t.rill > 0.0 { smoothstep(0.0, 1.0, before.smooth_distance([i, j])) } else { 0.0 };
-        let dry = ashore * (1.0 - smoothstep(0.4, 0.8, inner));
-        // Wo der wandernde Fluss vorher wie nachher fließt, ist die Rinne längst nass. Mit eigener Uhr eilte ihr Spiegel
-        // seinem voraus, und an ihrem Rand stürzte er wie an einem Wehr.
-        t.rill *= 1.0 - moved * (1.0 - ashore) * smoothstep(0.8, 1.0, leaves);
-        // Im alten Wasser steht die Rinne offen, bis das Ufer sie erreicht: Danach zeigt sie das neue Hauptbett.
-        let due = lerp(1.0 - moved * (1.0 - arrives.clamp(0.05, 1.0)), 1.0, t.rill * dry);
-        let start = t.start.min((1.0 - DURATION) * due);
-        let takes = DURATION.min(due - start);
-        // Ein Anschluss, den kein Lauf mitnimmt, bleibt auch neben einem wandernden Lauf offen, bis der neue
-        // Weg trägt. Nur wohin dessen Ufer noch kommt, gilt dessen Uhr: Bis dahin steht dort ohnehin das Alte.
-        let swept = moved * smoothstep(0.0, 0.1, arrives) * (1.0 - smoothstep(1.0, 1.4, arrives));
-        let shuts = (t.closes * beyond).max(t.lone * (1.0 - swept));
-        // Wo beides zusammentrifft, geht die neue Rinne vor. Ihre Böschung weicht dem alten Wasser, ihr Umland auch
-        // dessen Umland, sonst verlandete das alte Bett, ehe das neue offen ist.
-        let new = (t.opens * beyond * (1.0 - shuts))
-            .max(t.bed * beyond * (1.0 - t.water.min(shuts)))
-            .max(t.rill * beyond.max(moved * meets).max(dry));
-        let old = shuts * (1.0 - new);
-        let share = if new + old > 0.0 { new / (new + old) } else { 1.0 };
-        // Wo ein Lauf bleibt, gilt in seinem Wasser die Uhr aller. Nur eine neue Rinne, die in ihn mündet, geht vor. Liegt
-        // er im alten Bett, läuft seine Uhr weit in dessen Verlanden aus. In einen verlassenen Arm, der neben ihm
-        // abzweigt, reicht sie nicht: Der verlandete sonst an seinem Anfang zuerst.
-        let stays = t.stays * (1.0 - t.rill);
-        let w = new * (1.0 - stays) + old * (1.0 - stays.max(t.around * (1.0 - t.left) * (1.0 - t.rill)));
-        let late = if t.shuts[1] > 0.0 { t.shuts[0] / t.shuts[1] } else { CLOSES };
-        let (start, takes) = (lerp(late, start, share), lerp(DURATION, takes, share));
-        // Wo ein Bett aufgeht, rutscht nichts. In der Rinne bleibt der Versatz: An ihrem Saum stünde sonst
-        // ein Grat im Hauptfluss.
-        let slides = 1.0 - smoothstep(0.0, 0.15, (t.opens * beyond).max(shuts));
-        // Unmerklich wenig Versatz ist keiner: Wo auch kein Bett aufgeht, spart sich der Shader alles Weitere.
-        let seen = smoothstep(0.5 * drift::LEAST, 1.5 * drift::LEAST, x.hypot(z));
-        let bed = [w * start, 1.0 - w * (1.0 - takes)].map(half_bits);
-        if seen == 0.0 && bed == calm.0 {
-            return calm;
-        }
-        // `+ 0.0` macht aus −0 eine 0: Das Feld ruht dort Bit für Bit.
-        let [x, z] = [x, z].map(|v| v * slides * seen + 0.0);
-        (bed, [x, z, arrives.max(TOUCHED), leaves].map(half_bits))
-    };
-    let (beds, drift) = at.into_iter().enumerate().map(bits).unzip();
-    Opening { size, beds, drift }
+    let (mut beds, mut slides) = (vec![[0; 2]; size * size], vec![[0; 4]; size * size]);
+    let wide = TILE * FINE * size;
+    let strips: Vec<_> = at.into_iter().zip(beds.chunks_mut(wide).zip(slides.chunks_mut(wide))).enumerate().collect();
+    parallel(
+        strips,
+        || (),
+        |_, (strip, (mut at, (beds, slides)))| {
+            let rows = rows(strip);
+            for &(c, half, w) in &staying {
+                for (k, d) in around(input.n, FINE, &rows, c, half + FADE) {
+                    at[k].stay(half, w, d);
+                }
+            }
+            for (k, (t, (bed, slide))) in at.into_iter().zip(beds.iter_mut().zip(slides)).enumerate() {
+                (*bed, *slide) = t.clock(input, before, &drift, rows.start * size + k);
+            }
+        },
+    );
+    Opening { size, beds, drift: slides }
 }
 
 /// Stützpunkte eines alten Laufs, die `leaves` verlässt, mit diesem Gewicht und dem Beginn, ab dem ihr Bett zugeht:
@@ -338,14 +407,17 @@ const NEAR: f32 = 3.0;
 
 impl Wet {
     pub fn new<'a>(input: &Input, runs: impl Iterator<Item = &'a [Station]>) -> Wet {
+        let cells = |s: &Station| [0, 1].map(|c| (s.pos[c] - input.origin[c]) / input.cell);
+        let wet = runs.flatten().filter(|s| s.speed > 0.0);
+        let wet: Vec<_> = wet.map(|s| (cells(s), s.half[0].max(s.half[1]) / input.cell)).collect();
         let mut beside = vec![NEAR; input.n * input.n];
-        for s in runs.flatten().filter(|s| s.speed > 0.0) {
-            let c = [0, 1].map(|c| (s.pos[c] - input.origin[c]) / input.cell);
-            let half = s.half[0].max(s.half[1]) / input.cell;
-            for (k, d) in around(input.n, 1, c, half + NEAR) {
-                beside[k] = beside[k].min((d - half).max(0.0));
+        by_strips(&mut beside, input.n, |rows, strip| {
+            for &(c, half) in &wet {
+                for (k, d) in around(input.n, 1, &rows, c, half + NEAR) {
+                    strip[k] = strip[k].min((d - half).max(0.0));
+                }
             }
-        }
+        });
         Wet { n: input.n, beside }
     }
 
@@ -365,8 +437,9 @@ impl Wet {
     }
 }
 
-/// Texel (`fine` je Zelle) im Umkreis `r` (Zellen) um `c` mit ihrem Abstand.
-fn around(n: usize, fine: usize, c: [f32; 2], r: f32) -> impl Iterator<Item = (usize, f32)> {
+/// Texel (`fine` je Zelle) in `rows` im Umkreis `r` (Zellen) um `c` mit ihrem Abstand, gezählt ab der ersten dieser
+/// Zeilen.
+fn around(n: usize, fine: usize, rows: &Range<usize>, c: [f32; 2], r: f32) -> impl Iterator<Item = (usize, f32)> {
     let size = n * fine;
     // Texelmitten decken dieselbe Fläche wie die Zellen (`sim_uv`).
     let cell = move |t: usize| (t as f32 + 0.5) / fine as f32 - 0.5;
@@ -374,10 +447,12 @@ fn around(n: usize, fine: usize, c: [f32; 2], r: f32) -> impl Iterator<Item = (u
         let t = |v: f32| ((v + 0.5) * fine as f32 - 0.5).clamp(0.0, size as f32 - 1.0);
         t(v - r).ceil() as usize..=t(v + r) as usize
     };
-    range(c[1]).flat_map(move |j| {
+    let (from, to) = range(c[1]).into_inner();
+    let first = rows.start;
+    (from.max(first)..(to + 1).min(rows.end)).flat_map(move |j| {
         range(c[0]).filter_map(move |i| {
             let d = (cell(i) - c[0]).hypot(cell(j) - c[1]);
-            (d <= r).then_some((j * size + i, d))
+            (d <= r).then_some(((j - first) * size + i, d))
         })
     })
 }
@@ -388,16 +463,20 @@ mod tests {
     use super::*;
 
     fn input() -> Input {
-        let flat = vec![0.0; 128 * 128];
+        sized(128)
+    }
+
+    fn sized(n: usize) -> Input {
+        let flat = vec![0.0; n * n];
         Input {
-            n: 128,
+            n,
             cell: 0.16,
             origin: [0.0; 2],
             sea: -1.0,
             h: flat.clone(),
             filled: flat.clone(),
             ice: flat,
-            floodplain: vec![false; 128 * 128],
+            floodplain: vec![false; n * n],
             area: Vec::new(),
             receiver: Vec::new(),
             disturb: Vec::new(),
@@ -457,6 +536,110 @@ mod tests {
         // Weit weg und im alten Lauf der gewöhnliche Gang.
         assert_eq!(at(75.0, 90.0, 0.3), 0.3);
         assert_eq!(at(20.0, 40.0, 0.3), 0.3);
+    }
+
+    /// `around` ohne dessen Grenzen: Jeder Texel in Reichweite zählt, dazu eine Zelle Rand, falls dort einer fehlt.
+    fn every(n: usize, fine: usize, c: [f32; 2], r: f32) -> impl Iterator<Item = (usize, f32)> {
+        let size = n * fine;
+        let cell = move |t: usize| (t as f32 + 0.5) / fine as f32 - 0.5;
+        let near = move |j: &usize| (cell(*j) - c[1]).abs() <= r + 1.0;
+        (0..size).filter(near).flat_map(move |j| (0..size).map(move |i| (j, i))).filter_map(move |(j, i)| {
+            let d = (cell(i) - c[0]).hypot(cell(j) - c[1]);
+            (d <= r).then_some((j * size + i, d))
+        })
+    }
+
+    /// `field`, wie es ein Faden der Reihe nach über das ganze Raster sammelt. Den Versatz prüft `drift.rs` für sich.
+    fn serial(input: &Input, before: &Wet, old: &Before, now: &[Vec<Station>], moves: &[Vec<Move>]) -> Opening {
+        let drift = drift::field(input, now, moves);
+        let size = input.n * FINE;
+        let mut at = vec![Texel::BARE; size * size];
+        for f in now.iter().zip(moves).flat_map(|(run, moves)| stretches(input, before, old, &drift, run, moves)) {
+            for (k, d) in every(input.n, FINE, f.pos, f.reach()) {
+                at[k].open(&f, d);
+            }
+        }
+        let place = |s: &Station| {
+            let c = [0, 1].map(|c| (s.pos[c] - input.origin[c]) / input.cell);
+            (c, s.half[0].max(s.half[1]) / input.cell)
+        };
+        let runs = Before::new(input, now.iter().map(|r| &r[..]));
+        let sources: Vec<Station> = (now.iter().zip(moves))
+            .flat_map(|(run, moves)| run.iter().zip(moves).filter(|(_, m)| m.1 > 0.98))
+            .map(|(s, m)| Station { pos: [0, 1].map(|c| s.pos[c] - m.0[c]), ..*s })
+            .collect();
+        let sources = Before::new(input, std::iter::once(&sources[..]));
+        let leaves = |s: &Station| {
+            s.open
+                * smoothstep(APART[0], APART[1], runs.beside(s)[1] / input.cell)
+                * smoothstep(FLOW[0], FLOW[1], s.discharge)
+        };
+        for (s, w, shuts) in old.lines().iter().flat_map(|line| shutting(line, leaves)) {
+            let (c, half) = place(s);
+            let lone = w * smoothstep(APART[0], APART[1], sources.beside(s)[0] / input.cell);
+            let left = w * smoothstep(0.0, 1.0, runs.near(s, 0.0)[1] / input.cell);
+            for (k, d) in every(input.n, FINE, c, half + REACH) {
+                at[k].close(half, [w, lone, left, shuts], d);
+            }
+        }
+        let tiles = input.n.div_ceil(TILE);
+        let mut busy = vec![false; tiles * tiles];
+        for (k, _) in at.iter().enumerate().filter(|(_, t)| t.changes()) {
+            busy[k / size / FINE / TILE * tiles + k % size / FINE / TILE] = true;
+        }
+        let tile = |c: [f32; 2]| c.map(|v| (v.max(0.0) as usize / TILE).min(tiles - 1));
+        for (s, m) in now.iter().zip(moves).flat_map(|(run, moves)| run.iter().zip(moves)) {
+            let (w, (c, half)) = (m.1 * drift::stands(m.0), place(s));
+            let [[i0, j0], [i1, j1]] = [-1.0, 1.0].map(|side| tile(c.map(|v| v + side * (half + FADE))));
+            let near = || (j0..=j1).any(|j| (i0..=i1).any(|i| busy[j * tiles + i]));
+            if w > 0.0 && s.speed > 0.0 && near() {
+                for (k, d) in every(input.n, FINE, c, half + FADE) {
+                    at[k].stay(half, w, d);
+                }
+            }
+        }
+        let (beds, drift) = at.into_iter().enumerate().map(|(k, t)| t.clock(input, before, &drift, k)).unzip();
+        Opening { size, beds, drift }
+    }
+
+    /// Verteilt kommt Bit für Bit dasselbe heraus, auch am Rand der Welt und im letzten Streifen, wenn er
+    /// kürzer ist.
+    #[test]
+    fn strips_give_the_same_bits_as_one_thread() {
+        // 130 Zellen lassen dem letzten Streifen zwei Zeilen.
+        for n in [128, 130] {
+            let input = sized(n);
+            let aside = |off: f32, z: f32| -> Vec<Station> {
+                run(off).into_iter().map(|s| Station { pos: [s.pos[0], s.pos[1] + z * 0.16], ..s }).collect()
+            };
+            // Einer verlegt sein Bett, einer wandert, einer bleibt, zwei brechen am Rand der Welt aus.
+            let old = [run(0.0), aside(0.0, 45.0), aside(0.0, -20.0), aside(0.0, -40.0), aside(0.0, 86.0)];
+            let now = [run(20.0), aside(4.0, 45.0), aside(0.0, -20.0), aside(14.0, -40.0), aside(-20.0, 86.0)];
+            let runs = || old.iter().map(|r| &r[..]);
+            let (wet, was) = (Wet::new(&input, runs()), Before::new(&input, runs()));
+            let moves = drift::moves(&was, &now);
+            let whole = serial(&input, &wet, &was, &now, &moves);
+            let calm = [0.0, 1.0].map(half_bits);
+            assert!(whole.beds.iter().filter(|b| **b != calm).count() > 1000, "zu wenig Bett");
+            assert!(whole.drift.iter().filter(|d| **d != [0; 4]).count() > 1000, "zu wenig Versatz");
+            let last = &whole.beds[(n - 2) * FINE * whole.size..];
+            assert!(last.iter().any(|b| *b != calm), "n = {n}: in den letzten Zeilen ruht alles");
+            let strips = super::field(&input, &wet, &was, &now, &moves);
+            assert!(strips.beds == whole.beds && strips.drift == whole.drift, "n = {n}");
+            // Der Abstand zum alten Wasser, Stützpunkt für Stützpunkt über das ganze Raster.
+            let mut beside = vec![NEAR; n * n];
+            for s in old.iter().flatten() {
+                let (c, half) = (s.pos.map(|v| v / input.cell), s.half[0] / input.cell);
+                for (k, d) in every(n, 1, c, half + NEAR) {
+                    beside[k] = beside[k].min((d - half).max(0.0));
+                }
+            }
+            assert!(
+                beside[(n - 2) * n..].iter().any(|d| *d < NEAR),
+                "n = {n}: in den letzten Zeilen liegt kein Wasser"
+            );
+            assert!(wet.beside == beside, "n = {n}");
+        }
     }
 
     /// Ein verlassenes Bett geht zuerst an seinem Einlauf zu, dann stromab, und nicht vor der Zeit.

@@ -7,8 +7,10 @@
 //! neuen dort, wohin er geht (`common/lift.wgsl::drifted`): Bett, Ufer und Kiesbank rücken als
 //! Ganzes. An beiden Enden des Übergangs steht genau der jeweilige Stand.
 
+use super::raster::by_strips;
 use super::station::Station;
 use super::{Input, smoothstep};
+use crate::floodplain::par_map;
 
 /// Weiter (Welt) gilt ein Lauf nicht mehr als derselbe, ein schmaler schon nach so vielen Breiten: Ein
 /// Bach, der zwanzig Breiten daneben liegt, hat ein neues Bett, er ist nicht dorthin gewandert.
@@ -126,37 +128,36 @@ pub(super) fn stands(by: [f32; 2]) -> f32 {
 
 /// Je Lauf und Stützpunkt, woher er kommt.
 pub(super) fn moves(before: &Before, now: &[Vec<Station>]) -> Vec<Vec<Move>> {
-    now.iter()
-        .map(|run| {
-            let mut was: Vec<_> = run
-                .iter()
-                .map(|s| before.find(s).filter(|_| flows(s)).map(|o| [0, 1].map(|c| s.pos[c] - o.pos[c])))
-                .collect();
-            bridge(&mut was);
-            cut_off(run, &mut was);
-            let mut out = vec![([0.0; 2], 0.0); run.len()];
-            let mut from = 0;
-            for piece in was.chunk_by(|a, b| joined(*a, *b)) {
-                let to = from + piece.len();
-                let raw: Vec<[f32; 2]> = piece.iter().flatten().copied().collect();
-                // Ein Stück, das rückt, blendet an seinen Enden aus, und kurz sagt es zu wenig. Eins, das
-                // steht, hält sein Bett bis zuletzt, auch das letzte Stück vor der Mündung.
-                for i in 0..raw.len() {
-                    let part = &raw[i.saturating_sub(SMOOTH)..(i + SMOOTH + 1).min(raw.len())];
-                    let mean = [0, 1].map(|c| part.iter().map(|d| d[c]).sum::<f32>() / part.len() as f32);
-                    let end = |open: bool, k: usize| {
-                        if open { smoothstep(0.0, 2.0 * SMOOTH as f32, k as f32) } else { 1.0 }
-                    };
-                    let long = f32::from(raw.len() > 2 * SMOOTH);
-                    let moves = long * end(from > 0, i) * end(to < run.len(), raw.len() - 1 - i);
-                    let stands = stands(mean);
-                    out[from + i] = (mean, moves.max(stands));
-                }
-                from = to;
+    par_map(now.len(), |r| {
+        let run = &now[r];
+        let mut was: Vec<_> = run
+            .iter()
+            .map(|s| before.find(s).filter(|_| flows(s)).map(|o| [0, 1].map(|c| s.pos[c] - o.pos[c])))
+            .collect();
+        bridge(&mut was);
+        cut_off(run, &mut was);
+        let mut out = vec![([0.0; 2], 0.0); run.len()];
+        let mut from = 0;
+        for piece in was.chunk_by(|a, b| joined(*a, *b)) {
+            let to = from + piece.len();
+            let raw: Vec<[f32; 2]> = piece.iter().flatten().copied().collect();
+            // Ein Stück, das rückt, blendet an seinen Enden aus, und kurz sagt es zu wenig. Eins, das
+            // steht, hält sein Bett bis zuletzt, auch das letzte Stück vor der Mündung.
+            for i in 0..raw.len() {
+                let part = &raw[i.saturating_sub(SMOOTH)..(i + SMOOTH + 1).min(raw.len())];
+                let mean = [0, 1].map(|c| part.iter().map(|d| d[c]).sum::<f32>() / part.len() as f32);
+                let end = |open: bool, k: usize| {
+                    if open { smoothstep(0.0, 2.0 * SMOOTH as f32, k as f32) } else { 1.0 }
+                };
+                let long = f32::from(raw.len() > 2 * SMOOTH);
+                let moves = long * end(from > 0, i) * end(to < run.len(), raw.len() - 1 - i);
+                let stands = stands(mean);
+                out[from + i] = (mean, moves.max(stands));
             }
-            out
-        })
-        .collect()
+            from = to;
+        }
+        out
+    })
 }
 
 /// Kurze Lücken, etwa an einer Mündung, füllt der Versatz ihrer beiden Seiten.
@@ -225,54 +226,61 @@ pub(super) fn field(input: &Input, now: &[Vec<Station>], moves: &[Vec<Move>]) ->
         return Vec::new();
     }
     let (n, cell) = (input.n, input.cell);
-    // Gewichtete Summe des Versatzes, Summe der Gewichte, größte Hülle, gewichtete Ankunft, Lage im
-    // neuen Bett, gewichteter Abzug.
-    let mut sum = vec![[0.0f32; 7]; n * n];
+    // Abdrücke in der Reihenfolge, in der sie sich summieren: Ort (Zelle), wie weit zurück auf dem Weg, Versatz
+    // samt Gewicht, seine Länge, halbe Breite.
+    let mut stamps = Vec::new();
     for (run, moves) in now.iter().zip(moves) {
         for (s, m) in run.iter().zip(moves).step_by(4).filter(|(_, m)| m.1 > 0.0) {
-            let (d, half) = (far(m), 0.5 * wide(s));
-            let reach = BESIDE.max(SLACK * d);
-            let long = d.max(LEAST);
+            let d = far(m);
             // Der ganze Weg vom alten zum neuen Ort rückt, nicht nur seine Enden.
             for k in 0..if d > LEAST { 3 } else { 1 } {
                 let back = 0.5 * k as f32;
                 let c = [0, 1].map(|a| (s.pos[a] - back * m.0[a] - input.origin[a]) / cell);
-                let r = (half + reach) / cell;
-                let range = |v: f32| (v - r).ceil().max(0.0) as usize..=((v + r).max(0.0) as usize).min(n - 1);
-                for j in range(c[1]) {
-                    for i in range(c[0]) {
-                        let at = [i as f32 - c[0], j as f32 - c[1]].map(|v| v * cell);
-                        let beside = (at[0].hypot(at[1]) - half).max(0.0);
-                        let hull = m.1 * (1.0 - smoothstep(0.05 * reach, reach, beside));
-                        let w = hull * hull * (NEAREST / (NEAREST + beside)).powi(3);
-                        // Wie weit der Ort vor der Mitte des alten Laufs liegt.
-                        let ahead = (at[0] * m.0[0] + at[1] * m.0[1]) / long + (1.0 - back) * d;
-                        let arrives = ((ahead - half) / long).clamp(0.0, NEVER);
-                        let leaves = ((ahead + half) / long).clamp(GONE, 1.0);
-                        let behind = (-(at[0] * m.0[0] + at[1] * m.0[1]) / long).max(0.0);
-                        let within = k == 0 && at[0].hypot(at[1]) < 1.2 * half;
-                        let inner = if within { 1.0 - behind / half } else { 0.0 };
-                        let t = &mut sum[j * n + i];
-                        *t = [
-                            t[0] + w * m.0[0],
-                            t[1] + w * m.0[1],
-                            t[2] + w,
-                            t[3].max(hull),
-                            t[4] + w * arrives,
-                            t[5].max(inner),
-                            t[6] + w * leaves,
-                        ];
-                    }
-                }
+                stamps.push((c, back, *m, d, 0.5 * wide(s)));
             }
         }
     }
-    let mut field: Vec<[f32; 5]> = sum
-        .into_iter()
-        .map(|t| {
-            if t[2] > 0.0 { [t[0] / t[2] * t[3], t[1] / t[2] * t[3], t[4] / t[2], t[5], t[6] / t[2]] } else { [0.0; 5] }
-        })
-        .collect();
+    let mut field = vec![[0.0; 5]; n * n];
+    by_strips(&mut field, n, |rows, strip| {
+        // Gewichtete Summe des Versatzes, Summe der Gewichte, größte Hülle, gewichtete Ankunft, Lage im
+        // neuen Bett, gewichteter Abzug.
+        let mut sum = vec![[0.0f32; 7]; strip.len()];
+        for &(c, back, m, d, half) in &stamps {
+            let reach = BESIDE.max(SLACK * d);
+            let long = d.max(LEAST);
+            let r = (half + reach) / cell;
+            let range = |v: f32| (v - r).ceil().max(0.0) as usize..=((v + r).max(0.0) as usize).min(n - 1);
+            let (first, last) = range(c[1]).into_inner();
+            for j in first.max(rows.start)..(last + 1).min(rows.end) {
+                for i in range(c[0]) {
+                    let at = [i as f32 - c[0], j as f32 - c[1]].map(|v| v * cell);
+                    let beside = (at[0].hypot(at[1]) - half).max(0.0);
+                    let hull = m.1 * (1.0 - smoothstep(0.05 * reach, reach, beside));
+                    let w = hull * hull * (NEAREST / (NEAREST + beside)).powi(3);
+                    // Wie weit der Ort vor der Mitte des alten Laufs liegt.
+                    let ahead = (at[0] * m.0[0] + at[1] * m.0[1]) / long + (1.0 - back) * d;
+                    let arrives = ((ahead - half) / long).clamp(0.0, NEVER);
+                    let leaves = ((ahead + half) / long).clamp(GONE, 1.0);
+                    let behind = (-(at[0] * m.0[0] + at[1] * m.0[1]) / long).max(0.0);
+                    let within = back == 0.0 && at[0].hypot(at[1]) < 1.2 * half;
+                    let inner = if within { 1.0 - behind / half } else { 0.0 };
+                    let t = &mut sum[(j - rows.start) * n + i];
+                    *t = [
+                        t[0] + w * m.0[0],
+                        t[1] + w * m.0[1],
+                        t[2] + w,
+                        t[3].max(hull),
+                        t[4] + w * arrives,
+                        t[5].max(inner),
+                        t[6] + w * leaves,
+                    ];
+                }
+            }
+        }
+        for (out, t) in strip.iter_mut().zip(sum).filter(|(_, t)| t[2] > 0.0) {
+            *out = [t[0] / t[2] * t[3], t[1] / t[2] * t[3], t[4] / t[2], t[5], t[6] / t[2]];
+        }
+    });
     blur(&mut field, n, 1);
     blur(&mut field, n, n);
     field
@@ -306,14 +314,14 @@ fn blur(field: &mut Vec<[f32; 5]>, size: usize, stride: usize) {
         let i = if stride == 1 { k % size } else { k / size } as isize;
         from[(k as isize + ((i + off).clamp(0, size as isize - 1) - i) * stride as isize) as usize]
     };
-    field.extend((0..from.len()).map(|k| {
+    *field = par_map(from.len(), |k| {
         // Weit weg von jedem Lauf ist nichts zu tun.
         if (-2..=2).all(|off| at(k, off) == [0.0; 5]) {
             return [0.0; 5];
         }
         [0, 1, 2, 3, 4]
             .map(|c| (at(k, -2)[c] + 4.0 * at(k, -1)[c] + 6.0 * from[k][c] + 4.0 * at(k, 1)[c] + at(k, 2)[c]) / 16.0)
-    }));
+    });
 }
 
 #[cfg(test)]
@@ -321,16 +329,20 @@ mod tests {
     use super::*;
 
     fn input() -> Input {
-        let flat = vec![0.0; 128 * 128];
+        sized(128)
+    }
+
+    fn sized(n: usize) -> Input {
+        let flat = vec![0.0; n * n];
         Input {
-            n: 128,
+            n,
             cell: 0.16,
             origin: [0.0; 2],
             sea: -1.0,
             h: flat.clone(),
             filled: flat.clone(),
             ice: flat,
-            floodplain: vec![false; 128 * 128],
+            floodplain: vec![false; n * n],
             area: Vec::new(),
             receiver: Vec::new(),
             disturb: Vec::new(),
@@ -362,6 +374,108 @@ mod tests {
         let before = Before::new(&input, [old].into_iter());
         let now = [new.to_vec()];
         field(&input, &now, &moves(&before, &now))
+    }
+
+    /// `field`, wie es ein Faden der Reihe nach aufsummiert.
+    fn serial(input: &Input, now: &[Vec<Station>], moves: &[Vec<Move>]) -> Vec<[f32; 5]> {
+        let far = |m: &Move| m.0[0].hypot(m.0[1]);
+        let (n, cell) = (input.n, input.cell);
+        // Gewichtete Summe des Versatzes, Summe der Gewichte, größte Hülle, gewichtete Ankunft, Lage im
+        // neuen Bett, gewichteter Abzug.
+        let mut sum = vec![[0.0f32; 7]; n * n];
+        for (run, moves) in now.iter().zip(moves) {
+            for (s, m) in run.iter().zip(moves).step_by(4).filter(|(_, m)| m.1 > 0.0) {
+                let (d, half) = (far(m), 0.5 * wide(s));
+                let reach = BESIDE.max(SLACK * d);
+                let long = d.max(LEAST);
+                // Der ganze Weg vom alten zum neuen Ort rückt, nicht nur seine Enden.
+                for k in 0..if d > LEAST { 3 } else { 1 } {
+                    let back = 0.5 * k as f32;
+                    let c = [0, 1].map(|a| (s.pos[a] - back * m.0[a] - input.origin[a]) / cell);
+                    let r = (half + reach) / cell;
+                    let range = |v: f32| (v - r).ceil().max(0.0) as usize..=((v + r).max(0.0) as usize).min(n - 1);
+                    for j in range(c[1]) {
+                        for i in range(c[0]) {
+                            let at = [i as f32 - c[0], j as f32 - c[1]].map(|v| v * cell);
+                            let beside = (at[0].hypot(at[1]) - half).max(0.0);
+                            let hull = m.1 * (1.0 - smoothstep(0.05 * reach, reach, beside));
+                            let w = hull * hull * (NEAREST / (NEAREST + beside)).powi(3);
+                            // Wie weit der Ort vor der Mitte des alten Laufs liegt.
+                            let ahead = (at[0] * m.0[0] + at[1] * m.0[1]) / long + (1.0 - back) * d;
+                            let arrives = ((ahead - half) / long).clamp(0.0, NEVER);
+                            let leaves = ((ahead + half) / long).clamp(GONE, 1.0);
+                            let behind = (-(at[0] * m.0[0] + at[1] * m.0[1]) / long).max(0.0);
+                            let within = k == 0 && at[0].hypot(at[1]) < 1.2 * half;
+                            let inner = if within { 1.0 - behind / half } else { 0.0 };
+                            let t = &mut sum[j * n + i];
+                            *t = [
+                                t[0] + w * m.0[0],
+                                t[1] + w * m.0[1],
+                                t[2] + w,
+                                t[3].max(hull),
+                                t[4] + w * arrives,
+                                t[5].max(inner),
+                                t[6] + w * leaves,
+                            ];
+                        }
+                    }
+                }
+            }
+        }
+        let mut field: Vec<[f32; 5]> = sum
+            .into_iter()
+            .map(|t| {
+                if t[2] > 0.0 {
+                    [t[0] / t[2] * t[3], t[1] / t[2] * t[3], t[4] / t[2], t[5], t[6] / t[2]]
+                } else {
+                    [0.0; 5]
+                }
+            })
+            .collect();
+        let blur = |field: &mut Vec<[f32; 5]>, size: usize, stride: usize| {
+            let from = std::mem::take(field);
+            let at = |k: usize, off: isize| {
+                let i = if stride == 1 { k % size } else { k / size } as isize;
+                from[(k as isize + ((i + off).clamp(0, size as isize - 1) - i) * stride as isize) as usize]
+            };
+            field.extend((0..from.len()).map(|k| {
+                // Weit weg von jedem Lauf ist nichts zu tun.
+                if (-2..=2).all(|off| at(k, off) == [0.0; 5]) {
+                    return [0.0; 5];
+                }
+                [0, 1, 2, 3, 4].map(|c| {
+                    (at(k, -2)[c] + 4.0 * at(k, -1)[c] + 6.0 * from[k][c] + 4.0 * at(k, 1)[c] + at(k, 2)[c]) / 16.0
+                })
+            }));
+        };
+        blur(&mut field, n, 1);
+        blur(&mut field, n, n);
+        field
+    }
+
+    /// Verteilt kommt Bit für Bit dasselbe heraus, auch wo Läufe sich überlagern, am Rand der Welt und im
+    /// letzten Streifen, wenn er kürzer ist.
+    #[test]
+    fn strips_sum_to_the_same_bits_as_one_thread() {
+        // 130 Zellen lassen dem letzten Streifen zwei Zeilen.
+        for n in [128, 130] {
+            let input = sized(n);
+            let aside = |off: f32, z: f32| -> Vec<Station> {
+                run(off).into_iter().map(|s| Station { pos: [s.pos[0], s.pos[1] + z], ..s }).collect()
+            };
+            let old = [run(0.0), aside(0.0, 1.1), aside(0.4, -9.9), aside(0.0, 10.3)];
+            let now = [run(1.5), aside(0.3, 1.1), aside(1.0, -9.9), aside(-0.5, 10.3)];
+            let before = Before::new(&input, old.iter().map(|r| &r[..]));
+            let moves = moves(&before, &now);
+            for (run, moves) in now.iter().zip(&moves) {
+                assert_eq!(super::moves(&before, std::slice::from_ref(run))[0], *moves);
+            }
+            let bits = |f: Vec<[f32; 5]>| -> Vec<[u32; 5]> { f.into_iter().map(|t| t.map(f32::to_bits)).collect() };
+            let field = bits(field(&input, &now, &moves));
+            assert!(field.iter().filter(|t| t[1] != 0).count() > 500, "es wandert zu wenig");
+            assert!(field[(n - 2) * n..].iter().any(|t| t[1] != 0), "n = {n}: in den letzten Zeilen wandert nichts");
+            assert!(field == bits(serial(&input, &now, &moves)), "n = {n}");
+        }
     }
 
     /// Der neue Weg schneidet eine Schleife ab: Kein Stück davon wandert halb hinüber, es risse vom Rest ab.

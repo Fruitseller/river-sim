@@ -10,8 +10,10 @@
 use std::cell::LazyCell;
 
 use super::network::dist;
+use super::raster::parallel;
 use super::station::{Station, WIDTH_CAP_CELLS};
 use super::{Input, lerp, smoothstep};
+use crate::floodplain::par_map;
 
 /// Zeitkonstanten (Sim-Jahre): nach dem Viereinhalbfachen, also 180 und 150 Jahren, sind es
 /// 94 %. Gegenstück `WaterRender.ribbonGrowYears` und `ribbonGhostYears`.
@@ -248,7 +250,8 @@ impl Memory {
                 Near::new(input, runs.map(|r| (&r.stations[..], &r.lag[..])))
             };
             let mut old = near(false);
-            opened.retain(|s| old.find(s, 0.0).is_none());
+            let known = par_map(opened.len(), |k| old.find(&opened[k], 0.0).is_some());
+            opened = opened.into_iter().zip(known).filter(|(_, known)| !known).map(|(s, _)| s).collect();
             // Nach einem Strich ist das Wasser sofort da, auch in einem trockenen Bett.
             if year > before {
                 old = near(true);
@@ -256,9 +259,9 @@ impl Memory {
             // Wohin sie ausgewachsen und angekommen reichen.
             let goal = rivers.clone();
             let fresh: Vec<_> = born.iter().filter(|b| b.1.is_finite() && b.1 > before).copied().collect();
-            for (r, lag) in rivers.iter_mut().zip(&mut lag) {
-                *lag = grow(r, input, &old, &fresh, (before, year));
-            }
+            // Jeder wächst für sich.
+            let runs: Vec<_> = rivers.iter_mut().zip(&mut lag).collect();
+            parallel(runs, || (), |_, (r, lag)| *lag = grow(r, input, &old, &fresh, (before, year)));
             let now = Near::new(input, rivers.iter().map(|r| (&r[..], Default::default())));
             let goal = LazyCell::new(|| Near::new(input, goal.iter().map(|r| (&r[..], Default::default()))));
             dry = dried(&self.shown, input, &now, &goal, (year - before) as f32);
@@ -469,10 +472,10 @@ fn dried<'a>(
     goal: &LazyCell<Near<'a>, impl FnOnce() -> Near<'a>>,
     passed: f32,
 ) -> Vec<Run> {
+    // Ein schmaler Bach im breiten Bett deckt es nicht.
+    let covers = par_map(shown.len(), |r| shown[r].stations.iter().map(|s| now.find(s, 0.6)).collect::<Vec<_>>());
     let mut out = Vec::new();
-    for run in shown {
-        // Ein schmaler Bach im breiten Bett deckt es nicht.
-        let cover: Vec<_> = run.stations.iter().map(|s| now.find(s, 0.6)).collect();
+    for (run, cover) in shown.iter().zip(covers) {
         let mut open: Vec<bool> = cover.iter().map(|c| c.is_none()).collect();
         flip_short(&mut open, false, TOUCH, |_| true);
         flip_short(&mut open, true, JITTER, |r| {
@@ -745,6 +748,46 @@ mod tests {
         Memory::default().step(&input(), 20_000.0, &[], &mut rivers);
         assert_eq!(rivers.len(), 1);
         assert!(rivers[0].iter().zip(run(60.0, 0.3)).all(|(a, b)| size(a) == size(&b)));
+    }
+
+    fn near<'a>(input: &Input, runs: &'a [Vec<Station>]) -> Near<'a> {
+        Near::new(input, runs.iter().map(|r| (&r[..], Default::default())))
+    }
+
+    /// Verteilt wächst und versiegt jeder Lauf Bit für Bit wie der Reihe nach.
+    #[test]
+    fn many_runs_change_like_one_after_the_other() {
+        let input = input();
+        let runs = |shift: f32| -> Vec<Vec<Station>> {
+            let z = |k: usize| 10.0 + 4.0 * k as f32 + if k.is_multiple_of(3) { shift } else { 0.0 };
+            (0..40).map(|k| run(z(k), 0.05 + 0.01 * (k % 20) as f32)).collect()
+        };
+        let mut memory = Memory::default();
+        memory.step(&input, 0.0, &[], &mut runs(0.0));
+        let shown = memory.shown.clone();
+        let old = Near::new(&input, shown.iter().map(|r| (&r.stations[..], &r.lag[..])));
+        let (goal, mut serial) = (runs(2.0), runs(2.0));
+        let opened: Vec<_> = goal.iter().flatten().filter(|s| old.find(s, 0.0).is_none()).copied().collect();
+        let grown: Vec<_> = serial.iter_mut().map(|r| grow(r, &input, &old, &[], (0.0, 30.0))).collect();
+        let dry: Vec<Run> = {
+            let (now, goal) = (near(&input, &serial), LazyCell::new(|| near(&input, &goal)));
+            shown.iter().flat_map(|r| dried(std::slice::from_ref(r), &input, &now, &goal, 30.0)).collect()
+        };
+        assert!(!opened.is_empty() && !dry.is_empty(), "nichts wechselt sein Bett");
+        // Was jedem Stützpunkt noch fehlt, davon hängt der nächste Stand ab.
+        let bits = |lag: &Vec<Lag>| -> Vec<u32> {
+            lag.iter().flat_map(|l| [&l.off[..], &l.rate, &[l.calm, l.pool]].concat()).map(f32::to_bits).collect()
+        };
+        let lags: Vec<_> = grown.iter().chain(dry.iter().map(|r| &r.lag)).map(bits).collect();
+        let behind = |lag: &&Vec<Lag>| lag.iter().any(|l| l.off.iter().any(|v| v.abs() > 1e-3));
+        assert!(grown.iter().filter(behind).count() > 10, "kaum einer hängt nach");
+        serial.extend(dry.into_iter().map(|r| r.stations));
+        let mut now = runs(2.0);
+        let new = memory.step(&input, 30.0, &[], &mut now);
+        // Die Ausgabe eines f32 nennt genug Stellen, um jedes Bit zu unterscheiden.
+        assert!(format!("{new:?}") == format!("{opened:?}"));
+        assert!(format!("{now:?}") == format!("{serial:?}"));
+        assert!(memory.shown.iter().map(|r| bits(&r.lag)).eq(lags));
     }
 
     #[test]

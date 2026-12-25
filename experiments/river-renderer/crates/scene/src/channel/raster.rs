@@ -543,7 +543,7 @@ fn split<T>(out: &mut [T], width: usize, tile: usize) -> Vec<Vec<&mut [T]>> {
 
 /// Arbeitet `jobs` auf allen Plätzen ab (`crew::share`); jeder schreibt nur in das, was er mitbringt.
 /// `buffers` legt je Faden an, was er von Auftrag zu Auftrag wiederverwendet.
-fn parallel<J: Send, B>(jobs: Vec<J>, buffers: impl Fn() -> B + Sync, work: impl Fn(&mut B, J) + Sync) {
+pub(super) fn parallel<J: Send, B>(jobs: Vec<J>, buffers: impl Fn() -> B + Sync, work: impl Fn(&mut B, J) + Sync) {
     let count = jobs.len();
     let queue = std::sync::Mutex::new(jobs.into_iter());
     crate::crew::share(count, buffers, |own| {
@@ -551,6 +551,14 @@ fn parallel<J: Send, B>(jobs: Vec<J>, buffers: impl Fn() -> B + Sync, work: impl
         work(own, job);
         true
     });
+}
+
+/// Füllt `out` in Streifen aus ganzen Zeilen, verteilt über `crew::share`: `f(Zeilen, Streifen)`. Nimmt jeder Streifen alle
+/// Beiträge in derselben Reihenfolge, haben seine Summen dieselben Bits wie in einem Durchgang über alles.
+pub(super) fn by_strips<T: Send>(out: &mut [T], width: usize, f: impl Fn(Range<usize>, &mut [T]) + Sync) {
+    const ROWS: usize = 16;
+    let strips: Vec<(usize, &mut [T])> = out.chunks_mut(ROWS * width).enumerate().collect();
+    parallel(strips, || (), |_, (s, strip)| f(s * ROWS..s * ROWS + strip.len() / width, strip));
 }
 
 /// `out[k] = f(k)`, zeilenweise parallel, sobald es sich lohnt.
