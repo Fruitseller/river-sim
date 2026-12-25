@@ -1,7 +1,7 @@
 //! Kamerafahrten (`paths/*.json`): Stützpunkte in Orbit-Größen, ausgedrückt
 //! RELATIV zu den Kameras der drei Exporte einer Welt und zu ihrem Hauptlauf,
 //! damit dieselbe Datei für jede Welt gilt. `resolve` rechnet daraus je Bild
-//! einen absoluten Orbit; `rr path --resolved datei.json` schreibt diese Tabelle.
+//! einen absoluten Orbit.
 //!
 //! Werte eines Stützpunkts:
 //! - `target`: `{"view": "nah"}` Ziel jener Export-Kamera, oder `{"river": s}`
@@ -15,7 +15,6 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, bail};
 use glam::{Vec2, Vec3};
-use renderer::Camera;
 use renderer::orbit::{Ground, Orbit};
 use serde::Deserialize;
 
@@ -356,38 +355,6 @@ impl Fahrt {
     pub fn seconds(&self) -> f32 {
         self.frames.len() as f32 / self.fps as f32
     }
-
-    /// Schreibt `--resolved datei.json`, falls verlangt.
-    fn save_table(&self, args: &Args, lens: &Camera) -> anyhow::Result<()> {
-        if let Some(file) = args.opt("resolved") {
-            std::fs::write(file, serde_json::to_string_pretty(&self.table(lens))?)?;
-            println!("{file}: {} Orbits", self.frames.len());
-        }
-        Ok(())
-    }
-
-    /// Absolute Orbit-Tabelle je Bild.
-    fn table(&self, lens: &Camera) -> serde_json::Value {
-        let row = |(k, o): (usize, &Orbit)| {
-            serde_json::json!({
-                "t": k as f32 / self.fps as f32, "target": o.target.to_array(),
-                "dist": o.dist, "yaw": o.yaw, "pitch": o.pitch,
-            })
-        };
-        serde_json::json!({
-            "name": self.name, "fps": self.fps, "fov_y_deg": lens.fov_y.to_degrees(),
-            "frames": self.frames.iter().enumerate().map(row).collect::<Vec<_>>(),
-        })
-    }
-}
-
-/// Nur die Tabelle, ohne GPU.
-fn resolved_only(args: &Args) -> anyhow::Result<()> {
-    if args.opt("resolved").is_none() {
-        bail!("nichts zu tun: --out ordner, --mp4 datei oder --resolved datei.json angeben");
-    }
-    let scene = args.scene()?;
-    Fahrt::load(args, &scene)?.save_table(args, &Camera::from_scene(&scene.manifest.camera))
 }
 
 /// Clips erscheinen in dieser Breite; volle Größe nur mit `--mp4-width`.
@@ -438,14 +405,11 @@ impl Mp4 {
 /// 1728 breit, crf 23; braucht keine Einzelbilder). `--out` schreibt PNGs, die
 /// der Aufrufer wieder löscht; ganze Fahrten nur mit `--big 1`.
 pub fn run(args: &Args) -> anyhow::Result<()> {
-    if args.opt("out").is_none() && args.opt("mp4").is_none() {
-        return resolved_only(args);
-    }
+    let (out, mp4) = (args.opt("out").map(PathBuf::from), args.opt("mp4").map(PathBuf::from));
+    anyhow::ensure!(out.is_some() || mp4.is_some(), "nichts zu tun: --out ordner oder --mp4 datei angeben");
     let _lock = crate::lock::heavy()?;
     let (gpu, mut renderer, offscreen, lens) = crate::offscreen_renderer(args)?;
     let fahrt = Fahrt::load(args, renderer.scene())?;
-    let (out, mp4) = (args.opt("out").map(PathBuf::from), args.opt("mp4").map(PathBuf::from));
-    fahrt.save_table(args, &lens)?;
     let size = renderer.size();
     let gb = fahrt.frames.len() as f64 * size[0] as f64 * size[1] as f64 * 2.0 / 1e9;
     anyhow::ensure!(

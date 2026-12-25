@@ -64,7 +64,7 @@ E=…/exports/1337-nah
 target/release/rr shot  $E --out bild.png [--size 1728x1052] [--set sun=0 --set debug_view=2]
 target/release/rr shot  $E --out nah.png --orbit 15,13,5,0.5,0.32 --time 12   # eigene Kamera, Zeitpunkt
 target/release/rr bench $E --seconds 10           # nur ohne fremde GPU-Last
-target/release/rr path  $E --path fluss --mp4 fluss.mp4 [--out bildfolge/] [--resolved orbits.json]
+target/release/rr path  $E --path fluss --mp4 fluss.mp4 [--out bildfolge/]
 target/release/rr flicker $E --path fluss --from 2 --to 2.3 --reference 32   # Flimmern je Klasse
 target/release/rr side  links.png rechts.png --out neben.jpg [--width 1600]
 target/release/rr synth ordner/ [--n 256]
@@ -84,7 +84,7 @@ target/release/rr path  $E --path kamera --orbit 17,10,20,2.27,0.45 --to 9 --mp4
   Nativ und ungefiltert: `--set taa=0 --set render_scale=1`. `--accumulate N`
   mittelt N gejitterte Bilder nativ im linearen HDR vor dem Tonemapping
   (Referenzbild ohne Aliasing, Gegenprobe fürs TAAU; ohne `render_scale` und
-  TAAU). `--timings` misst danach die Bildzeit des NORMALEN Bilds.
+  TAAU).
   `--orbit x,z,abstand,yaw,pitch` oder `--eye … --look …` setzt eine eigene Kamera
   (auch `bench`), `--time s` den Zeitpunkt der Wellen.
 - **bench** rendert fortlaufend bei eingefrorener Szene, Bilder überlappen wie im

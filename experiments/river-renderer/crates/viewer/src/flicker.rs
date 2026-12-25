@@ -13,13 +13,9 @@
 //!   Was sich zu Recht ändert, zählt nicht, bloße Unschärfe auch nicht.
 //! - `fehler` (mit `--reference N`): Abstand zum Referenzbild selbst (RMSE),
 //!   Schmieren und Verlust an Schärfe eingeschlossen.
-//!
-//! `--frames ordner` prüft eine fremde Bildfolge `NNNN.png` derselben Fahrt statt
-//! des eigenen Bilds.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use anyhow::Context;
 use glam::Vec3;
 use renderer::passes::probe::FORWARD;
 use renderer::{Camera, Offscreen, Renderer};
@@ -182,11 +178,8 @@ fn group_name(k: usize) -> &'static str {
 pub fn run(args: &Args) -> anyhow::Result<()> {
     let _lock = crate::lock::heavy()?;
     let (gpu, mut renderer, offscreen, lens) = crate::offscreen_renderer(args)?;
-    let mut fahrt = Fahrt::load(args, renderer.scene())?;
-    // `--max` Bilder in Folge genügen je Abschnitt; Vorgabe: alles.
-    fahrt.frames.truncate(args.num("max", usize::MAX)?);
+    let fahrt = Fahrt::load(args, renderer.scene())?;
     let samples: u32 = args.num("reference", 0)?;
-    let foreign = args.opt("frames").map(PathBuf::from);
     let size = renderer.size();
     let dims = size.map(|v| v as usize);
 
@@ -222,15 +215,9 @@ pub fn run(args: &Args) -> anyhow::Result<()> {
         } else {
             Vec::new()
         };
-        let image = match &foreign {
-            Some(dir) => load(&dir.join(format!("{f:04}.png")), size)?,
-            None => {
-                renderer.focus = o.dist;
-                renderer.render(&gpu, &camera, time, dt, &offscreen.view);
-                luma(&offscreen.read(&gpu))
-            }
-        };
-        let now = Frame { luma: image, reference, probe, camera };
+        renderer.focus = o.dist;
+        renderer.render(&gpu, &camera, time, dt, &offscreen.view);
+        let now = Frame { luma: luma(&offscreen.read(&gpu)), reference, probe, camera };
         if let Some(before) = &before {
             for (s, n) in sums.iter_mut().zip(compare(&now, before, dims, &mut rest)) {
                 s.add(&n);
@@ -266,7 +253,7 @@ pub fn run(args: &Args) -> anyhow::Result<()> {
         size[0],
         size[1],
         renderer.internal_size(),
-        foreign.as_ref().map_or_else(|| renderer.switches.describe(), |d| format!("Bildfolge {}", d.display())),
+        renderer.switches.describe(),
     );
     println!("  Luminanz 0…255; `sichtbar` = Anteil der Pixel mit Sprung > {VISIBLE}");
     println!(
@@ -322,7 +309,6 @@ pub fn run(args: &Args) -> anyhow::Result<()> {
         let json = serde_json::json!({
             "path": fahrt.name, "fps": fahrt.fps, "pairs": pairs, "output": size,
             "internal": renderer.internal_size(), "reference_samples": samples,
-            "source": foreign.map_or("rr".into(), |d| d.display().to_string()),
             "switches": crate::switch_json(&renderer.switches), "classes": rows,
         });
         std::fs::write(file, serde_json::to_string_pretty(&json)?)?;
@@ -338,17 +324,6 @@ pub fn run(args: &Args) -> anyhow::Result<()> {
         println!("{file}");
     }
     Ok(())
-}
-
-fn load(file: &Path, size: [u32; 2]) -> anyhow::Result<Vec<f32>> {
-    let img = image::open(file).with_context(|| file.display().to_string())?.to_rgba8();
-    anyhow::ensure!(
-        img.dimensions() == (size[0], size[1]),
-        "{}: {:?} statt {size:?} (--size anpassen)",
-        file.display(),
-        img.dimensions()
-    );
-    Ok(luma(&img))
 }
 
 #[cfg(test)]

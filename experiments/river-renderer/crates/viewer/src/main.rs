@@ -1,13 +1,13 @@
 //! `rr`: Kommandozeile des River Renderers (Issue #344).
 //!
 //! ```text
-//! rr shot    <export> --out bild.png [--size BxH] [--set name=wert]… [--accumulate N] [--timings]
+//! rr shot    <export> --out bild.png [--size BxH] [--set name=wert]… [--accumulate N]
 //!            [--time sekunden] [--eye x,y,z --look x,y,z | --orbit x,z,abstand,yaw,pitch]   (eigene Kamera, auch bench, path)
 //!            [--after <export>[,<export>…]]   frühere Stände derselben Welt: ihr Wald wächst weiter
 //!            [--brush x,z,radius,höhe[/…]]    Pinselstriche, die der Stand noch nicht kennt (auch bench, path)
 //! rr bench   <export> [--seconds N] [--size BxH] [--path name] [--window 1 [--vsync 1]] [--json datei]
-//! rr path    <export> [--path name|datei.json] [--out ordner] [--mp4 datei] [--resolved datei.json]
-//! rr flicker <export> [--path name] [--reference N] [--frames ordner] [--json datei] [--map bild.png]
+//! rr path    <export> [--path name|datei.json] [--out ordner] [--mp4 datei]
+//! rr flicker <export> [--path name] [--reference N] [--json datei] [--map bild.png]
 //! rr glide   <Stand> --to <Stand>[,<Stand>…] [--gap 2.5] [--mp4 datei] [--curve datei.csv]   Zeitraffer als Film und Kurve
 //! rr steady  <export> --path name <name>=<ordner|mp4>… [--sections 0,5,9]
 //! rr locked  <befehl…>
@@ -137,13 +137,13 @@ impl Args {
 }
 
 const USAGE: &str =
-    "rr shot    <export> --out bild.png [--size BxH] [--set name=wert]... [--accumulate N] [--time S] [--timings] [--after <export>[,<export>...]]
+    "rr shot    <export> --out bild.png [--size BxH] [--set name=wert]... [--accumulate N] [--time S] [--after <export>[,<export>...]]
            [--eye x,y,z --look x,y,z | --orbit x,z,abstand,yaw,pitch] [--mood nachmittag|abend|morgen|sturm|tag|gegenlicht|schauer]
            [--look klar|natur|diorama] [--quality spiel|film] (auch bench, path; --mood, --look und --quality überall)
 rr bench   <export> [--seconds N] [--warmup N] [--path name] [--window 1 [--vsync 1]] [--wall 1] [--sun von:bis] [--json datei]
-rr path    <export> [--path name|datei.json] [--out ordner] [--mp4 datei [--mp4-width B] [--crf N]] [--big 1] [--resolved datei.json] [--accumulate N]
+rr path    <export> [--path name|datei.json] [--out ordner] [--mp4 datei [--mp4-width B] [--crf N]] [--big 1] [--accumulate N]
 rr film    <export> --mood abend --list paths/film-abend.json --out ordner [--samples N] [--only name,...] [--stills 1] [--crf N]
-rr flicker <export> [--path name] [--reference N] [--max N] [--frames ordner] [--json datei] [--map bild.png]
+rr flicker <export> [--path name] [--reference N] [--json datei] [--map bild.png]
 rr steady  <export> --path name <name>=<ordner|mp4>... [--sections 0,5,9] [--every N] [--json datei]
 rr locked  <befehl…>                    (fremden Befehl unter der gemeinsamen Sperre /tmp/rr-schwer.lock ausführen)
 rr foreign [pid]                        (Zahl laufender fremder Renderer, ohne Verwandte von pid)
@@ -314,11 +314,6 @@ fn shot(args: &Args) -> anyhow::Result<()> {
         gpu.describe(),
         renderer.switches.describe()
     );
-    if args.timings {
-        // Die Messung zeigt den Betrieb: ohne die Ausnahmen fürs Standbild.
-        renderer.switches = args.switches()?;
-        bench::after_shot(&gpu, &mut renderer, &offscreen, camera)?;
-    }
     Ok(())
 }
 

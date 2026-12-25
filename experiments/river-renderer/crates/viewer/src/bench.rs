@@ -1,4 +1,4 @@
-//! `rr bench` und `rr shot --timings`: Bildzeit bei eingefrorener Szene.
+//! `rr bench`: Bildzeit bei eingefrorener Szene.
 //!
 //! Zwei Abschnitte, beide mit überlappenden Bildern (höchstens zwei unterwegs)
 //! wie im Betrieb, nie wartet ein Bild auf sein eigenes Ende:
@@ -23,7 +23,7 @@ use std::time::Instant;
 
 use renderer::orbit::Orbit;
 use renderer::pace::Pace;
-use renderer::{Camera, Gpu, Offscreen, Renderer};
+use renderer::{Camera, Gpu, Renderer};
 use winit::application::ApplicationHandler;
 use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
@@ -49,14 +49,6 @@ pub fn run(args: &Args) -> anyhow::Result<()> {
     let mut meter = Meter::new(args, &renderer, lens)?;
     while !meter.frame(&gpu, &mut renderer, &offscreen.view) {}
     meter.report(&gpu, &renderer, "offscreen, kein VSync", args.opt("json"))
-}
-
-/// Kurzfassung nach `rr shot --timings`.
-pub fn after_shot(gpu: &Gpu, renderer: &mut Renderer, target: &Offscreen, lens: Camera) -> anyhow::Result<()> {
-    renderer.stop_accumulation();
-    let mut meter = Meter { warmup: 60, seconds: 1.0, ..Meter::idle(lens) };
-    while !meter.frame(gpu, renderer, &target.view) {}
-    meter.report(gpu, renderer, "offscreen, kein VSync", None)
 }
 
 /// Fremde GPU-Last: ein anderes `rr`, `rc` oder das Spiel.

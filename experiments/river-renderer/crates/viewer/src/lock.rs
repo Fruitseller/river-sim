@@ -320,7 +320,7 @@ mod tests {
     #[test]
     fn timed_commands_ask_to_run_alone() {
         let args = |s: &str| s.split(' ').map(String::from).collect::<Vec<_>>();
-        assert!(measures(&args("bench exports/1337-nah")) && measures(&args("shot x --out a.png --timings")));
+        assert!(measures(&args("bench exports/1337-nah")) && measures(&args("glide a --to b --timings")));
         assert!(!measures(&args("shot x --out bench")) && !measures(&args("path x --mp4 a.mp4")));
     }
 
