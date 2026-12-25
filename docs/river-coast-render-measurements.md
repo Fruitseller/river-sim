@@ -255,9 +255,7 @@ Histogramm 0…3+ Zellen): Seed 1337 vorher `[0, 0, 347, 2173]`, nachher
 `[1076, 194, 277, 973]`. Seed 20 ist die schroffste Welt (Rückland-Relief p50
 0,042) und hat am wenigsten Strand, am meisten Fels.
 
-Bildbelege (maximiert, `balanced`, Jahr 20.000, oben vorher, unten nachher,
-Spalten Diorama / Tal / Nah): `docs/screenshots/zielbild-174/coast-plume_seed1337.jpg`,
-`…_seed42.jpg`, `…_seed20.jpg`.
+Bildbelege: `docs/screenshots/zielbild-174/coast-plume_*` in `9b200936`.
 
 Wächter (`SimCoreTests/CoastMaterialTests`): Steilflanke ohne Strand und mit
 Fels ≥ 90 %, Küstenebene mit Strand; Strand liegt in Buchten, nicht auf
@@ -398,4 +396,4 @@ Entwurf genau an der Küste).
 Kosten: der Ozean liest die Höhe statt einmal fünfmal (bilinear für die
 Küstenlinie plus vier B-Spline-Abgriffe, während der Höhen-Blende doppelt),
 der Bänder-Shader einmal mehr. Die Bildzeit steht in der Nachmessung von
-Abnahmepunkt 47 (`docs/zielbild-measurements.md`).
+Abnahmepunkt 47 (`docs/zielbild-measurements.md` in `9b200936`).

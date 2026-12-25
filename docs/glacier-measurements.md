@@ -989,10 +989,10 @@ als bei der Kappe, die weit mehr Eis über das Bett schleift (Δ +0,4 … +1,0 b
 10k … 20k auf Seed 1337), dort aber bei W 6 ab 30k ins Rauschen fiel.
 
 **Bild** (maximiert, `RS_STEP=20000`, Diorama und Tal, Seeds 1337 / 42 / 20;
-`docs/screenshots/zielbild-174/glacier_seed*_vorher-nachher.jpg`, links der
+Bögen in `9b200936`, `docs/screenshots/zielbild-174/glacier_seed*`, links der
 Integrationsstand `6a0dfde` (danach nur bit-identische Perf-Commits), rechts diese
-Nachkalibrierung; dazu `glacier_seed1337_kamm_kappe-gegen-versatz.jpg` mit dem
-Zwischenstand „dt-Fix, Firn bei 0 °C"). Ehrliche Bewertung:
+Nachkalibrierung, dazu auf Seed 1337 der Zwischenstand „dt-Fix, Firn bei 0 °C").
+Ehrliche Bewertung:
 
 * **Schnee wie vorher, Kappe weg.** Alle drei Seeds tragen Schneegrate und
   Schneefelder auf den Gipfeln (Seed 42 und 20 wieder mit weißen Spitzen, die bei
@@ -1166,8 +1166,7 @@ auf dem Gipfel, Eis im Kar am Fuß, davor eine Wand von 0,666 auf 0,613 in drei 
 Im Diorama steht im Nordwesten ein langes Band mit flach gezackter Oberkante und
 einer Wand darunter. Der eisfreie Arm auf derselben Basis
 (`RS_NO_ICE=1`, lokal in `SimNode` gesetzt und wieder entfernt) zeigt dasselbe Band
-am selben Ort mit derselben Form
-(`docs/screenshots/zielbild-174/glacier-horns_seed1337_diorama_{nachher,eisfrei}.jpg`):
+am selben Ort mit derselben Form:
 es kommt aus der Großform der Generierung (gerade Kammachse), nicht vom Eis — der
 Abgang lässt es unverändert, es ist nichts zu beheben.
 
@@ -1286,7 +1285,7 @@ Kastensummen statt 81 Lesezugriffen je Zelle für die Schleifspur.
 
 ### Bild (maximiert, `RS_STEP=20000`, `RS_CAMERA=valley` und `diorama`, Seeds 1337 / 42 / 20)
 
-`docs/screenshots/zielbild-174/glacier-horns_seed*_{valley,diorama}_{vorher,nachher}.jpg`
+Bilder in `9b200936`, `docs/screenshots/zielbild-174/glacier-horns_*`
 (vorher = Stand `72b7b6b`, also vor Gürtel-Kopplung und Mündungs-Korrekturen;
 nachher = dieser Zweig auf `d32e915`), dazu `…_eisfrei.jpg` (Seeds 1337 / 20,
 `iceEnabled = false`, sonst gleiche Basis). Ehrliche Bewertung:

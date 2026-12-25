@@ -14,6 +14,7 @@ in `scripts/look` und Typen und Wächter aus `SimRender`, die nur Godot dienten.
 noch in `e6439904` (`git show e6439904:<pfad>`), ebenso die Protokolle des visuellen Bewerters:
 „Look-Iteration N" und „Hill-Climber Nr. N" in Kommentaren sind Zeile Nr. N in
 `docs/look-hillclimb-log.md` vor § #341, „Review Neon" ist dort § Zweitmeinung zum Gesamt-Diff.
+„Gremium 3" und „Gremium 4" stehen in `docs/look/river-fixes-2/README.md`.
 
 ## Befehle
 

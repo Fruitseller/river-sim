@@ -140,11 +140,8 @@ Die Sim-Zeit ist unberührt (114 vs. 115 ms — Rauschen), wie es sein muss.
 
 ## F. Optik-Vergleich (A/B, Seed 1337, Jahr 20.000)
 
-| Neu (Geometrie) | Alt (Stempel) |
-|---|---|
-| ![Übersicht neu](screenshots/geometrie-uebersicht-geo.png) | ![Übersicht alt](screenshots/geometrie-uebersicht-stempel.png) |
-| ![Mündung neu](screenshots/geometrie-muendung-geo.png) | ![Mündung alt](screenshots/geometrie-muendung-stempel.png) |
-| ![Aue neu](screenshots/geometrie-aue-geo.png) | ![Aue alt](screenshots/geometrie-aue-stempel.png) |
+Bilder in `9b200936`, `docs/screenshots/geometrie-*.png` (`-geo` Geometrie,
+`-stempel` Stempel).
 
 - **Übersicht:** der Stempel-Pfad sprenkelt die Ebenen mit blauen Flecken
   (Zentrumslinien-Stempel + Altarm-Overlay über verknäulten Altpfaden). Die
@@ -337,14 +334,7 @@ Nahansichten die in der Diagnose auffälligen Läufe. Gleiche Kamera vor/nachher
 | 42 | `34.9,4.8` | gleich |
 | 20 | `3.7,41.1` | gleich |
 
-Je Tafel oben das Tal-Preset, unten diese Nahansicht, links vorher und rechts
-nachher. Die Originale liegen unter `/tmp/rw/<Seed>_<Kamera>_before.png` und
-`/tmp/rw/<Seed>_<Kamera>_after.png`, mit `focus` für die feste Nahansicht.
-Die JPEG-Tafeln bleiben im Repo, auch wenn `/tmp` gelöscht wird.
-
-![Seed 1337, Tal und Raster-Läufe vorher/nachher](screenshots/zielbild-174/rasterwasser-1337.jpg)
-![Seed 42, Tal und Raster-Läufe vorher/nachher](screenshots/zielbild-174/rasterwasser-42.jpg)
-![Seed 20, Tal und Raster-Läufe vorher/nachher](screenshots/zielbild-174/rasterwasser-20.jpg)
+Tafeln in `9b200936`, `docs/screenshots/zielbild-174/rasterwasser-*.jpg`.
 
 Die nadeldünne dunkle Linie vor der Lagune in Seed 1337 bleibt ein separater
 Befund am Bandende, keine Diamant-Verbreiterung. Eine Projektion der tatsächlich
