@@ -8,27 +8,27 @@ import XCTest
 /// steht in `water.wgsl` des Renderers.
 final class SedimentPlumeTests: XCTestCase {
 
-    /// Spalten `i < 6` Meer, rechts Land. In Zeile 10 läuft ein Fluss von
-    /// Spalte 20 nach links ins Meer, mit `discharge` Zellen Einzugsgebiet an
-    /// der Mündung und Höhen bis `peak`; in Zeile 20 ein zweiter, kleiner.
-    private func riverWorld(discharge: Double, peak: Double, smallDischarge: Double = 500) -> Terrain {
-        let config = renderConfig(n: 32)
-        let n = config.n, sea = config.sea
+    /// Meer links der Spalte `coast`, rechts Land. Je Eintrag in `rivers` läuft
+    /// in Zeile `row` ein Fluss über `length` Spalten nach links ins Meer, mit
+    /// `discharge` Zellen Einzugsgebiet an der Mündung und Höhen bis `peak`.
+    private func coastWorld(n: Int, coast: Int, length: Int,
+                            rivers: [(row: Int, discharge: Double, peak: Double)]) -> Terrain {
+        let config = renderConfig(n: n)
+        let sea = config.sea
         let cellArea = config.cellSize * config.cellSize
         let terrain = Terrain(allocating: config, seed: 1337)
         var state = terrain.state
         for k in 0..<(n * n) {
-            let i = k % n
-            state.h[k] = i < 6 ? sea - 0.03 : sea + 0.05
+            state.h[k] = k % n < coast ? sea - 0.03 : sea + 0.05
             state.receiver[k] = -1
             state.area[k] = 0
         }
-        for (row, q, top) in [(10, discharge, peak), (20, smallDischarge, sea + 0.1)] {
-            for i in 6...20 {
-                let k = row * n + i
-                state.h[k] = sea + 0.01 + (top - sea - 0.01) * Double(i - 6) / 14
+        for river in rivers {
+            for step in 0...length {
+                let k = river.row * n + coast + step
+                state.h[k] = sea + 0.01 + (river.peak - sea - 0.01) * Double(step) / Double(length)
                 state.receiver[k] = Int32(k - 1)
-                state.area[k] = q * cellArea * Double(21 - i) / 15
+                state.area[k] = river.discharge * cellArea * Double(length + 1 - step) / Double(length + 1)
             }
         }
         state.waterLevel = state.h
@@ -36,32 +36,17 @@ final class SedimentPlumeTests: XCTestCase {
         return terrain
     }
 
-    /// Weites Meer (Spalten `i < 60`), rechts flaches Land, senkrechte Küste.
-    /// In Zeile 40 mündet ein großer Fluss, in Zeile 80 ein kleiner (unter
-    /// `plumeMinDischargeCells`).
+    /// Schmales Meer: in Zeile 10 der Fluss, in Zeile 20 ein kleiner.
+    private func riverWorld(discharge: Double, peak: Double) -> Terrain {
+        coastWorld(n: 32, coast: 6, length: 14,
+                   rivers: [(10, discharge, peak), (20, 500, SimConfig().sea + 0.1)])
+    }
+
+    /// Weites Meer mit senkrechter Küste: in Zeile 40 ein großer Fluss, in
+    /// Zeile 80 einer unter `plumeMinDischargeCells`.
     private func openCoastWorld(discharge: Double = 40_000, peak: Double = 0.65) -> Terrain {
-        let config = renderConfig(n: 96)
-        let n = config.n, sea = config.sea
-        let cellArea = config.cellSize * config.cellSize
-        let terrain = Terrain(allocating: config, seed: 1337)
-        var state = terrain.state
-        for k in 0..<(n * n) {
-            let i = k % n
-            state.h[k] = i < 60 ? sea - 0.03 : sea + 0.05
-            state.receiver[k] = -1
-            state.area[k] = 0
-        }
-        for (row, q, top) in [(40, discharge, peak), (80, 500.0, sea + 0.1)] {
-            for i in 60...90 {
-                let k = row * n + i
-                state.h[k] = sea + 0.01 + (top - sea - 0.01) * Double(i - 60) / 30
-                state.receiver[k] = Int32(k - 1)
-                state.area[k] = q * cellArea * Double(91 - i) / 31
-            }
-        }
-        state.waterLevel = state.h
-        terrain.restore(state)
-        return terrain
+        coastWorld(n: 96, coast: 60, length: 30,
+                   rivers: [(40, discharge, peak), (80, 500, SimConfig().sea + 0.1)])
     }
 
     func testPlumeStartsAtTheMouthAndNeverTouchesLand() throws {

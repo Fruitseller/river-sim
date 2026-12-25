@@ -13,35 +13,21 @@ final class WaterFieldStreamTests: XCTestCase {
 
     private let n = 64, row = 12
 
-    /// Ebene auf 0,3 mit einem Bach in Zeile `row` von `x0` bis `x1`. `pond`
-    /// = quadratischer Tümpel (0,05 tief, Kante `side`, linke obere Ecke
-    /// `(px, row - side / 2)`), den der Bach in der Mitte durchquert.
-    private func streamWorld(from x0: Int, to x1: Int,
-                             pond: (x: Int, side: Int)? = nil,
-                             channel: Bool = false) -> Terrain {
-        let config = renderConfig(n: n)
-        let terrain = Terrain(allocating: config, seed: 1337)
-        var state = terrain.state
-        let cellArea = config.cellSize * config.cellSize
-        state.h = [Double](repeating: 0.3, count: n * n)
-        for i in x0...x1 {
-            let k = row * n + i
-            state.areaMFD[k] = 20 * config.renderMinCells * cellArea
-            state.area[k] = state.areaMFD[k]
-            state.streamMap[k] = 1
-            if i < x1 { state.receiver[k] = Int32(k + 1) }
-        }
-        state.waterLevel = state.h
-        if let pond {
+    /// Bach in Zeile `row` von `x0` bis `x1`. `pond` = quadratischer Tümpel
+    /// (0,05 tief, Kante `side`, linke obere Ecke `(x, row - side / 2)`), den der
+    /// Bach in der Mitte durchquert.
+    private func world(from x0: Int, to x1: Int, pond: (x: Int, side: Int)? = nil,
+                       channel: Bool = false) -> Terrain {
+        let terrain = streamWorld(n: n, rows: [row], columns: x0...x1) { state in
+            guard let pond else { return }
             for j in (row - pond.side / 2)..<(row - pond.side / 2 + pond.side) {
                 for i in pond.x..<(pond.x + pond.side) { state.waterLevel[j * n + i] = 0.35 }
             }
         }
-        terrain.restore(state)
         if channel {
             terrain.meander.channels = [
                 RiverChannel(nodes: (2..<(n - 2)).map { MeanderNode(x: Double($0), z: Double(row)) },
-                             discharge: Array(repeating: 20 * config.renderMinCells, count: n - 4))
+                             discharge: Array(repeating: 20 * terrain.cfg.renderMinCells, count: n - 4))
             ]
         }
         return terrain
@@ -58,7 +44,7 @@ final class WaterFieldStreamTests: XCTestCase {
     // MARK: Rest-Flecken unter einem Band, das kaum deckt
 
     private func underBand(cover: Double) -> (bytes: [UInt8], field: WaterFieldRenderer, terrain: Terrain) {
-        let terrain = streamWorld(from: 10, to: 45, channel: true)
+        let terrain = world(from: 10, to: 45, channel: true)
         let field = WaterFieldRenderer()
         let bytes = field.bytes(terrain, bandChannelFlags: [true],
                                 bandCoverage: [Double](repeating: cover, count: n * n),
@@ -105,7 +91,7 @@ final class WaterFieldStreamTests: XCTestCase {
     /// im Tümpel eine Lücke.
     func testStreamRunsThroughAWetMeadowPond() {
         let side = 4
-        let terrain = streamWorld(from: 4, to: 60, pond: (x: 28, side: side))
+        let terrain = world(from: 4, to: 60, pond: (x: 28, side: side))
         XCTAssertLessThan(side * side, WaterRender.wetMeadowMaxCells)
         let (bytes, field) = render(terrain)
         let inPond = row * n + 30
@@ -119,7 +105,7 @@ final class WaterFieldStreamTests: XCTestCase {
     /// Der Tümpel selbst bleibt Wiese: außerhalb der Bach-Linie (Zeile `row`)
     /// malt das Raster im Tümpel kein Wasser. Der Tümpel-Teppich kommt nicht zurück.
     func testWetMeadowPondStaysDryBesideTheStream() {
-        let terrain = streamWorld(from: 4, to: 60, pond: (x: 28, side: 6))
+        let terrain = world(from: 4, to: 60, pond: (x: 28, side: 6))
         let (bytes, field) = render(terrain)
         // Die Randspalten (28, 33) nimmt die Verbreiterung des Baches von
         // außen mit; das gilt unverändert seit vor #174 und ist hier nicht
@@ -137,7 +123,7 @@ final class WaterFieldStreamTests: XCTestCase {
 
     /// Ein Tümpel ohne Bach bleibt ganz Wiese, ohne Faden.
     func testIsolatedWetMeadowPondHasNoThread() {
-        let terrain = streamWorld(from: 4, to: 20, pond: (x: 40, side: 4))
+        let terrain = world(from: 4, to: 20, pond: (x: 40, side: 4))
         let (bytes, field) = render(terrain)
         XCTAssertTrue(field.wetMeadow[row * n + 41])
         for x in 38...46 { XCTAssertFalse(visible(bytes, x: x), "Faden im Tümpel an Spalte \(x)") }
@@ -146,7 +132,7 @@ final class WaterFieldStreamTests: XCTestCase {
     /// Ein SEE (ab `wetMeadowMaxCells`) bleibt Wasser des See-Kanals; die Kette
     /// zieht keinen zweiten Faden hindurch.
     func testLakeKeepsItsOwnWaterWithoutAThread() {
-        let terrain = streamWorld(from: 4, to: 60, pond: (x: 24, side: 16))
+        let terrain = world(from: 4, to: 60, pond: (x: 24, side: 16))
         XCTAssertGreaterThanOrEqual(16 * 16, WaterRender.wetMeadowMaxCells)
         let (bytes, field) = render(terrain)
         XCTAssertFalse(field.wetMeadow.contains(true))

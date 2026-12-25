@@ -263,43 +263,6 @@ extension RiverBands.Strip.Point {
 let braidSillSeeds: [UInt32] = [1337, 2024, 8675309, 77]
 let braidSillSteps = 4
 
-/// Kunstwelt: ein V-Tal entlang Zeile 30, nach Osten fallend. Jede Zelle
-/// entwässert ins Tal, das Tal nach Osten an den Rand — EIN Fluss.
-func beltValleyWorld(year: Double = 0, _ configure: (inout SimConfig) -> Void = { _ in }) -> Terrain {
-    var c = renderConfig(n: 64)
-    c.meanderBeltMinCells = 100
-    configure(&c)
-    let t = Terrain(allocating: c, seed: 1)
-    var s = t.state
-    let n = c.n
-    for j in 0..<n {
-        for i in 0..<n {
-            s.h[j * n + i] = 0.6 - 0.002 * Double(i) + 0.003 * abs(Double(j) - 30)
-        }
-    }
-    s.hf = s.h
-    s.waterLevel = s.h
-    s.years = year
-    t.restore(s)
-    t.computeFlow()
-    return t
-}
-
-/// Eine Linie, die dem Tal bis x = 20 folgt, dann bis x = 50 auf Zeile 40
-/// ausweicht (zehn Zellen neben dem Fluss, länger als
-/// `meanderBeltAbandonMinWidths`) und danach zurückkehrt — mit einem
-/// geerbten, viel zu großen Abfluss.
-func beltDetourLine(_ t: Terrain) -> RiverChannel {
-    var pts: [MeanderNode] = []
-    for x in 4...20 { pts.append(MeanderNode(x: Double(x), z: 30)) }
-    for z in 31...40 { pts.append(MeanderNode(x: 20.5, z: Double(z))) }
-    for x in 21...50 { pts.append(MeanderNode(x: Double(x), z: 40)) }
-    for z in stride(from: 39, through: 31, by: -1) { pts.append(MeanderNode(x: 50.5, z: Double(z))) }
-    for x in 51...60 { pts.append(MeanderNode(x: Double(x), z: 30)) }
-    return t.meander.resampled(RiverChannel(nodes: pts, discharge: Array(repeating: 50_000, count: pts.count)),
-                               config: t.cfg)
-}
-
 /// Salzpfannen-Bilanz eines Seeds nach 2000 Jahren: (Krustenzellen > 0.5, > 0.9).
 func playaBalance(_ config: SimConfig, _ seed: UInt32) -> (bed: Int, crusted: Int) {
     let t = Terrain(config: config, seed: seed)

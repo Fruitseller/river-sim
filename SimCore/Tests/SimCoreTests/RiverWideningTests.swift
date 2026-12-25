@@ -23,31 +23,16 @@ final class RiverWideningTests: XCTestCase {
     /// drei breit, an jedem Ende eine Spitze (99·3 + 2).
     private let weakBoxCells = 299
 
-    /// Ebene auf 0,3 mit einem Lauf in Zeile `row` von `x0` bis `x1` (D8 von links nach
-    /// rechts). `discharge` in Vielfachen von `renderMinCells`: 20 = kräftiger
-    /// Hauptlauf (Intensität 1), 1,3 = Lauf knapp über der Verbreiterungs-Schwelle.
+    /// Lauf in Zeile `row` von `x0` bis `x1`. `discharge`: 20 = kräftiger
+    /// Hauptlauf (Intensität 1), 1,3 = knapp über der Verbreiterungs-Schwelle.
     /// `wallRow`: ab dieser Zeile steht eine 0,1 hohe Wand (Bank-Schranke).
     private func world(discharge: Double, wallRow: Int? = nil, rows: [Int]? = nil) -> Terrain {
-        let config = renderConfig(n: n)
-        let terrain = Terrain(allocating: config, seed: 1337)
-        var state = terrain.state
-        let cellArea = config.cellSize * config.cellSize
-        state.h = [Double](repeating: 0.3, count: n * n)
-        if let wallRow {
-            for j in wallRow..<n { for i in 0..<n { state.h[j * n + i] = 0.4 } }
-        }
-        for r in rows ?? [row] {
-            for i in x0...x1 {
-                let k = r * n + i
-                state.areaMFD[k] = discharge * config.renderMinCells * cellArea
-                state.area[k] = state.areaMFD[k]
-                state.streamMap[k] = 1
-                if i < x1 { state.receiver[k] = Int32(k + 1) }
+        streamWorld(n: n, rows: rows ?? [row], columns: x0...x1, discharge: discharge) { state in
+            for k in (wallRow ?? n) * n..<(n * n) {
+                state.h[k] = 0.4
+                state.waterLevel[k] = 0.4
             }
         }
-        state.waterLevel = state.h
-        terrain.restore(state)
-        return terrain
     }
 
     private func render(_ terrain: Terrain) -> [UInt8] {
