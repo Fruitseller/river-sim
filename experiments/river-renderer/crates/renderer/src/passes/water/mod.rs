@@ -628,8 +628,13 @@ fn wave_tiles(
 }
 
 /// Kachelbares Rauschen (512², Rgba8Unorm mit Mips): R grob und G fein
-/// (Gradienten-artig, Mittel ½), B Zellen, A feine Zellen (Worley F1).
+/// (Gradienten-artig um ½, im Mittel dieser Kachel 0,39 und 0,51), B Zellen, A feine Zellen (Worley F1).
 fn noise_tile(init: &PassInit) -> wgpu::Texture {
+    static BYTES: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    tile_texture(init, "water noise", BYTES.get_or_init(noise_bytes))
+}
+
+fn noise_bytes() -> Vec<u8> {
     let n = NOISE as usize;
     let hash = |x: i32, y: i32, m: i32, s: u32| -> f32 {
         let (x, y) = (x.rem_euclid(m) as u32, y.rem_euclid(m) as u32);
@@ -670,16 +675,16 @@ fn noise_tile(init: &PassInit) -> wgpu::Texture {
     loop {
         bytes.extend(level.iter().flat_map(|c| c.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8)));
         if size == 1 {
-            break;
+            return bytes;
         }
         (level, size) = (halve(&level, size), size / 2);
     }
-    tile_texture(init, "water noise", &bytes)
 }
 
-/// Kachel (`NOISE`²) mit fertiger Mip-Kette.
-fn tile_texture(init: &PassInit, label: &str, bytes: &[u8]) -> wgpu::Texture {
-    init.device.texture_with(
+/// Kachel (`NOISE`²) mit fertiger Mip-Kette. Der Pass entsteht bei jedem neuen Weltstand neu, die Kachel
+/// bleibt dieselbe.
+fn tile_texture(init: &PassInit, label: &str, bytes: &'static [u8]) -> wgpu::Texture {
+    init.device.texture_shared(
         init.queue,
         &wgpu::TextureDescriptor {
             mip_level_count: NOISE.ilog2() + 1,
@@ -700,7 +705,6 @@ fn tile_texture(init: &PassInit, label: &str, bytes: &[u8]) -> wgpu::Texture {
 /// die Schwelle 1 − d deckt also genau den Anteil d, bei jeder Dichte.
 /// Idee: Ultra-Water (Zellwände statt Rauschen) und swash (Schaum reißt aus der Mitte auf).
 fn foam_tile(init: &PassInit) -> wgpu::Texture {
-    // Bei jedem neuen Weltstand entsteht der Pass neu, die Kachel bleibt dieselbe.
     static BYTES: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
     tile_texture(init, "water foam", BYTES.get_or_init(foam_bytes))
 }
@@ -781,6 +785,26 @@ mod tests {
         // Volle Mip-Kette, und das Mittel der letzten Stufe ist ½.
         assert_eq!(bytes.len(), 4 * (0..10).map(|m| (512usize >> m).pow(2)).sum::<usize>());
         assert!(bytes[bytes.len() - 4].abs_diff(128) <= 2);
+    }
+
+    /// Das Rauschen kachelt: Über die Kante springt es nicht stärker als zwischen zwei Texeln im Innern.
+    #[test]
+    fn noise_tiles_and_has_every_level() {
+        let bytes = noise_bytes();
+        let n = NOISE as usize;
+        assert_eq!(bytes.len(), 4 * (0..10).map(|m| (n >> m).pow(2)).sum::<usize>());
+        for c in 0..4 {
+            let step = |a: usize, b: usize| bytes[4 * a + c].abs_diff(bytes[4 * b + c]);
+            let across = (0..n).map(|k| step(k * n + n - 1, k * n).max(step((n - 1) * n + k, k))).max().unwrap();
+            let within = (0..n * n).filter(|k| k % n > 0).map(|k| step(k - 1, k)).max().unwrap();
+            assert!(across <= within, "Kanal {c}: {across} über die Kante, {within} im Innern");
+        }
+        // Die letzte Stufe ist ein Texel und das Mittel der ersten. Ganz gleich sind sie nicht: Das Rauschen
+        // ragt etwas über 0…1 hinaus und wird erst nach dem Mitteln gekappt.
+        for (c, last) in bytes[bytes.len() - 4..].iter().enumerate() {
+            let mean = (0..n * n).map(|k| bytes[4 * k + c] as f64).sum::<f64>() / (n * n) as f64;
+            assert!((mean - *last as f64).abs() < 2.0, "Kanal {c}: {last} statt {mean}");
+        }
     }
 
     /// Die Wellen gehen auf ihrer Kachel auf, und jede Stufe hat ihre Steilheit.
