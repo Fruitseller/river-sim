@@ -57,7 +57,8 @@ Umgebungsvariable, App-Bundle (`../Resources/…`), neben dem Programm, Quellbau
 ## Befehle
 
 `<export>` ist ein Export-Ordner oder `synth` (kleine Testszene, wird nach
-`$TMPDIR/rr-synth` geschrieben). Alle Befehle und Schalter druckt `rr` ohne Argumente.
+`$TMPDIR/rr-synth` geschrieben). Alle Befehle und Schalter druckt `rr` ohne Argumente;
+was ein Befehl nicht liest, ist ein Fehler.
 
 ```sh
 E=…/exports/1337-nah

@@ -11,7 +11,7 @@ mod steady;
 
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, bail};
+use anyhow::{Context, bail, ensure};
 use renderer::{Camera, Gpu, Offscreen, Renderer, Switches};
 
 /// Bilder, bis der Verlauf des TAAU auf einer ruhenden Kamera steht.
@@ -27,23 +27,29 @@ pub struct Args {
 }
 
 impl Args {
-    fn parse(raw: impl Iterator<Item = String>) -> anyhow::Result<Args> {
+    /// Nimmt nur, was der Befehl liest: höchstens `most` Positionsargumente und die Schalter aus `known`.
+    fn parse(mut raw: impl Iterator<Item = String>, most: usize, known: &[&str]) -> anyhow::Result<Args> {
         let mut args = Args { positional: Vec::new(), sets: Vec::new(), timings: false, opts: Vec::new() };
-        let mut raw = raw.peekable();
         while let Some(a) = raw.next() {
-            if a == "--timings" {
-                args.timings = true;
-            } else if let Some(key) = a.strip_prefix("--") {
-                let value = raw.next().with_context(|| format!("--{key} braucht einen Wert"))?;
-                if key == "set" {
-                    args.sets.push(value);
-                } else {
-                    args.opts.push((key.to_string(), value));
-                }
-            } else {
+            let Some(key) = a.strip_prefix("--") else {
                 args.positional.push(a);
+                continue;
+            };
+            ensure!(known.contains(&key), "--{key} gibt es hier nicht, bekannt: --{}", known.join(" --"));
+            if key == "timings" {
+                args.timings = true;
+                continue;
+            }
+            // Beginnt der Wert mit `--`, fehlt er: Das ist schon der nächste Schalter.
+            let value = raw.next().filter(|v| !v.starts_with("--"));
+            let value = value.with_context(|| format!("--{key} braucht einen Wert"))?;
+            if key == "set" {
+                args.sets.push(value);
+            } else {
+                args.opts.push((key.to_string(), value));
             }
         }
+        ensure!(args.positional.len() <= most, "überzählig: {}", args.positional[most..].join(" "));
         Ok(args)
     }
 
@@ -151,6 +157,41 @@ Bild (alles, was rendert):
   --quality spiel|film
   --shaders ordner                 Vorgabe: RR_SHADERS bzw. shaders/ des Checkouts";
 
+type Run = fn(&Args) -> anyhow::Result<()>;
+
+/// Was ein Befehl ausführt, wie viele Positionsargumente er höchstens nimmt und welche Schalter er liest.
+fn command(name: &str) -> Option<(Run, usize, Vec<&'static str>)> {
+    const PICTURE: &[&str] = &["set", "mood", "look", "quality", "shaders"];
+    const CAMERA: &[&str] = &["size", "orbit", "eye", "after", "brush"];
+    const PATH: &[&str] = &["path", "fps", "from", "to"];
+    let (run, most, switches): (Run, usize, &[&[&str]]) = match name {
+        "shot" => (shot, 1, &[PICTURE, CAMERA, &["out", "accumulate", "time"]]),
+        "path" => {
+            const OWN: &[&str] = &["out", "big", "mp4", "mp4-width", "crf", "accumulate", "time", "sun"];
+            (path::run, 1, &[PICTURE, CAMERA, PATH, OWN])
+        }
+        "bench" => {
+            const OWN: &[&str] = &["seconds", "warmup", "sun", "wall", "window", "vsync", "json"];
+            (bench::run, 1, &[PICTURE, CAMERA, PATH, OWN])
+        }
+        "flicker" => (flicker::run, 1, &[PICTURE, CAMERA, PATH, &["reference", "json", "map"]]),
+        // Die Kamera steht in der Drehliste.
+        "film" => {
+            const OWN: &[&str] = &["size", "after", "brush", "list", "out", "samples", "only", "stills", "crf"];
+            (film::run, 1, &[PICTURE, OWN])
+        }
+        "glide" => {
+            const OWN: &[&str] = &["size", "orbit", "to", "gap", "fps", "mp4", "crf", "curve", "timings", "stills"];
+            (glide::run, 1, &[PICTURE, OWN])
+        }
+        "steady" => (steady::run, usize::MAX, &[PATH, &["size", "orbit", "sections", "every", "json"]]),
+        "side" => (side::run, 2, &[&["out", "width"]]),
+        "synth" => (synth, 1, &[&["n"]]),
+        _ => return None,
+    };
+    Some((run, most, switches.concat()))
+}
+
 fn main() -> anyhow::Result<()> {
     let mut raw = std::env::args().skip(1);
     let cmd = raw.next().unwrap_or_default();
@@ -161,28 +202,19 @@ fn main() -> anyhow::Result<()> {
         println!("{}", lock::foreign(raw.next().map_or(Ok(std::process::id()), |p| p.parse())?));
         return Ok(());
     }
-    let args = Args::parse(raw)?;
-    let done = match cmd.as_str() {
-        "shot" => shot(&args),
-        "path" => path::run(&args),
-        "film" => film::run(&args),
-        "flicker" => flicker::run(&args),
-        "steady" => steady::run(&args),
-        "bench" => bench::run(&args),
-        "glide" => glide::run(&args),
-        "side" => side::run(&args),
-        "synth" => {
-            let dir = args.positional.first().context("Zielordner fehlt")?;
-            scene::synth::write(Path::new(dir), args.num("n", 256)?)?;
-            println!("Synth-Szene: {dir}");
-            Ok(())
-        }
-        _ => {
-            eprintln!("{USAGE}");
-            bail!("unbekannter Befehl `{cmd}`")
-        }
+    let Some((run, most, known)) = command(&cmd) else {
+        eprintln!("{USAGE}");
+        bail!("unbekannter Befehl `{cmd}`")
     };
-    done.and_then(|()| renderer::gpu::check_errors())
+    let args = Args::parse(raw, most, &known).map_err(|e| anyhow::anyhow!("rr {cmd}: {e}"))?;
+    run(&args).and_then(|()| renderer::gpu::check_errors())
+}
+
+fn synth(args: &Args) -> anyhow::Result<()> {
+    let dir = args.positional.first().context("Zielordner fehlt")?;
+    scene::synth::write(Path::new(dir), args.num("n", 256)?)?;
+    println!("Synth-Szene: {dir}");
+    Ok(())
 }
 
 /// Renderer + Offscreen-Ziel in Exportgröße (oder `--size`).
@@ -321,4 +353,72 @@ fn settle(gpu: &Gpu, renderer: &mut Renderer, camera: &Camera, time: f32, target
 /// Schalter als JSON-Objekt für die Messprotokolle.
 fn switch_json(s: &Switches) -> serde_json::Value {
     s.decls().iter().zip(s.values()).map(|(d, v)| (d.name.to_string(), serde_json::json!(v))).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(line: &str) -> anyhow::Result<Args> {
+        let mut words = line.split_whitespace().map(String::from);
+        let (_, most, known) = command(&words.next().unwrap()).expect(line);
+        Args::parse(words, most, &known)
+    }
+
+    /// Ein Vertipper darf kein Bild mit Vorgabewerten ergeben.
+    #[test]
+    fn what_a_command_does_not_read_is_an_error() {
+        for (line, hint) in [
+            ("shot synth --out a.png --szie 800x600", "--szie gibt es hier nicht"),
+            ("shot synth --out a.png --force --shaders x", "--force gibt es hier nicht"),
+            ("shot synth --out a.png --timings", "--timings gibt es hier nicht"),
+            ("glide a --to b --eye 1,2,3", "--eye gibt es hier nicht"),
+            ("film a --list b.json --out c --orbit 1,2,3,4,5", "--orbit gibt es hier nicht"),
+            ("shot synth --out --size 8x8", "--out braucht einen Wert"),
+            ("shot synth --out", "--out braucht einen Wert"),
+            ("shot synth b --out a.png", "überzählig: b"),
+            ("side a.png b.png c.png --out d.jpg", "überzählig: c.png"),
+        ] {
+            let error = parse(line).err().expect(line).to_string();
+            assert!(error.contains(hint), "{line}: {error}");
+        }
+    }
+
+    /// Je Skript und je Zeile der README ein Aufruf, mit allem, was dort vorkommt.
+    #[test]
+    fn calls_in_use_are_accepted() {
+        for line in [
+            // shots.sh, motion.sh, clips.sh
+            "shot 1337-nah --out a.png --size 1728x1052 --mood abend --set sun=0 --accumulate 16",
+            "path 1337-nah --path fluss --mp4 a.mp4 --mp4-width 1728 --set stress=1 --set taa=0",
+            "flicker 1337-nah --path fluss --from 2.0 --to 2.3 --reference 32 --json a.json --map a.png --set taa=1",
+            "path 1337-nah --mp4 a.mp4 --crf 16 --path kamera --size 3456x2104 --orbit 17,10,20,2.27,0.45 --to 1 --time 3",
+            // ab.py
+            "shot a --orbit -3,2,5,0.1,0.4 --size 6016x3384 --set sun=0 --mood abend --look klar --quality film \
+             --accumulate 8 --time 2 --after b,c --brush -1,2,3,0.1 --shaders d --out e.png",
+            "glide a --orbit -3,2,5,0.1,0.4 --size 1728x1052 --set sun=0 --mood abend --look klar --quality film \
+             --shaders d --to b --stills e",
+            // README
+            "shot a --out b.png --eye 1,2,3 --look -4,5,6",
+            "bench a --seconds 10 --warmup 60",
+            "bench a --window 1 --vsync 1 --wall 1 --path fluss --sun 5:40 --json b.json",
+            "path a --path fluss --out b --big 1 --from 1 --to 2 --fps 30 --accumulate 4 --sun 5:40",
+            "side a.png b.png --out c.jpg --width 1600",
+            "synth a --n 256",
+            "steady a --path fluss alt=a.mp4 neu=b.mp4 --sections 0,5,9,14.5 --every 1 --json c.json",
+            "film a --quality film --mood abend --list b.json --out c --samples 48 --stills 1",
+            "glide a --to b,c --gap 2.5 --fps 60 --mp4 d.mp4 --crf 18 --curve e.csv --timings",
+        ] {
+            assert!(parse(line).is_ok(), "{line}: {}", parse(line).err().unwrap());
+        }
+    }
+
+    #[test]
+    fn usage_names_every_switch() {
+        for name in ["shot", "path", "bench", "flicker", "film", "glide", "steady", "side", "synth"] {
+            for key in command(name).unwrap().2 {
+                assert!(USAGE.contains(&format!("--{key}")), "{name}: --{key} fehlt");
+            }
+        }
+    }
 }

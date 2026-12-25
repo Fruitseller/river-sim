@@ -5,6 +5,8 @@
 #
 #   scripts/motion.sh <export …-nah> <ausgabe-ordner> [rr-Argumente…]    # z. B. --set stress=1
 #
+# Die Argumente gehen an `rr path`, `shot` und `flicker`, erlaubt ist also nur, was alle drei lesen.
+#
 # Zeitmessung getrennt: scripts/bench-quiet.sh. Jeder Aufruf geht einzeln durch die
 # Schleuse (`gate.sh`: RR_GATE, RR_RESUME). Clips sind 1728 breit (RR_CLIP_WIDTH),
 # Standbilder JPG in voller Größe; RR_PNG=1 behält sie als PNG und legt die
