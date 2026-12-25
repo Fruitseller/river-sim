@@ -9,8 +9,6 @@
 @group(3) @binding(0) var cloud_out: texture_storage_2d<rgba16float, write>;
 @group(3) @binding(1) var dist_out: texture_storage_2d<rg32float, write>;   // Szene, Wolke
 
-const CLOUD_FAR: f32 = 1400.0;
-
 // `cloud_steps`: so viel feiner marschiert der Film (1 = Spiel).
 fn march_fine() -> f32 {
     return clamp(sw(SW_CLOUD_STEPS), 0.5, 4.0);

@@ -21,9 +21,9 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
     let size = vec2<i32>(textureDimensions(clouds));
     let scale = i32(round(frame.viewport.x / f32(size.x)));
     let sub = cloud_subpixel(scale);
-    var dist = 1400.0;
+    var dist = CLOUD_FAR;
     if (depth_at(pix) > 0.0) {
-        dist = min(distance(world_at(pix), frame.camera_pos.xyz), 1400.0);
+        dist = min(distance(world_at(pix), frame.camera_pos.xyz), CLOUD_FAR);
     }
     // Lage im Raster der marschierten Pixel.
     let at = (vec2<f32>(pix) - vec2<f32>(sub)) / f32(scale);

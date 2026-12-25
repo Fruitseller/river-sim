@@ -1,6 +1,9 @@
-// Welches Pixel jedes 2×2-Blocks dieses Bild marschiert (halbe Auflösung).
+// Was Marsch und Hochskalieren der Wolken teilen.
 #import "common/frame.wgsl"
 
+const CLOUD_FAR: f32 = 1400.0;   // so weit reicht der Strahl, auch wo nichts steht
+
+// Welches Pixel jedes 2×2-Blocks dieses Bild marschiert (halbe Auflösung).
 fn cloud_subpixel(scale: i32) -> vec2<i32> {
     if (scale < 2) {
         return vec2<i32>(0);
