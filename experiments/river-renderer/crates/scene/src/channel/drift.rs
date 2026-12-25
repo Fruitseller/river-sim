@@ -37,7 +37,8 @@ const NEAREST: f32 = 0.1;
 /// Ankunft, die nie kommt.
 const NEVER: f32 = 3.0;
 
-/// Versatz und Gewicht 0…1 eines Stützpunkts; ohne Gewicht gibt es im alten Stand keinen Lauf dazu.
+/// Versatz und Gewicht 0…1 eines Stützpunkts; ohne Gewicht gibt es im alten Stand keinen Lauf dazu, oder der Versatz
+/// verfehlt ihn (`opening.rs::missed`).
 pub(super) type Move = ([f32; 2], f32);
 
 /// Die Läufe eines Stands, nach Ort.

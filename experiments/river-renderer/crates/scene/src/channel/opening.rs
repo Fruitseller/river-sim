@@ -39,7 +39,10 @@ const FADE: f32 = 4.0;
 const APART: [f32; 2] = [0.5, 2.5];
 /// Altes Wasser, das schmaler ist als dieser Anteil des neuen Laufs, ist kein altes Bett.
 const NARROW: f32 = 0.4;
-/// Kleinere Läufe (Zellen Einzugsgebiet) öffnen kein Bett.
+/// So weit (halbe Breiten) neben dem alten Wasser setzt der Versatz einen Lauf auf, der ihn gar nicht mehr trägt. Sein
+/// Bett geht ab der Hälfte davon auf (`missed`).
+const MISSES: f32 = 0.5;
+/// Kleinere Läufe (Zellen Einzugsgebiet) öffnen kein Bett, außer an einem Stück, das `missed` über sie fortsetzt.
 const FLOW: [f32; 2] = [300.0, 900.0];
 
 /// Kante (Zellen) der Kacheln, nach denen `field` ruhige Gegenden auslässt. Je Kachelzeile rechnet ein Faden.
@@ -78,8 +81,9 @@ impl Fresh {
 
 /// Was ein Texel sammelt: Beginn, Gewicht des neuen Betts samt Umland, samt Böschung, nur seiner Rinne,
 /// Gewicht eines verlassenen Betts samt Umland, nur seines Wassers, Gewicht eines, aus dem auch kein Lauf
-/// herausgewandert ist, Gewicht eines Laufs, der an seinem Ort bleibt, dasselbe weit auslaufend, Wasser eines
-/// verlassenen Betts, in dessen Mitte keiner mehr fließt; wann ein verlassenes Bett zugeht, als Summe und Gewicht.
+/// herausgewandert ist, Gewicht eines Laufs, der an seinem Ort bleibt, dasselbe weit auslaufend, dasselbe nur in seinem
+/// Wasser, Wasser eines verlassenen Betts, in dessen Mitte keiner mehr fließt; wann ein verlassenes Bett zugeht, als
+/// Summe und Gewicht.
 #[derive(Clone, Copy)]
 struct Texel {
     start: f32,
@@ -91,6 +95,7 @@ struct Texel {
     lone: f32,
     stays: f32,
     around: f32,
+    inside: f32,
     left: f32,
     shuts: [f32; 2],
 }
@@ -107,6 +112,7 @@ impl Texel {
         lone: 0.0,
         stays: 0.0,
         around: 0.0,
+        inside: 0.0,
         left: 0.0,
         shuts: [0.0; 2],
     };
@@ -143,6 +149,7 @@ impl Texel {
     fn stay(&mut self, half: f32, w: f32, d: f32) {
         self.stays = self.stays.max(w * (1.0 - smoothstep(0.0, 2.5, d - half)));
         self.around = self.around.max(w * (1.0 - smoothstep(0.0, FADE, d - half)));
+        self.inside = self.inside.max(w * (1.0 - smoothstep(-1.0, 1.0, d - half)));
     }
 
     /// Hier öffnet oder schließt sich etwas.
@@ -195,13 +202,12 @@ impl Texel {
             .max(self.rill * beyond.max(moved * meets).max(dry));
         let old = shuts * (1.0 - new);
         let share = if new + old > 0.0 { new / (new + old) } else { 1.0 };
-        // Wo ein Lauf bleibt, gilt in seinem Wasser die Uhr aller. Zweierlei geht vor: eine neue Rinne, die in ihn mündet,
-        // und ein verlassener Arm, der neben ihm abzweigt, sonst verlandete der an seinem Anfang zuerst. Ein breiter Arm
-        // hält dabei an der Abzweigung auch das Wasser des Flusses an, bis er selbst zugeht. Das ist in Kauf genommen:
-        // Behielte der Fluss dort seine Uhr, risse der Anschluss in mehr Übergängen auf (`anschluss-folge`). Liegt der
-        // Lauf im alten Bett, läuft seine Uhr weit in dessen Verlanden aus.
+        // Wo ein Lauf bleibt, gilt in seinem Wasser die Uhr aller, nur eine neue Rinne, die in ihn mündet, geht vor. Liegt
+        // er im alten Bett, läuft seine Uhr weit in dessen Verlanden aus, aber nicht in einen verlassenen Arm, der neben
+        // ihm abzweigt: Der verlandete sonst an seinem Anfang zuerst.
         let stays = self.stays * (1.0 - self.rill);
-        let w = new * (1.0 - stays) + old * (1.0 - self.around * (1.0 - self.left) * (1.0 - self.rill));
+        let left = self.left * (1.0 - self.inside);
+        let w = new * (1.0 - stays) + old * (1.0 - self.around * (1.0 - left) * (1.0 - self.rill));
         let late = if self.shuts[1] > 0.0 { self.shuts[0] / self.shuts[1] } else { CLOSES };
         let (start, takes) = (lerp(late, start, share), lerp(DURATION, takes, share));
         // Wo ein Bett aufgeht, rutscht nichts. In der Rinne bleibt der Versatz: An ihrem Saum stünde sonst
@@ -238,7 +244,8 @@ pub struct Opening {
 }
 
 /// Leer, wenn sich zwischen den gezeigten Läufen `before` (`old`) und `now` weder ein neues Bett öffnet noch ein
-/// Lauf wandert. Wandernde Läufe öffnen kein Bett. `was`: s. `wall::field`.
+/// Lauf wandert. Ein wandernder Lauf öffnet ein Bett nur, wo sein Versatz das alte Wasser verfehlt (`missed`). `was`:
+/// s. `wall::field`.
 pub(super) fn field(
     input: &Input,
     was: &[f32],
@@ -247,9 +254,10 @@ pub(super) fn field(
     now: &[Vec<Station>],
     moves: &[Vec<Move>],
 ) -> Opening {
-    let drift = drift::field(input, now, moves);
+    let Settled { drift, moves, missed } = settled(input, old, now, moves);
+    let moves = &moves[..];
     let walls = wall::field(input, was, &drift);
-    let fresh = par_map(now.len(), |r| stretches(input, before, old, &drift, &now[r], &moves[r]));
+    let fresh = par_map(now.len(), |r| stretches(input, before, old, &drift, &now[r], &moves[r], &missed[r]));
     let fresh: Vec<Fresh> = fresh.into_iter().flatten().collect();
     if fresh.is_empty() && drift.is_empty() {
         return Opening::default();
@@ -355,6 +363,67 @@ fn shutting(line: &[Station], leaves: impl Fn(&Station) -> f32) -> Vec<(&Station
     line.iter().zip(timed).filter(|(_, (w, _))| *w > 0.0).map(|(s, (w, start))| (s, w, start)).collect()
 }
 
+/// Welche Läufe wandern und welche ihr Bett stattdessen öffnen.
+struct Settled {
+    drift: Vec<[f32; 5]>,
+    /// Versatz unverändert, Gewicht nur, soweit der Lauf wandert.
+    moves: Vec<Vec<Move>>,
+    missed: Vec<Vec<f32>>,
+}
+
+fn settled(input: &Input, old: &Before, now: &[Vec<Station>], moves: &[Vec<Move>]) -> Settled {
+    let missed = par_map(now.len(), |r| missed(old, &now[r], &moves[r]));
+    let less = |by: fn(&Move, f32) -> Move| -> Vec<Vec<Move>> {
+        let run = |r: usize| moves[r].iter().zip(&missed[r]).map(|(m, miss)| by(m, 1.0 - miss)).collect();
+        (0..now.len()).map(run).collect()
+    };
+    // Wo ein Bett aufgeht, ruht der Ort, statt ohne Versatz zu sein: Sonst zöge ihn der Fluss nebenan mit.
+    let drift = drift::field(input, now, &less(|m, keeps| (m.0.map(|v| v * keeps), m.1)));
+    Settled { drift, moves: less(|m, keeps| (m.0, m.1 * keeps)), missed }
+}
+
+/// Wie sehr ein Lauf je Stützpunkt nicht wandert, sondern sein Bett aufgeht wie ein neues, 0…1: wo sein Versatz das
+/// alte Wasser verfehlt. Er ist geglättet: Rückt ein Bogen auf kurzer Strecke hin und her, hebt er sich auf, und mündet
+/// ein Arm früher als vorher, zeigt er flussab statt zur Seite. Der Fluss käme aus trockenem Land. Das neue Bett reicht
+/// bis dorthin, wo es das alte zur Hälfte deckt, oder in einen See: An jeder anderen Naht risse der Lauf vom wandernden
+/// Rest ab. Ein Bach, der kein Bett öffnet, behält seinen Versatz, außer er hängt an einem solchen Stück.
+fn missed(old: &Before, run: &[Station], moves: &[Move]) -> Vec<f32> {
+    let miss = |(s, m): (&Station, &Move)| {
+        if s.speed <= 0.0 || m.1 * s.open <= 0.0 {
+            return 0.0;
+        }
+        let from = Station { pos: [0, 1].map(|c| s.pos[c] - m.0[c]), ..*s };
+        let beside = old.near(&from, NARROW * drift::wide(s))[1];
+        m.1 * s.open
+            * smoothstep(0.0, MISSES, beside / s.half[0].max(s.half[1]))
+            * smoothstep(FLOW[0], FLOW[1], s.discharge)
+    };
+    let mut miss: Vec<f32> = run.iter().zip(moves).map(miss).collect();
+    let apart = |i: usize| {
+        let (by, w) = moves[i];
+        run[i].open > 0.5 && w > 0.0 && by[0].hypot(by[1]) > 0.5 * drift::wide(&run[i])
+    };
+    for i in 1..run.len() {
+        miss[i] = if apart(i) { miss[i].max(miss[i - 1]) } else { miss[i] };
+    }
+    for i in (1..run.len()).rev() {
+        miss[i - 1] = if apart(i - 1) { miss[i - 1].max(miss[i]) } else { miss[i - 1] };
+    }
+    // Ganz oder gar nicht: Halb gewandert und halb aufgegangen, trüge ihn beides nicht.
+    miss.iter_mut().for_each(|m| *m = f32::from(*m > 0.5));
+    // Über die Enden hinaus läuft es auf `OVER` aus, damit der Versatz nicht springt. Das Bett selbst kann dort schon ganz
+    // offen sein.
+    let fades = |i: usize, j: usize| miss[j] * (1.0 - (run[j].s - run[i].s).abs() / OVER);
+    let near = |i: usize, j: usize| (run[j].s - run[i].s).abs() < OVER;
+    (0..run.len())
+        .map(|i| {
+            let down = (i..run.len()).take_while(|&j| near(i, j)).map(|j| fades(i, j));
+            let up = (0..i).rev().take_while(|&j| near(i, j)).map(|j| fades(i, j));
+            down.chain(up).fold(0.0, f32::max)
+        })
+        .collect()
+}
+
 /// Neue Strecken eines Laufs, je Stützpunkt mit Beginn ab ihrem Einlauf.
 fn stretches(
     input: &Input,
@@ -363,6 +432,7 @@ fn stretches(
     drift: &[[f32; 5]],
     run: &[Station],
     moves: &[Move],
+    missed: &[f32],
 ) -> Vec<Fresh> {
     let cells = |s: &Station| [0, 1].map(|c| (s.pos[c] - input.origin[c]) / input.cell);
     // Ein Bach, in dessen Tal nun ein Fluss kommt, ist noch kein Bett für ihn.
@@ -370,12 +440,14 @@ fn stretches(
     let apart: Vec<f32> = (run.iter().zip(moves))
         .map(|(s, m)| if s.speed > 0.0 { beside(s) * s.open * (1.0 - m.1) } else { 0.0 })
         .collect();
+    let fresh = |i: &usize| apart[*i] > 0.0 || missed[*i] > 0.0;
+    let stations: Vec<usize> = (0..run.len()).collect();
     let mut out = Vec::new();
     let mut from = 0;
-    for part in apart.chunk_by(|a, b| (*a > 0.0) == (*b > 0.0)) {
+    for part in stations.chunk_by(|a, b| fresh(a) == fresh(b)) {
         let to = from + part.len();
-        let far = part.iter().copied().fold(0.0, f32::max);
-        if far > APART[0] {
+        let far = apart[from..to].iter().copied().fold(0.0, f32::max);
+        if far > APART[0] || part.iter().any(|&i| missed[i] > 0.0) {
             let length = run[to - 1].s - run[from].s;
             let first = out.len();
             // Am alten Wasser liegt noch dessen Bank: Das neue Bett reicht darüber hinweg, sonst bliebe seine
@@ -383,7 +455,7 @@ fn stretches(
             let near = |k: &usize| moves[*k].1 < 0.5;
             let head = (0..from).rev().take_while(near).take_while(|&k| run[from].s - run[k].s < OVER).count();
             let tail = (to..run.len()).take_while(near).take_while(|&k| run[k].s - run[to - 1].s < OVER).count();
-            for s in &run[from - head..to + tail] {
+            for (k, s) in run.iter().enumerate().take(to + tail).skip(from - head) {
                 // Im Bogen liegt der Stromstrich am Prallhang (section.rs).
                 let side = 0.6 * s.bend * s.half[(s.bend >= 0.0) as usize];
                 let c = cells(s);
@@ -391,7 +463,8 @@ fn stretches(
                     pos: [c[0] - side * s.tan[1] / input.cell, c[1] + side * s.tan[0] / input.cell],
                     half: (s.half[0].max(s.half[1]) / input.cell).max(0.5),
                     start: ALONG * (s.s - run[from].s).clamp(0.0, length) / length.max(FULL_LENGTH),
-                    weight: smoothstep(APART[0], APART[1], far) * smoothstep(FLOW[0], FLOW[1], s.discharge),
+                    weight: (smoothstep(APART[0], APART[1], far) * smoothstep(FLOW[0], FLOW[1], s.discharge))
+                        .max(missed[k]),
                     rill: false,
                 });
             }
@@ -552,6 +625,25 @@ mod tests {
         vec![([0.0; 2], 0.0); 200]
     }
 
+    /// Ein Arm, der bei x = 60 von oben kommt: Vorher bog er bei z = 47 ab und mündete erst weit stromab, nun mündet er
+    /// bei z = 40.
+    fn joins_earlier(discharge: f32) -> [Vec<Station>; 2] {
+        let river = run(0.0);
+        let at = |i: usize, x: f32, z: f32, tan| Station {
+            pos: [x * 0.16, z * 0.16],
+            tan,
+            half: [0.16; 2],
+            discharge,
+            ..river[i]
+        };
+        let down = |to: f32| (0..).map(move |i| (i, 75.0 - 0.5 * i as f32)).take_while(move |(_, z)| *z >= to);
+        let [mut old, now] =
+            [47.0, 40.0].map(|to| down(to).map(|(i, z)| at(i, 60.0, z, [0.0, -1.0])).collect::<Vec<_>>());
+        let turn = old.len();
+        old.extend((0..60).map(|i| at(turn + i, 60.5 + 0.5 * i as f32, 47.0, [1.0, 0.0])));
+        [old, now]
+    }
+
     /// Fortschritt nach `clock` an einer Zelle, wie `settle_at` ihn rechnet.
     fn progress(o: &Opening, x: f32, z: f32, clock: f32) -> f32 {
         let t = |v: f32| ((v + 0.5) * FINE as f32) as usize;
@@ -598,11 +690,13 @@ mod tests {
         now: &[Vec<Station>],
         moves: &[Vec<Move>],
     ) -> Opening {
-        let drift = drift::field(input, now, moves);
+        let Settled { drift, moves, missed } = settled(input, old, now, moves);
+        let moves = &moves[..];
         let walls = wall::field(input, was, &drift);
         let size = input.n * FINE;
         let mut at = vec![Texel::BARE; size * size];
-        for f in now.iter().zip(moves).flat_map(|(run, moves)| stretches(input, before, old, &drift, run, moves)) {
+        let fresh = (0..now.len()).flat_map(|r| stretches(input, before, old, &drift, &now[r], &moves[r], &missed[r]));
+        for f in fresh {
             for (k, d) in every(input.n, FINE, f.pos, f.reach()) {
                 at[k].open(&f, d);
             }
@@ -663,12 +757,16 @@ mod tests {
             let aside = |off: f32, z: f32| -> Vec<Station> {
                 run(off).into_iter().map(|s| Station { pos: [s.pos[0], s.pos[1] + z * 0.16], ..s }).collect()
             };
-            // Einer verlegt sein Bett, einer wandert, einer bleibt, zwei brechen am Rand der Welt aus.
-            let old = [run(0.0), aside(0.0, 45.0), aside(0.0, -20.0), aside(0.0, -40.0), aside(0.0, 86.0)];
-            let now = [run(20.0), aside(4.0, 45.0), aside(0.0, -20.0), aside(14.0, -40.0), aside(-20.0, 86.0)];
+            // Einer verlegt sein Bett, einer wandert, einer bleibt, zwei brechen am Rand der Welt aus, einer mündet
+            // früher.
+            let [arm, joins] = joins_earlier(5000.0);
+            let old = [run(0.0), aside(0.0, 45.0), aside(0.0, -20.0), aside(0.0, -40.0), aside(0.0, 86.0), arm];
+            let now = [run(20.0), aside(4.0, 45.0), aside(0.0, -20.0), aside(14.0, -40.0), aside(-20.0, 86.0), joins];
             let runs = || old.iter().map(|r| &r[..]);
             let (wet, was) = (Wet::new(&input, runs()), Before::new(&input, runs()));
             let moves = drift::moves(&was, &now);
+            let missed = settled(&input, &was, &now, &moves).missed;
+            assert!(missed.iter().flatten().any(|m| *m > 0.0), "kein Versatz verfehlt das alte Wasser");
             let whole = serial(&input, &high, &wet, &was, &now, &moves);
             let level = serial(&input, &[], &wet, &was, &now, &moves);
             let walls = whole.drift.iter().zip(&level.drift).filter(|(a, b)| a != b).count();
@@ -861,14 +959,13 @@ mod tests {
     }
 
     /// Zweigt von einem Fluss, der bleibt, ein verlassener Arm ab, hält der auch an seinem Anfang, bis sein Ersatz
-    /// offen ist, auch ein doppelt so breiter. Der Fluss geht nach der Uhr aller, neben dem breiten Arm erst ein Stück
-    /// weiter.
+    /// offen ist. Der Fluss geht daneben nach der Uhr aller, auch wenn der Arm doppelt so breit ist wie er.
     #[test]
     fn an_abandoned_arm_beside_a_river_that_stays_holds_from_its_start() {
         let input = input();
         let river = run(0.0);
         let bed: Vec<_> = river.iter().map(|s| Station { pos: [s.pos[0], s.pos[1] - 3.2], ..*s }).collect();
-        for (wide, beside) in [(1.0, 0.0), (2.0, 10.0)] {
+        for wide in [1.0, 2.0] {
             let half = river[0].half.map(|v| wide * v);
             let arm: Vec<_> = (river.iter().take(100).enumerate())
                 .map(|(i, s)| ([75.0 * 0.16, (40.0 + 0.5 * i as f32) * 0.16], s))
@@ -878,14 +975,19 @@ mod tests {
             let before = Before::new(&input, old.into_iter());
             let moves = drift::moves(&before, &now);
             let field = super::field(&input, &[], &Wet::new(&input, old.into_iter()), &before, &now, &moves);
+            let at = |z, clock| progress(&field, 75.0, z, clock);
             for z in [43.0, 44.0, 46.0, 50.0] {
-                let held = progress(&field, 75.0, z, 0.5);
-                assert!(held < 0.1, "Arm {wide}, z = {z}: {held}");
+                assert!(at(z, 0.5) < 0.1, "Arm {wide}, z = {z}: {}", at(z, 0.5));
             }
-            for x in [75.0 - beside, 75.0 + beside] {
-                let river = progress(&field, x, 40.0, 0.5);
-                assert!((river - 0.5).abs() < 0.05, "Arm {wide}, im Fluss bei {x}: {river}");
+            for clock in [0.3, 0.5, 0.7] {
+                assert!(
+                    (at(40.0, clock) - clock).abs() < 0.05,
+                    "Arm {wide}, im Fluss: {} bei {clock}",
+                    at(40.0, clock)
+                );
             }
+            // Vom Arm zum Fluss sind es 0,65 auf zwei Zellen.
+            assert!(steps(&field) < 0.27, "Arm {wide}: Sprung von {} zwischen zwei Texeln", steps(&field));
         }
     }
 
@@ -1042,6 +1144,85 @@ mod tests {
             let on_the_way = (65.0..85.0).contains(&x) && (38.0..48.0).contains(&z);
             let most = if on_the_way { 0.03 } else { 0.25 };
             assert!(bed[0] < most && bed[1] > 1.0 - most, "Bett bei {x}/{z}: {bed:?}");
+        }
+    }
+
+    /// Mündet ein Arm früher als vorher, ist sein letztes Stück ein neues Bett, auch wenn sein alter Weg daneben liegt:
+    /// Wanderte es, käme es aus trockenem Land und hinge bis zuletzt in der Luft. Bis in die Mitte des Flusses geht es nach
+    /// der Uhr des Arms, gleich daneben nach der des Flusses. Ein Bach, der kein Bett öffnet, wandert.
+    #[test]
+    fn an_arm_that_joins_earlier_opens_its_new_mouth() {
+        let input = input();
+        let river = run(0.0);
+        for discharge in [5000.0, 250.0] {
+            let [old, now] = joins_earlier(discharge);
+            let (old, now) = ([&river[..], &old[..]], [river.clone(), now]);
+            let before = Before::new(&input, old.into_iter());
+            let moves = drift::moves(&before, &now);
+            assert!(moves[1].iter().rev().take(10).all(|m| m.1 > 0.9), "der Test sieht den Fall nicht: {moves:?}");
+            let field = super::field(&input, &[], &Wet::new(&input, old.into_iter()), &before, &now, &moves);
+            let at = |x, z, clock| progress(&field, x, z, clock);
+            for x in [40.0, 56.0, 64.0] {
+                assert!((at(x, 40.0, 0.5) - 0.5).abs() < 0.05, "im Fluss, x = {x}: {}", at(x, 40.0, 0.5));
+            }
+            let mouth = [44.0, 45.0].map(|z| at(60.0, z, 0.6));
+            if discharge > FLOW[1] {
+                assert!(mouth.iter().all(|p| *p > 0.95) && at(60.0, 40.0, 0.5) > 0.95, "{mouth:?}");
+            } else {
+                let k = |z: f32| ((z + 0.5) * FINE as f32) as usize * field.size + (60.5 * FINE as f32) as usize;
+                let moves = [44.0, 45.0].map(|z| from_half(field.drift[k(z)][1]));
+                assert!(mouth.iter().all(|p| (p - 0.6).abs() < 0.02), "der Bach geht nach der Uhr aller: {mouth:?}");
+                assert!(moves.iter().all(|m| *m < -0.4), "der Bach wandert: {moves:?}");
+            }
+            assert!(steps(&field) < 0.25, "Sprung von {} zwischen zwei Texeln", steps(&field));
+        }
+    }
+
+    /// Schwingt ein Bogen auf kurzer Strecke zur anderen Seite, hebt sich sein geglätteter Versatz auf. Der Lauf geht dann
+    /// als Ganzes auf, vom Einlauf stromab, auch wo altes und neues Bett sich kreuzen.
+    #[test]
+    fn a_bend_that_swings_over_opens_its_whole_bed() {
+        let input = input();
+        let bend = |side: f32| -> Vec<Station> {
+            (run(0.0).iter().enumerate())
+                .map(|(i, s)| {
+                    let x = 10.0 + 0.5 * i as f32;
+                    let ends = smoothstep(50.0, 54.0, x) * (1.0 - smoothstep(86.0, 90.0, x));
+                    let z = 40.0 + side * ends * 2.0 * (std::f32::consts::TAU * (x - 50.0) / 14.0).sin();
+                    Station { pos: [x * 0.16, z * 0.16], half: [0.24; 2], ..*s }
+                })
+                .collect()
+        };
+        let (old, now) = (bend(1.0), [bend(-1.0)]);
+        let moves = drift::moves(&Before::new(&input, [&old[..]].into_iter()), &now);
+        let field = field(&input, &old, &now, &moves);
+        let at = |x: usize, clock| progress(&field, x as f32, now[0][2 * x - 20].pos[1] / 0.16, clock);
+        for x in 55..=83 {
+            assert!(at(x, 0.7) > 0.95, "x = {x}: {}", at(x, 0.7));
+        }
+        assert!(at(61, 0.3) > at(81, 0.3) + 0.3, "oben {}, unten {}", at(61, 0.3), at(81, 0.3));
+    }
+
+    /// Ein Bett, das aufgeht, setzt sich stromauf wie stromab fort, solange der Lauf neben seinem alten liegt: An einer
+    /// Naht dazwischen risse er ab. Am See endet es. Dahinter wandert der Lauf weiter, auch wenn mit dem Spiegel des Sees
+    /// der ganze Weg hindurch gerückt ist.
+    #[test]
+    fn a_bed_that_opens_goes_on_up_to_a_lake() {
+        let old = run(0.0);
+        let before = Before::new(&input(), [&old[..]].into_iter());
+        let opens = |wrong: Range<usize>, lake: Range<usize>| {
+            let mut now: Vec<_> = old.iter().map(|s| Station { pos: [s.pos[0], s.pos[1] + 0.64], ..*s }).collect();
+            now[lake].iter_mut().for_each(|s| s.open = 0.0);
+            // In `wrong` zeigt der Versatz vom alten Wasser weg, sonst hinein.
+            let by = |i: usize| [0.0, if wrong.contains(&i) { -0.64 } else { 0.64 }];
+            missed(&before, &now, &(0..200).map(|i| (by(i), 1.0)).collect::<Vec<_>>())
+        };
+        for wrong in [0..60, 140..200] {
+            assert!(opens(wrong.clone(), 0..0).iter().all(|m| *m == 1.0), "{wrong:?}: ohne See geht nicht alles auf");
+            let split = opens(wrong.clone(), 60..140);
+            let beyond = if wrong.start == 0 { 140..200 } else { 0..60 };
+            assert!(split[wrong.clone()].iter().all(|m| *m == 1.0), "{wrong:?}: {:?}", &split[wrong.clone()]);
+            assert!(split[beyond.clone()].iter().all(|m| *m == 0.0), "{beyond:?}: {:?}", &split[beyond.clone()]);
         }
     }
 
