@@ -73,9 +73,7 @@ target/release/rr synth ordner/ [--n 256]
 scripts/shots.sh ausgabe/ [rr-Argumente…]         # Abgabe-Bilder nah, tal, diorama; Exporte: record --views 1
 RR_REFERENCE=32 scripts/shots.sh ausgabe/          # dazu die native Referenz je Kamera
 target/release/rr steady $E --path fluss --size 1728x1052 alt=alt.mp4 neu=neu.mp4 --sections 0,5,9,14.5   # Ruhe fertiger Bildfolgen
-scripts/bench-quiet.sh $E [rr-Argumente…]         # rr bench, wartet auf ein Fenster ohne fremde GPU-Last
 scripts/motion.sh $E ausgabe/ [rr-Argumente…]     # Clips mit/ohne TAAU, Flimmer-Zahlen, Standbilder
-scripts/clips.sh boe|schauer $E clip.mp4 …        # beschriftete Clips: stehende Kamera
 target/release/rr film  $E --quality film --mood abend --list paths/film-abend.json --out film/ [--samples 48] [--stills 1]   # geschnittener Film, mit Bewegungs- und Tiefenunschärfe
 target/release/rr path  $E --path kamera --orbit 17,10,20,2.27,0.45 --to 9 --mp4 steh.mp4   # stehende Kamera
 ```
@@ -100,7 +98,8 @@ target/release/rr path  $E --path kamera --orbit 17,10,20,2.27,0.45 --to 9 --mp4
   VSync-Zustand. Im Fenster gibt macOS auch ohne VSync höchstens die
   Schirmrate ab (120 Hz ≙ 8,33 ms), und die GPU taktet darunter herunter: auch
   `gesamt` und die Pass-Zeiten sind dann gestreckt. Kosten unter 8,33 ms misst
-  nur der Offscreen-Lauf. Läuft ein zweiter Renderer, steht „UNTER FREMDLAST" dabei.
+  nur der Offscreen-Lauf. Läuft am Anfang, zwischen den Abschnitten oder am Ende ein zweiter Renderer,
+  steht „UNTER FREMDLAST" dabei. Was dazwischen kommt und geht, bleibt unbemerkt.
 - **path** fährt eine Kamerafahrt ab (s. Kamerafahrten), als Bildfolge
   `NNNN.png` (`--out`, über 1 GB nur mit `--big 1`, der Aufrufer löscht sie) und/oder
   H.264 (`--mp4`, braucht ffmpeg und keine Einzelbilder; 1728 breit, crf 23, größer nur
@@ -122,8 +121,8 @@ gelten ab Start. Eigene Kamera für shot und bench: `--orbit` oder `--eye x,y,z
 Builds, Bilder und Clips sind schwer (Akku, GPU, Platte), mehrere Agenten teilen sich
 einen Rechner:
 
-- **Schleuse:** `shots.sh`, `motion.sh`, `clips.sh` und `bench-quiet.sh` starten jeden
-  schweren Aufruf einzeln über `scripts/gate.sh`, `ab.py` alle fehlenden Bilder in einem Zug.
+- **Schleuse:** `shots.sh` und `motion.sh` starten jeden schweren
+  Aufruf einzeln über `scripts/gate.sh`, `ab.py` alle fehlenden Bilder in einem Zug.
   `RR_GATE` muss gesetzt sein: auf ein Schleusen-Skript, das über den Start entscheidet (`RR_WER` nennt den Aufrufer), oder leer
   (`RR_GATE=`), dann laufen die Befehle direkt. Ende 75 heißt „jetzt nicht"; mit `RR_RESUME=1` später erneut gestartet, rechnen
   `shots.sh` und `motion.sh` nur, was noch fehlt. Eigene `cargo`-, `rr`-, `rc`- und
@@ -131,13 +130,12 @@ einen Rechner:
 - **`rr` direkt:** Jeder rendernde Befehl startet sich selbst durch die
   Schleuse neu (`RR_GATE`, sonst die neben dem Export) und gibt deren Exit-Code zurück.
   Ohne Schleuse, etwa im frischen Klon, gilt nur die Sperre `/tmp/rr-schwer.lock` und die
-  Akkugrenze (`RR_MIN_BATT`, 25 %). Fremdes, etwa ffmpeg, startet `rr locked <befehl…>`;
-  `rr foreign` zählt Renderer, die laufen statt zu warten.
+  Akkugrenze (`RR_MIN_BATT`, 25 %). Fremdes, etwa ffmpeg, startet `rr locked <befehl…>`.
 - **Sparsam schreiben:** Volle PNG gibt es nur von den drei Abnahmekameras, alles andere
   ist JPG (`RR_PNG=1` für volle PNG). Ausnahme ist der Vorrat von `ab.py`: Der nächste gelungene
   Vergleich räumt weg, was zwei Tage ungenutzt lag. Zwischenprodukte liegen in einem Temp-Ordner, der mit
   dem Skript verschwindet.
-- **Aufräumen:** `scripts/aufraeumen.sh [<eigener Abgabe-Ordner>]` zeigt den Fußabdruck,
+- **Aufräumen:** `scripts/aufraeumen.sh` zeigt den Fußabdruck,
   `--ja` löscht nur Regenerierbares. Tests und clippy immer mit `--release`, sonst entsteht
   ein zweiter Build von mehreren GiB in `target/debug`.
 

@@ -53,7 +53,7 @@ pub fn run(args: &Args) -> anyhow::Result<()> {
 
 /// Fremde GPU-Last: ein anderes `rr`, `rc` oder das Spiel.
 fn foreign_load() -> bool {
-    crate::lock::foreign(std::process::id()) > 0
+    crate::lock::foreign() > 0
 }
 
 /// Millisekunden je Name, in Aufzeichnungsreihenfolge.

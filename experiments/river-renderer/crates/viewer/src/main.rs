@@ -152,7 +152,6 @@ rr steady  <export> <name>=<ordner|mp4>... [--sections 0,5,9] [--every N] [--jso
 rr side    <links.png> <rechts.png> --out bild.jpg [--width 1600]
 rr synth   <ordner> [--n 256]
 rr locked  <befehl…>      (fremden Befehl unter der gemeinsamen Sperre /tmp/rr-schwer.lock ausführen)
-rr foreign [pid]          (Zahl laufender fremder Renderer, ohne Verwandte von pid)
 <export> = Export-Ordner oder `synth` (kleine Testszene im Temp-Ordner)
 
 Kamera (shot, path, bench, flicker):
@@ -246,10 +245,6 @@ fn main() -> anyhow::Result<()> {
     let cmd = raw.next().unwrap_or_default();
     if cmd == "locked" {
         return lock::run(&raw.collect::<Vec<_>>());
-    }
-    if cmd == "foreign" {
-        println!("{}", lock::foreign(raw.next().map_or(Ok(std::process::id()), |p| p.parse())?));
-        return Ok(());
     }
     let Some((run, most, known)) = command(&cmd) else {
         eprintln!("{USAGE}");
@@ -498,7 +493,7 @@ mod tests {
     #[test]
     fn calls_in_use_are_accepted() {
         for line in [
-            // shots.sh, motion.sh, clips.sh
+            // shots.sh, motion.sh
             "shot 1337-nah --out a.png --size 1728x1052 --mood abend --set sun=0 --accumulate 16",
             "path 1337-nah --path fluss --mp4 a.mp4 --mp4-width 1728 --set stress=1 --set taa=0",
             "flicker 1337-nah --path fluss --from 2.0 --to 2.3 --reference 32 --json a.json --map a.png --set taa=1",

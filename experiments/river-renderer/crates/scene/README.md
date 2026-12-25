@@ -100,4 +100,4 @@ RR_EXPORT_ROOT=exports cargo test --release -p scene floodplain -- --nocapture  
 druckt Lappen, Uferlinien, Altarme und die Prüfung `floodplain::check`. Die liest nur
 die HÖHE und vergleicht sie mit den Rohdaten der Sim: Richtung gleichen Alters,
 lesbare Fläche, Abstand und Streuung der Kämme, Ringe, „welcher Punkt ist jünger?“,
-Schnittkanten, Relief ohne Beleg. `--dump`/`--measure` messen zwei Fassungen am selben Maß.
+Schnittkanten, Relief ohne Beleg.

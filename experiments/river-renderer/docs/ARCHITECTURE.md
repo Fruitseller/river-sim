@@ -136,7 +136,8 @@ Der Gegenentwurf ohne Dreiecke, `crates/columns`, ist gebaut und gemessen: `docs
 `rr bench` rendert kontinuierlich bei eingefrorener Szene, offscreen oder im
 maximierten Fenster, und meldet Mittel, Median, p95 und p99 der Bildzeit samt
 interner Auflösung, `rr flicker` die zeitliche Instabilität einer Kamerafahrt. Zeitmessungen auf dem Mac nur ohne
-fremde GPU-Last (`rr foreign` meldet 0; `rr bench` kennzeichnet Fremdlast selbst).
+fremde GPU-Last: kein anderes `rr`, `rc` oder Spiel (`rr bench` meldet eines, das am Anfang, zwischen
+den Abschnitten oder am Ende läuft).
 Screenshot-Läufe sind davon ausgenommen.
 
 Wann ein Bild wirklich am Schirm stand, weiß nur `renderer/src/shown.rs` (macOS, Fenster): je Bild Art, Inhalt,

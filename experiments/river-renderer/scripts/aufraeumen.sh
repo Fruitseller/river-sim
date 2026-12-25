@@ -1,34 +1,21 @@
 #!/usr/bin/env bash
 # Fußabdruck dieses Checkouts zeigen und Regenerierbares löschen.
 #
-#   scripts/aufraeumen.sh [--ja] [<eigener Abgabe-Ordner>…]
+#   scripts/aufraeumen.sh [--ja]
 #
 # Ohne --ja nur Bericht. Mit --ja wird gelöscht, und zwar ausschließlich:
 #   - `target/debug` dieses Checkouts (Tests und clippy laufen im Release-Profil),
-#   - Temp-Ordner der Skripte dieses Checkouts, deren Prozess nicht mehr lebt,
-#   - in den genannten Abgabe-Ordnern: Einzelbild-Ordner `<x>/` (nur `0000.png` …)
-#     neben einem fertigen, jüngeren `<x>.mp4`.
-# Ein Abgabe-Ordner muss unter `exports/_abgabe/<name>` liegen; nenne nur deinen
-# eigenen. Nie angefasst: Exporte, `_abgabe/urteil`, `target/release`, `target/cache`.
+#   - Temp-Ordner der Skripte dieses Checkouts, deren Prozess nicht mehr lebt.
+# Nie angefasst: `exports`, `target/release`, `target/cache`.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd -P)
 tmp=${TMPDIR:-/tmp}
 tmp=${tmp%/}
 go=0
-folders=()
 for a in "$@"; do
     case $a in
         --ja) go=1 ;;
-        -*) sed -n '2,16p' "$0" >&2; exit 2 ;;
-        *)
-            [ -d "$a" ] || { echo "kein Ordner: $a" >&2; exit 2; }
-            dir=$(cd "$a" && pwd -P)
-            case $dir in
-                */exports/_abgabe/urteil | */exports/_abgabe/urteil/*) echo "gesperrt: $dir" >&2; exit 2 ;;
-                */exports/_abgabe/?*) folders+=("$dir") ;;
-                *) echo "kein Abgabe-Ordner (exports/_abgabe/<name>): $dir" >&2; exit 2 ;;
-            esac
-            ;;
+        *) sed -n '2,9p' "$0" >&2; exit 2 ;;
     esac
 done
 
@@ -64,24 +51,6 @@ for d in "$tmp"/river-renderer.*/; do
     # Mehrere Checkouts teilen sich den Temp-Ordner: nur, was aus diesem kommt.
     [ ! -L "$d" ] && [ "$(cat "$d/root" 2>/dev/null)" = "$root" ] || continue
     if dead "$(cat "$d/pid" 2>/dev/null)"; then doom "$d" "Temp-Rest eines Skripts"; else line "$d"; fi
-done
-
-for folder in ${folders[@]+"${folders[@]}"}; do
-    line "$folder"
-    while IFS= read -r -d '' clip; do
-        frames=${clip%.mp4}
-        [ -d "$frames" ] && [ ! -L "$frames" ] || continue
-        count=$(find "$frames" -mindepth 1 -maxdepth 1 -type f -name '[0-9][0-9][0-9][0-9]*.png' | wc -l)
-        all=$(find "$frames" -mindepth 1 | wc -l)
-        newer=$(find "$frames" -type f -newer "$clip" | wc -l)
-        if [ "$count" -lt 2 ] || [ "$count" -ne "$all" ] || [ "$newer" -ne 0 ]; then
-            echo "  bleibt: $frames (enthält anderes oder ist jünger als der Clip)"
-        elif ! ffprobe -v error -show_entries format=duration "$clip" >/dev/null 2>&1; then
-            echo "  bleibt: $frames (Clip nicht lesbar oder ffprobe fehlt)"
-        else
-            doom "$frames" "$((count)) Einzelbilder zu ${clip##*/}"
-        fi
-    done < <(find "$folder" -type d -name urteil -prune -o -type f -name '*.mp4' -print0)
 done
 
 if [ ${#doomed[@]} = 0 ]; then

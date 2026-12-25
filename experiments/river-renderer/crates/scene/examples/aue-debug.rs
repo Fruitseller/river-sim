@@ -9,9 +9,6 @@
 //! nach stdout. `--crop` in Welteinheiten: Mitte und Kante des Ausschnitts;
 //! Rippen erkennt man bis etwa 20 Einheiten Kante. `synth` ist die kleine Aue
 //! mit bekannter Geschichte aus `floodplain::demo`.
-//!
-//! `--dump <datei>` schreibt das Relief, `--measure <datei>` prüft ein so geschriebenes
-//! statt des eigenen: so misst man zwei Fassungen des Moduls am selben Maß.
 
 use std::path::{Path, PathBuf};
 
@@ -27,19 +24,15 @@ struct Args {
     out: PathBuf,
     crop: Option<[f32; 3]>,
     size: u32,
-    dump: Option<PathBuf>,
-    measure: Option<PathBuf>,
 }
 
 fn args() -> Result<Args, Any> {
-    let (mut export, mut out, mut crop, mut size, mut dump, mut measure) = (None, None, None, 1440, None, None);
+    let (mut export, mut out, mut crop, mut size) = (None, None, None, 1440);
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
         let mut value = || it.next().ok_or(format!("{a}: Wert fehlt"));
         match a.as_str() {
             "--out" => out = Some(PathBuf::from(value()?)),
-            "--dump" => dump = Some(PathBuf::from(value()?)),
-            "--measure" => measure = Some(PathBuf::from(value()?)),
             "--size" => size = value()?.parse()?,
             "--crop" => {
                 let v: Vec<f32> = value()?.split(',').map(str::parse).collect::<Result<_, _>>()?;
@@ -50,7 +43,7 @@ fn args() -> Result<Args, Any> {
         }
     }
     let usage = "Aufruf: aue-debug <export|synth> --out <png> [--crop x,z,kante] [--size pixel]";
-    Ok(Args { export: export.ok_or(usage)?, out: out.ok_or(usage)?, crop, size, dump, measure })
+    Ok(Args { export: export.ok_or(usage)?, out: out.ok_or(usage)?, crop, size })
 }
 
 fn main() -> Result<(), Any> {
@@ -66,15 +59,6 @@ fn main() -> Result<(), Any> {
     let start = std::time::Instant::now();
     let f = floodplain::fields(&scene)?;
     println!("Export {} · Felder {}² in {:.2} s", dir.display(), f.res, start.elapsed().as_secs_f32());
-    if let Some(path) = &args.dump {
-        std::fs::write(path, Shape::new(&f).relief.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>())?;
-    }
-    if let Some(path) = &args.measure {
-        let bytes = std::fs::read(path)?;
-        let relief = bytes.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect();
-        println!("{}", check::check(&scene, &Shape { relief, ..Shape::new(&f) }, &f)?);
-        return Ok(());
-    }
     statistics(&scene, &f)?;
     maps(&scene, &f, &args)
 }

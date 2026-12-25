@@ -151,14 +151,15 @@ fn descends(all: &HashMap<u32, (u32, String)>, mut pid: u32, from: u32) -> bool 
     false
 }
 
-/// Laufende fremde Renderer (rr, rr-…, rc, riversim) ohne Verwandte von `root` und
+/// Laufende fremde Renderer (rr, rr-…, rc, riversim) ohne eigene Verwandte und
 /// ohne solche, die nur auf die Sperre warten oder nicht auf der GPU rechnen.
-pub fn foreign(root: u32) -> usize {
+pub fn foreign() -> usize {
+    let root = std::process::id();
     let all = processes();
     let renders = |args: &str| {
         let mut words = args.split_whitespace();
         let name = words.next().unwrap_or("").rsplit('/').next().unwrap_or("").to_lowercase();
-        let idle = matches!(words.next(), Some("foreign" | "locked" | "steady" | "side" | "synth"));
+        let idle = matches!(words.next(), Some("locked" | "steady" | "side" | "synth"));
         !idle && (name == "rr" || name == "riversim" || name == "rc" || name.starts_with("rr-"))
     };
     all.iter()
