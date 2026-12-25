@@ -119,7 +119,7 @@ def heavy(mode, gib, *command):
 
 def sources(program):
     """Inhalt aller Quellen, auch der nicht committeten: {Pfad: Prüfsumme}. Lieber eine zu viel: Das kostet nur einen Bau."""
-    paths = ["Cargo.toml", "Cargo.lock", "crates", ":(exclude,glob)crates/*/preview/**"]  # dorthin malen flora-preview und lithos-preview
+    paths = ["Cargo.toml", "Cargo.lock", "crates", ":(exclude,glob)crates/*/preview/**"]  # nur Bilder für die README
     if program == "riversim":
         paths += ["simbridge", "../../SimCore/Sources", "../../SimCore/Package.swift"]
     listed = subprocess.run(["git", "ls-files", "-coz", "--exclude-standard", "--", *paths], cwd=ROOT, check=True, stdout=subprocess.PIPE, text=True)
@@ -182,6 +182,8 @@ def current(program):
     except (FileNotFoundError, ValueError):  # nie gebaut, oder ein Bau wurde hart beendet und es ist unbekannt, woraus
         last = {}
     stale = {name for name in now if now[name] != last.get(name)}
+    if "bake" in stale:  # Das Build-Skript der beiden liest auch dessen Quellen.
+        stale |= {"flora", "lithos"} & now.keys()
     if program == "riversim":  # Ob die Simulation noch stimmt, erkennt nur SwiftPM, und cargo ruft es nur für diese Kiste auf.
         stale.add("simbridge")
     if stale and target.exists():

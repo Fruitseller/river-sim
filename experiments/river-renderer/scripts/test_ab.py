@@ -738,6 +738,17 @@ class WorkTreeTest(Case):
             change()
             self.assertEqual(cleaned(shot), ["clean renderer"])
 
+    def test_the_users_of_the_shared_baker_are_built_again_with_it(self):
+        """Ihr Cache-Schlüssel enthält die Quellen von `bake`. Eine alte Zeit daran sähe ihr Build-Skript nicht."""
+        shared = self.tree / "crates/bake/src/a.rs"
+        for crate in ("bake", "flora", "lithos"):
+            (self.tree / "crates" / crate / "src").mkdir(parents=True)
+            (self.tree / "crates" / crate / "src/a.rs").write_text("eins")
+        self.ab("shot", "nach", ".", "w1")
+        shared.write_text("zwei")
+        os.utime(shared, (1, 1))
+        self.assertEqual(self.calls("shot", "nach", ".", "w1")[:2], ["clean bake flora lithos", "cargo"])
+
     def test_own_builds_and_these_leave_each_other_alone(self):
         """Fasste ab.py eine Quelle an, übersetzte der nächste eigene Bau sie und alles darüber noch einmal."""
         own = [self.root / "bin/cargo", "build", "--locked", "--release", "--target-dir", "target", "-p", "viewer"]
