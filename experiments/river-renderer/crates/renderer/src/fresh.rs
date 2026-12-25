@@ -11,7 +11,7 @@ use crate::memory;
 /// So viele Bytes nullt `clear` je ms Budget: rund 150 MB je Scheibe des Spiels (4,25 ms).
 const PER_MS: u64 = 35_000_000;
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub enum Fresh {
     /// Mit `COPY_DST`, Größe ein Vielfaches von 4.
     Buffer(wgpu::Buffer),

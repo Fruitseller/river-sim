@@ -4625,20 +4625,31 @@ fn advancing_in_slices_equals_the_first_frame() {
 
 /// Den Speicher, den `advance` nullt, nullt wgpu im ersten Bild nicht noch einmal. Der Test legt an
 /// wgpu vorbei Werte hinein und liest sie über wgpu: Sie überleben nur, wo der Speicher schon als
-/// belegt gilt. Ohne `advance` löscht wgpu sie, das prüft der erste Durchgang. Der letzte nullt in
-/// mehreren Scheiben, wie auf einer großen Welt.
+/// belegt gilt. Ohne `advance` löscht wgpu sie, das prüft der erste Durchgang. Der dritte nullt in
+/// mehreren Scheiben, wie auf einer großen Welt. Im letzten geht die Strömung dabei an und aus, wie wenn
+/// jemand den Zeitraffer anhält und weiterlaufen lässt: Nur ihre Zellen dürfen dann fehlen.
 #[cfg(target_os = "macos")]
 #[test]
 fn memory_cleared_ahead_is_not_cleared_again() {
     use renderer::fresh::Fresh;
     let mut calls = Vec::new();
-    for budget in [None, Some(1e3), Some(1.0)] {
+    for (budget, flip) in [(None, false), (Some(1e3), false), (Some(1.0), false), (Some(1.0), true)] {
         let Some(mut t) = rig("speicher", &["height_res=512", "channel_res=512"]) else { return };
         let (camera, ahead) = (t.camera, budget.is_some());
-        calls.push(budget.map_or(0, |ms| (1..).find(|_| t.r.advance(&t.gpu, &camera, ms)).unwrap()));
+        let sim = |r: &mut Renderer, on: bool| r.switches.set("water_sim", on.into()).unwrap();
+        let mut step = |k: &u32, ms| {
+            sim(&mut t.r, !flip || k.is_multiple_of(2));
+            t.r.advance(&t.gpu, &camera, ms)
+        };
+        calls.push(budget.map_or(0, |ms| (1..).find(|k| step(k, ms)).unwrap()));
+        sim(&mut t.r, false);
+        let always = t.r.fresh();
+        sim(&mut t.r, true);
         let fresh = t.r.fresh();
+        assert!(fresh.starts_with(&always) && always.len() < fresh.len(), "Zellen der Strömung hinten");
+        let fresh = if flip { always } else { fresh };
         let textures = fresh.iter().filter(|f| matches!(f, Fresh::Texture(_))).count();
-        assert_eq!((textures, fresh.len()), (3, 12), "Atlanten und alles zusammen");
+        assert_eq!((textures, fresh.len()), (3, if flip { 9 } else { 12 }), "Atlanten und alles zusammen");
         for (k, memory) in fresh.iter().enumerate() {
             let kept = match memory {
                 Fresh::Buffer(b) => buffer_keeps(&t.gpu, b),

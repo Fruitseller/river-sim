@@ -709,7 +709,7 @@ impl Renderer {
     /// dieses nach. Auch großer Speicher, den erst dieses Bild beschriebe, ist dann schon genullt
     /// (`fresh`), deshalb darf der Stand noch kein Bild gezeichnet haben.
     pub fn advance(&mut self, gpu: &Gpu, camera: &Camera, budget_ms: f32) -> bool {
-        assert!(self.fields_state.is_none(), "`advance` nach dem ersten Bild löschte dessen Wasser");
+        assert!(self.frame_index == 0, "`advance` nach dem ersten Bild löschte dessen Wasser");
         self.trace.begin();
         let input = FrameInput {
             camera,
