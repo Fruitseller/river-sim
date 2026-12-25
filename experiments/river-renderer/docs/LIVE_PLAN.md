@@ -141,7 +141,7 @@ Stand auf `t3/sim-bridge`, alle Namen mit Vorsatz `rsb_`:
 | Kennwerte | `seed`, `year`, `grid_size`, `world_size`, `cell_size`, `sea_level`, `height_floor`, `height_ceiling`, `height_scale`, `fingerprint` |
 | Felder | `prepare_frame`, `field_count`, `field_info`, `read_field` |
 
-Fehler kommen als negative Codes (`RSB_ERR_ARGUMENT`, `_STEP`, `_IO`, `_FRAME`), der Klartext aus
+Fehler kommen als negative Codes (`RSB_ERR_ARGUMENT`, `_IO`, `_FRAME`), der Klartext aus
 `rsb_last_error`. Felder mit Vorsatz `sim_` sind jederzeit lesbar. Die Frame-Felder gibt es erst
 nach `rsb_prepare_frame`, und jede Änderung der Welt verwirft sie. `prepare_frame` ruft
 `renderFrame(.settled)`, also Overlays und Bänder ohne Drossel aus genau einem Stand.

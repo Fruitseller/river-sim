@@ -362,7 +362,7 @@ final class RiverBeltRenderDiagnostics: XCTestCase {
     /// unter `renderMinCells` fällt (ab dort gibt es kein Band mehr). Gezählt
     /// wird, ob eine Zelle als Wasser sichtbar ist: Band-Deckung ab
     /// `protectBandThreshold`, Raster-Fluss/See ab den Schutz-Schwellen (=
-    /// Fuß der Sichtbarkeits-Fenster, s. `testProtectMaskReadsVisibilityFromTheShaderWindows`)
+    /// Fuß der Sichtbarkeits-Fenster, s. `testProtectMaskReadsVisibilityFromTheWindows`)
     /// — je 3×3, weil D8-Pfad und Zentrumslinie nicht zellgenau
     /// übereinanderliegen.
     static func mainStem(_ t: Terrain, render: RenderState, water: [UInt8]) -> StemStats {
