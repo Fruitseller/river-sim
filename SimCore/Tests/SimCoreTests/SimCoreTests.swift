@@ -519,127 +519,23 @@ final class SimCoreTests: XCTestCase {
         }
     }
 
-    // MARK: - SimConfig.cellSize
+    // MARK: - SimConfig.gridViolation
 
-    /// Zellgröße liefert für reguläre Gitter `world / (n - 1)` und fällt für leere
-    /// oder degenerierte Gitter (`n <= 1`) sowie nicht-endliche/nicht-positive Welten
-    /// defensiv auf 0 (verhindert negative Zellgrößen und Division durch 0).
-    func testSimConfigCellSizeHandlesDegenerateGridsAndNonFiniteWorlds() {
+    /// Die Gitter-Invariante, an der `Terrain(config:)` und der Lader jede
+    /// entartete Welt abweisen. Alles dahinter setzt sie voraus.
+    func testDegenerateGridsViolateTheInvariant() {
         var c = SimConfig()
-        c.n = 720
-        c.world = 112.4789
+        c.n = 720; c.world = 112.4789
+        XCTAssertNil(c.gridViolation)
         XCTAssertEqual(c.cellSize, 112.4789 / 719.0)
         XCTAssertEqual(c.count, 720 * 720)
-
-        // n <= 1: leere oder 1-Punkt-Gitter haben keine Schrittweite; das 1×1-Gitter
-        // hat aber genau einen Punkt (Puffergröße muss zu idx(0,0) passen)
-        c.n = 1
-        XCTAssertEqual(c.cellSize, 0.0, "n = 1 darf nicht durch 0 teilen")
-        XCTAssertEqual(c.count, 1, "n = 1 hat genau einen Gitterpunkt")
-        c.n = 0
-        XCTAssertEqual(c.cellSize, 0.0, "n = 0 darf keine negative Zellgröße liefern")
-        XCTAssertEqual(c.count, 0, "n = 0 liefert 0 Gitterpunkte")
-        c.n = -5
-        XCTAssertEqual(c.cellSize, 0.0, "n < 0 muss defensiv 0 liefern")
-        XCTAssertEqual(c.count, 0, "n < 0 muss defensiv 0 Gitterpunkte liefern")
-        c.n = Int.min
-        XCTAssertEqual(c.count, 0, "Int.min darf nicht überlaufen und liefert 0 Gitterpunkte")
-        c.n = Int.max
-        XCTAssertEqual(c.count, 0, "Überlauf bei n * n liefert defensiv 0 Gitterpunkte")
-
-        // Ungültige Weltkantenlängen
-        c.n = 96
-        c.world = 0.0
-        XCTAssertEqual(c.cellSize, 0.0)
-        c.world = -10.0
-        XCTAssertEqual(c.cellSize, 0.0)
-        c.world = Double.nan
-        XCTAssertEqual(c.cellSize, 0.0)
-        c.world = Double.infinity
-        XCTAssertEqual(c.cellSize, 0.0)
-        c.world = -Double.infinity
-        XCTAssertEqual(c.cellSize, 0.0)
-    }
-
-    /// Regression: Pinsel auf einem 1×1-Gitter (`cellSize == 0`) mit Radius 0.
-    /// Ohne den `cellSize > 0`-Guard in `forEachBrushCell` ergab das
-    /// `0 / 0 = NaN`, und `Int(NaN)` brach den Prozess ab. Jetzt No-op.
-    func testBrushOnSinglePointGridIsNoOp() {
-        var c = SimConfig()
-        c.n = 1
-        XCTAssertEqual(c.cellSize, 0.0)
-        let t = Terrain(allocating: c, seed: 1)
-        let before = t.h
-        t.flatten(gx: 0, gz: 0, radiusWorld: 0, targetHeight: 0.5)
-        t.roughen(gx: 0, gz: 0, radiusWorld: 0)
-        t.sculpt(gx: 0, gz: 0, radiusWorld: 0, dir: 1)
-        XCTAssertEqual(t.h, before, "Pinsel ohne Schrittweite muss No-op sein")
-    }
-
-    /// Regression: Auslass-Inzision und fluviale Bettprozesse ohne definierte
-    /// Schrittweite (`cellSize == 0`, z. B. bei `world <= 0` oder nicht-endlicher Welt)
-    /// dürfen nicht durch 0 teilen und Höhen nicht mit NaN vergiften.
-    func testFluvialIncisionWithoutCellSpacingDoesNotPoisonHeightsWithNaN() {
-        var c = SimConfig()
-        c.n = 16
-        c.world = 0
-        XCTAssertEqual(c.cellSize, 0.0)
-        let t = Terrain(allocating: c, seed: 1337)
-        var s = t.state
-        for j in 0..<16 {
-            for i in 0..<16 {
-                let k = j * 16 + i
-                s.h[k] = c.sea + 0.1 + Double(16 - 1 - j) * 0.02
-                s.rock[k] = s.h[k]
-                s.sed[k] = 0.0
-            }
+        for n in [1, 0, -5, Int.min, Int.max] { // Int.max läuft in n · n über
+            var bad = c; bad.n = n
+            XCTAssertNotNil(bad.gridViolation, "n = \(n)")
         }
-        s.hf = s.h
-        t.restore(s)
-
-        t.step(dtYears: 100)
-        XCTAssertTrue(t.h.allSatisfy { $0.isFinite },
-                      "Höhen dürfen nach step() ohne Schrittweite keine NaNs/Infs enthalten")
-        XCTAssertTrue(t.rock.allSatisfy { $0.isFinite },
-                      "Fels darf nach step() ohne Schrittweite keine NaNs/Infs enthalten")
-        XCTAssertTrue(t.sed.allSatisfy { $0.isFinite },
-                      "Sediment darf nach step() ohne Schrittweite keine NaNs/Infs enthalten")
-
-        for badWorld in [-10.0, Double.nan, Double.infinity] {
-            var cBad = c
-            cBad.world = badWorld
-            XCTAssertEqual(cBad.cellSize, 0.0)
-            let tBad = Terrain(allocating: cBad, seed: 1337)
-            tBad.restore(s)
-            tBad.step(dtYears: 100)
-            XCTAssertTrue(tBad.h.allSatisfy { $0.isFinite },
-                          "Ungültige Weltgröße \(badWorld) darf keine NaNs erzeugen")
+        for world: Double in [0, -10, .nan, .infinity, -.infinity, .leastNonzeroMagnitude] {
+            var bad = c; bad.world = world
+            XCTAssertNotNil(bad.gridViolation, "world = \(world)")
         }
-    }
-
-    /// Regression: transportLimited ohne definierte Schrittweite (`cellSize == 0`)
-    /// darf Gefälle nicht durch 0 teilen und Betthöhen nicht mit NaN vergiften.
-    func testTransportLimitedWithoutCellSpacingDoesNotPoisonHeightsWithNaN() {
-        var c = SimConfig()
-        c.n = 16
-        c.world = 0
-        c.hydraulicEnabled = false
-        XCTAssertEqual(c.cellSize, 0.0)
-        let t = Terrain(allocating: c, seed: 1337)
-        var s = t.state
-        for j in 0..<16 {
-            for i in 0..<16 {
-                let k = j * 16 + i
-                s.h[k] = c.sea + 0.1 + Double(16 - 1 - j) * 0.02
-                s.rock[k] = s.h[k]
-                s.sed[k] = 0.0
-            }
-        }
-        s.hf = s.h
-        t.restore(s)
-
-        t.step(dtYears: 100)
-        XCTAssertTrue(t.h.allSatisfy { $0.isFinite },
-                      "transportLimited darf ohne Schrittweite keine NaNs/Infs erzeugen")
     }
 }

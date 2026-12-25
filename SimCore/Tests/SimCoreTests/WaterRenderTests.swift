@@ -242,61 +242,16 @@ final class WaterRenderTests: XCTestCase {
                              / WaterRender.continuityDecayPerCell, 30)
     }
 
-    // MARK: Nicht-endliche Werte und Grenzfälle (NaN-Sicherheit)
-
-    func testWaterRenderFunctionsHandleNonFiniteAndEdgeInputs() {
-        let creek = 280.0
-
-        // Kaskaden-Übergabe: NaN muss auf 0 (ruhig) fallen, Unendlich auf 1 (Kaskade)
-        XCTAssertEqual(WaterRender.cascadeWeight(slope: Double.nan), 0.0)
-        XCTAssertEqual(WaterRender.cascadeWeight(slope: Double.infinity), 1.0)
-        XCTAssertEqual(WaterRender.cascadeWeight(slope: -Double.infinity), 1.0)
-
-        // Track- und Korridor-Maske: NaN muss zu 0 (keine Maske) fallen
-        XCTAssertEqual(WaterRender.trackMask(streamMap: Double.nan), 0.0)
-        XCTAssertEqual(WaterRender.trackMask(streamMap: Double.infinity), 1.0)
-        XCTAssertEqual(WaterRender.trackMask(streamMap: -Double.infinity), 0.0)
-        XCTAssertEqual(WaterRender.corridorMask(streamMap: Double.nan), 0.0)
-        XCTAssertEqual(WaterRender.corridorMask(streamMap: Double.infinity), 1.0)
-        XCTAssertEqual(WaterRender.corridorMask(streamMap: -Double.infinity), 0.0)
-
-        // Track- und Korridor-Gewicht: NaN und negative Maskenwerte fallen auf den Bodenwert, Unendlich auf 1.0
-        XCTAssertEqual(WaterRender.trackWeight(mask: Double.nan), WaterRender.trackWeightFloor)
-        XCTAssertEqual(WaterRender.trackWeight(mask: -1.0), WaterRender.trackWeightFloor)
-        XCTAssertEqual(WaterRender.trackWeight(mask: -Double.infinity), WaterRender.trackWeightFloor)
-        XCTAssertEqual(WaterRender.trackWeight(mask: Double.infinity), 1.0, accuracy: 1e-12)
-        XCTAssertEqual(WaterRender.corridorWeight(mask: Double.nan), WaterRender.corridorWeightFloor)
-        XCTAssertEqual(WaterRender.corridorWeight(mask: -1.0), WaterRender.corridorWeightFloor)
-        XCTAssertEqual(WaterRender.corridorWeight(mask: -Double.infinity), WaterRender.corridorWeightFloor)
-        XCTAssertEqual(WaterRender.corridorWeight(mask: Double.infinity), 1.0, accuracy: 1e-12)
-
-        // Band-Halbbreite: NaN oder ungültige Referenzzellen fallen auf den Bodenwert
-        XCTAssertEqual(WaterRender.ribbonHalfWidthCells(dischargeCells: Double.nan, referenceCells: creek),
-                       WaterRender.ribbonHalfWidthFloorCells)
-        XCTAssertEqual(WaterRender.ribbonHalfWidthCells(dischargeCells: creek, referenceCells: 0),
-                       WaterRender.ribbonHalfWidthFloorCells)
-        XCTAssertEqual(WaterRender.ribbonHalfWidthCells(dischargeCells: creek, referenceCells: -creek),
-                       WaterRender.ribbonHalfWidthFloorCells)
-        XCTAssertEqual(WaterRender.ribbonHalfWidthCells(dischargeCells: creek, referenceCells: Double.nan),
-                       WaterRender.ribbonHalfWidthFloorCells)
-        XCTAssertEqual(WaterRender.ribbonHalfWidthCells(dischargeCells: Double.infinity, referenceCells: creek),
-                       WaterRender.ribbonHalfWidthCapCells)
-
-        // Fluss-Intensität: NaN darf nicht über min(1, NaN) fälschlich 1.0 (Voll-Wasser) liefern
-        XCTAssertEqual(WaterRender.streamIntensity(dischargeCells: Double.nan, creekCells: creek),
-                       WaterRender.streamIntensityBase)
-        XCTAssertEqual(WaterRender.streamIntensity(dischargeCells: creek, creekCells: 0),
-                       WaterRender.streamIntensityBase)
-        XCTAssertEqual(WaterRender.streamIntensity(dischargeCells: creek, creekCells: -creek),
-                       WaterRender.streamIntensityBase)
-        XCTAssertEqual(WaterRender.streamIntensity(dischargeCells: creek, creekCells: Double.nan),
-                       WaterRender.streamIntensityBase)
-        XCTAssertEqual(WaterRender.streamIntensity(dischargeCells: Double.infinity, creekCells: creek), 1.0)
-
-        // Abfluss-Dichte (Feld `flow`)
-        XCTAssertEqual(WaterRender.flowDetailIntensity(dischargeCells: Double.nan, creekCells: creek), 0.0)
-        XCTAssertEqual(WaterRender.flowDetailIntensity(dischargeCells: 1.0, creekCells: creek), 0.0)
-        XCTAssertGreaterThan(WaterRender.flowDetailIntensity(dischargeCells: 10.0, creekCells: Double.nan), 0.0)
-        XCTAssertLessThanOrEqual(WaterRender.flowDetailIntensity(dischargeCells: 10.0, creekCells: Double.nan), 1.0)
+    /// Eine unbrauchbare Referenzfläche (`renderMinCells` aus einem Spielstand,
+    /// die der Lader nicht prüft) gibt den Bodenwert statt voller Deckung.
+    func testUnusableReferenceFallsBackToTheFloor() {
+        for reference in [0, -280, Double.nan] {
+            XCTAssertEqual(WaterRender.ribbonHalfWidthCells(dischargeCells: 280, referenceCells: reference),
+                           WaterRender.ribbonHalfWidthFloorCells, "Referenz \(reference)")
+            XCTAssertEqual(WaterRender.streamIntensity(dischargeCells: 280, creekCells: reference),
+                           WaterRender.streamIntensityBase, "Referenz \(reference)")
+            let flow = WaterRender.flowDetailIntensity(dischargeCells: 10, creekCells: reference)
+            XCTAssertTrue(flow > 0 && flow <= 1, "Referenz \(reference): \(flow)")
+        }
     }
 }

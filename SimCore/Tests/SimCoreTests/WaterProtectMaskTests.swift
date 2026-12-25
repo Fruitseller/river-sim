@@ -250,15 +250,4 @@ final class WaterProtectMaskTests: XCTestCase {
                        refresh(RenderState(), terrain).mask)
     }
 
-    // MARK: - Grenzfälle
-
-    /// Leeres Terrain (n == 0) darf nicht abstürzen und muss einen leeren Puffer liefern.
-    func testEmptyTerrainReturnsEmptyBuffer() {
-        var cfg = SimConfig()
-        cfg.n = 0
-        let empty = Terrain(allocating: cfg, seed: 1)
-        XCTAssertEqual(RenderState().frame(empty).protectMask,
-                       [UInt8]())
-        XCTAssertEqual(WaterProtectMask.bytes(n: 0, bandCoverage: [], waterBytes: []), [UInt8]())
-    }
 }

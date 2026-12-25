@@ -93,12 +93,6 @@ final class MaterialTests: XCTestCase {
         XCTAssertGreaterThan(weight(out.covers, 2, 0), 0)
     }
 
-    func testEmptyTerrainYieldsEmptyCovers() {
-        let empty = Terrain(allocating: renderConfig(n: 0), seed: 1337)
-        XCTAssertEqual(TerrainColorRenderer.buffers(empty).covers, [])
-        XCTAssertEqual(RenderState().frame(empty).covers, [UInt8]())
-    }
-
     // MARK: - Fels und Halde
 
     /// Fels wächst mit der Steigung und bricht auf Graten früher durch als in

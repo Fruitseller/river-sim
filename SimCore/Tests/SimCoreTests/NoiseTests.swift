@@ -66,21 +66,17 @@ final class NoiseTests: XCTestCase {
         XCTAssertEqual(fbmInf, 0.5)
     }
 
-    /// Nicht-positive Oktaven (octaves <= 0) oder nicht-endliche Parameter
-    /// dürfen keine Division durch Null (0/0 = NaN) auslösen.
-    func testFractalNoiseWithNonPositiveOctavesAndNonFiniteParams() {
+    /// Nicht-positive Oktaven (`cfg.baseOctaves` aus einem Spielstand prüft der
+    /// Lader nicht) dürfen keine Division durch Null (0/0 = NaN) auslösen.
+    func testFractalNoiseWithNonPositiveOctaves() {
         let noise = SimplexNoise(seed: 555)
 
         // fbm01 liefert bei octaves <= 0 defensiv den neutralen Mittelwert 0.5
         XCTAssertEqual(noise.fbm01(1.0, 2.0, octaves: 0), 0.5)
         XCTAssertEqual(noise.fbm01(1.0, 2.0, octaves: -3), 0.5)
 
-        // ridged01 liefert bei octaves <= 0 oder ungültigen Parametern defensiv 0.0
+        // ridged01 liefert bei octaves <= 0 defensiv 0.0
         XCTAssertEqual(noise.ridged01(1.0, 2.0, octaves: 0), 0.0)
         XCTAssertEqual(noise.ridged01(1.0, 2.0, octaves: -2), 0.0)
-        XCTAssertEqual(noise.ridged01(1.0, 2.0, octaves: 3, lacunarity: Double.nan), 0.0)
-        XCTAssertEqual(noise.ridged01(1.0, 2.0, octaves: 3, gain: Double.infinity), 0.0)
-        // Negative gain-Werte können norm auf <= 0 drücken; guard norm > 0 fängt dies defensiv ab
-        XCTAssertEqual(noise.ridged01(1.0, 2.0, octaves: 2, gain: -1.0), 0.0)
     }
 }

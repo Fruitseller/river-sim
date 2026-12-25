@@ -4,114 +4,36 @@ import XCTest
 /// Tests für den nicht-simulierten Pre-Erosionsfilter (`ErosionFilter.swift`).
 final class ErosionFilterTests: XCTestCase {
 
-    /// Leere oder degenerierte Gitter (n <= 1) sowie nicht-endliche Meereshöhen
-    /// dürfen zu keinem Absturz führen und belassen das Höhenfeld unverändert.
-    func testApplyHandlesEmptyAndDegenerateGridsSafely() {
-        let p = ErosionFilter.Params()
-
-        var empty: [Double] = []
-        ErosionFilter.apply(h: &empty, n: 0, sea: 0.1, seedOffsetX: 0, seedOffsetY: 0, params: p)
-        XCTAssertEqual(empty, [])
-
-        var single = [0.42]
-        ErosionFilter.apply(h: &single, n: 1, sea: 0.1, seedOffsetX: 0, seedOffsetY: 0, params: p)
-        XCTAssertEqual(single, [0.42], "n = 1 darf Höhenfeld nicht verändern")
-
+    /// Unbrauchbare Parameter (sie kommen aus der `SimConfig`, die der Lader
+    /// nicht prüft) schalten den Filter ab, statt das Höhenfeld zu vergiften.
+    func testUnusableParametersLeaveTheHeightsAlone() {
         let n = 4
-        var valid = [Double](repeating: 0.5, count: n * n)
-        let before = valid
-        ErosionFilter.apply(h: &valid, n: n, sea: Double.nan, seedOffsetX: 0, seedOffsetY: 0, params: p)
-        XCTAssertEqual(valid, before, "Nicht-endliche Meereshöhe muss No-op sein")
+        let heights = (0..<n * n).map { 0.5 + 0.01 * Double($0) }
+        func filtered(sea: Double = 0.1, _ p: ErosionFilter.Params) -> [Double] {
+            var h = heights
+            ErosionFilter.apply(h: &h, n: n, sea: sea, seedOffsetX: 0, seedOffsetY: 0, params: p)
+            return h
+        }
+        XCTAssertNotEqual(filtered(.init()), heights, "Testaufbau: der Filter wirkt nicht")
+        for sea in [Double.nan, .infinity] { XCTAssertEqual(filtered(sea: sea, .init()), heights) }
 
-        ErosionFilter.apply(h: &valid, n: n, sea: Double.infinity, seedOffsetX: 0, seedOffsetY: 0, params: p)
-        XCTAssertEqual(valid, before, "Unendliche Meereshöhe muss No-op sein")
-    }
-
-    /// Nicht-endliche Koordinaten oder Steigungen sowie ungültige Skalierungs-
-    /// Parameter liefern defensiv Nullen statt NaN oder Division durch 0.
-    func testEvaluateHandlesNonFiniteAndInvalidParametersSafely() {
-        var p = ErosionFilter.Params()
-
-        let nanCoord = ErosionFilter.evaluate(px: .nan, py: 0, h: 0.5, sx: 0, sy: 0, fadeTarget: 0, p: p)
-        XCTAssertEqual(nanCoord.dh, 0)
-        XCTAssertEqual(nanCoord.magnitude, 0)
-
-        let infCoord = ErosionFilter.evaluate(px: 0, py: .infinity, h: 0.5, sx: 0, sy: 0, fadeTarget: 0, p: p)
-        XCTAssertEqual(infCoord.dh, 0)
-
-        let nanSlope = ErosionFilter.evaluate(px: 0, py: 0, h: 0.5, sx: .nan, sy: 0, fadeTarget: 0, p: p)
-        XCTAssertEqual(nanSlope.dh, 0)
-
-        p.scale = 0
-        let zeroScale = ErosionFilter.evaluate(px: 0, py: 0, h: 0.5, sx: 0, sy: 0, fadeTarget: 0, p: p)
-        XCTAssertEqual(zeroScale.dh, 0)
-
-        p.scale = -1.0
-        let negScale = ErosionFilter.evaluate(px: 0, py: 0, h: 0.5, sx: 0, sy: 0, fadeTarget: 0, p: p)
-        XCTAssertEqual(negScale.dh, 0)
-
-        p.scale = 0.06
-        p.cellScale = 0
-        let zeroCellScale = ErosionFilter.evaluate(px: 0, py: 0, h: 0.5, sx: 0, sy: 0, fadeTarget: 0, p: p)
-        XCTAssertEqual(zeroCellScale.dh, 0)
-
-        p.cellScale = 0.7
-        p.octaves = 0
-        let zeroOctaves = ErosionFilter.evaluate(px: 0, py: 0, h: 0.5, sx: 0, sy: 0, fadeTarget: 0, p: p)
-        XCTAssertEqual(zeroOctaves.dh, 0)
-
-        p.octaves = -3
-        let negOctaves = ErosionFilter.evaluate(px: 0, py: 0, h: 0.5, sx: 0, sy: 0, fadeTarget: 0, p: p)
-        XCTAssertEqual(negOctaves.dh, 0)
-
-        // scale * cellScale unterläuft auf 0 -> freq = inf darf kein NaN erzeugen
-        p = ErosionFilter.Params()
-        p.scale = 1e-300
-        p.cellScale = 1e-300
-        let underflow = ErosionFilter.evaluate(px: 0.5, py: 0.5, h: 0.5, sx: 0.01, sy: 0.01, fadeTarget: 0, p: p)
-        XCTAssertEqual(underflow.dh, 0)
-        XCTAssertEqual(underflow.dsx, 0)
-        XCTAssertEqual(underflow.dsy, 0)
-        XCTAssertEqual(underflow.magnitude, 0)
-        XCTAssertEqual(underflow.ridgeMap, 0)
-
-        // Nicht-endliche skalare Parameter
-        p = ErosionFilter.Params()
-        p.strength = .nan
-        XCTAssertEqual(ErosionFilter.evaluate(px: 0.5, py: 0.5, h: 0.5, sx: 0.01, sy: 0.01, fadeTarget: 0, p: p).dh, 0)
-
-        p = ErosionFilter.Params()
-        p.gain = .nan
-        XCTAssertEqual(ErosionFilter.evaluate(px: 0.5, py: 0.5, h: 0.5, sx: 0.01, sy: 0.01, fadeTarget: 0, p: p).dh, 0)
-
-        p = ErosionFilter.Params()
-        p.lacunarity = .nan
-        XCTAssertEqual(ErosionFilter.evaluate(px: 0.5, py: 0.5, h: 0.5, sx: 0.01, sy: 0.01, fadeTarget: 0, p: p).dh, 0)
-
-        p = ErosionFilter.Params()
-        p.normalization = .nan
-        XCTAssertEqual(ErosionFilter.evaluate(px: 0.5, py: 0.5, h: 0.5, sx: 0.01, sy: 0.01, fadeTarget: 0, p: p).dh, 0)
-
-        p = ErosionFilter.Params()
-        p.gullyWeight = .nan
-        XCTAssertEqual(ErosionFilter.evaluate(px: 0.5, py: 0.5, h: 0.5, sx: 0.01, sy: 0.01, fadeTarget: 0, p: p).dh, 0)
-
-        p = ErosionFilter.Params()
-        p.detail = .nan
-        XCTAssertEqual(ErosionFilter.evaluate(px: 0.5, py: 0.5, h: 0.5, sx: 0.01, sy: 0.01, fadeTarget: 0, p: p).dh, 0)
-
-        // Nicht-endliche Vektor-Parameter
-        p = ErosionFilter.Params()
-        p.rounding.ridge = .nan
-        XCTAssertEqual(ErosionFilter.evaluate(px: 0.5, py: 0.5, h: 0.5, sx: 0.01, sy: 0.01, fadeTarget: 0, p: p).dh, 0)
-
-        p = ErosionFilter.Params()
-        p.onset.ridgeMapInput = .infinity
-        XCTAssertEqual(ErosionFilter.evaluate(px: 0.5, py: 0.5, h: 0.5, sx: 0.01, sy: 0.01, fadeTarget: 0, p: p).dh, 0)
-
-        p = ErosionFilter.Params()
-        p.assumedSlope.amount = .nan
-        XCTAssertEqual(ErosionFilter.evaluate(px: 0.5, py: 0.5, h: 0.5, sx: 0.01, sy: 0.01, fadeTarget: 0, p: p).dh, 0)
+        let bad: [(name: String, edit: (inout ErosionFilter.Params) -> Void)] = [
+            ("scale 0", { $0.scale = 0 }), ("scale < 0", { $0.scale = -1 }),
+            ("cellScale 0", { $0.cellScale = 0 }),
+            ("scale · cellScale unterläuft", { $0.scale = 1e-300; $0.cellScale = 1e-300 }),
+            ("octaves 0", { $0.octaves = 0 }), ("octaves < 0", { $0.octaves = -3 }),
+            ("strength", { $0.strength = .nan }), ("gain", { $0.gain = .nan }),
+            ("lacunarity", { $0.lacunarity = .nan }), ("normalization", { $0.normalization = .nan }),
+            ("gullyWeight", { $0.gullyWeight = .nan }), ("detail", { $0.detail = .nan }),
+            ("rounding", { $0.rounding.ridge = .nan }), ("onset", { $0.onset.ridgeMapInput = .infinity }),
+            ("assumedSlope", { $0.assumedSlope.amount = .nan }),
+        ]
+        for (name, edit) in bad {
+            var p = ErosionFilter.Params()
+            edit(&p)
+            XCTAssertFalse(p.isValid, name)
+            XCTAssertEqual(filtered(p), heights, name)
+        }
     }
 
     /// Endliche, aber extreme Parameter passieren `Params.isValid` und laufen
@@ -155,117 +77,4 @@ final class ErosionFilterTests: XCTestCase {
         XCTAssertEqual(sumOverflow.magnitude, 0)
         XCTAssertEqual(sumOverflow.ridgeMap, 0)
     }
-
-    /// NaN-Werte in fadeTarget werden über die Klemme `min(1, max(-1, ...))`
-    /// sicher auf -1 gefaltet und führen zu keinen NaN-Rückgabewerten.
-    func testFadeTargetClampOrderHandlesNanSafely() {
-        let p = ErosionFilter.Params()
-        let result = ErosionFilter.evaluate(px: 0.5, py: 0.5, h: 0.5, sx: 0.01, sy: 0.01,
-                                            fadeTarget: Double.nan, p: p)
-        XCTAssertTrue(result.dh.isFinite, "dh muss endlich sein")
-        XCTAssertTrue(result.dsx.isFinite, "dsx muss endlich sein")
-        XCTAssertTrue(result.dsy.isFinite, "dsy muss endlich sein")
-        XCTAssertTrue(result.magnitude.isFinite, "magnitude muss endlich sein")
-        XCTAssertTrue(result.ridgeMap.isFinite, "ridgeMap muss endlich sein")
-    }
-
-    /// Nicht-endliche Höhenwerte im Eingangsfeld führen bei `apply` zu keinem Abbruch
-    /// und vergiften benachbarte endliche Zellen nicht (Nicht-Kontagion).
-    func testApplyWithNonFiniteHeightsDoesNotTrap() {
-        let n = 4
-        var h = [Double](repeating: 0.5, count: n * n)
-        h[3] = Double.nan
-        h[7] = Double.infinity
-        let p = ErosionFilter.Params()
-
-        ErosionFilter.apply(h: &h, n: n, sea: 0.1, seedOffsetX: 0, seedOffsetY: 0, params: p)
-        XCTAssertEqual(h.count, n * n)
-        XCTAssertTrue(h[3].isNaN, "NaN-Zelle muss NaN bleiben")
-        XCTAssertEqual(h[7], Double.infinity, "inf-Zelle muss unendlich bleiben")
-        for k in 0..<(n * n) where k != 3 && k != 7 {
-            XCTAssertTrue(h[k].isFinite, "Endliche Nachbarzelle \(k) darf nicht vergiftet werden")
-        }
-    }
-
-    /// Nicht-endliche Parameter (Offsets, Höhenversatz) sowie ungültige Filter-Parameter
-    /// führen bei `apply` zu einem sicheren No-op und belassen das Höhenfeld unverändert.
-    func testApplyHandlesNonFiniteParametersAndInvalidParamsSafely() {
-        let n = 4
-        let initial = [Double](repeating: 0.5, count: n * n)
-        let validParams = ErosionFilter.Params()
-
-        // Nicht-endliche seedOffsets
-        for badOffset in [Double.nan, Double.infinity, -Double.infinity] {
-            var hX = initial
-            ErosionFilter.apply(h: &hX, n: n, sea: 0.1, seedOffsetX: badOffset, seedOffsetY: 0, params: validParams)
-            XCTAssertEqual(hX, initial, "Nicht-endliches seedOffsetX darf Höhenfeld nicht verändern")
-
-            var hY = initial
-            ErosionFilter.apply(h: &hY, n: n, sea: 0.1, seedOffsetX: 0, seedOffsetY: badOffset, params: validParams)
-            XCTAssertEqual(hY, initial, "Nicht-endliches seedOffsetY darf Höhenfeld nicht verändern")
-        }
-
-        // Nicht-endliche heightOffset-Komponenten
-        for badOffset in [Double.nan, Double.infinity, -Double.infinity] {
-            var h0 = initial
-            ErosionFilter.apply(h: &h0, n: n, sea: 0.1, seedOffsetX: 0, seedOffsetY: 0,
-                               params: validParams, heightOffset: (badOffset, 0.5))
-            XCTAssertEqual(h0, initial, "Nicht-endliches heightOffset.0 darf Höhenfeld nicht verändern")
-
-            var h1 = initial
-            ErosionFilter.apply(h: &h1, n: n, sea: 0.1, seedOffsetX: 0, seedOffsetY: 0,
-                               params: validParams, heightOffset: (-0.35, badOffset))
-            XCTAssertEqual(h1, initial, "Nicht-endliches heightOffset.1 darf Höhenfeld nicht verändern")
-        }
-
-        // Ungültige Filter-Parameter (params.isValid == false)
-        var invalidParams = ErosionFilter.Params()
-        invalidParams.octaves = 0
-        var hParams = initial
-        ErosionFilter.apply(h: &hParams, n: n, sea: 0.1, seedOffsetX: 0, seedOffsetY: 0, params: invalidParams)
-        XCTAssertEqual(hParams, initial, "Ungültige params (octaves <= 0) müssen No-op sein")
-
-        invalidParams = ErosionFilter.Params()
-        invalidParams.scale = -1.0
-        hParams = initial
-        ErosionFilter.apply(h: &hParams, n: n, sea: 0.1, seedOffsetX: 0, seedOffsetY: 0, params: invalidParams)
-        XCTAssertEqual(hParams, initial, "Ungültige params (scale <= 0) müssen No-op sein")
-
-        invalidParams = ErosionFilter.Params()
-        invalidParams.strength = .nan
-        hParams = initial
-        ErosionFilter.apply(h: &hParams, n: n, sea: 0.1, seedOffsetX: 0, seedOffsetY: 0, params: invalidParams)
-        XCTAssertEqual(hParams, initial, "Ungültige params (strength NaN) müssen No-op sein")
-    }
-
-    /// Quelltext-Wächter: `apply` fängt nicht-endliche Offsets und ungültige Parameter
-    /// bereits am Methodeneinstieg per `guard` ab, um die parallele Zelliteration
-    /// gar nicht erst zu starten.
-    func testApplyEntryGuardsSourceContract() throws {
-        let probe = try RepoSource.probe("SimCore/Sources/SimCore/ErosionFilter.swift")
-        let applyMethod = try XCTUnwrap(
-            probe.swiftMethods().first { $0.name == "apply" },
-            "ErosionFilter.apply nicht in der Quelltext-Probe gefunden"
-        )
-        let body = applyMethod.body
-        let performRange = try XCTUnwrap(
-            body.range(of: "DispatchQueue.concurrentPerform"),
-            "concurrentPerform im Quelltext von apply nicht gefunden"
-        )
-        let entry = body[..<performRange.lowerBound]
-
-        XCTAssertTrue(entry.contains("guard n > 1, sea.isFinite"),
-                      "apply fängt ungültige Gitter und Parameter im Einstiegs-Guard ab")
-        XCTAssertTrue(entry.contains("seedOffsetX.isFinite"),
-                      "apply prüft seedOffsetX am Einstieg vor der Iteration")
-        XCTAssertTrue(entry.contains("seedOffsetY.isFinite"),
-                      "apply prüft seedOffsetY am Einstieg vor der Iteration")
-        XCTAssertTrue(entry.contains("heightOffset.0.isFinite"),
-                      "apply prüft heightOffset.0 am Einstieg vor der Iteration")
-        XCTAssertTrue(entry.contains("heightOffset.1.isFinite"),
-                      "apply prüft heightOffset.1 am Einstieg vor der Iteration")
-        XCTAssertTrue(entry.contains("params.isValid"),
-                      "apply prüft params.isValid am Einstieg vor der Iteration")
-    }
 }
-

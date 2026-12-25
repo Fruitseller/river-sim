@@ -202,11 +202,9 @@ final class RiverRibbonRenderer {
         bands.bandChannelFlags = [Bool](repeating: false,
                                        count: terrain.meander.channels.count)
         let cnt = n * n
-        // Gitter und Feldlängen sichern `Terrain.init` und `WorldSnapshot.decode` zu; die
-        // `assert`s hier und unten prüfen das nur im Debug-Build. Kein `precondition`:
-        // `testWaterFieldRendererHandlesEmptyTerrain` fährt ein leeres Terrain (n = 0) durch
-        // den ganzen Frame.
-        assert((cnt == 0 || terrain.cfg.gridViolation == nil) && terrain.h.count == cnt
+        // Gültiges Gitter und Feldlängen sichern `Terrain.init` und `WorldSnapshot.decode` zu.
+        // Die `assert`s hier und unten prüfen das nur im Debug-Build.
+        assert(terrain.cfg.gridViolation == nil && terrain.h.count == cnt
                && terrain.waterLevel.count == cnt && terrain.streamMap.count == cnt)
         // Die Deckung des vorigen Baus bleibt für die Übergänge stehen.
         swap(&previousCoverage, &bands.bandCoverage)

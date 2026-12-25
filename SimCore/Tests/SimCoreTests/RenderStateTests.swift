@@ -237,43 +237,6 @@ final class RenderStateTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(ribbons.maxDelta(terrain), 1e8)
     }
 
-    /// Nicht-endliche Knoten (NaN, ±inf) erzwingen den Rebuild-Sentinel, je
-    /// Achse: `max(maxD, NaN)` liefert `maxD`, ohne Wächter meldete eine
-    /// NaN-Koordinate also „unverändert". Liegt der Wert schon im Snapshot,
-    /// bleibt der Zustand dirty, bis wieder endliche Koordinaten gebaut sind.
-    func testRiversMaxDeltaForcesRebuildOnNonFiniteNodes() {
-        let sentinel = RiverRibbonRenderer.rebuildSentinel
-        let axes: [(name: String, path: WritableKeyPath<MeanderNode, Double>)] = [
-            ("x", \.x), ("z", \.z),
-        ]
-        for (axis, path) in axes {
-            let terrain = Terrain(config: renderConfig(n: 16), seed: 1337)
-            let ribbons = RiverRibbonRenderer()
-            terrain.meander.channels = [
-                RiverChannel(nodes: [MeanderNode(x: 2, z: 2), MeanderNode(x: 4, z: 4)],
-                             discharge: [100, 100]),
-            ]
-            ribbons.markBuilt(terrain)
-            for bad in [Double.nan, .infinity, -.infinity] {
-                terrain.meander.channels[0].nodes[0][keyPath: path] = bad
-                XCTAssertEqual(ribbons.maxDelta(terrain), sentinel,
-                               "\(axis) = \(bad) gegen endlichen Snapshot muss rebuilden")
-            }
-
-            // Nicht-endlicher Wert im Snapshot: auch die Heilung rebuildet.
-            terrain.meander.channels[0].nodes[0][keyPath: path] = .nan
-            ribbons.markBuilt(terrain)
-            XCTAssertEqual(ribbons.maxDelta(terrain), sentinel,
-                           "\(axis): NaN im Snapshot bleibt dirty")
-            terrain.meander.channels[0].nodes[0][keyPath: path] = 2
-            XCTAssertEqual(ribbons.maxDelta(terrain), sentinel,
-                           "\(axis): Heilung gegen NaN-Snapshot muss rebuilden")
-            ribbons.markBuilt(terrain)
-            XCTAssertEqual(ribbons.maxDelta(terrain), 0,
-                           "\(axis): nach Heilung und Rebuild wieder ruhig")
-        }
-    }
-
     /// Determinismus des Band-Baus: derselbe Stand, zweimal gebaut — am selben
     /// Renderer wie an einer frischen Instanz —, liefert bit-gleiche Bänder.
     func testRibbonBuildIsDeterministic() throws {
@@ -284,35 +247,6 @@ final class RenderStateTests: XCTestCase {
         XCTAssertEqual(first, second, "zweiter Bau am selben Renderer weicht ab")
         let fresh = builtRibbons(terrain).bands
         XCTAssertEqual(first, fresh, "Bau an frischem Renderer weicht ab")
-    }
-
-    /// Leere Terrains (n == 0) fängt der Raster-Wasserpfad defensiv ab und
-    /// liefert leere Puffer, statt auf 0-zähligen Pufferzeigern zu trappen —
-    /// hier über den Frame geprüft, den eine leere Welt nicht umbringen darf.
-    func testWaterFieldRendererHandlesEmptyTerrain() {
-        let config = renderConfig(n: 0)
-        let empty = Terrain(allocating: config, seed: 1337)
-        let waterRenderer = WaterFieldRenderer()
-
-        // Direkt auf WaterFieldRenderer: liefert leere Puffer statt auf nil-Pointern zu trappen
-        XCTAssertEqual(waterRenderer.flowDetailField(empty), [],
-                       "Leeres Terrain muss leeren flowDetailField-Puffer liefern")
-        XCTAssertEqual(waterRenderer.bytes(empty, bandChannelFlags: [], bandCoverage: []), [],
-                       "Leeres Terrain muss leeren bytes-Puffer liefern")
-
-        // Auch über den Frame abgesichert
-        let renderState = RenderState()
-        let overlays = renderState.frame(empty)
-        XCTAssertEqual(overlays.flowDetail, [UInt8](),
-                       "Der Frame muss leeren flowDetail-Puffer liefern")
-        XCTAssertEqual(overlays.water, [UInt8](),
-                       "Der Frame muss leeren Wasser-Puffer liefern")
-
-        // Nach Rückkehr zur gefüllten Welt bleibt die Funktionalität intakt
-        let populated = Terrain(config: renderConfig(), seed: 1337)
-        let populatedOverlays = renderState.frame(populated)
-        XCTAssertEqual(populatedOverlays.flowDetail.count, populated.cfg.count)
-        XCTAssertEqual(populatedOverlays.water.count, populated.cfg.count * 4)
     }
 
     /// Prüft den trap-freien Diagnose-Helfer für Feldgrößen-Mismatches

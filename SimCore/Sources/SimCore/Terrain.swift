@@ -5732,12 +5732,6 @@ public final class Terrain {
         withBed { raiseRockCell(k, amount, $0) }
     }
 
-    /// Test-Helfer: setzt den Empfängerwert an einer Gitterzelle, um ungültige
-    /// Verweise (z. B. Empfänger außerhalb des Gitters) im Test gezielt prüfen zu können.
-    func setReceiverForTests(at index: Int, to value: Int32) {
-        receiver[index] = value
-    }
-
     /// Roh-Puffer-Sicht auf das Bett: dieselben drei Felder, die der Funnel hält
     /// (`h = rock + sed`), plus die Sperr-Maske — `nil` heißt „keine
     /// Zelle gesperrt", genau wie ein leeres Maskenfeld im Terrain selbst.

@@ -297,6 +297,7 @@ final class WorldSnapshotTests: XCTestCase {
         gridless.world = 0
         var subnormal = cfg(n: 96)
         subnormal.world = .leastNonzeroMagnitude   // positiv, Zellgröße unterläuft auf 0
+        let single = cfg(n: 1)
         let cases: [(name: String, data: Data, mentions: String)] = [
             ("NaN-Knoten", try broken { $0.nodes[1].x = .nan }, "Knoten 1"),
             ("Knoten außerhalb", try broken { $0.nodes[0].z = 96 }, "außerhalb des Gitters"),
@@ -306,6 +307,8 @@ final class WorldSnapshotTests: XCTestCase {
              try WorldSnapshot.encode(Terrain(allocating: gridless, seed: 7)), "Weltgröße"),
             ("subnormale Weltgröße",
              try WorldSnapshot.encode(Terrain(allocating: subnormal, seed: 7)), "Zellgröße"),
+            ("Gitter aus einem Punkt",
+             try WorldSnapshot.encode(Terrain(allocating: single, seed: 7)), "Gitterauflösung"),
         ]
         for c in cases {
             XCTAssertThrowsError(try WorldSnapshot.decode(c.data), c.name) { error in

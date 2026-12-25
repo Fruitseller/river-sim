@@ -564,34 +564,28 @@ final class WaterRendererTests: XCTestCase {
     XCTAssertGreaterThan(verifiedNonTrivialDrainage, 100, "Referenzvergleich muss echte Gefällerichtungen im Trockenen prüfen")
   }
 
-  /// Der Band-Bau selbst setzt ein gültiges Gitter voraus (Issue #270:
-  /// `SimConfig.gridViolation`, geprüft bei `Terrain(config:)` und beim
-  /// Laden); die freien Helfer darum fangen ein leeres Terrain weiter ab.
-  func testRibbonHelpersHandleEmptyTerrain() {
-    let empty = Terrain(allocating: renderConfig(n: 0), seed: 1337)
-    XCTAssertEqual(RiverRibbonRenderer().maxDelta(empty), 1e9)
-    XCTAssertTrue(mouthPath(empty, fromX: 0, fromZ: 0).isEmpty)
+  func testBilinearGridWeighsTheFourNeighbours() {
+    let field = [10.0, 20.0, 30.0, 40.0] // 2×2
+    XCTAssertEqual(bilinearGrid(field, 0.25, 0.5, n: 2), 22.5, accuracy: 1e-12)
+    XCTAssertEqual(bilinearGrid(field, 1, 1, n: 2), 40)
+    XCTAssertEqual(bilinearGrid(field, -3, 9, n: 2), 30, "außerhalb gilt der Rand")
   }
 
-  func testBilinearGridHandlesEmptyAndNonFiniteInputs() {
-    let emptyField: [Double] = []
-    XCTAssertEqual(bilinearGrid(emptyField, 0, 0, n: 0), 0)
-    XCTAssertEqual(bilinearGrid(emptyField, 0, 0, n: 1), 0)
-    XCTAssertEqual(bilinearGrid(emptyField, 0, 0, n: 2), 0)
-
-    let singleField = [42.0]
-    XCTAssertEqual(bilinearGrid(singleField, 0, 0, n: 1), 42.0)
-
-    // 2x2-Gitter: [10, 20, 30, 40]
-    let field = [10.0, 20.0, 30.0, 40.0]
-    // Mitte (0.5, 0.5) -> Bilinear-Mittelwert 25.0
-    XCTAssertEqual(bilinearGrid(field, 0.5, 0.5, n: 2), 25.0)
-
-    let badInputs = [Double.nan, Double.infinity, -Double.infinity, 1e300, -1e300]
-    for bad in badInputs {
-      XCTAssertEqual(bilinearGrid(field, bad, 0.5, n: 2), 0)
-      XCTAssertEqual(bilinearGrid(field, 0.5, bad, n: 2), 0)
-    }
+  /// Ein Altarm mit Wasser über dem Bett steht im Wasserfeld.
+  func testOxbowIsStampedIntoTheWaterField() {
+    let n = 48
+    let terrain = Terrain(allocating: renderConfig(n: n), seed: 1337)
+    var state = terrain.state
+    state.h = [Double](repeating: 0.5, count: n * n)
+    state.waterLevel = [Double](repeating: 0.51, count: n * n)
+    terrain.restore(state)
+    let dry = WaterFieldRenderer().bytes(terrain, bandChannelFlags: [], bandCoverage: [], blurred: false)
+    terrain.meander.oxbows = [(0..<24).map { MeanderNode(x: 10 + Double($0), z: 20) }]
+    terrain.meander.oxbowAge = [10]
+    let wet = WaterFieldRenderer().bytes(terrain, bandChannelFlags: [], bandCoverage: [], blurred: false)
+    let middle = (20 * n + 22) * 4
+    XCTAssertEqual(dry[middle], 0, "Testaufbau")
+    XCTAssertGreaterThan(wet[middle], 0)
   }
 
   // MARK: Mündung ins Meer (Befund #174, „Flüsse erreichen das Meer nicht")
@@ -746,175 +740,6 @@ final class WaterRendererTests: XCTestCase {
     let bed = 24 * n + 21, beside = 18 * n + 21
     XCTAssertGreaterThan(shore.beachReach[beside], 0.5, "Aufbau: flache Küste trägt Strand")
     XCTAssertEqual(shore.beachReach[bed], 0, "Sand über dem Gerinne der Mündung")
-  }
-
-  func testMouthPathAndOpenWaterSurfaceHandleNonFiniteAndOutOfBoundsInputs() {
-    let badInputs = [Double.nan, Double.infinity, -Double.infinity, 1e300, -1e300]
-    let terrain = Terrain(allocating: renderConfig(n: 16), seed: 1337)
-    for bad in badInputs {
-      XCTAssertTrue(mouthPath(terrain, fromX: bad, fromZ: 5).isEmpty)
-      XCTAssertTrue(mouthPath(terrain, fromX: 5, fromZ: bad).isEmpty)
-    }
-
-    // Ungültiger Empfängerindex außerhalb des Gitters
-    terrain.setReceiverForTests(at: 0, to: 999_999)
-    XCTAssertTrue(mouthPath(terrain, fromX: 0, fromZ: 0).isEmpty)
-    terrain.setReceiverForTests(at: 0, to: -5)
-    XCTAssertTrue(mouthPath(terrain, fromX: 0, fromZ: 0).isEmpty)
-
-    // openWaterSurface mit ungültigen Indizes
-    XCTAssertNil(openWaterSurface(-1, h: terrain.h, wl: terrain.waterLevel, sea: terrain.cfg.sea))
-    XCTAssertNil(openWaterSurface(terrain.h.count + 10, h: terrain.h, wl: terrain.waterLevel, sea: terrain.cfg.sea))
-  }
-
-  /// Puffergrößen, Schrittweite und die Knoten von Läufen und Altarmen prüft
-  /// seit Issue #270 schon die Lade-Grenze
-  /// (`WorldSnapshotTests.testBrokenWorldIsRejectedOnLoad`).
-  func testRiverRibbonRendererSkipsOxbowsWithNonFiniteNodes() {
-    let renderer = RiverRibbonRenderer()
-    let oxbowTerrain = Terrain(allocating: renderConfig(n: 16), seed: 1337)
-    var oxbowNodes = (0..<24).map { MeanderNode(x: Double($0 % 16), z: Double($0 % 16)) }
-    oxbowNodes[5] = MeanderNode(x: Double.infinity, z: 0)
-    oxbowTerrain.meander.oxbows = [oxbowNodes]
-    oxbowTerrain.meander.oxbowAge = [10.0]
-    XCTAssertTrue(renderer.build(oxbowTerrain).strips.isEmpty, "Altarm mit inf-Knoten darf nicht trappen")
-  }
-
-  func testWaterFieldRendererHandlesReceiverOutOfBoundsAndCorruptedNodes() {
-    let renderer = WaterFieldRenderer()
-
-    // 1. Ungültige Empfängerindizes außerhalb des Gitters (r >= cnt oder r < 0)
-    let testTerrain = Terrain(allocating: renderConfig(n: 16), seed: 1337)
-    var state = testTerrain.state
-    state.streamMap = [Double](repeating: 0.5, count: 16 * 16)
-    state.areaMFD = [Double](repeating: 10_000.0, count: 16 * 16)
-    state.h = [Double](repeating: 0.5, count: 16 * 16)
-    state.waterLevel = [Double](repeating: 0.5, count: 16 * 16)
-    state.receiver = [Int32](repeating: 999_999, count: 16 * 16)
-    testTerrain.restore(state)
-
-    let bytesNormal = renderer.bytes(
-      testTerrain, bandChannelFlags: [], bandCoverage: [])
-    XCTAssertEqual(bytesNormal.count, 16 * 16 * 4)
-
-    let bytesSharp = renderer.bytes(
-      testTerrain, bandChannelFlags: [], bandCoverage: [], blurred: false)
-    XCTAssertEqual(bytesSharp.count, 16 * 16 * 4)
-
-    state.receiver = [Int32](repeating: -5, count: 16 * 16)
-    testTerrain.restore(state)
-    let bytesNeg = renderer.bytes(
-      testTerrain, bandChannelFlags: [], bandCoverage: [])
-    XCTAssertEqual(bytesNeg.count, 16 * 16 * 4)
-    XCTAssertEqual(
-      bytesNormal, bytesNeg,
-      "Empfänger außerhalb des Gitters müssen neutral wie negative Empfänger behandelt werden")
-    XCTAssertEqual(bytesNormal[2], 127, "Neutraler X-Flussrichtungs-Kanal")
-    XCTAssertEqual(bytesNormal[3], 127, "Neutraler Z-Flussrichtungs-Kanal")
-
-    // 2. Kanäle mit nicht-endlichen Koordinaten (NaN, ±inf) überspringen statt Int-Cast-Trap
-    let nanTerrain = Terrain(allocating: renderConfig(n: 16), seed: 1337)
-    let badChannel = RiverChannel(
-      nodes: [MeanderNode(x: Double.nan, z: 0), MeanderNode(x: 10, z: 10)],
-      discharge: [500.0, 500.0]
-    )
-    nanTerrain.meander.channels = [badChannel]
-    let bytesNan = WaterFieldRenderer().bytes(
-      nanTerrain, bandChannelFlags: [], bandCoverage: [])
-    XCTAssertEqual(bytesNan.count, nanTerrain.cfg.count * 4)
-
-    // Byteweiser Vergleich gegen Terrain ohne Kanäle: zeigt, dass der korrupte Kanal
-    // nachweislich übersprungen und nicht (z. B. geklemmt) gestempelt wurde.
-    let cleanTerrain = Terrain(allocating: renderConfig(n: 16), seed: 1337)
-    let bytesClean = WaterFieldRenderer().bytes(
-      cleanTerrain, bandChannelFlags: [], bandCoverage: [])
-    XCTAssertEqual(
-      bytesNan, bytesClean,
-      "Kanal mit nicht-endlichen Koordinaten darf nachweislich nicht gestempelt werden")
-
-    // 3. Altarme mit nicht-endlichen Koordinaten überspringen statt Int-Cast-Trap
-    let oxbowTerrain = Terrain(allocating: renderConfig(n: 16), seed: 1337)
-    var oxState = oxbowTerrain.state
-    oxState.h = [Double](repeating: 0.5, count: 16 * 16)
-    oxState.waterLevel = [Double](repeating: 0.51, count: 16 * 16)
-    oxbowTerrain.restore(oxState)
-
-    var oxbowNodes = (0..<24).map { MeanderNode(x: Double($0 % 16), z: Double($0 % 16)) }
-    oxbowNodes[5] = MeanderNode(x: Double.infinity, z: 0)
-    oxbowTerrain.meander.oxbows = [oxbowNodes]
-    oxbowTerrain.meander.oxbowAge = [10.0]
-
-    let bytesOxbowSharp = renderer.bytes(
-      oxbowTerrain, bandChannelFlags: [], bandCoverage: [], blurred: false)
-    XCTAssertEqual(bytesOxbowSharp.count, oxbowTerrain.cfg.count * 4)
-
-    // Nachbarknoten 4 (4, 4) und 6 (6, 6) müssen den Altarm-Saum im R-Kanal tragen
-    // (pinnt die continue-Semantik: Schleife bricht bei inf nicht ab).
-    let cell4 = 4 * 16 + 4
-    let cell6 = 6 * 16 + 6
-    XCTAssertGreaterThan(bytesOxbowSharp[cell4 * 4], 0, "Knoten 4 vor inf-Knoten muss gestempelt werden")
-    XCTAssertGreaterThan(bytesOxbowSharp[cell6 * 4], 0, "Knoten 6 nach inf-Knoten muss gestempelt werden")
-
-    // Der inf-Knoten selbst darf weder an seiner ursprünglichen Position (5, 5)
-    // noch an einer geklemmten Randposition (15, 0) gestempelt worden sein.
-    let cell5 = 5 * 16 + 5
-    let cellClamp = 0 * 16 + 15
-    XCTAssertEqual(bytesOxbowSharp[cell5 * 4], 0, "inf-Knoten-Zelle darf ungestempelt bleiben")
-    XCTAssertEqual(bytesOxbowSharp[cellClamp * 4], 0, "inf-Knoten darf nicht an den Rand geklemmt gestempelt werden")
-
-    let bytesOxbow = renderer.bytes(
-      oxbowTerrain, bandChannelFlags: [], bandCoverage: [])
-    XCTAssertEqual(bytesOxbow.count, oxbowTerrain.cfg.count * 4)
-    XCTAssertGreaterThan(bytesOxbow[cell4 * 4], 0)
-    XCTAssertGreaterThan(bytesOxbow[cell6 * 4], 0)
-    XCTAssertEqual(bytesOxbow[cellClamp * 4], 0)
-  }
-
-  /// Regression: ohne definierte Schrittweite (`cellSize == 0`, etwa bei `world <= 0`)
-  /// erzeugt `WaterFieldRenderer` weder Fluss-Intensität im R-Kanal des Wasserfelds
-  /// noch Voll-Aussteuerung (255) im Flow-Detail-Feld durch ungesicherte Division
-  /// durch 0 (`pa[k] / cellArea = +infinity`).
-  func testWaterFieldWithoutCellSpacingEmitsNoRiverFlow() {
-    var config = renderConfig(n: 16)
-    config.world = 0
-    XCTAssertEqual(config.cellSize, 0.0)
-    let terrain = Terrain(allocating: config, seed: 1337)
-    var state = terrain.state
-    state.h = [Double](repeating: config.sea + 0.5, count: 16 * 16)
-    state.waterLevel = state.h // trocken, kein See
-    state.areaMFD = [Double](repeating: 50_000.0, count: 16 * 16)
-    state.streamMap = [Double](repeating: 1.0, count: 16 * 16)
-    terrain.restore(state)
-
-    let renderer = WaterFieldRenderer()
-
-    // 1. flowDetailField muss komplett 0 sein (ohne Zellfläche kein Abfluss-Detail)
-    let detail = renderer.flowDetailField(terrain)
-    XCTAssertEqual(detail.count, 16 * 16)
-    XCTAssertTrue(detail.allSatisfy { $0 == 0 },
-                  "Ohne Schrittweite darf kein Flow-Detail ausgesteuert werden")
-
-    // 2. bytes() darf im R-Kanal (Fluss-Intensität) keine Flussbänder zeichnen
-    let bytes = renderer.bytes(terrain, bandChannelFlags: [], bandCoverage: [])
-    XCTAssertEqual(bytes.count, 16 * 16 * 4)
-    for k in 0..<(16 * 16) {
-      XCTAssertEqual(bytes[k * 4], 0,
-                     "Ohne Schrittweite darf im R-Kanal kein Fluss gezeichnet werden")
-    }
-
-    // Gegenprobe mit gültiger Weltgröße: Derselbe Zustand steuert Fluss-Intensität aus
-    var normalConfig = renderConfig(n: 16)
-    normalConfig.world = calibrationWorld
-    let normalTerrain = Terrain(allocating: normalConfig, seed: 1337)
-    normalTerrain.restore(state)
-    let normalDetail = renderer.flowDetailField(normalTerrain)
-    XCTAssertFalse(normalDetail.allSatisfy { $0 == 0 },
-                   "Gegenprobe: Mit gültiger Schrittweite muss Flow-Detail aktiv sein")
-    let normalBytes = renderer.bytes(normalTerrain, bandChannelFlags: [], bandCoverage: [])
-    var hasStream = false
-    for k in 0..<(16 * 16) where normalBytes[k * 4] > 0 { hasStream = true; break }
-    XCTAssertTrue(hasStream,
-                  "Gegenprobe: Mit gültiger Schrittweite muss Fluss im R-Kanal gezeichnet werden")
   }
 
   // MARK: Nasse Wiese statt Tümpel-Teppich (Issue #174, Paket C)

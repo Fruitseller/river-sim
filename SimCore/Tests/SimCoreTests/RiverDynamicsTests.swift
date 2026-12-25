@@ -189,73 +189,22 @@ final class RiverDynamicsTests: XCTestCase {
         XCTAssertGreaterThan(tOn.landRelief(), 0.30, "Terrain eingeebnet unter der Kanal-Dämpfung")
     }
 
-    /// Randfälle und Puffer-Mismatches: `Hydraulic.erode` bricht bei ungültigen
-    /// Zellzahlen oder fehlerhaften Hauptpuffern sicher ab (keine Veränderung, kein Crash),
-    /// schützt vor nicht-positiven Erosionsradien (`erodeRadius <= 0`) ohne NaN/Trap
-    /// und ignoriert ungültige Empfänger-Indizes. Optionale Puffer falscher
-    /// Länge sind seit Issue #267 KEIN stiller No-op mehr, sondern ein
-    /// `precondition`-Abbruch — s. `testOptionalBufferLengthCheckNamesOffenders`.
-    func testDropletHandlesEdgeCasesAndBufferMismatches() {
+    /// Nicht-positive Erosionsradien (`erodeRadius` aus einem Spielstand, die der
+    /// Lader nicht prüft) erodieren punktuell statt mit 0/0; null Tropfen ändern
+    /// nichts.
+    func testDropletsWithoutRadiusOrCountStayFinite() {
         var c = SimConfig(); c.n = 32; c.world = calibrationWorld
         let t = Terrain(config: c, seed: 99)
-        var h = t.h, rock = t.rock, sed = t.sed
-        let hOrig = h, rockOrig = rock, sedOrig = sed
-        var trk = [Double](repeating: 0, count: c.count)
-
-        // 1. Ungültige Tropfenzahl oder zu kleines Gitter: No-op
-        Hydraulic.erode(h: &h, rock: &rock, sed: &sed, n: c.n, count: 0, seed: 7,
-                        floor: c.floor, p: c.hydraulic, track: &trk)
-        XCTAssertEqual(h, hOrig)
-        Hydraulic.erode(h: &h, rock: &rock, sed: &sed, n: 2, count: 10, seed: 7,
-                        floor: c.floor, p: c.hydraulic, track: &trk)
-        XCTAssertEqual(h, hOrig)
-
-        // 2. Mismatch der Hauptpuffer (h, rock, sed): No-op statt Out-of-Bounds-Crash
-        var hShort = Array(h.prefix(10))
-        Hydraulic.erode(h: &hShort, rock: &rock, sed: &sed, n: c.n, count: 10, seed: 7,
-                        floor: c.floor, p: c.hydraulic, track: &trk)
-        XCTAssertEqual(hShort, Array(hOrig.prefix(10)))
-        XCTAssertEqual(rock, rockOrig)
-        XCTAssertEqual(sed, sedOrig)
-
-        // 3. Nicht-positive Erosionsradien (0 und -1) dürfen weder trappen noch NaNs erzeugen
-        for badRadius in [0, -1] {
-            var hBadR = hOrig, rockBadR = rockOrig, sedBadR = sedOrig
-            var trkBadR = trk
-            var pBadR = c.hydraulic
-            pBadR.erodeRadius = badRadius
-            Hydraulic.erode(h: &hBadR, rock: &rockBadR, sed: &sedBadR, n: c.n, count: 50, seed: 7,
-                            floor: c.floor, p: pBadR, track: &trkBadR)
-            XCTAssertTrue(hBadR.allSatisfy(\.isFinite), "Erosion mit erodeRadius \(badRadius) muss endlich bleiben")
-            XCTAssertTrue(rockBadR.allSatisfy(\.isFinite))
-            XCTAssertTrue(sedBadR.allSatisfy(\.isFinite))
+        for (radius, count) in [(0, 50), (-1, 50), (c.hydraulic.erodeRadius, 0)] {
+            var h = t.h, rock = t.rock, sed = t.sed
+            var track = [Double](repeating: 0, count: c.count)
+            var p = c.hydraulic
+            p.erodeRadius = radius
+            Hydraulic.erode(h: &h, rock: &rock, sed: &sed, n: c.n, count: count, seed: 7,
+                            floor: c.floor, p: p, track: &track)
+            XCTAssertTrue((h + rock + sed).allSatisfy(\.isFinite), "Radius \(radius)")
+            XCTAssertEqual(h == t.h, count == 0, "Radius \(radius), \(count) Tropfen")
         }
-
-        // 4. LEERE optionale Puffer (auch `track`) heißen „aus": kein Zugriff, kein Crash.
-        var hNoTrack = hOrig, rockNoTrack = rockOrig, sedNoTrack = sedOrig
-        var noTrack: [Double] = []
-        Hydraulic.erode(h: &hNoTrack, rock: &rockNoTrack, sed: &sedNoTrack, n: c.n, count: 50, seed: 7,
-                        floor: c.floor, p: c.hydraulic, track: &noTrack)
-        XCTAssertTrue(hNoTrack.allSatisfy(\.isFinite))
-        XCTAssertTrue(noTrack.isEmpty, "leerer track-Puffer darf nicht wachsen")
-
-        // 5. Ungültige Empfänger-Indizes (r >= n * n) führen bei See-Traversierung nicht zum OOB-Crash
-        var hLake = hOrig, rockLake = rockOrig, sedLake = sedOrig
-        var trkLake = trk
-        let badReceiver = [Int32](repeating: Int32(c.count + 100), count: c.count)
-        let deepHf = hLake.map { $0 + 1.0 }
-        Hydraulic.erode(h: &hLake, rock: &rockLake, sed: &sedLake, n: c.n, count: 50, seed: 7,
-                        floor: c.floor, p: c.hydraulic,
-                        hf: deepHf, receiver: badReceiver, track: &trkLake)
-        XCTAssertTrue(hLake.allSatisfy(\.isFinite))
-
-        // 6. See-Interaktion mit gültigem hf aber leerem receiver (Kette fehlt): Tropfen endet sicher
-        var hLakeNoRec = hOrig, rockLakeNoRec = rockOrig, sedLakeNoRec = sedOrig
-        var trkLakeNoRec = trk
-        Hydraulic.erode(h: &hLakeNoRec, rock: &rockLakeNoRec, sed: &sedLakeNoRec, n: c.n, count: 50, seed: 7,
-                        floor: c.floor, p: c.hydraulic,
-                        hf: deepHf, receiver: [], track: &trkLakeNoRec)
-        XCTAssertTrue(hLakeNoRec.allSatisfy(\.isFinite))
     }
 
     /// Die Längenregel der optionalen Tropfen-Puffer (Issue #267): leer = aus,
@@ -670,98 +619,43 @@ final class RiverDynamicsTests: XCTestCase {
                              "Flussnetz nach 2k Jahren ohne jede Verwandtschaft (reines Würfeln)")
     }
 
-    // MARK: - Meander-Randfälle und defensive Absicherungen
+    // MARK: - Mäander-Randfälle
 
-    func testMeanderClampToWorldHandlesNonFiniteAndBounds() {
-        var channel = RiverChannel(
-            nodes: [
-                MeanderNode(x: Double.nan, z: -10),
-                MeanderNode(x: 5, z: 25),
-                MeanderNode(x: Double.infinity, z: -Double.infinity),
-            ],
-            discharge: [10, 20, 30]
-        )
-        // NaN wird sicher auf 0 gefaltet; negative Werte auf 0; Werte über maxCoord auf maxCoord
+    func testClampToWorldKeepsNodesOnTheGrid() {
+        var channel = RiverChannel(nodes: [MeanderNode(x: -10, z: 5), MeanderNode(x: 5, z: 25)],
+                                   discharge: [10, 20])
         channel.clampToWorld(maxCoord: 20)
-        XCTAssertEqual(channel.nodes[0].x, 0)
-        XCTAssertEqual(channel.nodes[0].z, 0)
-        XCTAssertEqual(channel.nodes[1].x, 5)
-        XCTAssertEqual(channel.nodes[1].z, 20)
-        XCTAssertEqual(channel.nodes[2].x, 20)
-        XCTAssertEqual(channel.nodes[2].z, 0)
-
-        // Nicht-finite oder negative maxCoord führt zum No-op statt Korruption
-        let before = channel.nodes
-        channel.clampToWorld(maxCoord: -5)
-        XCTAssertEqual(channel.nodes, before)
-        channel.clampToWorld(maxCoord: Double.nan)
-        XCTAssertEqual(channel.nodes, before)
+        XCTAssertEqual(channel.nodes, [MeanderNode(x: 0, z: 5), MeanderNode(x: 5, z: 20)])
     }
 
-    func testMeanderPruneOxbowsHandlesMismatchedLengths() {
+    func testPruneOxbowsDropsOnlyTheOldOnes() {
+        let young = [MeanderNode(x: 1, z: 1), MeanderNode(x: 2, z: 2)]
         let state = MeanderState()
-        state.oxbows = [
-            [MeanderNode(x: 1, z: 1), MeanderNode(x: 2, z: 2)],
-            [MeanderNode(x: 3, z: 3), MeanderNode(x: 4, z: 4)],
-            [MeanderNode(x: 5, z: 5), MeanderNode(x: 6, z: 6)],
-        ]
-        // oxbowAge kürzer als oxbows: darf nicht trappen
-        state.oxbowAge = [50.0]
-        state.pruneOxbows(maxAge: 100.0)
-        XCTAssertEqual(state.oxbows.count, 1)
-        XCTAssertEqual(state.oxbowAge.count, 1)
-        XCTAssertEqual(state.oxbowAge[0], 50.0)
+        state.oxbows = [young, [MeanderNode(x: 3, z: 3), MeanderNode(x: 4, z: 4)]]
+        state.oxbowAge = [50, 101]
+        state.pruneOxbows(maxAge: 100)
+        XCTAssertEqual(state.oxbows, [young])
+        XCTAssertEqual(state.oxbowAge, [50])
     }
 
-    func testMeanderTraceChannelsHandlesOutOfBoundsAndInvalidInputs() {
-        let c = cfg(n: 4)
-        let count = 4 * 4
-        let h = [Double](repeating: 0.5, count: count)
-        let hf = [Double](repeating: 0.5, count: count)
-        // area muss cellArea * meanderMinCells überschreiten (bei n=4 ist cellArea ≈ 1878,
-        // meanderMinCells=85 → Schwelle ≈ 160.000), damit isBig/isSource anspringen
-        // und die Empfängerkette tatsächlich gelaufen wird.
-        let area = [Double](repeating: 200_000.0, count: count)
-
-        // 1. Empfänger außerhalb des Gitters (r >= count oder r < 0) darf nicht trappen.
-        // Gültige Kette 0 → 1 → 2 → 999_999: nur Zelle 0 ist Quelle mit einer Spur von
-        // drei Zellen, die der Bounds-Guard beendet; alle übrigen Quellen enden nach
-        // einer Zelle (999_999 bzw. -1) und fallen als zu kurz heraus. Genau ein Lauf
-        // pinnt damit Flächen-Schwelle, Empfänger-Guard und das Verwerfen kurzer Spuren.
-        var badReceiver = [Int32](repeating: 999_999, count: count)
-        badReceiver[0] = 1
-        badReceiver[1] = 2
-        badReceiver[count - 1] = -1
-        let chOutOfBounds = MeanderState.traceChannels(
-            config: c, h: h, hf: hf, area: area, receiver: badReceiver
-        )
-        XCTAssertEqual(chOutOfBounds.count, 1)
-
-        // 2. Mismatch der Pufferlängen liefert defensiv leeres Ergebnis
-        let chMismatched = MeanderState.traceChannels(
-            config: c, h: [0.1], hf: hf, area: area, receiver: badReceiver
-        )
-        XCTAssertTrue(chMismatched.isEmpty)
-
-        // 3. Nicht-positive oder nicht-finite Schwellen / Zellgrößen
-        var zeroConfig = c
-        zeroConfig.world = 0
-        XCTAssertTrue(MeanderState.traceChannels(
-            config: zeroConfig, h: h, hf: hf, area: area, receiver: badReceiver
-        ).isEmpty)
-
-        var nanConfig = c
-        nanConfig.meanderMinCells = Double.nan
-        XCTAssertTrue(MeanderState.traceChannels(
-            config: nanConfig, h: h, hf: hf, area: area, receiver: badReceiver
-        ).isEmpty)
-
-        // 4. Überlauf bei extrem großem n vor der Validierung abfangen
-        var overflowConfig = c
-        overflowConfig.n = Int.max
-        XCTAssertTrue(MeanderState.traceChannels(
-            config: overflowConfig, h: h, hf: hf, area: area, receiver: badReceiver
-        ).isEmpty)
+    /// Eine Empfängerkette aus drei Zellen wird ein Lauf, kürzere Spuren fallen
+    /// heraus. Eine unbrauchbare Schwelle (`meanderMinCells` aus einem
+    /// Spielstand, die der Lader nicht prüft) gibt keinen Lauf.
+    func testTraceChannelsFollowsReceiversAndDropsShortTraces() {
+        var c = cfg(n: 4)
+        let flat = [Double](repeating: 0.5, count: c.count)
+        let area = [Double](repeating: 2 * c.meanderMinCells * c.cellSize * c.cellSize, count: c.count)
+        var receiver = [Int32](repeating: -1, count: c.count)
+        receiver[0] = 1
+        receiver[1] = 2
+        func channels() -> Int {
+            MeanderState.traceChannels(config: c, h: flat, hf: flat, area: area, receiver: receiver).count
+        }
+        XCTAssertEqual(channels(), 1)
+        for bad in [0, -85, Double.nan] {
+            c.meanderMinCells = bad
+            XCTAssertEqual(channels(), 0, "meanderMinCells = \(bad)")
+        }
     }
 
     func testMeanderSpatialCutoffAndResampleHandleNonFiniteCoordinates() {

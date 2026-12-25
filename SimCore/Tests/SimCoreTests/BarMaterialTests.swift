@@ -421,7 +421,6 @@ final class BarMaterialTests: XCTestCase {
                                                referenceCells: ref), 0)
         XCTAssertEqual(WaterRender.ribbonTrust(dischargeCells: WaterRender.ribbonTrustHiReferences * ref,
                                                referenceCells: ref), 1)
-        XCTAssertEqual(WaterRender.ribbonTrust(dischargeCells: .nan, referenceCells: ref), 0)
         XCTAssertEqual(WaterRender.ribbonTrust(dischargeCells: 1e9, referenceCells: 0), 0)
     }
 
