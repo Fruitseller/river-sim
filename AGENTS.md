@@ -38,7 +38,7 @@ cargo build --release -p game --features bridge     # baut die Swift-Bibliothek 
 target/release/riversim                             # Seed 1337; auch --seed 42 oder welt.rsworld
 target/release/riversim --check                     # Echtzeit-Prüfung im Fenster, Pflicht vor jeder Abgabe
 cargo test --release                                # ohne Swift, ohne GPU, auch alle Shader (naga)
-cargo test --release -p simbridge -p sim -p scene -p game -p renderer --features game/bridge   # mit der echten Sim
+cargo test --release -p simbridge -p sim -p scene -p game -p renderer -p flora -p lithos -p viewer --features game/bridge   # mit der echten Sim
 RR_GPU_TESTS=1 cargo test --release                 # dazu die GPU-Tests
 RR_GPU_TESTS=1 cargo test --release -p game --features bridge                                  # Spieltests mit GPU und echter Sim
 cargo clippy --release --all-targets                # muss ohne Warnung bleiben
@@ -158,7 +158,7 @@ Alle Jobs laufen parallel, nur `test` und `rust-sim` warten auf ihre Teile und f
 | Check | Prüft | Lokal reproduzieren |
 | --- | --- | --- |
 | `test` | Sim-Kern: die Pflichtsuite ohne `RS_MEASURE`, verteilt auf drei Jobs `test-teil (1, 2, rest)`; dazu der Job `hill-climber` (Auswertung des visuellen Hill-Climbers, #341). Zeigt die Fehlerzeilen der roten Jobs | `swift test -c release --package-path SimCore`, `python3 -m unittest discover -s scripts/look/tests` |
-| `rust-sim` | Swift-Brücke für Rust: `simbridge`, `sim` und `scene`, auch gegen `simexport`, dazu `game` und die Tests des Renderers, die ohne GPU laufen. Zwei parallele Jobs `rust-teil (sim, rest)` | in `experiments/river-renderer` die `cargo test`-Zeile mit `game/bridge` oben |
+| `rust-sim` | Swift-Brücke für Rust: `simbridge`, `sim` und `scene`, auch gegen `simexport`, dazu `game`, die Formen (`flora`, `lithos`), `rr` und die Tests des Renderers, die ohne GPU laufen. Drei parallele Jobs: `rust-teil (sim, rest)` und `formen` | in `experiments/river-renderer` die `cargo test`-Zeile mit `game/bridge` oben |
 | `rust-scripts` | Skripte des Renderers: `ab.py` (zwei Fassungen vergleichen) mit Schein-Renderer, ohne GPU | in `experiments/river-renderer`: `python3 scripts/test_ab.py` (braucht Pillow, `rustc` und `git`) |
 
 **`rust-sim` und `rust-scripts` dürfen keine Pflicht-Checks im Branch-Schutz werden:** trifft ein PR

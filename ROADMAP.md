@@ -677,7 +677,7 @@ BEWUSSTEN Physik-Neukalibrierung angehen.
 ## Verifikation
 
 - **CI:** `test` prüft bei jedem Push auf `main` und jedem PR den Sim-Kern. `rust-sim` prüft
-  Brücke, Sim-Thread, Weltstand, Spiel und Renderer ohne GPU, wenn sich `SimCore/` oder
+  Brücke, Sim-Thread, Weltstand, Spiel, Formen, `rr` und Renderer ohne GPU, wenn sich `SimCore/` oder
   `experiments/river-renderer/` ändert, `rust-scripts` die Skripte des Renderers. Mess-/Sweep-Tests
   laufen nur mit `RS_MEASURE=1`.
   Laufzeit-Budget und Zahlen: `docs/ci-measurements.md`.

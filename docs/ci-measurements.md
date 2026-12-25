@@ -15,7 +15,7 @@ Die Messreihen hinter den Kurzfassungen zeigt `git show 9b200936:docs/ci-measure
 | --- | --- | --- |
 | Pflichtsuite, Testzeit der drei Teile zusammen | **15 min** | Suite kürzen (§ Wenn das Budget reißt) |
 | Pflichtsuite, je Job `test-teil` | **10 min** | `timeout-minutes: 40` bricht ab; vorher eine Klasse verschieben |
-| Swift-Brücke und Rust-Spiel (`rust-sim`), nur bei Treffer im Pfadfilter | **15 min**, auch kalt | `timeout-minutes: 45` bricht ab |
+| Swift-Brücke und Rust-Spiel (`rust-sim`), nur bei Treffer im Pfadfilter | **15 min**, auch kalt | `timeout-minutes: 45` bricht ab, `formen` nach 20 |
 | Skripte des Renderers (`rust-scripts`), nur bei Treffer im Pfadfilter | **2 min** (gemessen 36 bis 56 s) | `timeout-minutes: 5` bricht ab |
 
 Gemessen sind 177, 180 und 207 s Testzeit je Teil (24.12.2026, § Suite in drei Teilen). Der Runner streut
@@ -26,7 +26,7 @@ nicht das langsame Wachstum. Das Wachstum fängt dieses Dokument — wer einen
 langen Testlauf hinzufügt, misst nach und zieht die Zahlen unten mit.
 
 Alle Jobs laufen parallel. Nur `test` und `rust-sim` warten mit `needs:` auf ihre Teile
-(`test-teil` und `hill-climber` bzw. `rust-teil`) und fassen sie in Sekunden zusammen. Ein
+(`test-teil` und `hill-climber` bzw. `rust-teil` und `formen`) und fassen sie in Sekunden zusammen. Ein
 CI-Lauf kostet also die Zeit des langsamsten Jobs, nicht die Summe.
 
 ## Gemessen
@@ -153,7 +153,7 @@ verteilt, auch danach noch einzelne Jobs. Ein PR, der `ci.yml` ändert, baut ebe
 
 Gemessen in PR #400, je ein Lauf:
 
-| | selbst gebaut (Lauf auf `e49ef373`) | aus dem Cache (Lauf 51676092182) |
+| | selbst gebaut | aus dem Cache (Lauf 51676092182) |
 | --- | --- | --- |
 | `test-teil (1)` | 8 min 24 s | 5 min 10 s |
 | `test-teil (2)` | 7 min 53 s | 4 min 16 s |
@@ -190,8 +190,12 @@ und 5 min 58 s (ein Lauf). Gegenprobe (Lauf 51676092276): Eine umgedrehte Prüfu
 `rest` prüft danach den Renderer, soweit das ohne GPU geht: seine Unit-Tests und `shaders` (jede
 WGSL-Datei durch naga). Die Zeiten oben sind ohne diesen Schritt gemessen. In PR #398, wo er
 zuerst lief, dauerte er 47 und 60 s (Läufe 51671378795 und 51672705243). `rest` ist
-seither mal kürzer als `sim`, mal gleich lang. Am Ende übersetzt es auch `tests/gpu.rs`,
-`rr` und `rc`, ohne sie auszuführen: Die GPU-Tests laufen nur lokal.
+seither mal kürzer als `sim`, mal gleich lang. Am Ende übersetzt es auch `tests/gpu.rs` und
+`rc`, ohne sie auszuführen: Die GPU-Tests laufen nur lokal.
+
+Seit dem 25.12. laufen in `rest` auch die Tests von `rr` (`viewer`, unter 1 s) und auf einem eigenen Runner
+(`formen`) die von `flora` und `lithos`. Auf einer Linux-VM mit 4 Kernen brauchen sie 60 und 114 s, davon
+83 s allein `lithos/tests/cache.rs`. In `rest` hätten sie jeden PR um diese Zeit verlängert.
 
 Seit PR #412 (2026-12-25) brauchen die Tests von `game` 11,3 s statt 1,1 s (Lauf 51720644697,
 159 Tests). Fast alles davon war `every_way_out_has_a_way_back`, der alle Folgen von drei Schritten

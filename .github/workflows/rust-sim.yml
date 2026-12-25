@@ -2,8 +2,9 @@ name: Rust-Sim
 
 # Die Swift-Brücke von der Rust-Seite her: baut SimCore als Bibliothek und prüft
 # `simbridge` (C-ABI), `sim` (Sim-Thread) und `scene` (Weltstand), auch gegen
-# `simexport`, dazu `game` (Uhr, Eingabe, Spielstände) und vom Renderer, was ohne GPU
-# geht (Unit-Tests, alle Shader durch naga).
+# `simexport`, dazu `game` (Uhr, Eingabe, Spielstände), `flora` und `lithos` (Formen),
+# `viewer` (Werkzeug `rr`) und vom Renderer, was ohne GPU geht (Unit-Tests, alle Shader
+# durch naga).
 #
 # Eigene Datei statt weiterer Job in `ci.yml`: ein `paths`-Filter gilt für den ganzen
 # Workflow, dort hielte er auch den Pflicht-Check `test` an.
@@ -45,7 +46,7 @@ env:
   RUST_VERSION: "1.100.1"
 
 jobs:
-  # Zwei Runner: Die Tests von `sim` laufen länger als alle anderen zusammen.
+  # Zwei Runner: Die Tests von `sim` allein laufen rund 3 min.
   rust-teil:
     name: rust-teil (${{ matrix.teil }})
     strategy:
@@ -60,7 +61,7 @@ jobs:
           - teil: sim
             crates: -p sim -p game
           - teil: rest
-            crates: -p simbridge -p scene -p game
+            crates: -p simbridge -p scene -p game -p viewer
     runs-on: ubuntu-22.04
     # Fängt den Hänger ab, nicht das langsame Wachstum (docs/ci-measurements.md).
     timeout-minutes: 45
@@ -74,7 +75,8 @@ jobs:
           swift-sha256: ${{ env.SWIFT_SHA256 }}
 
       # rustup ist auf dem Runner vorinstalliert; keine Fremd-Action nötig.
-      - name: Rust-Toolchain
+      - &rust-toolchain
+        name: Rust-Toolchain
         run: |
           rustup toolchain install "$RUST_VERSION" --profile minimal
           rustup default "$RUST_VERSION"
@@ -119,14 +121,14 @@ jobs:
         working-directory: experiments/river-renderer
         run: cargo test --release --locked -p renderer -p game --features game/bridge --lib --test shaders
 
-      # Ein PR, der eine Schnittstelle ändert, soll tests/gpu.rs, `rr` und `rc` nicht unbemerkt unbaubar machen.
+      # Ein PR, der eine Schnittstelle ändert, soll tests/gpu.rs und `rc` nicht unbemerkt unbaubar machen.
       # Ungeprüft bleibt, was dort nur unter macOS übersetzt wird. Die GPU-Tests in `game`
       # überspringen sich oben und zählen als bestanden, das steht deshalb am Lauf.
-      - name: GPU-Tests und Werkzeuge nur übersetzen
+      - name: GPU-Tests und `rc` nur übersetzen
         if: matrix.teil == 'rest'
         working-directory: experiments/river-renderer
         run: |
-          cargo test --release --locked -p renderer -p game -p viewer -p columns --features game/bridge --test gpu --bin rr --bin rc --no-run
+          cargo test --release --locked -p renderer -p game -p columns --features game/bridge --test gpu --bin rc --no-run
           echo "::notice title=GPU-Tests nicht gelaufen::Die in game zählen oben trotzdem als bestanden. Lokal: RR_GPU_TESTS=1 cargo test --release"
 
       # Nur ein Teil speichert, die Abhängigkeiten sind in beiden dieselben: Die von `sim`
@@ -139,17 +141,30 @@ jobs:
           path: *bau-cache
           key: ${{ steps.cache.outputs.cache-primary-key }}
 
+  # Eigener Runner: Ihre Tests rechnen rund 3 min und verlängerten sonst `rest`. Beide brauchen
+  # weder Swift noch wgpu, der Cache lohnt deshalb nicht.
+  formen:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - *rust-toolchain
+      - name: Tests
+        working-directory: experiments/river-renderer
+        run: cargo test --release --locked -p flora -p lithos
+
   # Fasst die Teile unter dem alten Namen zusammen. `always()`: Übersprungen sähe er nach
   # einem roten Teil bestanden aus.
   rust-sim:
-    needs: rust-teil
+    needs: [rust-teil, formen]
     if: always()
     runs-on: ubuntu-22.04
     timeout-minutes: 5
     steps:
-      - name: Beide Teile grün?
+      - name: Alle Teile grün?
         env:
           TEILE: ${{ needs.rust-teil.result }}
+          FORMEN: ${{ needs.formen.result }}
         run: |
-          echo "rust-teil: $TEILE"
-          [[ "$TEILE" == success ]] || { echo "::error::Nicht bestanden, Fehler in den Jobs rust-teil."; exit 1; }
+          echo "rust-teil: $TEILE, formen: $FORMEN"
+          [[ "$TEILE $FORMEN" == "success success" ]] || { echo "::error::Nicht bestanden, Fehler in den Jobs rust-teil und formen."; exit 1; }
