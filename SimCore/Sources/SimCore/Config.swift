@@ -1864,7 +1864,7 @@ public struct SimConfig: Sendable, Codable, Equatable {
     /// GEMESSEN (Produktion, 100-Jahr-Schritte, Hauptlauf-Knoten mit Abfluss
     /// ≥ 2000 Zellen, Seeds 1337/42/20, Jahre 500/1500/5000/20000): ohne Wasser
     /// 2,7–13,9 % → 0,2–7,6 %, davon durch `fadeUphill` 1,2–7,4 % → 0–2,7 %.
-    /// Mäander-Zeitmittel (Punkte 9–13, `RS_VARIANT=sill=0` gegen 3, dt 1000):
+    /// Mäander-Zeitmittel (Punkte 9–13, Kappung 0 gegen 3, dt 1000):
     /// Masken je Seed und Fenster unverändert. Die Kappung vertieft die
     /// Gürtelrinne und hebt die Aue-Zerklüftung (Zielbild Punkt 14) meist um
     /// 1–10 % (A/B Jahr 20.000, Kappung 3 gegen 0 — Mac 0,0014660/0,0015625/

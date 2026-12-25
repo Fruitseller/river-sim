@@ -130,7 +130,7 @@ let calibrationIceFirnTemp: Double = 0
 /// (Referenzarm 0,085 statt < 0,08). Gepinnt sind diese drei plus die Tests,
 /// die schon mit dem Pass eigene Gründe dafür hatten (`grep
 /// calibrationDeltaTrapFraction`). Die Delta-Mechanik selbst prüfen
-/// `DeltaTests` und `RiverDelta` auf der Produktions-Kalibrierung.
+/// `DeltaTests` auf der Produktions-Kalibrierung.
 let calibrationDeltaTrapFraction: Double = 0
 
 /// Lawinen-Abgang des Firns (`SimConfig.iceAvalancheSlopeHi`) der Testwelten, gegen
@@ -165,9 +165,7 @@ let calibrationIceAvalancheSlopeHi: Double = 0
 /// `Lithology.testEndorheicMechanicsSurviveLithology` (Sprung/Spanne
 /// 0,01008/0,01346 = 0,75 gegen Schranke 0,6), ist seit #277 eine
 /// Stufenantwort und läuft ohne diesen Pin. Die Kappung selbst ist gemessen
-/// (`SimConfig.meanderBeltSillCutDepths`, Wächter des Band-Verlaufs und der
-/// Zeitmittel in `MeanderBeltCalibration` mit dem Varianten-Schlüssel `sill`),
-/// und die Zielbild-Abnahme läuft weiter auf der Produktion inklusive
+/// (`SimConfig.meanderBeltSillCutDepths`, Wächter des Band-Verlaufs), und die Zielbild-Abnahme läuft weiter auf der Produktion inklusive
 /// Kappung — nur deren Aue-Schranke ist neu gemessen (dort, mit A/B).
 let calibrationMeanderBeltSillCutDepths: Double = 0
 

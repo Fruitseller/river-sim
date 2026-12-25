@@ -4,6 +4,15 @@ Kennzahlen des Abnahmebogens aus Issue #174, headless gemessen. Definitionen
 stehen EINMAL in `SimCore/Tests/SimCoreTests/ZielbildMetrics.swift`; die
 Wächter der Pakete A und B lesen dieselben Funktionen.
 
+Von den Messläufen hier stehen nur noch `testZielbildBaselineDiagnostic`,
+`testZielbildMeanderTimeMeanDiagnostic` und `testBeltCouplingDistanceDiagnostic` im Testziel, alle
+ohne `RS_VARIANT`. Die übrigen sind beantwortet; ihr Code zuletzt:
+`git show 9b200936:SimCore/Tests/SimCoreTests/<Datei>` mit `BeltCoupling.swift`, `BeltLakes.swift`,
+`CanopyCoverage.swift`, `MeanderBeltCalibration.swift`, `MeanderFieldMetrics.swift`,
+`RiverBeltRender.swift` (`testMainStemBandDiagnostic`), `RiverContinuityDiagnostic.swift`,
+`RiverDelta.swift`, `RiverUphill.swift`, `StreamMapRecall.swift`,
+`TimelapseTransitionDiagnostic.swift` und `ZielbildMetrics.swift` (`testZielbildMapDiagnostic`).
+
 ```sh
 RS_MEASURE=1 swift test -c release --package-path SimCore \
     --filter testZielbildBaselineDiagnostic
@@ -2067,9 +2076,9 @@ Sinuositäts-Mittel unter 0,1 und höchstens Faktor 3 bei den Ersetzungen.
 Auf der Baseline scheitert exakt derselbe Wächter am Ersatz-Verhältnis
 35.120/6.905/1.225, also Faktor 28,7. Er ist deshalb kein bloßer Test des
 neuen Zählers. Seine Laufzeit bleibt unter 20 s.
-Der zusätzliche `testBeltProductionDtAcceptanceDiagnostic` prüft auf dem
-Produktionsgitter die fünf Abnahmepunkte der Matrix bei allen drei Takten;
-der 24-Seed-Lauf bleibt als Zeitmittel-Diagnostic erhalten.
+Auf dem Produktionsgitter prüft `testRangeLandformMeetsTheAcceptanceSheet` die
+Punkte 9–13 bei dt 1000; dt 15 und 100 misst nur der Zeitmittel-Lauf
+(`testZielbildMeanderTimeMeanDiagnostic`, `RS_DT`).
 
 Numerische Bestands-Fixtures für Alterung, Seewald und Mündungs-Deckkraft
 pinnen ihre alte Kopplung beziehungsweise Profilfolge in `TestCalibration`,
@@ -3042,7 +3051,7 @@ RS_MEASURE=1 RS_SEEDS=1337,42,20,7,99,123,5,11,3,64,777,2024,1,2,4,6,8,9,10,12,1
 # weitere Schalter: RS_YEARS, RS_MIG_DT (Standard 50, unter meanderBeltCouplingYears)
 ```
 
-Definitionen in `SimCore/Tests/SimCoreTests/MeanderFieldMetrics.swift`.
+Definitionen in `MeanderFieldMetrics.swift` (Messcode, s. oben).
 Produktions-Config mit Einlauf, 1000-Jahr-Schritte, Stützstellen alle
 2000 Jahre in den Fenstern von Paket B. Die Tabellen unten sind das
 Ensemble der 24 Seeds aus § Ensemble statt drei Seeds, je Fenster gepoolt

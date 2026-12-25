@@ -9,7 +9,7 @@ import XCTest
 //
 // Einheiten: `Terrain.macroSlope` liefert Höhe JE ZELLE, `meanderFlatSlope`
 // ist dagegen Höhe JE WELTEINHEIT (Mäander-Gate in `MeanderState.lateralStep`:
-// `Δh / (arc · cellSize)`, ebenso `testTerrainFlatnessDiagnostic`). „Tiefland"
+// `Δh / (arc · cellSize)`). „Tiefland"
 // heißt deshalb `macroSlope / cellSize < meanderFlatSlope`: genau die Strecke,
 // auf der ein Lauf mobil werden darf.
 enum ZielbildMetrics {
@@ -817,12 +817,10 @@ final class ZielbildBaseline: XCTestCase {
     ///         --filter testZielbildMeanderTimeMeanDiagnostic
     ///
     /// `RS_SEED` wählt einen Seed (auch außerhalb der drei Matrix-Seeds; die
-    /// Läufe sind unabhängig und lassen sich parallel starten), `RS_VARIANT`
-    /// Parameter-Varianten wie `MeanderBeltCalibration`.
+    /// Läufe sind unabhängig und lassen sich parallel starten).
     func testZielbildMeanderTimeMeanDiagnostic() throws {
         try skipUnlessMeasuring()
         let onlySeed = ProcessInfo.processInfo.environment["RS_SEED"].flatMap { UInt32($0) }
-        let variant = ProcessInfo.processInfo.environment["RS_VARIANT"] ?? "Produktion"
         func cell(_ s: ZielbildMetrics.Series, _ f: String) -> String {
             guard let m = s.mean else { return "– (\(s.skipped) n. m.)" }
             let spread = String(format: "\(f) (\(f)–\(f))", m, s.values.min()!, s.values.max()!)
@@ -830,7 +828,7 @@ final class ZielbildBaseline: XCTestCase {
         }
         var rows: [String] = []
         for seed in onlySeed.map({ [$0] }) ?? Self.seeds {
-            let t = Terrain(config: MeanderBeltCalibration.variantConfig(), seed: seed,
+            let t = Terrain(config: .production, seed: seed,
                             settleYears: SimConfig.productionSettleYears)
             let maxYear = ProcessInfo.processInfo.environment["RS_YEARS"].flatMap(Double.init) ?? 100_000
             let windows = ZielbildMetrics.meanderWindows.filter { $0.upperBound <= maxYear }
@@ -856,66 +854,13 @@ final class ZielbildBaseline: XCTestCase {
                        String(format: "%.1f / %.1f", r.youngOxbows.mean ?? 0, r.youngLowlandOxbows.mean ?? 0)]
                         .joined(separator: " | ") + " |")
             }
-            print("ZEITMITTEL s\(seed) \(variant) fertig, Cutoffs Hals/Chute \(t.meander.neckCutoffs)/\(t.meander.chuteCutoffs)"
+            print("ZEITMITTEL s\(seed) fertig, Cutoffs Hals/Chute \(t.meander.neckCutoffs)/\(t.meander.chuteCutoffs)"
                   + " Avulsionen \(t.meander.avulsions)")
         }
         print("\n=== ZIELBILD #174: MÄANDER-ZEITMITTEL (Punkte 9–13), Mittel (min–max), n. m. = nicht messbar ===")
-        print("Variante: \(variant)")
         print("| Seed | Fenster | Stützstellen | 9 Sinuosität | 10 λ/Breite | 11 Gürtel/Amplitude | 12 Asymmetrie | 13 Altarme sichtbar | davon nass | jung gesamt / Tiefland |")
         print("| ---: | --- | ---: | --- | --- | --- | --- | --- | --- | --- |")
         rows.forEach { print($0) }
         print("=== ENDE ZEITMITTEL ===\n")
-    }
-
-    /// Karte je Seed als PPM nach `RS_OUT` (Standard `/tmp`): Meer blau, Tiefland
-    /// grün, sonst Grau nach Höhe, Eis weiß, Mäanderläufe rot. Für den Blick
-    /// auf die Großform beim Kalibrieren von Paket A; `RS_YEARS` wählt das Jahr.
-    func testZielbildMapDiagnostic() throws {
-        try skipUnlessMeasuring()
-        let env = ProcessInfo.processInfo.environment
-        let out = env["RS_OUT"] ?? "/tmp"
-        let year = env["RS_YEARS"].flatMap { Double($0) } ?? 0
-        for seed in Self.seeds where env["RS_SEED"].flatMap({ UInt32($0) }).map({ $0 == seed }) ?? true {
-            let t = Terrain(config: .production, seed: seed, settleYears: SimConfig.productionSettleYears)
-            while t.years < year - 1e-6 { t.step(dtYears: min(1000, year - t.years)) }
-            let lf = ZielbildMetrics.landform(t)
-            let n = t.cfg.n
-            var px = [UInt8](repeating: 0, count: n * n * 3)
-            let maxH = t.h.max() ?? 1
-            for k in 0..<(n * n) {
-                var c: (Double, Double, Double)
-                if t.hf[k] <= t.cfg.sea { c = (30, 60, 120) }
-                else if t.underIce.count == n * n && t.underIce[k] { c = (240, 245, 255) }
-                else if t.hf[k] - t.h[k] > 0.01 { c = (60, 110, 200) }
-                else {
-                    let v = 60 + 190 * (t.h[k] - t.cfg.sea) / max(1e-9, maxH - t.cfg.sea)
-                    c = lf.lowland[k] ? (v * 0.55, v * 0.9, v * 0.45) : (v, v, v)
-                    // Gleithang-Bänke: frisch gelb, mit dem Alter über Hellgrün
-                    // zurück in die Grundfarbe (Scroll-Bars als Bänder sichtbar).
-                    let age = t.barAge[k]
-                    if age >= 0 {
-                        let f = max(0, min(1, age / 8000))
-                        let band = 0.85 + 0.15 * cos(age / 400)
-                        c = ((235 * (1 - f) + c.0 * f) * band, (215 * (1 - f) + c.1 * f) * band, (120 * (1 - f) + c.2 * f) * band)
-                    }
-                }
-                px[3 * k] = UInt8(min(255, max(0, c.0)))
-                px[3 * k + 1] = UInt8(min(255, max(0, c.1)))
-                px[3 * k + 2] = UInt8(min(255, max(0, c.2)))
-            }
-            for ch in t.meander.channels where env["RS_NO_LINES"] != "1" {
-                for p in ch.nodes {
-                    let k = min(n - 1, max(0, Int(p.z.rounded()))) * n + min(n - 1, max(0, Int(p.x.rounded())))
-                    px[3 * k] = 220; px[3 * k + 1] = 30; px[3 * k + 2] = 30
-                }
-            }
-            if env["RS_NO_LINES"] == "1" { for k in 0..<(n * n) where t.hf[k] > t.cfg.sea && t.isChannel[k] {
-                px[3 * k] = 40; px[3 * k + 1] = 90; px[3 * k + 2] = 210 } }
-            var data = Data("P6\n\(n) \(n)\n255\n".utf8)
-            data.append(contentsOf: px)
-            let path = "\(out)/zielbild-\(seed)-\(Int(year)).ppm"
-            try data.write(to: URL(fileURLWithPath: path))
-            print("MAP \(path) Tiefland \(String(format: "%.1f", 100 * lf.lowlandFraction)) % Korridore \(lf.corridors) Reichweite \(String(format: "%.2f", lf.coastCorridorReach)) Rand \(lf.minBorderDistance) Eis \(lf.iceCells)")
-        }
     }
 }

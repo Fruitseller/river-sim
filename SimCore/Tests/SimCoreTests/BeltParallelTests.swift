@@ -1,20 +1,6 @@
 import XCTest
 @testable import SimCore
 
-extension MeanderState {
-    /// Ebenen des Abhängigkeitsgraphen, nur für die Überlappungs-Diagnose.
-    static func beltLevels(_ footprints: [BeltFootprint]) -> [[Int]] {
-        guard !footprints.isEmpty else { return [] }
-        var levels = [Int](repeating: 0, count: footprints.count)
-        for j in footprints.indices {
-            for i in 0..<j where footprints[i].overlaps(footprints[j]) {
-                levels[j] = max(levels[j], levels[i] + 1)
-            }
-        }
-        return (0...levels.max()!).map { level in footprints.indices.filter { levels[$0] == level } }
-    }
-}
-
 final class BeltParallelTests: XCTestCase {
     func testBeltScheduleReleasesOnlyIndependentReadyRuns() {
         let boxes: [MeanderState.BeltFootprint] = (0..<40).map { i in
@@ -612,44 +598,6 @@ final class BeltParallelTests: XCTestCase {
         let nanQ = RiverChannel(nodes: [MeanderNode(x: 10, z: 10), MeanderNode(x: 12, z: 10), MeanderNode(x: 14, z: 10)],
                                 discharge: [100, .nan, 100])
         XCTAssertNil(t.staticStampHull(channel: nanQ, part: 0))
-    }
-
-    /// Konservative Lauf-Fenster: jede der beiden geklemmten Verschiebungen
-    /// trägt höchstens einen halben Knotenabstand bei; Diffusion und Resample
-    /// bleiben in der konvexen Hülle. Der Radius enthält auch Talwand-Abfragen,
-    /// Stempel und Nachbarn der Altarm-Pfropfen.
-    func testBeltOverlapDiagnostic() throws {
-        try skipUnlessMeasuring()
-        let cfg = SimConfig.production
-        let t = Terrain(config: cfg, seed: 1337)
-        for _ in 0..<100 { t.step(dtYears: 100) }
-        var samples = 0, runs = 0, isolated = 0, pairs = 0, overlaps = 0, levels = 0, slots = 0
-        var bounds: [String] = []
-        SimProfile.onPassEnd = { pass in
-            guard pass == "belt.couple.build" else { return }
-            let mobile = t.meander.channels.filter { MeanderState.migrates($0, cfg) }
-            let boxes = mobile.map { t.meander.beltFootprint($0, dt: 100, config: cfg)! }
-            var conflicts = [Int](repeating: 0, count: boxes.count)
-            for j in boxes.indices {
-                for i in 0..<j {
-                    pairs += 1
-                    let a = boxes[i], b = boxes[j]
-                    if a.overlaps(b) {
-                        overlaps += 1; conflicts[i] += 1; conflicts[j] += 1
-                    }
-                }
-            }
-            let groups = MeanderState.beltLevels(boxes)
-            let depth = groups.count
-            samples += 1; runs += boxes.count; isolated += conflicts.filter { $0 == 0 }.count
-            levels += depth
-            slots += groups.reduce(0) { $0 + ($1.count > 1 ? $1.count : 0) }
-            bounds.append("\(boxes.count)/\(depth)")
-        }
-        SimProfile.enabled = true
-        defer { SimProfile.enabled = false; SimProfile.onPassEnd = nil; SimProfile.reset() }
-        for _ in 0..<30 { t.step(dtYears: 100) }
-        print("[BELT-OVERLAP] samples=\(samples) runs=\(runs) isolated=\(isolated) overlappingPairs=\(overlaps)/\(pairs) levels=\(levels) parallelSlots=\(slots) runs/levels=\(bounds.joined(separator: ","))")
     }
 
     /// Bit-Identität des parallelen Pfads auf einer ECHTEN Welt (Review #287):

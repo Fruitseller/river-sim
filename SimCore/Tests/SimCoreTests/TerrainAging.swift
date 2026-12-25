@@ -40,8 +40,7 @@ final class TerrainAging: XCTestCase {
         // gleich tief (0,1157 gegen 0,1123); „sinkt in der zweiten Hälfte um
         // 5 %" misst dann die Form der Kurve, nicht ein Plateau. Die Seeds 42
         // und 20 halten das Kriterium auch mit 0,03 (Verhältnis 0,90 / 0,81),
-        // 1337 mit 0,02 und 0,04 (0,87 / 0,84);
-        // `testAgingTrajectoryVariantsDiagnostic`.
+        // 1337 mit 0,02 und 0,04 (0,87 / 0,84).
         c.meanderBeltRate = 0.02
         c.meanderBeltKernelWidths = 1.5
         c.meanderBeltCouplingYears = calibrationBeltCouplingYears

@@ -4,8 +4,7 @@ import XCTest
 /// Wächter der Delta-Schüttung (Issue #174, Abnahmepunkt 26): an einer
 /// Flussmündung entstehen aus der Fracht Mündungsbarren — Sandinseln knapp
 /// über dem Meer —, zwischen denen die Rinnen als Wasser frei bleiben.
-/// Kennzahlen auf den Produktionswelten: `RiverDelta.swift`
-/// (`testDeltaBudgetDiagnostic`), Messreihe
+/// Kennzahlen: `RiverDelta.swift`, Messreihe auf den Produktionswelten:
 /// `docs/zielbild-measurements.md` § Delta.
 ///
 /// Aufbau: ein Kerbtal (Land im Osten), das in der Mitte in eine Meeresrampe
@@ -55,7 +54,7 @@ final class DeltaTests: XCTestCase {
             if r >= 0, t.hf[r] <= sea, t.area[k] > t.area[best] { best = k }
         }
         return DeltaMetrics.Mouth(cell: best, discharge: t.area[best] / (t.cfg.cellSize * t.cfg.cellSize),
-                                  dir: (-1, 0), catchment: [])
+                                  dir: (-1, 0))
     }
 
     /// Kernaussage: Mündungsbarren werden Inseln, die Rinnen bleiben Wasser —

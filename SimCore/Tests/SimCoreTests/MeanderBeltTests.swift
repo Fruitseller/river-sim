@@ -4,7 +4,7 @@ import XCTest
 /// Wächter des Mäandergürtel-Kerns (Issue #174, Paket B) ohne Gelände: drei
 /// gerade Läufe mit kleinem Rauschen auf einer Ebene. Prüft die Mechanik, die
 /// das Gelände nicht verdecken darf — Wellenlängen-Wahl, Schrittweiten-
-/// Unabhängigkeit, Beschränktheit. Kalibrier-Werkzeuge: `MeanderBeltCalibration`.
+/// Unabhängigkeit, Beschränktheit.
 /// Kern-API nur für die Tests ohne Gelände: EINE Teilschrittzahl für alle
 /// Läufe (die Produktion taktet je Lauf, `Terrain.meanderBeltStep`).
 extension MeanderState {
@@ -128,8 +128,8 @@ final class MeanderBeltTests: XCTestCase {
     /// Die Störquelle (`meanderBeltNoise`) ist nur in VERTEILUNG
     /// schrittweiten-unabhängig: dt 50 und dt 1500 ziehen verschiedene
     /// Realisierungen. Gemessen über sechs Rausch-Seeds nach 3000 Jahren
-    /// 0,33–0,59 Zellen Abstand bei 2–7 Zellen Auslenkung
-    /// (`testBeltKernelSpreadDiagnostic`); ohne Störquelle nach 1500 Jahren 0,09.
+    /// 0,33–0,59 Zellen Abstand bei 2–7 Zellen Auslenkung; ohne Störquelle
+    /// nach 1500 Jahren 0,09.
     func testMigrationIsStepSizeInvariant() {
         // Wachstum vor der Neukalibrierung #187 (Rate 0,02, Kern 1,5): der
         // Wächter misst die Numerik des Schemas (CFL-Teilschritte, implizite
@@ -181,8 +181,7 @@ final class MeanderBeltTests: XCTestCase {
     /// zugeht (drei Läufe à 20.000 Zellen: 0–2 Hals- neben 323–501
     /// Chute-Cutoffs über acht Rausch-Seeds).
     /// Seit der Kern-Kalibrierung von #187 (Rate 0,03, Kern 1,0 Breiten),
-    /// 24 Rausch-Seeds (`testBeltKernelSpreadDiagnostic`, RS_LONG=60000,
-    /// M4 Max): 131–169 Hals, 610–772 Chute, örtliche Sinuosität 4,6–8,1
+    /// 24 Rausch-Seeds (M4 Max): 131–169 Hals, 610–772 Chute, örtliche Sinuosität 4,6–8,1
     /// (Median 6,1), Selbstkreuzungen 0 auf allen. Vor #187 waren es 3,3–5,1;
     /// die alte Schranke 6 lag damit mitten in der Verteilung und kippte auf
     /// Linux (System-libm, andere Realisierung: 7,66). Die Sinuosität des ganzen
