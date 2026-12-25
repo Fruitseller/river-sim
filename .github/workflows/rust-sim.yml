@@ -45,7 +45,7 @@ env:
   RUST_VERSION: "1.100.1"
 
 jobs:
-  # Zwei Runner: Die Tests von `sim` allein laufen rund 3 min.
+  # Zwei Runner, damit die langen Tests von `sim` neben allen anderen laufen.
   rust-teil:
     name: rust-teil (${{ matrix.teil }})
     strategy:

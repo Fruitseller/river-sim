@@ -4,6 +4,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command as Process;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use sim::{Command, Dab, Failed, LiveWorld, Packet, Tool, Trigger, WorldSource};
@@ -32,6 +33,17 @@ fn full(world: &mut LiveWorld) -> (sim::Stamp, scene::Scene) {
     loop {
         if let Packet::Full { stamp, scene, .. } = next(world) {
             return (stamp, scene);
+        }
+    }
+}
+
+/// Höhen des nächsten schnellen Pakets mit diesem Auslöser.
+fn heights(world: &mut LiveWorld, wanted: Trigger) -> Arc<[f32]> {
+    loop {
+        if let Packet::Fast { trigger, heights, .. } = next(world)
+            && trigger == wanted
+        {
+            return heights;
         }
     }
 }
@@ -204,12 +216,10 @@ fn every_tool_shapes_the_real_world() {
         for _ in 0..if tool == Tool::Pickaxe { 1 } else { 12 } {
             live.send(Command::Dab(Dab { tool, x, z, radius, strength: 1.5, target }));
         }
+        // Der Boden folgt dem Pinsel schon im Strich.
+        assert!(heights(&mut live, Trigger::Stroke)[..] != before, "{tool:?}: der Hieb fehlt im Paket");
         live.send(Command::StrokeEnd);
-        let after = loop {
-            if let Packet::Fast { trigger: Trigger::Settled, heights, .. } = next(&mut live) {
-                break heights;
-            }
-        };
+        let after = heights(&mut live, Trigger::Settled);
         let change = after[peak] - before[peak];
         let far = (0..after.len()).filter(|k| off(*k) > 6.01).all(|k| after[k] == before[k]);
         assert!(far, "{tool:?} wirkt neben dem Pinsel");
@@ -260,6 +270,12 @@ fn loading_makes_a_new_world_or_an_error() {
     live.send(Command::RequestFull);
     let (after, same) = full(&mut live);
     assert_eq!((after.world, &same.buffers["heights"]), (3, &scene.buffers["heights"]));
+
+    // Wer beendet, erfährt, welche Datei nicht zu schreiben war.
+    let blocked = dir.join("gut.rsworld/welt");
+    live.send(Command::Save(blocked.clone()));
+    let failed = live.quit();
+    assert!(failed.len() == 1 && failed[0].contains(blocked.to_str().unwrap()), "{failed:?}");
 }
 
 /// Ein Zeitsprung mitten im Werkzeugzug, wie ihn das Spiel schickt: Der Hieb steht genau einmal in der Sicherung davor.

@@ -662,20 +662,27 @@ fn drop_only_waits_for_an_open_save() {
     assert_eq!(log.lock().unwrap().last().unwrap(), "save");
 }
 
-/// Die Attrappe rechnet einen Schritt in 0 s: ohne Abwechslung stünde das Jahr still.
+/// Verlangt das Spiel in jedem Bild ein volles Paket, geht trotzdem jedes zweite Mal ein Schritt vor,
+/// im Sprung wie im Zeitraffer: Sonst stünde das Jahr still.
 #[test]
 fn full_packets_and_steps_take_turns() {
-    let (mut worker, log, gate) = start(Duration::ZERO);
-    worker.send(Command::Jump(6000.0));
-    drop(gate);
-    for _ in 0..200 {
-        worker.send(Command::RequestFull);
-        while worker.try_recv().is_some() {}
-        std::thread::sleep(Duration::from_millis(1));
+    for command in [Command::Jump(1e5), Command::Rate(60.0)] {
+        let (packets, _out) = mpsc::channel();
+        let log = Log::default();
+        let fake = Fake { log: log.clone(), ..Fake::default() };
+        let mut engine = Engine::new(fake, Outbox { packets, waiting: Arc::default() });
+        assert!(engine.apply(command.clone()).is_ok());
+        for _ in 0..6 {
+            // Der Takt ist fällig, bevor die Anforderung kommt: Sie darf ihn nicht zurückstellen.
+            engine.tick = Instant::now().checked_sub(TICK).unwrap();
+            assert!(engine.apply(Command::RequestFull).is_ok());
+            assert!(engine.work().is_ok());
+        }
+        let log = log.lock().unwrap();
+        let turns: Vec<_> =
+            log.iter().filter_map(|l| ["scene", "step"].into_iter().find(|k| l.starts_with(k))).collect();
+        assert_eq!(turns, ["scene", "step", "scene", "step", "scene", "step"], "{command:?}");
     }
-    let log = log.lock().unwrap();
-    let at = |k: usize| log.iter().enumerate().filter(|l| l.1.starts_with("step")).nth(k).unwrap().0;
-    assert!(at(2) - at(0) <= 4, "mehr als ein volles Paket zwischen zwei Schritten: {log:?}");
 }
 
 #[test]

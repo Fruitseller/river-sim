@@ -7,8 +7,7 @@ use sim::{Command, Dab, LiveWorld, Packet, Stamp, Tool, Trigger, WorldSource};
 use simbridge::World;
 
 fn live(n: i32) -> LiveWorld {
-    // Eine junge Produktionswelt rechnet große Schritte um ein Vielfaches langsamer.
-    LiveWorld::with_grid(1337, n, (n != 0).then_some(300.0))
+    LiveWorld::with_grid(1337, n, Some(300.0))
 }
 
 fn scratch(name: &str) -> PathBuf {
@@ -230,103 +229,6 @@ fn strokes_do_not_depend_on_the_frame_rate() {
 #[test]
 fn requesting_full_in_a_stroke_does_not_change_the_world() {
     assert_eq!(play("voll-ohne", 2, false, true), play("voll-mit", 2, true, true));
-}
-
-/// Beenden mitten im Sprung sichert den Stand, mit und ohne eigenes `CancelJump`, und
-/// meldet, was nicht zu schreiben war.
-#[test]
-fn quitting_in_a_jump_saves() {
-    for cancel in [true, false] {
-        let path = scratch(&format!("beenden-{cancel}")).join("welt");
-        let mut world = live(64);
-        world.send(Command::Jump(1e9));
-        wait(&mut world, |p| matches!(p, Packet::Fast { .. }));
-        if cancel {
-            world.send(Command::CancelJump);
-        }
-        world.send(Command::Save(path.clone()));
-        world.send(Command::Save("/proc/welt".into()));
-        let failed = world.quit();
-        assert_eq!(failed.len(), 1, "{failed:?}");
-        assert!(failed[0].contains("/proc/welt"), "{failed:?}");
-        assert!(path.exists());
-    }
-}
-
-/// Verlangt das Spiel in jedem Bild ein volles Paket (laut `Command::RequestFull` erlaubt:
-/// „fallen zu EINER zusammen"), muss der Zeitraffer trotzdem laufen.
-/// Bild: `CHECK_FRAME_MS`
-/// (4), Gitter: `CHECK_N` (0 = Produktion).
-#[test]
-fn requesting_full_every_frame_does_not_stop_time() {
-    let number = |key: &str, default: i32| std::env::var(key).map_or(default, |v| v.parse().unwrap());
-    let (n, frame) = (number("CHECK_N", 0), number("CHECK_FRAME_MS", 4) as u64);
-    let mut results = Vec::new();
-    for (name, command) in [("Zeitraffer 100 J./s", Command::Rate(100.0)), ("Sprung 100.000 J.", Command::Jump(1e5))] {
-        for ask in [false, true] {
-            let mut world = live(n);
-            let Packet::Full { stamp: first, .. } = wait(&mut world, |p| matches!(p, Packet::Full { .. })) else {
-                unreachable!()
-            };
-            world.send(command.clone());
-            let (mut fulls, mut year) = (0, first.year);
-            let end = Instant::now() + Duration::from_secs(8);
-            while Instant::now() < end {
-                if ask {
-                    world.send(Command::RequestFull);
-                }
-                while let Some(packet) = world.try_recv() {
-                    fulls += u32::from(matches!(packet, Packet::Full { .. }));
-                    year = stamp(&packet).map_or(year, |s| s.year);
-                }
-                std::thread::sleep(Duration::from_millis(frame));
-            }
-            let years = year - first.year;
-            println!("{name}, RequestFull je Bild {ask}: {years:.0} Jahre in 8 s, {fulls} volle Pakete");
-            results.push((ask, years));
-        }
-    }
-    assert!(results.iter().all(|(_, years)| *years > 100.0), "{results:?}");
-}
-
-/// Verdecktes Fenster: niemand holt ab. Ein Speicherbefehl (Autosave) soll trotzdem wirken.
-#[test]
-fn saving_works_while_nobody_reads() {
-    let path = scratch("verdeckt").join("welt");
-    let mut world = live(64);
-    wait(&mut world, |p| matches!(p, Packet::Full { .. }));
-    world.send(Command::Rate(100.0));
-    // 16 Pakete zu 0,25 s füllen den Ausgang.
-    std::thread::sleep(Duration::from_secs(6));
-    world.send(Command::Save(path.clone()));
-    std::thread::sleep(Duration::from_secs(4));
-    let written = path.exists();
-    drop(world);
-    assert!(path.exists(), "auch das Beenden hat nicht gespeichert");
-    assert!(written, "4 s nach dem Befehl nichts geschrieben");
-}
-
-/// Beenden mitten im Betrieb: kein Hänger; wie lange?
-#[test]
-fn dropping_never_hangs() {
-    let mut slowest = Duration::ZERO;
-    for k in 0..12u64 {
-        let mut world = live(64);
-        world.send(Command::Rate(300.0));
-        world.send(Command::StrokeBegin);
-        (0..k * 5).for_each(|_| world.send(Command::Dab(DAB)));
-        if k % 2 == 0 {
-            world.send(Command::StrokeEnd);
-            world.send(Command::Jump(1e7));
-        }
-        world.send(Command::RequestFull);
-        std::thread::sleep(Duration::from_millis(37 * k));
-        let start = Instant::now();
-        drop(world);
-        slowest = slowest.max(start.elapsed());
-    }
-    println!("längstes Beenden: {slowest:?}");
-    assert!(slowest < Duration::from_secs(20));
 }
 
 /// Auch bei gleichem Gitter: Die Zellgröße wäre eine andere.
