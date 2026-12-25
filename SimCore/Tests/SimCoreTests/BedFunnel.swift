@@ -184,12 +184,22 @@ final class BedFunnelTests: XCTestCase {
         let t = Terrain(config: c, seed: 4711)
         fillSyntheticBed(t, withIce: true)
         let ice = t.underIce
+        // Hier weicht der Rundtrip um 1 ulp ab: 1,3 − fl(1,3 − 0,3) ≠ 0,3. An
+        // den übrigen Zellen des Testbetts trifft er das Ziel, dort fiele eine
+        // zu `erodeCell(k, h − target)` vereinfachte Fassung nicht auf.
+        let odd = 1, oddTarget = 0.3
+        XCTAssertFalse(ice[odd], "Testaufbau: die Zelle liegt unter Eis")
+        var h = t.h, rock = t.rock
+        h[odd] = 1.3
+        rock[odd] = h[odd] - t.sed[odd]
+        t.setBedForTests(h: h, sed: t.sed, rock: rock, underIce: ice)
+        XCTAssertNotEqual(h[odd] - (h[odd] - oddTarget), oddTarget, "Testaufbau: der Rundtrip trifft das Ziel")
         var lowered = 0
         for k in 0..<c.count {
             let amount = amounts[k % amounts.count]
             let before = t.h[k], sed0 = t.sed[k], rock0 = t.rock[k]
             let want = max(0, amount)
-            let target = before - want
+            let target = k == odd ? oddTarget : before - want
             // Der Betrag, den die Fassung tatsächlich abträgt: der Rundtrip
             // `fl(h − target)` — NICHT `want` (genau diese Rundung ist der
             // Grund, warum es die Ziel-Fassung überhaupt gibt).
