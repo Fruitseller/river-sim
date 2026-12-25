@@ -547,7 +547,7 @@ impl Tasks {
     }
 
     /// Die alte Welt bleibt. Laden hatte sie angehalten, sie läuft weiter.
-    fn drop_change(&mut self) -> Option<bool> {
+    pub fn drop_change(&mut self) -> Option<bool> {
         self.kept = None;
         let ran = |c| matches!(c, Change::Load { running: true } | Change::Rewind { running: true, .. });
         self.change.take().is_some_and(ran).then_some(true)

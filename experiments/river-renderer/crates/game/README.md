@@ -166,7 +166,9 @@ einen für eine, die wartet. Die Regeln stehen in `tasks.rs`:
   nach einem Absturz dieselben Wege an wie nach dem Beenden. Eine Insel, auf der nur Zeit verging, trägt ein Datum Ende
   1993, was gar nicht zählt, den 1. Januar 1990. Beides geht auch auf FAT und exFAT, die erst 1980 beginnen. Nimmt ein
   Dateisystem gar kein Datum an, zählt nach einem Absturz die jüngste Datei am meisten.
-- Die nächste Sitzung bietet die ersten beiden an. Die übrigen warten und rücken nach, sobald ein Weg gegangen ist.
+- Die nächste Sitzung bietet die ersten beiden an. Die übrigen warten und rücken nach, sobald im Menü ein Weg frei wird.
+  Wer nur zwischen geformten Inseln wechselt, macht keinen frei: Die vierte liegt dann als Datei da, steht aber nicht im
+  Menü. Heran führt `F5`, dann der obere Eintrag und dann der untere.
 - Den Ordner hält immer nur ein Spiel (`saves::open`). Ein zweites daneben sichert nichts von selbst, sonst überschriebe
   es die Welten des ersten, und sagt das beim Start. Dort hält nur `F5` eine Welt fest: Eine geformte weicht erst, wenn
   sie gespeichert ist, auch vor `F9`, und die Frage beim Beenden verspricht nichts. Ebenso, wenn sich der Ordner nicht
@@ -195,10 +197,6 @@ Stunde. Scheitert sie, sagt das Spiel es einmal je Sitzung und versucht es nach 
 - Geschrieben wird neben das Ziel, auf die Platte gebracht und umbenannt (`WorldSnapshot.write`). Zwölfmal wurde
   ein Speichern abgeschossen, dreimal davon mitten im Schreiben: Die vorige Fassung war jedes Mal heil. Das Bruchstück
   (`.dat.nosync…`) räumt der nächste Start weg.
-- Laufen zwei Spiele mit demselben Ordner, sichert sich nur das erste von selbst, und nur es räumt auf
-  (`saves::claim`). Das gilt für die ganze Sitzung, auch wenn das erste vorher endet. F5 und die
-  Sicherung vor Sprung und Tausch schreiben beide weiter auf dieselben Dateien: Es gilt die jüngste, und „Zurück“ kann
-  in die Welt des anderen führen.
 
 ## Neuer Weltstand
 

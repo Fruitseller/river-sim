@@ -287,6 +287,12 @@ WGSL-Datei durch naga). Die Zeiten oben sind ohne diesen Schritt gemessen. In PR
 zuerst lief, dauerte er 47 und 60 s (Läufe 51671378795 und 51672705243), `rest` bleibt damit
 kürzer als `sim`.
 
+Seit PR #412 (2026-12-25) brauchen die Tests von `game` 11,3 s statt 1,1 s (Lauf 51720644697,
+159 Tests). Fast alles davon ist `every_way_out_has_a_way_back` in `tasks.rs`: Er spielt alle
+Folgen von drei Schritten der Sicherungen durch. `rest` dauerte in diesem Lauf 4 min 22 s, in PR
+#406 ohne die Sicherungen 3 min 29 s (je ein Lauf), das Budget sind 15 min. Lokal (Linux-VM, 4
+Kerne) braucht der Test allein 12 bis 17 s.
+
 Der Cache-Eintrag wuchs mit `game` von 434 auf 646 MB, alle zusammen lagen über dem Limit von
 10 GB (14 Einträge mit 7,5 GB allein von `rust-sim`). Seitdem hängt er nur noch an `Cargo.lock`,
 den `Cargo.toml`, dem Workflow und den Toolchains, nicht mehr an SimCore: Die Swift-Pakete

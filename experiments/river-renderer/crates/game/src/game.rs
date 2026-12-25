@@ -735,8 +735,20 @@ impl Game {
             Some(Change::Island(seed)) => self.source.send(Command::Generate { seed }),
             Some(Change::Load { .. }) => self.source.send(Command::Load(self.saves.clone())),
             Some(Change::Rewind { way, .. }) => {
-                let left = self.tasks.left(way).map(|left| crate::saves::back(&self.saves, left.slot));
-                self.source.send(Command::Load(left.unwrap_or_else(|| crate::saves::former(&self.saves))));
+                let file = match way {
+                    Way::Former => Some(crate::saves::former(&self.saves)),
+                    Way::Last | Way::Other => {
+                        self.tasks.left(way).map(|left| crate::saves::back(&self.saves, left.slot))
+                    }
+                };
+                if let Some(file) = file {
+                    return self.source.send(Command::Load(file));
+                }
+                // Eine andere als die angebotene lädt es nie.
+                if let Some(on) = self.tasks.drop_change() {
+                    self.set_running(on);
+                }
+                self.tell("Zu dieser Welt führt kein Weg mehr. Die im Bild bleibt", true);
             }
             None => {}
         }
@@ -2119,7 +2131,8 @@ mod tests {
         let (packets, from) = std::sync::mpsc::channel();
         let sent = Arc::new(std::sync::Mutex::new(Vec::new()));
         game.source = Box::new(Noted(Fed(from), sent.clone()));
-        game.saves = std::env::temp_dir().join("riversim-beenden.rsworld");
+        let folder = std::env::temp_dir().join(format!("riversim-beenden-{}", std::process::id()));
+        game.saves = folder.join("welt.rsworld");
         game.folder = crate::saves::claim(&game.saves);
         game.cursor = Some(Vec2::new(32.0, 18.0));
         game.act(Action::Jump(1000.0));
@@ -2156,7 +2169,7 @@ mod tests {
         assert_eq!(after, [Command::StrokeEnd, Command::CancelJump, Command::Save(game.saves.clone())]);
         game.begin_stroke();
         assert!(game.stroking(), "der nächste Druck wirkt nicht");
-        let _ = std::fs::remove_file(log);
+        let _ = (std::fs::remove_file(log), std::fs::remove_dir_all(folder));
     }
 
     /// Endet das Programm von außen, während „Speichern und beenden“ noch auf den Sprung wartet, geht sein
@@ -2168,7 +2181,8 @@ mod tests {
             let (mut game, _, log) = playing(island("abmelden"), "abmelden");
             let sent = Arc::new(std::sync::Mutex::new(Vec::new()));
             game.source = Box::new(Noted(Fed(std::sync::mpsc::channel().1), sent.clone()));
-            game.saves = std::env::temp_dir().join("riversim-abmelden.rsworld");
+            let folder = std::env::temp_dir().join(format!("riversim-abmelden-{}", std::process::id()));
+            game.saves = folder.join("welt.rsworld");
             game.act(Action::Jump(1000.0));
             game.act(Action::Leave);
             assert!(!game.leave());
@@ -2179,7 +2193,7 @@ mod tests {
             let own = Command::Save(game.saves.clone());
             let saves = sent.lock().unwrap().iter().filter(|c| **c == own).count();
             assert_eq!(saves, usize::from(!forgone), "verzichtet: {forgone}");
-            let _ = std::fs::remove_file(log);
+            let _ = (std::fs::remove_file(log), std::fs::remove_dir_all(folder));
         }
     }
 
@@ -2223,10 +2237,11 @@ mod tests {
         assert_eq!(says(&game), "");
         game.tell_while(About::Before, "Zeitsprung zu Ende");
         assert!(!says(&game).is_empty());
-        game.saves = std::env::temp_dir().join("riversim-meldung.rsworld");
+        let folder = std::env::temp_dir().join(format!("riversim-meldung-{}", std::process::id()));
+        game.saves = folder.join("welt.rsworld");
         game.act(Action::Jump(100.0));
         assert_eq!(says(&game), "");
-        let _ = std::fs::remove_file(log);
+        let _ = (std::fs::remove_file(log), std::fs::remove_dir_all(folder));
     }
 
     /// Vor jedem Weg aus der Welt sichert das Spiel sie ohne ein Wort, und „Zurück“ führt hin und wieder her. Der
@@ -2269,6 +2284,11 @@ mod tests {
 
         game.act(Action::Rewind(Way::Last));
         assert_eq!((notice(&game).as_str(), took()), ("Es gibt noch keine Welt, in die es zurückgeht", vec![]));
+        // Auch wenn der Weg erst danach verschwindet, lädt es nicht den aufgehobenen Spielstand.
+        game.tasks.begin_change(Change::Rewind { way: Way::Last, running: false });
+        game.exchange();
+        let says = "Zu dieser Welt führt kein Weg mehr. Die im Bild bleibt";
+        assert_eq!((notice(&game).as_str(), took(), game.hud().change), (says, vec![], None));
         game.act(Action::Jump(1000.0));
         assert_eq!(took(), [Command::Save(a.clone()), Command::Jump(1000.0)]);
         reply(&mut game, full());
