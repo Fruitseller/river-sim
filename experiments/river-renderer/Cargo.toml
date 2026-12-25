@@ -12,7 +12,8 @@ version = "0.1.0"
 license = "0BSD"
 
 [workspace.dependencies]
-wgpu = "31.0.1"
+# Nur die Schnittstellen, auf denen das Spiel läuft: Metal (macOS) und Vulkan (Linux).
+wgpu = { version = "31.0.1", default-features = false, features = ["std", "metal", "vulkan", "wgsl"] }
 winit = "0.30.13"
 glam = { version = "0.34.4", features = ["bytemuck"] }
 bytemuck = { version = "1.25.2", features = ["derive", "extern_crate_alloc"] }
