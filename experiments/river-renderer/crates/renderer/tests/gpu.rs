@@ -433,7 +433,7 @@ fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
 }
 
 /// Der neue Stand beginnt mit der Form des alten und endet bei seiner eigenen, auch wenn die
-/// Sim seit seinem Bau weiter ist. Ebenso das grobe Bett, das ein neuer Lauf grub.
+/// Sim seit seinem Bau weiter ist.
 #[test]
 fn a_successor_glides_from_the_old_ground_to_its_own() {
     let Some(mut t) = rig("glide", &["vegetation=0", "clouds=0"]) else { return };
@@ -454,10 +454,6 @@ fn a_successor_glides_from_the_old_ground_to_its_own() {
     scene.buffers.get_mut("heights").unwrap().bytes = bytemuck::cast_slice(&dug(2.0)).to_vec();
     let now = dug(2.5);
     t.r.set_heights(&now);
-    let trench = 45 * n + 20..45 * n + 30;
-    let floor = |k: usize| now[k] * world.height_scale - 0.5;
-    let beds = trench.clone().map(|cell| scene::channel::front::Bed { cell, ground: floor(cell), start: 0.0 });
-    t.r.dig(-5.0, beds.collect());
     t.frame(&camera);
     let probe = || Probe {
         fields: LIVE_FIELDS,
@@ -474,7 +470,6 @@ fn a_successor_glides_from_the_old_ground_to_its_own() {
         })
         .collect();
     let ground = |t: &Rig| run_points_in(t, probe(), &points, *t.r.frame_uniforms());
-    let bed = |ground: &[[f32; 4]]| trench.clone().map(|k| ground[k][0]).sum::<f32>() / trench.len() as f32;
     let apart = |a: &[[f32; 4]], b: &[[f32; 4]], [i, j]: [usize; 2]| {
         a.iter().zip(b).map(|(a, b)| (a[i] - b[j]).abs()).fold(0.0, f32::max)
     };
@@ -511,8 +506,6 @@ fn a_successor_glides_from_the_old_ground_to_its_own() {
     let last = draw(&mut t, 0.0);
     assert!(t.r.settled());
     assert_eq!(apart(&last, &last, [0, 2]), 0.0, "am Ende die eigene Form");
-    let steps = [&first, &half, &last].map(|g| bed(g));
-    assert!(steps[2] - steps[0] > 0.25 && steps[0] < steps[1] && steps[1] < steps[2], "das Bett weicht: {steps:?}");
 }
 
 /// Was ein Nachfolger im ersten Bild hochlädt, Zelle für Zelle: V von jetzt, das vom Tausch als Vorbild, das Gefälle

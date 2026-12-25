@@ -1037,7 +1037,7 @@ fn fs_main(in: FullscreenOut) -> Out {
 
     let front = front_here(p.xz);
     var level = front.level;
-    // Nasser Kies: kurz bevor das Wasser kommt und noch eine Weile, nachdem es gegangen ist.
+    // Nasser Kies: sobald das Wasser kommt und noch eine Weile, nachdem es gegangen ist.
     var damp = (front.fills * smoothstep(-0.5, -0.1, front.age) + front.drains * (1.0 - smoothstep(1.0, 7.0, front.age)))
         * (1.0 - smoothstep(0.0, 0.03, p.y - front.top)) * select(0.0, 1.0, on_ground);
     // Ein verlassenes Bett fällt nass trocken und ist am Ende des Übergangs so trocken wie im neuen Stand.
@@ -1185,12 +1185,12 @@ fn fs_main(in: FullscreenOut) -> Out {
         still = select(0.0, smoothstep(0.0, -0.04, bank.riffle), fe.w > 1e-3) * (1.0 - near_sea) * (1.0 - left * (1.0 - cut));
         river *= 1.0 - still;
     }
-    // Im neuen Bett weiß noch kein Feld von der Strömung, sie folgt der Front.
+    // Im neuen Bett weiß noch kein Feld von der Strömung. Eine Richtung gibt es nur zwischen zwei schnellen Strichen.
     var surge = 0.0;
     if (arrival.fills > 0.0 && arrival.age < 4.0) {
         let run = front_flow(e.xz);
         let fast = length(run);
-        // Die Nase schäumt, dahinter beruhigt es sich.
+        // Dort schäumt es kurz.
         surge = arrival.fills * fast * smoothstep(0.0, 0.25, arrival.age) * exp(-max(arrival.age - 0.3, 0.0) / 0.9);
     }
     if (arrival.fresh > 0.0) {

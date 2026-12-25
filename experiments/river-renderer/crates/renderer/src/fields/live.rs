@@ -1,5 +1,5 @@
-//! Grobes Wasser zwischen einem Pinselstrich und dem fertigen Stand: Das Wasser läuft den neuen
-//! Weg entlang ein, der verlassene Lauf leer, Seen steigen und sinken (`scene::channel::front`).
+//! Grobes Wasser zwischen einem Pinselstrich und dem fertigen Stand: Der neue Lauf füllt sich,
+//! der verlassene läuft leer, Seen steigen und sinken (`scene::channel::front`).
 //! Nach der Übernahme laufen dieselben Zeiten weiter, die Änderung reist über [`crate::Carry`] mit.
 //!
 //! Textur `live`, Rgba32Float, n²: Der Spiegel geht ab B (Uhr des Bilds, s) von R nach G
@@ -98,25 +98,13 @@ impl Live {
     }
 
     /// Stand nach einem Strich, `time` = Uhr des Bilds. Höhen und Spiegel in Sim-Einheiten.
-    /// `runs` = false: alles ändert sich zugleich (Vergleich). Liefert, wo sich ein Bett gräbt.
-    pub fn set(
-        &mut self,
-        time: f32,
-        heights: &[f32],
-        filled: &[f32],
-        fields: &[scene::Buffer],
-        runs: bool,
-    ) -> anyhow::Result<Vec<front::Bed>> {
+    pub fn set(&mut self, time: f32, heights: &[f32], filled: &[f32], fields: &[scene::Buffer]) -> anyhow::Result<()> {
         let after = Net::new(&self.world, heights, filled, &fields.iter().collect::<Vec<_>>())?;
         let found = front::changes(self.world.n, self.world.cell, &self.net.state(), &after.state());
         self.net = after;
-        let Some((mut found, beds)) = found else { return Ok(Vec::new()) };
-        if !runs {
-            found.iter_mut().for_each(|c| c.start = 0.0);
-        }
-        let last = found.iter().filter(|c| c.weight > 0.0).map(|c| c.start).fold(0.0, f32::max);
+        let Some(found) = found else { return Ok(()) };
         let old = self.changes.take();
-        let mut until = time + last + RISE;
+        let mut until = time + RISE;
         if let Some(old) = &old {
             until = until.max(old.until);
         }
@@ -128,7 +116,7 @@ impl Live {
             .collect();
         self.changes = Some(Changes { cells, until, known: false });
         self.fresh = true;
-        Ok(beds)
+        Ok(())
     }
 
     /// Vor jedem Bild: lädt hoch, was neu ist.
@@ -171,8 +159,8 @@ fn joined(old: Option<[f32; 4]>, c: &front::Change, time: f32) -> [f32; 4] {
     match old {
         Some(old) if c.weight == 0.0 => old,
         Some(old) if old[3] > 0.0 && (old[0] < old[1]) == (c.from < c.to) => [c.from, c.to, old[2], c.weight],
-        Some(old) => [level(old, time), c.to, time + c.start, c.weight],
-        None => [c.from, c.to, time + c.start, c.weight],
+        Some(old) => [level(old, time), c.to, time, c.weight],
+        None => [c.from, c.to, time, c.weight],
     }
 }
 
@@ -188,13 +176,13 @@ mod tests {
 
     #[test]
     fn water_on_its_way_keeps_its_time_when_the_stroke_goes_on() {
-        let c = |from, to, start| front::Change { from, to, start, weight: 1.0 };
-        let first = joined(None, &c(1.0, 2.0, 0.5), 10.0);
-        assert_eq!(first, [1.0, 2.0, 10.5, 1.0]);
+        let c = |from, to| front::Change { from, to, weight: 1.0 };
+        let first = joined(None, &c(1.0, 2.0), 10.0);
+        assert_eq!(first, [1.0, 2.0, 10.0, 1.0]);
         // Der nächste Stand gräbt tiefer: neues Ziel, dieselbe Ankunft.
-        assert_eq!(joined(Some(first), &c(0.9, 1.9, 0.5), 10.4), [0.9, 1.9, 10.5, 1.0]);
+        assert_eq!(joined(Some(first), &c(0.9, 1.9), 10.4), [0.9, 1.9, 10.0, 1.0]);
         assert_eq!(joined(Some(first), &front::Change::default(), 10.4), first);
         // Kehrt sich die Richtung um, geht es vom gezeigten Spiegel aus zurück.
-        assert_eq!(joined(Some(first), &c(2.0, 1.0, 0.0), 12.0), [2.0, 1.0, 12.0, 1.0]);
+        assert_eq!(joined(Some(first), &c(2.0, 1.0), 12.0), [2.0, 1.0, 12.0, 1.0]);
     }
 }

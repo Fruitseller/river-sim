@@ -48,13 +48,6 @@ pub const SWITCHES: &[Switch] = &[
         default: 1.0,
         doc: "ein verlassener Arm steht erst still, sinkt dann und lässt nassen Grund",
     },
-    Switch {
-        // Aus: Am Unterrand einer frischen Grube steht mit der Front kurz (0,4 s) ein zackiger
-        // heller Saum, das fiel in zwei Blindurteilen auf.
-        name: "water_front",
-        default: 0.0,
-        doc: "1 = nach einem Pinselstrich läuft das Wasser den neuen Weg entlang ein, 0 = überall zugleich",
-    },
     Switch { name: "water_min_px", default: 2.4, doc: "Mindestbreite eines Laufs in der Totale (Pixel)" },
     Switch { name: "water_quality", default: 1.0, doc: "Wasserfarbe aus Fracht, Gletschermilch, Huminstoffen" },
     Switch {

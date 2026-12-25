@@ -1,8 +1,10 @@
-//! Grobes Wasser gleich nach einem Pinselstrich, solange der volle Stand noch rechnet: Das Wasser
-//! nimmt den neuen Weg nicht überall zugleich, sondern läuft vom Einlauf her ein, der verlassene
-//! Lauf fällt in denselben Sekunden von dort her trocken, Seen steigen und sinken. Grundlage ist
-//! das D8-Netz samt Seespiegel vor und nach dem Strich, betrachtet nur, was am Strich hängt:
-//! nach einem Zeitraffer hat sich das Netz auch weit weg geändert.
+//! Grobes Wasser gleich nach einem Pinselstrich, solange der volle Stand noch rechnet: Der neue
+//! Lauf füllt sich, der verlassene fällt trocken, Seen steigen und sinken. Grundlage ist das
+//! D8-Netz samt Seespiegel vor und nach dem Strich, betrachtet nur, was am Strich hängt: nach
+//! einem Zeitraffer hat sich das Netz auch weit weg geändert.
+//!
+//! Alles ändert sich zugleich. Verworfen: Das Wasser läuft den neuen Weg entlang ein. Am Unterrand einer
+//! frischen Grube stand dabei 0,4 s lang ein zackiger heller Saum, das fiel in zwei Blindurteilen auf.
 
 use super::network::dist;
 use super::station::{INCISION, WIDTH_CAP_CELLS, width_cells};
@@ -16,9 +18,6 @@ const SHARE: f32 = 0.5;
 const MOVED: f32 = 0.004;
 /// So viele Zellen darf ein Weg fremdes Wasser queren.
 const GAP: usize = 6;
-/// Tempo der Front (Welt/s), und in welchen Grenzen (s) sie am Ende ist.
-const SPEED: f32 = 2.5;
-const SECONDS: [f32; 2] = [1.0, 4.0];
 /// So lange (s) steigt oder sinkt der Spiegel an einer Stelle. Gegenstück `RISE` in live.wgsl.
 pub const RISE: f32 = 0.7;
 /// Wie tief ein Lauf unter seinen Spiegel sinkt, bis er sicher leer ist, tiefer als das tiefste
@@ -29,15 +28,9 @@ const FADE: f32 = 2.0;
 const SHEET: f32 = 0.04;
 /// Um so viel je Zelle fällt der Spiegel oberhalb einer Bachmündung ins leere Bett ab.
 const BACKWATER: f32 = 0.03;
-/// Grobes Bett eines neuen Laufs: Tiefe je Breite (wie `station.rs`) und in welchen Grenzen (Welt),
-/// kleinste halbe Breite und Reichweite der Böschung (Zellen), deren Gefälle und Krümmung.
+/// Bett eines Laufs: Tiefe je Breite (wie `station.rs`) und in welchen Grenzen (Welt).
 const BED: f32 = 0.29;
 const BED_DEPTH: [f32; 2] = [0.08, 0.30];
-const BED_HALF: f32 = 1.0;
-const BANK: f32 = 6.0;
-const BANK_RISE: [f32; 2] = [1.2, 2.0];
-/// So lange (s) vor dem Wasser beginnt es sich einzugraben.
-const AHEAD: f32 = 0.35;
 
 /// Ein Stand der Sim auf ihrem Raster: Höhe und Seespiegel (Welt), Empfänger (−1 = Senke, Meer),
 /// Einzugsgebiet (Zellen).
@@ -49,30 +42,18 @@ pub struct State<'a> {
     pub area: &'a [f32],
 }
 
-/// Je Zelle: Der Spiegel geht ab `start` (s nach dem Strich) in `RISE` Sekunden auf `to` (Welt),
-/// so hoch wie ihn der nächste volle Stand zeigen wird. Er kommt vom gezeigten Wasser her, wo keines
-/// ist, von `from`; liegt `from` über `to`, läuft hier ein Lauf leer. `weight` 0 = keine Änderung.
+/// Je Zelle: Der Spiegel geht in `RISE` Sekunden auf `to` (Welt), so hoch wie ihn der nächste volle
+/// Stand zeigen wird. Er kommt vom gezeigten Wasser her, wo keines ist, von `from`; liegt `from`
+/// über `to`, läuft hier ein Lauf leer. `weight` 0 = keine Änderung.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Change {
     pub from: f32,
     pub to: f32,
-    pub start: f32,
     pub weight: f32,
 }
 
-/// Bett eines neuen Laufs in einer Zelle: Ab `start` (s nach dem Strich) sinkt der Boden in `RISE`
-/// Sekunden auf `ground` (Welt), falls er darüber liegt.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Bed {
-    pub cell: usize,
-    pub ground: f32,
-    pub start: f32,
-}
-
-/// Was sich zwischen `before` und `after` am Wasser ändert (n²) und wo es sich ein Bett gräbt,
-/// `None` = nichts. Die Sim lässt neues Wasser über den unberührten Boden laufen, das Bett entsteht
-/// erst mit dem nächsten Stand: bis dahin läge der Lauf unter Hangform und Wald begraben.
-pub fn changes(n: usize, cell: f32, before: &State, after: &State) -> Option<(Vec<Change>, Vec<Bed>)> {
+/// Was sich zwischen `before` und `after` am Wasser ändert (n²), `None` = nichts.
+pub fn changes(n: usize, cell: f32, before: &State, after: &State) -> Option<Vec<Change>> {
     let mut near: Vec<bool> = before.heights.iter().zip(after.heights).map(|(a, b)| (a - b).abs() > MOVED).collect();
     if !near.contains(&true) {
         return None;
@@ -83,7 +64,7 @@ pub fn changes(n: usize, cell: f32, before: &State, after: &State) -> Option<(Ve
     // Seen: jede zusammenhängende Fläche mit neuem Spiegel, die an den Strich reicht.
     let wet = |s: &State, k: usize| s.filled[k] - s.heights[k] > MOVED;
     let moved = |k: usize| (wet(before, k) || wet(after, k)) && (before.filled[k] - after.filled[k]).abs() > MOVED;
-    let (mut rising, mut lake_here) = (vec![false; n * n], vec![false; n * n]);
+    let mut lake_here = vec![false; n * n];
     let mut lakes = areas(n, moved);
     lakes.retain(|a| a.iter().any(|&k| near[k]));
     for lake in lakes {
@@ -92,8 +73,8 @@ pub fn changes(n: usize, cell: f32, before: &State, after: &State) -> Option<(Ve
         for &k in &lake {
             let from = if wet(before, k) { before.filled[k] } else { floor.min(dry) };
             let to = if wet(after, k) { after.filled[k] } else { floor.min(dry) - MOVED };
-            out[k] = Change { from, to, start: 0.0, weight: 1.0 };
-            (near[k], rising[k], lake_here[k]) = (true, to > from, true);
+            out[k] = Change { from, to, weight: 1.0 };
+            (near[k], lake_here[k]) = (true, true);
         }
         // Eine Zelle übers Ufer: die Uferlinie zieht das Gelände. Ein Lauf darf sie nehmen.
         for k in lake {
@@ -104,12 +85,10 @@ pub fn changes(n: usize, cell: f32, before: &State, after: &State) -> Option<(Ve
         }
     }
     let near = grown(n, &near);
-    let rising = grown(n, &rising);
 
     // Neuer und verlassener Lauf getrennt: Wo sie sich decken, sinkt oder steigt das Wasser vom einen
     // Spiegel zum anderen.
     let mut courses = [true, false].map(|_| vec![(f32::MAX, Change::default()); n * n]);
-    let mut beds = vec![(f32::MAX, 0.0); n * n];
     // Wo der Strich den Boden unter einem bleibenden Fluss verschob, geht sein Spiegel mit.
     let shifted = |k: usize| near[k] && (after.filled[k] - before.filled[k]).abs() > MOVED;
     let passes = [(after, before, true), (before, after, false)]
@@ -130,9 +109,6 @@ pub fn changes(n: usize, cell: f32, before: &State, after: &State) -> Option<(Ve
                 around(n, p, p, reach).any(|o| other.area[o] >= flow && !leaves[o] && dist(at(n, o), p) <= reach)
             };
             let long = length(n, way);
-            let seconds = (long.last().unwrap() * cell / SPEED).clamp(SECONDS[0], SECONDS[1]);
-            // Ein Überlauf beginnt erst, wenn der See voll ist.
-            let spill = way.iter().position(|&k| fills && rising[k]).unwrap_or(way.len());
             let line = smooth(n, way);
             let depth = |q: f32| (BED * width_cells(q) * cell).clamp(BED_DEPTH[0], BED_DEPTH[1]);
             // Ein Bach, der im alten Bett weiterfließt, hält es so weit nass, wie er es füllt.
@@ -157,25 +133,8 @@ pub fn changes(n: usize, cell: f32, before: &State, after: &State) -> Option<(Ve
             let empty: Vec<f32> = empty.collect();
             for i in 1..way.len() {
                 let q = own.area[way[i]];
-                let half = 0.5 * width_cells(q);
-                let reach = half + 2.0;
+                let reach = 0.5 * width_cells(q) + 2.0;
                 let own_bed = [way[i - 1], way[i]].into_iter().any(|k| shifted(k) && stays(k, 1.5, SHARE * q));
-                let wait = if i > spill { RISE } else { 0.0 };
-                let start = |u: f32| wait + seconds * (long[i - 1] + (long[i] - long[i - 1]) * u) / long[way.len() - 1];
-                if fills && !lasting(n, other, way[i], 1.5, SHARE * q) {
-                    let (depth, half) = (depth(q), half.max(BED_HALF));
-                    for k in around(n, line[i - 1], line[i], half + BANK) {
-                        let (d, u) = to_segment(at(n, k), line[i - 1], line[i]);
-                        let level = full[i - 1] * (1.0 - u) + full[i] * u;
-                        let bank = (d - half).max(0.0) * cell;
-                        let ground = level - depth * (1.0 - (d / half).powi(2)).max(0.0)
-                            + BANK_RISE[0] * bank
-                            + BANK_RISE[1] * bank * bank;
-                        if d < half + BANK && ground < beds[k].0 {
-                            beds[k] = (ground, (start(u) - AHEAD).max(0.0));
-                        }
-                    }
-                }
                 for k in around(n, line[i - 1], line[i], reach) {
                     let p = at(n, k);
                     let (d, u) = to_segment(p, line[i - 1], line[i]);
@@ -198,7 +157,7 @@ pub fn changes(n: usize, cell: f32, before: &State, after: &State) -> Option<(Ve
                     let along = mix(&long);
                     let weight = (reach - d).min(1.0) * (along.min(long[way.len() - 1] - along) / FADE).min(1.0);
                     if (from - to).abs() > MOVED && weight > 0.0 {
-                        *best = (d, Change { from, to, start: start(u), weight });
+                        *best = (d, Change { from, to, weight });
                     }
                 }
             }
@@ -218,8 +177,7 @@ pub fn changes(n: usize, cell: f32, before: &State, after: &State) -> Option<(Ve
         } else {
             let to = mix(old.to, new.to, new.weight);
             let from = if new.weight < 0.5 { old.from.max(to + MOVED) } else { new.from.min(to - MOVED) };
-            let start = mix(new.start, old.start, old.weight);
-            Change { from, to, start, weight: new.weight.max(old.weight) }
+            Change { from, to, weight: new.weight.max(old.weight) }
         };
     }
     // Ringsum dieselben Werte ohne Gewicht: Die Textur wird zwischen den Zellen gemittelt.
@@ -230,9 +188,7 @@ pub fn changes(n: usize, cell: f32, before: &State, after: &State) -> Option<(Ve
             *o = Change { weight: 0.0, ..c };
         }
     }
-    let beds = beds.into_iter().enumerate().filter(|(k, bed)| bed.0 < after.heights[*k] - MOVED);
-    let beds = beds.map(|(cell, (ground, start))| Bed { cell, ground, start }).collect();
-    inner.iter().any(|c| c.weight > 0.0).then_some((out, beds))
+    inner.iter().any(|c| c.weight > 0.0).then_some(out)
 }
 
 /// Spiegel über einer Zelle, wie ihn der volle Stand zeigt: Ein Fluss liegt in seinem Bett etwas
@@ -410,45 +366,19 @@ mod tests {
     }
 
     #[test]
-    fn a_cut_neck_fills_from_the_inlet_and_the_loop_drains_from_there() {
+    fn a_cut_neck_fills_and_the_loop_drains() {
         let (before, after) = cut_loop();
-        let (c, _) = changes(N, CELL, &before.state(), &after.state()).unwrap();
+        let c = changes(N, CELL, &before.state(), &after.state()).unwrap();
         let at = |i: usize, j: usize| c[j * N + i];
-        // Durch den Hals steigt das Wasser nacheinander von links nach rechts.
+        // Durch den Hals steigt das Wasser.
         let neck: Vec<Change> = (33..48).map(|i| at(i, 40)).collect();
         assert!(neck.iter().all(|c| c.weight == 1.0 && c.to > c.from), "{neck:?}");
-        assert!(neck.windows(2).all(|w| w[0].start < w[1].start));
-        // Die Schleife fällt in Fließrichtung trocken: hinab, hinüber, herauf.
+        // Die Schleife fällt trocken.
         let ring = [at(30, 50), at(30, 65), at(40, 70), at(50, 65), at(50, 50)];
         assert!(ring.iter().all(|c| c.weight == 1.0 && c.to < c.from), "{ring:?}");
-        assert!(ring.windows(2).all(|w| w[0].start < w[1].start), "{ring:?}");
-        // Beides ist in Sekunden vorbei.
-        assert!(c.iter().all(|c| (0.0..=SECONDS[1]).contains(&c.start)));
         // Vor und hinter der Schleife fließt es weiter wie bisher, abseits ist nichts.
         for (i, j) in [(10, 40), (70, 40), (40, 55), (5, 5)] {
             assert_eq!(at(i, j).weight, 0.0, "{i},{j}");
-        }
-    }
-
-    /// Der neue Lauf gräbt sich ein: knapp vor dem Wasser, unter dessen Spiegel, mit Böschungen bis
-    /// an den Hang. Im bleibenden Fluss und in der verlassenen Schleife bewegt sich kein Boden.
-    #[test]
-    fn a_new_course_digs_its_bed_just_ahead_of_the_water() {
-        let (before, mut after) = cut_loop();
-        // Der Hals liegt in einem Rücken, dessen Rinne eine Zelle breit ist.
-        for k in (0..N * N).filter(|k| (32..49).contains(&(k % N)) && k / N != 40 && k / N < 60) {
-            after.heights[k] = 1.4;
-        }
-        let (c, beds) = changes(N, CELL, &before.state(), &after.state()).unwrap();
-        let at = |i: usize, j: usize| beds.iter().find(|b| b.cell == j * N + i);
-        for i in 34..47 {
-            let (water, bed) = (c[40 * N + i], at(i, 40).unwrap());
-            assert!(bed.ground < water.to - 0.05 && bed.start <= water.start, "{i}: {bed:?} {water:?}");
-            let across: Vec<f32> = (40..=43).map(|j| at(i, j).unwrap().ground).collect();
-            assert!(across.windows(2).all(|w| w[0] < w[1]) && across[3] < 1.4, "{i}: {across:?}");
-        }
-        for (i, j) in [(10, 40), (70, 40), (30, 60), (40, 70), (40, 52)] {
-            assert_eq!(at(i, j), None, "{i},{j}");
         }
     }
 
@@ -461,10 +391,10 @@ mod tests {
             after.heights[k] -= 0.3;
             after.filled[k] = after.heights[k];
         }
-        let (c, _) = changes(N, CELL, &before.state(), &after.state()).unwrap();
+        let c = changes(N, CELL, &before.state(), &after.state()).unwrap();
         for i in [28, 29, 30] {
             let (c, k) = (c[40 * N + i], 40 * N + i);
-            assert!(c.weight == 1.0 && c.start < 0.5 * RISE, "{i}: {c:?}");
+            assert_eq!(c.weight, 1.0, "{i}: {c:?}");
             assert!((0.0..=INCISION[1]).contains(&(after.filled[k] - c.to)), "{i}: {c:?}");
         }
         assert_eq!(c[40 * N + 20].weight, 0.0);
@@ -490,7 +420,7 @@ mod tests {
             }
             after.filled[k] = after.heights[k];
         }
-        let (c, _) = changes(N, CELL, &before.state(), &after.state()).unwrap();
+        let c = changes(N, CELL, &before.state(), &after.state()).unwrap();
         for i in 28..52 {
             let at = |j: usize| c[j * N + i];
             // Zwischen beiden hängt nichts: von einer Zelle zur nächsten fällt der Spiegel nicht im Zickzack.
@@ -511,7 +441,7 @@ mod tests {
         for k in (0..N * N).filter(|&k| creek.area[k] > 1.0) {
             (after.area[k], after.receiver[k]) = (900.0, creek.receiver[k]);
         }
-        let (c, _) = changes(N, CELL, &before.state(), &after.state()).unwrap();
+        let c = changes(N, CELL, &before.state(), &after.state()).unwrap();
         // Über dem Bach ist das Bett leer, unter seiner Mündung steht noch dessen Wasser.
         for (i, j, wet) in [(30, 50, false), (35, 70, false), (50, 65, true), (50, 50, true)] {
             let (c, bed) = (c[j * N + i], after.heights[j * N + i]);
@@ -536,7 +466,7 @@ mod tests {
     }
 
     #[test]
-    fn a_dam_fills_its_lake_before_it_spills() {
+    fn a_dam_fills_its_lake_and_spills() {
         let before = land(&[[2, 40], [78, 40]]);
         let mut after = land(&[[2, 40], [38, 40], [38, 60], [78, 60]]);
         for i in 39..79 {
@@ -547,12 +477,12 @@ mod tests {
         for i in 25..40 {
             after.filled[40 * N + i] = 0.95;
         }
-        let (c, _) = changes(N, CELL, &before.state(), &after.state()).unwrap();
+        let c = changes(N, CELL, &before.state(), &after.state()).unwrap();
         let at = |i: usize, j: usize| c[j * N + i];
         let lake = at(30, 40);
-        assert!(lake.start == 0.0 && lake.to == 0.95 && lake.from < 0.8, "{lake:?}");
+        assert!(lake.to == 0.95 && lake.from < 0.8, "{lake:?}");
         let spill = at(38, 50);
-        assert!(spill.weight == 1.0 && spill.to > spill.from && spill.start > RISE, "{spill:?}");
+        assert!(spill.weight == 1.0 && spill.to > spill.from, "{spill:?}");
         let below = at(60, 40);
         assert!(below.weight == 1.0 && below.to < below.from, "{below:?}");
     }

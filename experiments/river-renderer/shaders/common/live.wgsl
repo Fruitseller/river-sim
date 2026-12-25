@@ -25,7 +25,7 @@ struct Front {
     fine: f32,    // Anteil 0…1, zu dem das Gerinne der Wasserfelder gerade steht
     fills: f32,   // Gewicht, wo Wasser kommt
     drains: f32,  // Gewicht, wo es geht
-    age: f32,     // Sekunden seit der Ankunft, davor negativ; gilt nur mit `fills` oder `drains`
+    age: f32,     // Sekunden seit dem Strich; gilt nur mit `fills` oder `drains`
     fresh: f32,   // Gewicht, wo die Wasserfelder das neue Bett noch nicht kennen
     flood: vec2<f32>, // Anteil 0…1, zu dem hier Meer steht, wo die Felder noch Land und Bäche haben:
                   // x die des vorigen Stands, y die eigenen
@@ -288,9 +288,9 @@ fn channel_between(g: Glide, at: vec4<f32>, past: vec4<f32>) -> Channel {
     return c;
 }
 
-// Laufrichtung der Front mal Tempo 0…1; null, wo alles zugleich steigt (See). Je Zelle nur
-// gegen Nachbarn desselben Laufs: Zwischen See und Überlauf oder neuem und versiegendem Lauf
-// springen die Zeiten, das ist keine Front.
+// Richtung, in der sich das Wasser später ändert, mal Stärke 0…1. Alle Zellen eines Strichs beginnen
+// zugleich, dort ist sie null: Unterschiede gibt es nur, wo zwei schnelle Striche aneinandergrenzen. Je
+// Zelle nur gegen Nachbarn, die sich kurz davor oder danach ändern (`LEAP`).
 fn front_flow(xz: vec2<f32>) -> vec2<f32> {
     if (frame.settle.w <= 0.0) { // die Textur behält, was zuletzt lief
         return vec2<f32>(0.0);
@@ -310,16 +310,16 @@ fn front_flow(xz: vec2<f32>) -> vec2<f32> {
         let g = vec2<f32>(later(t[i - 1], t[i], t[i + 1]), later(t[i - 4], t[i], t[i + 4])) / frame.world.z;
         let steep = length(g);
         let w = select(1.0 - f, f, vec2<bool>((k & 1) == 1, k > 1));
-        // Die Front braucht rund 0,4 s je Einheit.
+        // `steep` in Sekunden je Einheit.
         flow += w.x * w.y * g / max(steep, 1e-4) * smoothstep(0.02, 0.15, steep);
     }
     return flow;
 }
 
 const NEVER: f32 = -1e9;
-const LEAP: f32 = 0.4;   // so weit (s) liegen Nachbarzellen eines Laufs höchstens auseinander
+const LEAP: f32 = 0.4;   // weiter auseinander (s) gehören Nachbarzellen nicht zusammen
 
-// Um wie viel später die Front je Zelle kommt, von `a` über `b` nach `c`.
+// Um wie viel später die Änderung je Zelle beginnt, von `a` über `b` nach `c`.
 fn later(a: f32, b: f32, c: f32) -> f32 {
     let d = vec2<f32>(b - a, c - b);
     let same = select(vec2<f32>(0.0), vec2<f32>(1.0), abs(d) < vec2<f32>(LEAP));

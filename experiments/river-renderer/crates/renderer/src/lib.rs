@@ -361,8 +361,8 @@ impl Renderer {
     }
 
     /// Wasser am Strichende: Höhen und Seespiegel (Sim-Einheiten, n²) samt `sim_receiver` und
-    /// `sim_area` aus demselben Paket. Von da an läuft es den neuen Weg entlang ein und aus dem
-    /// alten ab, auch über den nächsten Stand hinweg. `time`: dieselbe Uhr wie bei `render`.
+    /// `sim_area` aus demselben Paket. Von da an steigt es im neuen Weg und sinkt im alten, auch
+    /// über den nächsten Stand hinweg. `time`: dieselbe Uhr wie bei `render`.
     pub fn set_water(
         &mut self,
         time: f32,
@@ -370,17 +370,7 @@ impl Renderer {
         filled: &[f32],
         fields: &[scene::Buffer],
     ) -> anyhow::Result<()> {
-        let runs = self.switches.on("water_front");
-        let beds = self.live.set(time, heights, filled, fields, runs)?;
-        if runs {
-            self.dig(time, beds);
-        }
-        Ok(())
-    }
-
-    /// Gräbt ab `time` grobe Betten neuer Läufe ins Gelände, bis der volle Stand sie fein mitbringt.
-    pub fn dig(&mut self, time: f32, beds: Vec<scene::channel::front::Bed>) {
-        self.lift.dig(time, beds);
+        self.live.set(time, heights, filled, fields)
     }
 
     /// Rechnen Felder noch der Kamera hinterher?
@@ -855,7 +845,7 @@ impl Renderer {
         };
         let hold = self.switches.get("settle_hold");
         let [now, before] = if hold < 1.0 { [hold; 2] } else { [settle, self.settle[1]] };
-        self.lift.update(&gpu.queue, std::mem::take(&mut self.lift_changed), time, 1.0 - now);
+        self.lift.update(&gpu.queue, std::mem::take(&mut self.lift_changed));
         for area in self.lift.upload_strokes(&gpu.queue) {
             if self.switches.on("surface_raise") {
                 self.passes.fields.relief().raise(area);
