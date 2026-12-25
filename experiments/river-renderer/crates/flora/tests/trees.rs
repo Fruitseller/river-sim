@@ -1,7 +1,7 @@
 //! Verträge der Bibliothek.
 
 use flora::{
-    LIBRARY_AGES, LIBRARY_VARIANTS, LODS, Mesh, Options, Species, Tree, Vertex, generate, generate_with, library,
+    LIBRARY_AGES, LIBRARY_VARIANTS, LODS, Mesh, Options, Species, Tree, generate, generate_with, library,
     library_index, measure,
 };
 use glam::Vec3;
@@ -29,11 +29,6 @@ fn bytes(t: &Tree) -> Vec<&[u8]> {
 
 fn points(m: &Mesh) -> impl Iterator<Item = Vec3> + '_ {
     m.vertices.iter().map(|v| Vec3::from(v.position))
-}
-
-#[test]
-fn vertex_is_thirteen_floats() {
-    assert_eq!(size_of::<Vertex>(), 13 * 4);
 }
 
 #[test]

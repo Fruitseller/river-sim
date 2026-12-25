@@ -55,7 +55,8 @@ fn meshes_are_valid_and_small() {
     }
 }
 
-/// Der Fuß steht im Wind still, und die Höhe passt zur Angabe der Art.
+/// Die Pflanze reicht bis zum Boden, ihr Fuß steht im Wind still, und die Höhe
+/// passt zur Angabe der Art.
 #[test]
 fn plants_stand_on_the_ground() {
     for p in plants() {
@@ -63,7 +64,11 @@ fn plants_stand_on_the_ground() {
         let top = m.vertices.iter().map(|v| v.position[1]).fold(f32::MIN, f32::max);
         let ratio = top / p.kind.height();
         assert!((0.5..1.6).contains(&ratio), "{}: Höhe × {ratio}", tag(p));
-        for v in m.vertices.iter().filter(|v| v.position[1] <= 0.0) {
+        let foot = m.vertices.iter().map(|v| v.position[1]).fold(f32::MAX, f32::min);
+        // Farnwedel haben keinen Stiel, und Treibholz stützt sich nur auf seine Wurzelspitzen.
+        let gap = if matches!(p.kind, GroundKind::Fern | GroundKind::Driftwood) { 0.25 } else { 0.05 };
+        assert!(foot < gap * p.kind.height(), "{}: schwebt um {foot}", tag(p));
+        for v in m.vertices.iter().filter(|v| v.position[1] <= foot.max(0.0)) {
             assert!(v.wind < 0.10, "{}: {v:?}", tag(p));
         }
     }

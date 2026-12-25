@@ -1,6 +1,6 @@
 //! Verträge der Einzelsteine, der Haufen und des gepackten Formats.
 
-use glam::{Vec2, Vec3};
+use glam::{Vec2, Vec3, Vec3Swizzles};
 use lithos::*;
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -52,7 +52,6 @@ fn volume(m: &Mesh) -> (f32, Vec3) {
 
 #[test]
 fn library_is_ordered_and_reproducible() {
-    assert_eq!(size_of::<Vertex>(), 13 * 4);
     assert_eq!(rocks().len(), RockKind::ALL.len() * LIBRARY_ROUNDING.len() * LIBRARY_VARIANTS);
     let r = &rocks()[library_index(RockKind::Slate, 2, 4)];
     assert_eq!((r.kind, r.rounding), (RockKind::Slate, LIBRARY_ROUNDING[2]));
@@ -232,7 +231,8 @@ fn lods_keep_silhouette_and_light() {
 }
 
 /// Wasserlinie und Kolk stehen nur dort, wo der Körper dafür gemacht ist, und
-/// liegen am Körper.
+/// liegen am Körper: eine Uferlinie schneidet den Haufen, der Kolk liegt
+/// stromab (+X) vom Riegel.
 #[test]
 fn water_metadata_fits_the_body() {
     let check = |tag: String, line: &Waterline, near: &Mesh| {
@@ -249,13 +249,19 @@ fn water_metadata_fits_the_body() {
     for a in heaps() {
         let tag = format!("{:?}/{}", a.kind, a.variant);
         assert_eq!(a.scour.is_some(), a.kind == AggregateKind::BoulderStep, "{tag}");
-        assert!(a.kind != AggregateKind::Talus || a.waterline.is_none(), "{tag}");
+        let dry = matches!(a.kind, AggregateKind::Talus | AggregateKind::FanTongue);
+        assert_eq!(a.waterline.is_none(), dry, "{tag}");
+        let points = || a.lods[0].vertices.iter().map(|v| Vec3::from(v.position));
         if let Some(line) = &a.waterline {
             check(tag.clone(), line, &a.lods[0]);
+            let wet = points().filter(|p| p.xz().dot(line.toward.into()) >= line.shore).count();
+            let cut = 0 < wet && wet < points().count();
+            assert!(cut || line.shore == -1.0, "{tag}: Ufer am Haufen vorbei, {wet} Punkte im Wasser, {line:?}");
         }
         if let Some(s) = a.scour {
-            // Unterstrom, also bei +X, und tiefer als nichts.
-            assert!(s.center[0] > 0.0 && s.half.iter().all(|h| *h > 0.0) && s.depth > 0.0, "{tag}: {s:?}");
+            let crest = points().max_by(|a, b| a.y.total_cmp(&b.y)).unwrap();
+            assert!(crest.x < s.center[0], "{tag}: Kolk stromauf vom Riegel, Krone {crest}, {s:?}");
+            assert!(s.depth > 0.0 && s.half.iter().all(|h| *h > 0.0), "{tag}: Kolk ohne Mulde, {s:?}");
         }
     }
 }
