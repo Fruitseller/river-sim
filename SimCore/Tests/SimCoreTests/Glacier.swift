@@ -168,7 +168,6 @@ final class Glacier: XCTestCase {
         return log(dFull / dHalf) / log(Double(halfWidth) / Double(half))
     }
 
-
     /// Indizes der vergletscherten Zellen (die Stichprobe der V→U-Messung).
     /// Bewusst OHNE Einzugsgebiets-Filter: Gletscher sitzen im Oberlauf, wo die
     /// Einzugsgebiete klein sind — ein `area`-Gate hätte die Stichprobe auf
@@ -252,31 +251,6 @@ final class Glacier: XCTestCase {
         }
     }
 
-    /// Sweep über die glaziale Erosionsrate — bei fixierter Eis-Masse. Die
-    /// V→U-Kennzahl wird auf DENSELBEN Talstücken auch im eisfreien Referenzarm
-    /// gemessen: nur die Differenz zeigt, was das Eis geformt hat (die absolute
-    /// Zahl hängt an Talgröße und Stichprobe).
-    func testGlacialErosionSweepDiagnostic() throws {
-        try skipUnlessMeasuring()
-        for (firn, ero, swath) in [(1e-4, 3e-5, 2), (4e-4, 3e-5, 2), (1e-3, 3e-5, 2),
-                                   (4e-4, 1e-4, 2), (4e-4, 3e-5, 0), (4e-4, 3e-5, 4)] {
-            var c = cfg(n: 384)
-            c.iceFlowK = 3.0; c.iceMeltPerKYear = 0.001; c.iceFirnPerSnowYear = firn
-            c.iceErodeK = ero; c.iceErodeSwathRadius = swath
-            var off = c; off.iceEnabled = false
-            let t = Terrain(config: c, seed: 1337)
-            let ref = Terrain(config: off, seed: 1337)
-            run(t, to: 30_000); run(ref, to: 30_000)
-            let cells = Glacier.glacierCells(t)
-            for w in [4, 6, 10] {
-                let p = Glacier.pairedShape(t, ref, cells: cells, halfWidth: w)
-                print(String(format: "firn %.0e ero %.0e swath %d W %2d → Eis %5d | b %.3f gegen %.3f ohne Eis (n=%d)",
-                             firn, ero, swath, w, cells.count, p.a, p.b, p.count))
-            }
-            print("   " + Glacier.iceStats(t).line)
-        }
-    }
-
     /// **V→U über die ZEIT** auf einem FESTEN Zellensatz (die Zellen, die am Ende
     /// vergletschert sind), im Eis-Arm gegen den eisfreien Referenzarm mit
     /// demselben Seed. Erst die Differenz der beiden Verläufe trennt das Eis von
@@ -304,59 +278,6 @@ final class Glacier: XCTestCase {
             }
             print("   " + Glacier.iceStats(t).line)
         }
-    }
-
-    /// V→U in der PRODUKTION (Issue #174, Nachkalibrierung der Firn-Grenze,
-    /// `docs/glacier-measurements.md` §L): `SimConfig.production` mit dem Einlauf
-    /// der Brücke, Eis-Arm gegen eisfreien Arm mit demselben Seed, gepaart auf
-    /// den am Ende vergletscherten Zellen. Der Pflichtwächter
-    /// (`testGlaciatedValleysWidenTowardsU`) läuft auf der gepinnten alten Welt;
-    /// diese Messung zeigt, dass die Produktions-Welt dieselbe Richtung geht.
-    /// Produktionszellen sind kleiner (0,156 statt 0,34 Welteinheiten), deshalb
-    /// mehrere Halbbreiten.
-    ///
-    ///     RS_MEASURE=1 RS_SEEDS=1337,20 RS_YEARS=10000,20000,30000 \
-    ///         swift test … --filter testGlacierProductionValleyDiagnostic
-    func testGlacierProductionValleyDiagnostic() throws {
-        try skipUnlessMeasuring()
-        let env = ProcessInfo.processInfo.environment
-        let seeds = (env["RS_SEEDS"] ?? "1337,20").split(separator: ",").compactMap { UInt32($0) }
-        let checkpoints = (env["RS_YEARS"] ?? "10000,20000,30000").split(separator: ",").compactMap { Double($0) }
-        let variants = (env["RS_VARIANTS"] ?? "base").split(separator: ";").map(String.init)
-        let dt = Double(env["RS_DT"] ?? "") ?? 100
-        for seed in seeds { for v in variants {
-            let c = Glacier.variant(v, of: SimConfig.production)
-            var off = c; off.iceEnabled = false
-            let ice = Terrain(config: c, seed: seed, settleYears: SimConfig.productionSettleYears)
-            let ref = Terrain(config: off, seed: seed, settleYears: SimConfig.productionSettleYears)
-            for target in checkpoints {
-                for t in [ice, ref] { while t.years < target - 1e-6 { t.step(dtYears: min(dt, target - t.years)) } }
-                let cells = Glacier.glacierCells(ice)
-                var row = String(format: "VUP s%d %@ %.0fk | Eiszellen %d", seed, v, target / 1000, cells.count)
-                for w in [6, 10, 14] {
-                    let p = Glacier.pairedShape(ice, ref, cells: cells, halfWidth: w)
-                    row += String(format: " | W%d b %.3f / %.3f Δ %+.3f n %d", w, p.a, p.b, p.a - p.b, p.count)
-                }
-                print(row); flushStdout()
-                // Aufteilung der vergletscherten Zellen (Issue #174, §M): unter der
-                // Firn-Grenze (Zungen, Talgletscher), darüber (Kare, Nährgebiet)
-                // und nach Eisdicke — wo das V→U-Signal sitzt.
-                let firn = Glacier.firnLine(c)
-                let classes: [(String, (Int) -> Bool)] = [
-                    ("unter Firn", { ice.h[$0] < firn }),
-                    ("über Firn", { ice.h[$0] >= firn }),
-                    ("Eis > 0,05", { ice.ice[$0] > 0.05 }),
-                    ("Eis ≤ 0,05", { ice.ice[$0] <= 0.05 }),
-                ]
-                var split = String(format: "VUS s%d %@ %.0fk", seed, v, target / 1000)
-                for (name, pred) in classes {
-                    let sub = cells.filter(pred)
-                    let p = Glacier.pairedShape(ice, ref, cells: sub, halfWidth: 10)
-                    split += String(format: " | %@ W10 Δ %+.3f n %d (%d Zellen)", name, p.a - p.b, p.count, sub.count)
-                }
-                print(split); flushStdout()
-            }
-        } }
     }
 
     /// **Wächter: die Talgletscher der PRODUKTION schleifen einen Trog** (Issue #174,
@@ -1017,136 +938,6 @@ final class Glacier: XCTestCase {
     static func spread(_ v: [Double]) -> Double {
         let lo = v.min()!, hi = v.max()!
         return (hi - lo) / max(abs(lo), abs(hi), 1e-12)
-    }
-
-    /// Schrittpaar-Messung: aus EINEM Zustand 1000 Jahre als 1 × 1000,
-    /// 10 × 100 und 64 × 15,625 (Zeitraffer-Takt) — für die Wahl des Aufbaus
-    /// von `testIceIsFramerateIndependent` (`docs/glacier-measurements.md` §L).
-    ///
-    ///     RS_MEASURE=1 RS_GRID=256 RS_SEED=1337,42,20 RS_START=5000 swift test …
-    ///         --filter testIceStepPairDiagnostic
-    ///
-    /// `RS_GRID=prod` misst auf `SimConfig.production` mit Einlauf,
-    /// `RS_VARIANTS="base;hill=0;uplift=0"` wiederholt die Arme mit Ablationen
-    /// (nur die drei Arme, der Vorlauf bleibt Produktion).
-    func testIceStepPairDiagnostic() throws {
-        try skipUnlessMeasuring()
-        let env = ProcessInfo.processInfo.environment
-        let seeds = env["RS_SEED"].map { $0.split(separator: ",").compactMap { UInt32($0) } }
-            ?? [1337, 42, 20]
-        let starts = env["RS_START"].map { $0.split(separator: ",").compactMap { Double($0) } }
-            ?? [5_000]
-        let grid = env["RS_GRID"] ?? "256"
-        let variants = (env["RS_VARIANTS"] ?? "base").split(separator: ";").map(String.init)
-        for seed in seeds {
-            let src: Terrain
-            if grid == "prod" {
-                src = Terrain(config: .production, seed: seed, settleYears: SimConfig.productionSettleYears)
-            } else {
-                src = Terrain(config: cfg(n: Int(grid) ?? 256), seed: seed)
-            }
-            for start in starts {
-                run(src, to: start)
-                let state = src.state
-                for variant in variants {
-                    let c = Glacier.variant(variant, of: src.cfg)
-                    let arms = [1000.0, 100.0, 15.625].map {
-                        Glacier.iceArm(from: state, config: c, dt: $0, span: 1000)
-                    }
-                    for a in arms {
-                        print(String(format: "[EIS-PAAR] n %@ s%d J%.0f %@ dt %7.3f | Eis %.4f | Zellen %d | Absenkung %.6f",
-                                     grid, seed, start, variant, a.dt, a.mass, a.cells, a.lowering))
-                    }
-                    print(String(format: "[EIS-PAAR] n %@ s%d J%.0f %@ Spanne Masse %.2f %% Zellen %.2f %% Absenkung %.2f %%",
-                                 grid, seed, start, variant, 100 * Glacier.spread(arms.map(\.mass)),
-                                 100 * Glacier.spread(arms.map { Double($0.cells) }),
-                                 100 * Glacier.spread(arms.map(\.lowering))))
-                }
-            }
-        }
-    }
-
-    /// Config-Variante für die Ablationen der Schrittpaar-Messung:
-    /// `hill=0,hyd=0` usw., `base` ist die unveränderte Config.
-    static func variant(_ spec: String, of base: SimConfig) -> SimConfig {
-        var c = base
-        for kv in spec.split(separator: ",") {
-            let p = kv.split(separator: "=")
-            guard p.count == 2, let v = Double(p[1]) else { continue }
-            switch p[0] {
-            case "hill": c.hillDiffusion = v
-            case "hyd": c.hydraulicPerYear = v
-            case "outlet": c.outletErode = v
-            case "wave": c.waveRelax = v
-            case "pond": c.puddleFillYears = v
-            case "erode": c.iceErodeK = v
-            case "moraine": c.iceMoraineK = v
-            case "firn": c.iceFirnPerSnowYear = v
-            case "turn": c.iceTurnoverYears = v
-            case "melt": c.iceMeltPerKYear = v
-            case "flow": c.iceFlowK = v
-            case "temp": c.climateSeaLevelTemp = v
-            case "ifirn": c.iceFirnTemp = v
-            case "lapse": c.climateLapseRate = v
-            case "ice": c.iceEnabled = v != 0
-            case "avlo": c.iceAvalancheSlopeLo = v
-            case "avhi": c.iceAvalancheSlopeHi = v
-            case "avrun": c.iceAvalancheMaxRun = Int(v)
-            case "avreach": c.iceAvalancheReach = Int(v)
-            case "swath": c.iceErodeSwathRadius = Int(v)
-            case "mexp": c.iceErodeFluxExp = v
-            case "uplift":
-                c.upliftDecayStartPer100y = v; c.upliftDecayFloorPer100y = v; c.reliefServoPer100y = v
-            default: break
-            }
-        }
-        return c
-    }
-
-    /// Eismasse und -fläche in der PRODUKTION (`SimConfig.production` mit dem
-    /// Einlauf der Brücke) über lange Läufe in verschiedenen Schrittweiten —
-    /// die Tabelle in `docs/glacier-measurements.md` §L.
-    ///
-    ///     RS_MEASURE=1 RS_SEED=1337 RS_DTS=15,100,1000 RS_YEARS=20000,100000 \
-    ///         swift test -c release --package-path SimCore \
-    ///         --filter testIceDtSweepDiagnostic
-    ///
-    /// Die Läufe sind unabhängig und lassen sich je Seed/dt parallel starten.
-    func testIceDtSweepDiagnostic() throws {
-        try skipUnlessMeasuring()
-        let env = ProcessInfo.processInfo.environment
-        let seeds = env["RS_SEED"].map { $0.split(separator: ",").compactMap { UInt32($0) } }
-            ?? [1337, 42, 20]
-        let dts = env["RS_DTS"].map { $0.split(separator: ",").compactMap { Double($0) } }
-            ?? [15, 100, 1000]
-        let checkpoints = env["RS_YEARS"].map { $0.split(separator: ",").compactMap { Double($0) } }
-            ?? [20_000, 100_000]
-        var rows: [String] = []
-        for seed in seeds {
-            for dt in dts {
-                let started = Date()
-                let vc = Glacier.variant(env["RS_VARIANT"] ?? "base", of: SimConfig.production)
-                let t = Terrain(config: vc, seed: seed, settleYears: SimConfig.productionSettleYears)
-                let firn = Glacier.firnLine(vc)
-                for target in checkpoints {
-                    while t.years < target - 1e-6 { t.step(dtYears: min(dt, target - t.years)) }
-                    let s = Glacier.iceStats(t)
-                    var mass = 0.0
-                    for k in 0..<t.cfg.count { mass += t.ice[k] }
-                    let over = t.h.filter { $0 > firn }.count
-                    let row = String(format: "| %d | %.0f | %.0f | %.2f | %d | %.4f | %.4f | %d | %.0f s |",
-                                     seed, dt, t.years, mass, s.glacier, s.maxThick, s.maxH, over,
-                                     Date().timeIntervalSince(started))
-                    print("[EIS-DT] " + row)
-                    rows.append(row)
-                }
-            }
-        }
-        print("\n=== EIS-DT ===")
-        print("| Seed | dt | Jahr | Eismasse | Eiszellen | max. Dicke | maxH | Zellen über Firn | Zeit |")
-        print("| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
-        rows.forEach { print($0) }
-        print("=== ENDE EIS-DT ===\n")
     }
 
     /// `dt = 0` (Sculpt-Pfad) darf die Eisbilanz nicht um ein ULP verschieben —

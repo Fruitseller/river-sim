@@ -9,6 +9,12 @@ Alle Läufe mit Seed 1337, Produktionspfad (`hydraulicEnabled`), `dt = 500` Jahr
 sofern nicht anders vermerkt. Die Wächter, die diese Zahlen erzeugen bzw. pinnen,
 stehen in `SimCore/Tests/SimCoreTests/Glacier.swift`.
 
+Beantwortet und nicht mehr im Testziel: `testIceStepPairDiagnostic`,
+`testIceDtSweepDiagnostic`, `testGlacierProductionValleyDiagnostic` und die Ablationen
+über `RS_VARIANTS` (`git show 9b200936:SimCore/Tests/SimCoreTests/Glacier.swift`),
+`testGlacierCrestShapeDiagnostic` und `testCrestProfileDiagnostic` (`GlacierCrestShape.swift`
+ebenda).
+
 **Wo das Eis überhaupt entstehen kann.** Die Firn-Grenze ist die 0-°C-Isotherme
 aus der Klima-Kalibrierung von #33 und liegt fix bei
 
