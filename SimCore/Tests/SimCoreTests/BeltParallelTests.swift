@@ -357,6 +357,30 @@ final class BeltParallelTests: XCTestCase {
         }
     }
 
+    /// Zustand von `t` ohne Läufe und Altarme auf der Höhe `elevation(i, j)`,
+    /// quer dazu leicht gewellt.
+    private func groundState(_ t: Terrain, elevation: (Int, Int) -> Double) -> TerrainState {
+        var s = t.state
+        let n = t.cfg.n
+        for j in 0..<n {
+            let ripple = sin(Double(j) * 0.08) * 0.0005
+            for i in 0..<n {
+                let k = j * n + i
+                let elev = elevation(i, j) + ripple
+                s.rock[k] = elev - 0.05
+                s.sed[k] = 0.05
+                s.h[k] = elev
+                s.hf[k] = elev
+                s.veg[k] = 0.8
+                s.isChannel[k] = false
+                s.barAge[k] = -1
+            }
+        }
+        s.oxbows = []
+        s.oxbowAge = []
+        return s
+    }
+
     /// Regressionstest für den Vertrag von `BeltRWFootprint`: führt den echten
     /// parallelen Arbeiter-Pfad (`runBeltParallelWorkForTests` → `executeBeltRun`
     /// → `beltMigrationPlan`/`migrateBeltChannel`/`beltStampChannel`/`plugOxbow`)
@@ -369,23 +393,7 @@ final class BeltParallelTests: XCTestCase {
         let t = Terrain(config: cfg, seed: 1337)
         // Sanfte Ebene oberhalb des Meeresspiegels, damit der mobile Abschnitt
         // voll wandert, Talwand-Abfragen bei 3,5·b auslöst und seitlich stempelt.
-        var baseSnap = t.state
-        for j in 0..<nn {
-            let ripple = sin(Double(j) * 0.08) * 0.0005
-            for i in 0..<nn {
-                let k = j * nn + i
-                let elev = cfg.sea + 0.35 - Double(i) * 1e-5 + ripple
-                baseSnap.rock[k] = elev - 0.05
-                baseSnap.sed[k] = 0.05
-                baseSnap.h[k] = elev
-                baseSnap.hf[k] = elev
-                baseSnap.veg[k] = 0.8
-                baseSnap.isChannel[k] = false
-                baseSnap.barAge[k] = -1
-            }
-        }
-        baseSnap.oxbows = []
-        baseSnap.oxbowAge = []
+        let baseSnap = groundState(t) { i, _ in cfg.sea + 0.35 - Double(i) * 1e-5 }
 
         func verifyChannel(_ initial: RiverChannel, dt: Double, expectOxbow: Bool,
                            expectStaticCutoff: Bool = false) throws {
@@ -476,26 +484,12 @@ final class BeltParallelTests: XCTestCase {
         // Steiler Oberhang (i + j < 320 → mob == 0 → Linien-Carve in part 0/2)
         // geht stetig in eine flache Aue über (i + j >= 320 → mob > 0 →
         // Querprofil + Gleithang + inBelt + Tropfen-Sperre in part 0/1).
-        var baseSnap = t.state
-        for j in 0..<nn {
-            let ripple = sin(Double(j) * 0.08) * 0.0005
-            for i in 0..<nn {
-                let k = j * nn + i
-                let diag = i + j
-                let steepDrop = Double(max(0, 320 - diag)) * 0.02
-                let flatDrop = Double(max(0, diag - 320)) * 1e-5
-                let elev = cfg.sea + 0.35 + steepDrop - flatDrop + ripple
-                baseSnap.rock[k] = elev - 0.05
-                baseSnap.sed[k] = 0.05
-                baseSnap.h[k] = elev
-                baseSnap.hf[k] = elev
-                baseSnap.veg[k] = 0.8
-                baseSnap.isChannel[k] = false
-                baseSnap.barAge[k] = -1
-            }
+        let baseSnap = groundState(t) { i, j in
+            let diag = i + j
+            let steepDrop = Double(max(0, 320 - diag)) * 0.02
+            let flatDrop = Double(max(0, diag - 320)) * 1e-5
+            return cfg.sea + 0.35 + steepDrop - flatDrop
         }
-        baseSnap.oxbows = []
-        baseSnap.oxbowAge = []
 
         let channel = mixedDiagonalLine()
         let cases: [(part: Int, lockHere: Bool, expectInBelt: Bool, expectLock: Bool)] = [
