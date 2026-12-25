@@ -29,11 +29,15 @@ fn rig(name: &str, sets: &[&str]) -> Option<Rig> {
         eprintln!("übersprungen: RR_GPU_TESTS=1 setzen, um GPU-Tests zu fahren");
         return None;
     }
+    Some(small_rig(synth(name), sets))
+}
+
+fn synth(name: &str) -> scene::Scene {
     let dir = std::env::temp_dir().join(format!("rr-gpu-test-{name}-{}", std::process::id()));
     scene::synth::write(&dir, 64).unwrap();
     let scene = scene::Scene::load(&dir).unwrap();
     let _ = std::fs::remove_dir_all(&dir);
-    Some(small_rig(scene, sets))
+    scene
 }
 
 /// `name=wert` oder `mood=name`.
@@ -751,6 +755,43 @@ fn plants_that_stay_end_the_glide_at_their_size() {
     assert!(other == 0, "{other} von {} Pflanzen springen nach dem Übergang", rest.len());
 }
 
+/// Ist das Bild beim Tausch schon Jahre weiter als der vorige Stand, gehört dessen Verschiebung zum alten Boden. Auf dem
+/// Weg eines wandernden Laufs, wo der noch steht, beleuchtet ihn im Tausch-Bild auch ihre Neigung, wie davor.
+#[test]
+fn old_ground_keeps_the_light_of_its_lift_at_the_swap() {
+    let sets = ["vegetation=0", "clouds=0", "water=0", "boulders=0", "sun_elevation=20"];
+    let Some(mut t) = rig("weiter", &sets) else { return };
+    let camera = t.camera;
+    let flat = t.frame(&camera);
+    let (n, scale) = (t.r.scene().manifest.world.n, t.r.scene().manifest.world.height_scale);
+    let mut ahead = t.r.scene().buffer("heights").unwrap().f32s().unwrap();
+    for (k, h) in ahead.iter_mut().enumerate() {
+        *h += 0.5 * ((k % n) as f32 * 0.2).sin() * ((k / n) as f32 * 0.2).sin() / scale;
+    }
+    t.r.set_heights(&ahead);
+    t.frame(&camera);
+    let old = t.frame(&camera);
+    let (switches, carry, memory) = (t.r.switches.clone(), Some(t.r.carry()), &mut Default::default());
+    let (dir, format) = (renderer::resources::shaders(), Offscreen::FORMAT);
+    let next = Renderer::following(&t.gpu, synth("weiter"), switches, &dir, format, SIZE, carry, memory);
+    let mut next = next.unwrap();
+    while !next.advance(&t.gpu, &camera, 1e3) {}
+    next.continue_from(&t.r);
+    next.set_heights(&ahead);
+    // Das Ufer kommt nirgends an, auch nicht in der Nähe: Überall steht das alte Land.
+    write_drift(&t.gpu, &next, [half(1.6), 0, half(2.0), 0]);
+    next.settle_at = Some(0.0);
+    t.r = next;
+    let swap = t.frame(&camera);
+    for (name, px) in [("eben", &flat), ("alt", &old), ("tausch", &swap)] {
+        show(&format!("weiter-{name}.png"), px);
+    }
+    let apart = |a: &[u8], b: &[u8]| a.iter().zip(b).map(|(a, b)| a.abs_diff(*b) as f32).sum::<f32>() / a.len() as f32;
+    let (seen, off) = (apart(&flat, &old), apart(&old, &swap));
+    println!("die Verschiebung ändert das Bild um {seen}, der Tausch um {off}");
+    assert!(seen > 1.0 && off < 0.2 * seen, "der Tausch ändert das Bild um {off}, die Verschiebung um {seen}");
+}
+
 /// Zwischen einem wandernden Lauf und einem neuen Bett liegt keine Naht: Sind beide weiter als der
 /// gewöhnliche Gang, ist es auch jeder Ort dazwischen. Sonst stünde dort altes Land als Nadel im Fluss.
 #[test]
@@ -1332,17 +1373,8 @@ fn ground_from_aside_shows_no_texel_without_its_shade() {
     if std::env::var_os("RR_GPU_TESTS").is_none() {
         return;
     }
-    let folder =
-        |name: &str| std::env::temp_dir().join(format!("rr-gpu-test-fensterrand-{name}-{}", std::process::id()));
-    let scene = || {
-        let dir = folder("welt");
-        scene::synth::write(&dir, 64).unwrap();
-        let scene = scene::Scene::load(&dir).unwrap();
-        let _ = std::fs::remove_dir_all(&dir);
-        scene
-    };
     let picture = |raw: &str, shift: u16| {
-        let dir = folder("shader");
+        let dir = std::env::temp_dir().join(format!("rr-gpu-test-fensterrand-shader-{}", std::process::id()));
         copy_dir(&renderer::resources::shaders(), &dir);
         let bake = dir.join("fields/relief/bake.wgsl");
         let mut code = std::fs::read_to_string(&bake).unwrap();
@@ -1356,7 +1388,7 @@ fn ground_from_aside_shows_no_texel_without_its_shade() {
         }
         std::fs::write(&bake, code).unwrap();
         let sets = ["vegetation=0", "clouds=0", "water=0", "relief_res=512"];
-        let mut t = small_rig_from(&dir, device(), scene(), &sets);
+        let mut t = small_rig_from(&dir, device(), synth("fensterrand"), &sets);
         // So nah, dass die feinen Fenster zeichnen, und so weit, dass ihre Ränder im Bild liegen.
         let mut camera = t.camera;
         let world = t.r.scene().manifest.world.clone();
@@ -1368,7 +1400,8 @@ fn ground_from_aside_shows_no_texel_without_its_shade() {
         camera.world_from_camera = view.inverse();
         t.rest(&camera);
         let (switches, carry, memory) = (t.r.switches.clone(), Some(t.r.carry()), &mut Default::default());
-        let next = Renderer::following(&t.gpu, scene(), switches, &dir, Offscreen::FORMAT, SIZE, carry, memory);
+        let (scene, format) = (synth("fensterrand"), Offscreen::FORMAT);
+        let next = Renderer::following(&t.gpu, scene, switches, &dir, format, SIZE, carry, memory);
         let mut next = next.unwrap();
         while !next.advance(&t.gpu, &camera, 1e3) {}
         next.continue_from(&t.r);

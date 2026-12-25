@@ -93,7 +93,8 @@ fn terrain_point(q: vec2<f32>, tilts: bool) -> TerrainPoint {
         lift = vec2<f32>(extra_of(xz, g, t.x, v.x), extra_of(xz, g, t.y, v.y)) + left * (up.x + swap_of(at.xy));
         // Der eigene Boden folgt V nicht: Dessen Gefälle ist hier das einer Mulde, die noch keiner sieht.
         slope *= 1.0 - own_share(g, t.x);
-        marked = marked || g.edge || missing_of(at.xy) != 0.0;
+        // Ebenso das des alten Bodens, wenn das Bild beim Tausch schon weiter war als sein Stand.
+        marked = marked || g.edge || missing_of(at.xy) != 0.0 || abs(up.x + swap_of(at.xy)) > 0.02;
     }
     if (tilts && marked) {
         slope = settle_tilt(xz, g, now_rock.y - old_rock.y, spacing);
