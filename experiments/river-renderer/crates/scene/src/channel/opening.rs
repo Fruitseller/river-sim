@@ -229,14 +229,14 @@ pub struct Opening {
     pub size: usize,
     /// Beginn und Dauer eines neuen oder verlassenen Betts.
     pub beds: Vec<[u16; 2]>,
-    /// Versatz (Welt, xz) eines wandernden Laufs, Ankunft seines vorderen Ufers, an einer weichenden Wand die ihrer Kante
-    /// (`wall.rs`), und Abzug des hinteren. Alles null heißt: Hier geht auch
-    /// kein Bett auf (`TOUCHED`), der Shader liest `beds` dann nicht.
+    /// Versatz (Welt, xz) eines wandernden Laufs, Ankunft seines vorderen Ufers, an einer weichenden Wand die ihrer
+    /// Kante (`wall.rs`), und Abzug des hinteren. Alles null heißt: Hier geht auch kein Bett auf (`TOUCHED`), der
+    /// Shader liest `beds` dann nicht.
     pub drift: Vec<[u16; 4]>,
 }
 
 /// Leer, wenn sich zwischen den gezeigten Läufen `before` (`old`) und `now` weder ein neues Bett öffnet noch ein
-/// Lauf wandert. Wandernde Läufe öffnen kein Bett. `was`: Höhen des vorigen Stands, leer ohne vergangene Zeit.
+/// Lauf wandert. Wandernde Läufe öffnen kein Bett. `was`: s. `wall::field`.
 pub(super) fn field(
     input: &Input,
     was: &[f32],
@@ -937,7 +937,7 @@ mod tests {
         }
     }
 
-    /// Untergräbt ein wandernder Fluss einen Hang, steht jeder Ort davor still, bis die Kante ihn erreicht, und rückt
+    /// Untergräbt ein wandernder Fluss einen Hang, bricht jeder Ort davor erst ab, wenn die Kante ihn erreicht, und rückt
     /// dann mit: Auch das letzte Stück der Wand, wohin das Ufer selbst nie kommt, sinkt nicht an Ort und Stelle.
     #[test]
     fn an_undercut_wall_retreats_as_a_whole() {

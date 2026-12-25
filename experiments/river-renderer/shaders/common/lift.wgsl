@@ -19,8 +19,8 @@
 // von `frame.settle.x`; (0, 1) = im Takt aller, so auch das eine Texel ohne neues Bett.
 @group(1) @binding(15) var opening_field: texture_2d<f32>;
 // Wohin ein Lauf vom vorigen in diesen Stand gewandert ist (scene/src/channel/drift.rs): xy Versatz
-// (Welt, xz), z wann sein vorderes Ufer ankommt (Anteil des Wegs, ab 1 nie), an einer weichenden Wand
-// deren Kante (wall.rs), w wann das hintere abzieht (unter 0: Es war nie hier).
+// (Welt, xz), z wann sein vorderes Ufer ankommt (Anteil des Wegs, ab 1 nicht vor dem Ende), an einer
+// weichenden Wand deren Kante (wall.rs), w wann das hintere abzieht (unter 0: Es war nie hier).
 @group(1) @binding(17) var drift_field: texture_2d<f32>;
 // Welt-Y: x so weit haben Striche den Boden seit der Übernahme dieses Stands bewegt (Betrag), y Striche, die ihm
 // fehlen (samt Vorzeichen).
@@ -102,7 +102,7 @@ struct Glide {
     struck: f32,      // s. `struck_at`
     edge: bool,       // ändert sich die Uhr von hier zum Nachbarn? Dann neigt sich der Boden (`settle_tilt`)
     far: f32,         // dessen ganzer Weg an diesem Ort
-    front: f32,       // Weg seines vorderen Ufers (einer weichenden Wand: ihrer Kante) bis hierher zu Beginn (Welt), 0: Es war schon da
+    front: f32,       // Weg seines vorderen Ufers, an einer weichenden Wand ihrer Kante, bis hierher (Welt), 0: schon da
 }
 
 fn glide_at(xz: vec2<f32>) -> Glide {
