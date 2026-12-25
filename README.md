@@ -42,7 +42,7 @@ kein fertiges Paket.
 | `[` `]` | Pinselradius |
 | Leertaste | Zeitraffer an, aus |
 | `,` `.` | langsamer, schneller: 10, 30 oder 60 Jahre je Sekunde |
-| Rechte Maustaste, Mausrad | drehen und neigen, Abstand |
+| Rechte Maustaste oder Strg+Klick, Mausrad | drehen und neigen, Abstand |
 | `W` `A` `S` `D` | bewegen |
 | `F1` `F2` `F3` | Diorama, Tal, Nah |
 | `F5` `F9` | speichern, laden |

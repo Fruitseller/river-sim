@@ -23,13 +23,13 @@ neue Insel und kein Spielstand.
 | --- | --- |
 | Linke Maustaste | formen, solange gedrückt |
 | `1` bis `6` | Anheben, Absenken, Glätten, Einebnen, Aufrauen, Spitzhacke |
-| Shift | tauscht Anheben und Absenken, die Anzeige wechselt mit |
+| Shift | tauscht Anheben und Absenken, die Anzeige wechselt mit. Im freien Flug nur schnell |
 | `[` `]`, Alt+Mausrad | Radius (oder Regler) |
 | Leertaste | Zeitraffer an, aus |
 | `,` `.` | langsamer, schneller: 10, 30, 60 Jahre je Sekunde |
-| Rechte Maustaste, Mausrad, `+` `-` | drehen und neigen, Abstand |
+| Rechte Maustaste oder Strg+Klick, Mausrad, `+` `-` | drehen und neigen, Abstand |
 | `W` `A` `S` `D` | bewegen |
-| `F1` `F2` `F3` | Diorama, Tal, Nah |
+| `F1` `F2` `F3` | Diorama, Tal, Nah. Beendet wie `F` den laufenden Strich |
 | `F` | freier Flug, dazu `Q` `E` für die Höhe und Shift für schnell |
 | `F5` `F9`, Cmd oder Strg mit `S` und `O` | speichern, laden |
 | `Tab` | zuschauen und wieder eingreifen, siehe unten |
@@ -113,7 +113,8 @@ Loslassen. Ein Zug vom Regler ins Gelände formt also nichts. Läuft ein Strich 
 er dort aus. Ein Klick neben ein offenes Menü schließt es nur. Bei langsamen Bildern baut das
 Fenster die Oberfläche vor jedem Druck ohne Bild fertig. So trifft der Klick, was nach allem davor
 an seinem Ort liegt, und auf freiem Gelände wirkt schon der erste. Zeigt das letzte Bild dort noch
-ein Panel, verfällt er.
+ein Panel, verfällt er. Der Klick, der das Fenster nach vorn holt, bedient die Oberfläche, formt aber
+nicht: Davor stand kein Ring im Bild.
 
 Eine Meldung steht mindestens 4 s, eine lange so lange, wie man zum Lesen braucht (1 s und 15 Zeichen je
 Sekunde). Stimmt sie nicht mehr, geht sie sofort (`About` in `notice.rs`), „angehalten“ etwa mit dem Zeitraffer.
