@@ -1415,6 +1415,8 @@ impl Game {
                     if what == Failed::Save && self.tasks.autosaving() {
                         self.tasks.end_save(false);
                         self.autosave_failed(e);
+                        // Vielleicht wartete ein Tausch darauf, für dessen Welt sich keine eigene Sicherung lohnt.
+                        self.exchange();
                         continue;
                     }
                     let waited = what == Failed::Save && self.tasks.change().is_some();
@@ -2552,6 +2554,26 @@ mod tests {
             reply(&mut game, Packet::Error(Failed::Save, "Platte voll".into()));
             assert_eq!((notice(&game), took()), (says, vec![]), "{state}");
         }
+
+        // Ein Tausch, der nur auf sie wartet, geht auch weiter, wenn sie scheitert. Eine Insel, auf der nur Zeit verging,
+        // bekommt neben einer geformten keine eigene Sicherung.
+        game.tasks.adopt(&[(0, true), (2, true)], false);
+        for fails in [true, false] {
+            build(&mut game, 4);
+            assert_eq!(took(), [Command::Save(b.clone())]);
+            game.act(Action::NewIsland);
+            assert!(sent.lock().unwrap().is_empty(), "wartet nicht auf das Speichern: {fails}");
+            assert_eq!(game.hud().change, Some("Neue Insel entsteht"));
+            let full = Packet::Error(Failed::Save, "Platte voll".into());
+            reply(&mut game, if fails { full } else { Packet::Saved { path: b.clone(), bytes: 1 } });
+            let went = |c: &Command| matches!(c, Command::Generate { .. });
+            assert_eq!(sent.lock().unwrap().iter().filter(|c| went(c)).count(), 1, "{fails}: Der Tausch bleibt hängen");
+            reply(&mut game, Packet::Error(Failed::World, "Keine neue Insel".into()));
+            assert_eq!((game.hud().change, took()), (None, vec![]));
+        }
+        build(&mut game, 5);
+        assert_eq!(took(), [Command::Save(b.clone())]);
+        reply(&mut game, Packet::Error(Failed::Save, "Platte voll".into()));
 
         [&a, &b].iter().for_each(|file| std::fs::write(file, "Welt").unwrap());
         game.finish();

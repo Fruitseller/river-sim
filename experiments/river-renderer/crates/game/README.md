@@ -154,6 +154,9 @@ einen für eine, die wartet. Die Regeln stehen in `tasks.rs`:
 - Mit dem Spielstand und dem davor liegen höchstens sechs Dateien da, rund 650 MB, während des Schreibens eine siebte:
   Die alte Fassung weicht erst, wenn die neue ganz dasteht. Auch der Spielstand davor weicht erst nach dem F5, das ihn
   ersetzt (`saves::settle`).
+- Aufheben heißt nur, dass die Datei einen zweiten Namen bekommt. Wo das nicht geht, etwa auf FAT und exFAT, kopiert das
+  erste `F5` der Sitzung sie ganz, rund 100 MB, und solange steht das Bild. Auf einem langsamen Stick kann das einige
+  Sekunden dauern, gemessen ist es nicht.
 - Beim Beenden schreibt das Spiel, was noch in keiner Datei steht, auch nach „Beenden“ im Dock und beim Abmelden, wo es
   nicht fragt. Ein bestätigtes „Speichern und beenden“, das noch auf das Ende eines Sprungs wartet, holt es nach. Mitten
   in Sprung oder Tausch zählt die Sicherung davor, und nur wenn sie scheiterte, der Stand mitten daraus.

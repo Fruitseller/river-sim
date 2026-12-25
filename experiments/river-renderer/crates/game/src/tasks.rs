@@ -1428,6 +1428,16 @@ mod tests {
             assert!(!t.backing_up(), "die Antwort gehört nicht zum Sprung");
             t.end_save(done);
             assert!(t.left(Way::Last).is_none() && t.backing_up());
+
+            // Eine Insel, auf der nur Zeit verging, bekommt neben einer geformten keine eigene. Dann wartet der Tausch
+            // nur auf diese.
+            let mut t = Tasks::default();
+            t.adopt(&shaped(&[0, 2]), false);
+            t.begin_autosave(Worth::Aged);
+            t.begin_change(load);
+            assert!(!t.worth_keeping(Worth::Aged, false) && t.change_due().is_none());
+            t.end_save(done);
+            assert_eq!(t.change_due(), Some(load), "gleich wie sie ausgeht: {done}");
         }
     }
 
