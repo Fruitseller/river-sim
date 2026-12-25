@@ -156,7 +156,7 @@ fn frame_fields_belong_to_one_state() {
         change(&mut world);
         assert!(read(&world).is_err(), "Frame hat eine Änderung überlebt");
     }
-    // Overlays kommen auch beim zweiten Mal sofort (keine 0,3-s-Drossel).
+    // Nach jeder Änderung liefert der nächste Frame wieder alle Felder.
     world.prepare_frame().unwrap();
     let cells = world.grid_size().pow(2);
     for (name, bytes) in [("water", 4), ("color", 4), ("surface", 4), ("cover", 4), ("flow", 1), ("forest", 1)] {

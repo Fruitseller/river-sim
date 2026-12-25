@@ -6,16 +6,15 @@ import XCTest
 
 /// Wächter für `RenderState` (Issue #93): nach jedem mutierenden Einstieg
 /// liefert der nächste Frame den frischen Stand, und „andere Welt" verwirft
-/// zusätzlich die Vergleichsstände. Dass keine Terrain-Änderung ohne
+/// zusätzlich den Vergleichsstand der Bänder. Dass keine Terrain-Änderung ohne
 /// Invalidierung bleibt, prüft `WorldSessionTests`, ebenso am Quelltext, dass
 /// die Brücke den Zustand nicht selbst hält (`testBridgeTouchesOnlyTheSession`).
 ///
 /// Issue #214: Der Zustand hat nur noch `frame`/`invalidate` als öffentliches
-/// Interface. Diese Wächter fahren genau das — Verhalten der Reihenfolge und
-/// der Drosseln über `frame()`, Band-Mechanik (Delta, Snapshot, Rebuild-
-/// Sentinel) direkt am `RiverRibbonRenderer`. Interne Zwischenergebnisse
-/// (Band-Mesh nach dem Frame) werden mit `@testable` nur BEOBACHTET, nie
-/// gefahren: angetrieben wird ausschließlich über `frame()`/`invalidate()`.
+/// Interface. Diese Wächter fahren genau das: die Reihenfolge über `frame()`,
+/// die Band-Mechanik (Delta, Snapshot, Rebuild-Sentinel) direkt am
+/// `RiverRibbonRenderer`. Interne Zwischenergebnisse (die Bänder nach dem
+/// Frame) werden mit `@testable` nur BEOBACHTET, nie gefahren.
 final class RenderStateTests: XCTestCase {
 
     // MARK: - Verhalten: der eine Invalidierungs-Einstieg
@@ -146,8 +145,8 @@ final class RenderStateTests: XCTestCase {
     }
 
     /// `.replaced` ist der aufgelöste Unterschied zwischen Neu-Generieren
-    /// und Laden: dieselbe Welt behält ihre Vergleichsstände, eine ANDERE Welt
-    /// verwirft sie. Über den Frame sichtbar: „nicht neu gebaut" heißt, der
+    /// und Laden: dieselbe Welt behält ihren Vergleichsstand, eine ANDERE Welt
+    /// verwirft ihn. Über den Frame sichtbar: „nicht neu gebaut" heißt, der
     /// Vergleichsstand meldet keine Bewegung, „neu gebaut", er ist gefallen.
     func testWorldReplacedDropsTheRibbonSnapshot() {
         let terrain = Terrain(config: renderConfig(), seed: 1337)

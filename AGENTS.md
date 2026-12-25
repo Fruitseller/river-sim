@@ -245,15 +245,16 @@ von `BrushTool` ein Vertrag mit den `Tool`-Typen in `crates/simbridge` und `crat
 | Feld | Quelle |
 | --- | --- |
 | `heights`, `filled`, `bands` | direkt aus der Welt; `filled` ist der ratenbegrenzte Seespiegel (`waterLevel`), nicht `hf` |
-| `water` | `WaterFieldRenderer`: Flüsse und Seen als Raster, zeitlich geglättet |
+| `water` | `WaterFieldRenderer`: Flüsse und Seen als Raster, unter den Bändern nur ein Saum |
 | `color`, `surface`, `cover` | `TerrainColorRenderer` in einem Pass, mit `CoastMaterial` (Strand, Felsküste), `BarMaterial` (Bänke, Altarme), `WetMeadow` (nasse Wiese statt kleiner Tümpel) |
 | `flow` | `WaterFieldRenderer.flowDetailField` |
 | `protect` | `WaterProtectMask`: Wasserfeld, Band-Deckung und Saum |
 | `forest` | `ForestCanopyMask`: weicht Wasser sofort, wächst über Sim-Jahre nach |
 | `plume` | `SedimentPlume`: Trübung vor großen Mündungen |
 
-`water`, `protect` und `forest` hängen auch an früheren Frames derselben Sitzung. Zwei Welten mit
-gleichem Fingerabdruck können dort verschieden sein.
+`water`, `protect` und `forest` hängen auch an früheren Frames derselben Sitzung: Der Wald wächst nach,
+und die Flussbänder entstehen erst neu, wenn sich ein Lauf merklich bewegt hat. Zwei Welten mit gleichem
+Fingerabdruck können dort verschieden sein.
 
 **Band-Deckung.** Vom `RiverRibbonRenderer` zählt, welche Zellen ein Flussband deckt
 (`bandChannelFlags`, `bandCoverage`, `bandOwner`, `bandVisibleCoverage`): Dort nimmt sich das

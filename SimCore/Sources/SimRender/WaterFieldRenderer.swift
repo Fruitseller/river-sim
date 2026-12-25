@@ -544,12 +544,11 @@ final class WaterFieldRenderer {
 
         // KORRIDOR unter den Bändern (Issue #31): das Wasser der Mäander und
         // Altarme tragen die Bänder, dieses Feld stempelt dort nur SAUM-
-        // Intensität: unter der Wasser-Schwelle (`riverMaskLo`, derselbe Wert ist
-        // unten die Kohärenz-Schwelle der Komponenten-Maske), über der
-        // Ufer-Schwelle (`shoreLo`). Beide Schwellen und der Saum stehen zusammen
-        // in `WaterRender`, damit man sie nicht einzeln verschieben kann. Das Band
-        // liegt so in einem weichen Nass-Saum statt an einer harten Kante (die
-        // dokumentierte Rückbau-Ursache von f3556c8).
+        // Intensität, unter der Wasser-Schwelle (`riverMaskLo`, derselbe Wert ist
+        // unten die Kohärenz-Schwelle der Komponenten-Maske). Schwelle und Saum
+        // stehen zusammen in `WaterRender`, damit man sie nicht einzeln verschieben
+        // kann. Das Band liegt so in einem weichen Nass-Saum statt an einer harten
+        // Kante (die dokumentierte Rückbau-Ursache von f3556c8).
         let haloIntensity = WaterRender.ribbonHaloIntensity
         mdx.withUnsafeMutableBufferPointer { $0.baseAddress!.update(repeating: 0, count: cnt) }
         mdz.withUnsafeMutableBufferPointer { $0.baseAddress!.update(repeating: 0, count: cnt) }

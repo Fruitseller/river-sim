@@ -132,7 +132,8 @@ int32_t rsb_fingerprint(const RSBWorld *world, uint64_t *out);
  * rsb_recompute_flow, sonst ist der Abfluss alt. Mehrfach rufen kostet nichts.
  *
  * water, protect und forest hängen auch an früheren Frames DESSELBEN Handles:
- * Wald wächst über Jahre nach, das Wasser klingt über Frames ab. Dieselbe Welt
+ * Wald wächst über Jahre nach, und die Flussbänder, denen Wasser und Schutzmaske
+ * folgen, entstehen erst neu, wenn sich ein Lauf merklich bewegt hat. Dieselbe Welt
  * kann dort also anders aussehen, je nachdem, wie oft vorher ein Frame entstand.
  * generate, load und jeder Pinselhieb beginnen das Wald-Gedächtnis neu. */
 int32_t rsb_prepare_frame(RSBWorld *world);

@@ -221,8 +221,7 @@ func agedWorld(_ config: SimConfig, years: Double, seed: UInt32 = 1337) -> Terra
 /// Band-Bau am eigenen Renderer (Issue #214): die Wächter reiten nicht mehr auf
 /// den Einzelschritten von `RenderState`, sondern bauen die Bänder direkt am
 /// `RiverRibbonRenderer` — derselbe Bau, den `RenderState.frame` fährt.
-/// Reihenfolge und Drosseln prüft der Frame; die Band-Mechanik prüft der
-/// Renderer.
+/// Die Reihenfolge prüft der Frame, die Band-Mechanik der Renderer.
 @discardableResult
 func builtRibbons(_ terrain: Terrain) -> RiverRibbonRenderer {
     let ribbons = RiverRibbonRenderer()

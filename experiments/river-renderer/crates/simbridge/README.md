@@ -47,10 +47,11 @@ abgeschaltetem Feature leer mitgebaut würde.
   `forest`, `plume`) rechnet erst `prepare_frame`; jede Änderung der Welt verwirft sie. So
   stammen beide Sorten immer aus einem Stand.
 - **Drei Frame-Felder haben ein Gedächtnis.** `water`, `protect` und `forest` hängen auch an
-  früheren Frames desselben Handles, mit Absicht: Wald wächst über Jahre nach (Issue #167),
-  das Wasserfeld ist zeitlich geglättet. Zwei Handles mit gleichem Fingerabdruck können dort
-  verschieden sein, ebenso eine Welt vor dem Speichern und nach dem Laden. Alle anderen
-  Felder kommen nur aus dem Weltstand
+  früheren Frames desselben Handles, mit Absicht: Wald wächst über Jahre nach (Issue #167).
+  Wasserfeld und Schutzmaske folgen den Flussbändern, und die entstehen erst neu, wenn sich
+  ein Lauf merklich bewegt hat; neue Arme wachsen ein, verlassene versiegen. Zwei Handles mit
+  gleichem Fingerabdruck können dort verschieden sein, ebenso eine Welt vor dem Speichern und
+  nach dem Laden. Alle anderen Felder kommen nur aus dem Weltstand
   (`tests/check_state.rs`: `only_water_protect_and_forest_remember_earlier_frames`).
 - **Grenzen.** Ein Schritt rechnet höchstens 100.000 Jahre. Laden lehnt Dateien mit
   unmöglichen Werten ab, statt dass die Simulation später den Prozess beendet.

@@ -111,8 +111,8 @@ fn flow_updates_inside_a_stroke_leave_height_and_water() {
 }
 
 /// Drei Frame-Felder erinnern sich an frühere Frames, mit Absicht (Waldmaske: Issue
-/// #167, Wasserfeld: zeitliche Glättung). Alle anderen kommen nur aus dem Weltstand,
-/// und die Welt selbst merkt vom Zeichnen nichts.
+/// #167, Wasserfeld und Schutzmaske: Stand der Flussbänder). Alle anderen kommen nur aus
+/// dem Weltstand, und die Welt selbst merkt vom Zeichnen nichts.
 #[test]
 fn only_water_protect_and_forest_remember_earlier_frames() {
     let (mut often, mut once) = (world(), world());
