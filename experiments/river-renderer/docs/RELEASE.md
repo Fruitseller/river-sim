@@ -144,7 +144,7 @@ Release-Lauf am Bundle (Rauchtest Vorführung).
 Der Cache liegt damit je Nutzer und nicht mehr je Checkout: Zwei Checkouts mit
 verschiedenen Quellen von `flora` oder `lithos` rechnen ihn sich gegenseitig neu.
 Wer das vermeiden will, setzt `RR_CACHE=target/cache`. `rr` und die Renderer-Tests
-suchen wie das Spiel. `rc`, die Vorschauen und die übrigen Tests lesen aus dem Quellbaum.
+suchen wie das Spiel. `rc` und die übrigen Tests lesen aus dem Quellbaum.
 
 ## Swift-Brücke
 

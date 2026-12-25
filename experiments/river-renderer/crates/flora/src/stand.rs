@@ -7,11 +7,10 @@
 //! Kappe. Dazwischen schließt ein Sockel den Blick auf den Boden.
 
 use crate::plan::{mix, smooth};
-use crate::rng::Rng;
 use crate::{
-    CrownHull, LIBRARY_VARIANTS, Mesh, Species, Sphere, Tree, Vertex, bounds, calibrate, hull, library, library_index,
-    measure, on_all_cores,
+    CrownHull, LIBRARY_VARIANTS, Mesh, Species, Sphere, Tree, Vertex, calibrate, hull, library, library_index, measure,
 };
+use bake::{Rng, bounds, on_all_cores};
 use glam::{Quat, Vec3};
 use std::f32::consts::TAU;
 
@@ -187,11 +186,10 @@ fn stand(trees: &[Tree], kind: StandKind, variant: usize, seed: u64) -> Stand {
         shade(&mut whole.vertices[first as usize..], k, &crowns);
     }
     plinth(&mut whole, &crowns, edge, 8);
-    let frame = bounds(&[&whole]);
+    let frame = bounds([&whole]);
     let target = measure::look(&whole, frame.center.into(), frame.radius);
     let lods: Vec<Mesh> =
         (0..STAND_LODS).map(|lod| calibrate(|scale| body(&crowns, edge, lod, scale), &target, &frame)).collect();
-    let all: Vec<&Mesh> = lods.iter().collect();
     let cover: f32 = crowns
         .iter()
         .map(|c| {
@@ -205,7 +203,7 @@ fn stand(trees: &[Tree], kind: StandKind, variant: usize, seed: u64) -> Stand {
         variant,
         seed,
         crown: hull(&lods, |_| false, cover),
-        bounds: bounds(&all),
+        bounds: bounds(&lods),
         albedo: target.albedo.into(),
         lods,
     }

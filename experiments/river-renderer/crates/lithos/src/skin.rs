@@ -4,7 +4,7 @@
 //! 30 Dreiecken trägt damit die Normalen und die Verschattung des feinen
 //! Körpers.
 
-use crate::rng::{noise, smooth, sphere};
+use crate::noise::{noise, smooth, sphere};
 use crate::{Mesh, Surface, Vertex};
 use glam::Vec3;
 
@@ -28,8 +28,8 @@ impl Shape for crate::solid::Solid {
         self.gradient(p, eps)
     }
     fn surface(&self, p: Vec3) -> (Surface, Vec3, u32) {
-        let s = self.body.sample(self.to_material(p));
-        (s.face, s.tone, self.body.seed)
+        let (face, tone) = self.body.sample(self.to_material(p));
+        (face, tone, self.body.seed)
     }
 }
 
@@ -52,8 +52,7 @@ pub(crate) fn dress(points: &[Vec3], tris: &[[u32; 3]], shape: &impl Shape) -> M
         let base = p.iter().all(|p| p.y == 0.0);
         let eps = (0.22 * area.sqrt()).clamp(0.003, 0.06);
         let face = if base { Surface::Underside } else { shape.surface(project(shape, center, 0.12)).0 };
-        let face =
-            if flat.y < -0.45 && !matches!(face, Surface::Wood | Surface::Soil) { Surface::Underside } else { face };
+        let face = if flat.y < -0.45 && face != Surface::Soil { Surface::Underside } else { face };
         for k in 0..3 {
             let normal = if base {
                 Vec3::NEG_Y
@@ -135,7 +134,7 @@ fn vertex(shape: &impl Shape, position: Vec3, normal: Vec3, face: Surface) -> Ve
         Surface::Weathered => Vec3::new(0.97, 0.95, 0.92),
         Surface::Bedding => Vec3::new(1.03, 1.01, 0.97),
         Surface::Underside => Vec3::new(0.82, 0.79, 0.75),
-        Surface::Wood | Surface::Soil => Vec3::ONE,
+        Surface::Soil => Vec3::ONE,
     };
     let rub = 1.0 + 0.36 * (edge - 0.5).max(0.0) - 0.80 * (0.5 - edge).max(0.0);
     let tint = Vec3::new(1.0 + 0.035 * warm, 1.0, 1.0 - 0.045 * warm);

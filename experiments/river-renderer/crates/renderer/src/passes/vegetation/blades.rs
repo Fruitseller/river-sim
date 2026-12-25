@@ -18,7 +18,6 @@
 
 use std::f32::consts::TAU;
 
-use flora::GroundKind;
 use glam::Vec3;
 
 /// Halbe Breite bei `ao` = 1, Gegenstück `BLADE_WIDEST` in `tree.wgsl`.
@@ -29,6 +28,8 @@ struct Sward {
     /// Halme fein und grob.
     blades: [usize; 2],
     height: f32,
+    /// Höhe, nach der sich der Ausschlag im Wind richtet.
+    sway: f32,
     /// Radius des Horsts am Boden. Breiter als der halbe Ringabstand: die Horste greifen ineinander.
     radius: f32,
     /// Halbe Breite der Halme.
@@ -38,26 +39,21 @@ struct Sward {
     straw: f32,
 }
 
-fn sward(kind: GroundKind) -> Option<Sward> {
-    Some(match kind {
-        GroundKind::GrassShort => {
-            Sward { blades: [40, 16], height: 0.058, radius: 0.052, width: 0.0016, ears: 0.0, straw: 0.35 }
-        }
-        GroundKind::GrassLong => {
-            Sward { blades: [42, 16], height: 0.128, radius: 0.054, width: 0.0021, ears: 0.03, straw: 0.40 }
-        }
-        GroundKind::GrassDry => {
-            Sward { blades: [38, 15], height: 0.112, radius: 0.052, width: 0.0018, ears: 0.10, straw: 0.70 }
-        }
-        _ => return None,
-    })
-}
+/// Namen der Grasarten in WGSL (`GK_<NAME>`): kurz und dicht, hoch, trocken mit Ähren.
+/// Ihre Nummern stehen vor denen von `flora::GroundKind`.
+pub const GRASSES: [&str; 3] = ["GRASSSHORT", "GRASSLONG", "GRASSDRY"];
+const SWARDS: [Sward; GRASSES.len()] = [
+    Sward { blades: [40, 16], height: 0.058, sway: 0.020, radius: 0.052, width: 0.0016, ears: 0.0, straw: 0.35 },
+    Sward { blades: [42, 16], height: 0.128, sway: 0.045, radius: 0.054, width: 0.0021, ears: 0.03, straw: 0.40 },
+    Sward { blades: [38, 15], height: 0.112, sway: 0.045, radius: 0.052, width: 0.0018, ears: 0.10, straw: 0.70 },
+];
 
 pub struct Blades {
     /// Fein und grob.
     pub lods: [flora::Mesh; 2],
     pub top: f32,
     pub radius: f32,
+    pub sway: f32,
 }
 
 struct Rng(u32);
@@ -74,11 +70,11 @@ impl Rng {
     }
 }
 
-/// Halme einer Grasart, `None` für alles, was kein Gras ist.
-pub fn blades(kind: GroundKind, variant: usize) -> Option<Blades> {
-    let s = sward(kind)?;
+/// Halme der Grasart `kind` (Platz in `GRASSES`).
+pub fn blades(kind: usize, variant: usize) -> Blades {
+    let s = &SWARDS[kind];
     let lods = [0, 1].map(|lod| {
-        let mut rng = Rng(0x51ab_3c07 ^ (kind as usize * 131 + variant * 17) as u32);
+        let mut rng = Rng(0x51ab_3c07 ^ (kind * 131 + variant * 17) as u32);
         let mut m = flora::Mesh::default();
         let n = s.blades[lod];
         // Gleiche Fläche in beiden Stufen, aber höchstens gut doppelt so breit.
@@ -126,7 +122,7 @@ pub fn blades(kind: GroundKind, variant: usize) -> Option<Blades> {
         }
         m
     });
-    Some(Blades { lods, top: s.height * 1.15, radius: s.radius + 0.4 * s.height })
+    Blades { lods, top: s.height * 1.15, radius: s.radius + 0.4 * s.height, sway: s.sway }
 }
 
 #[cfg(test)]
@@ -135,14 +131,13 @@ mod tests {
 
     #[test]
     fn blades_are_loose_elements_rooted_in_the_ground() {
-        for kind in [GroundKind::GrassShort, GroundKind::GrassLong, GroundKind::GrassDry] {
-            let b = blades(kind, 1).expect("Gras");
+        for kind in 0..GRASSES.len() {
+            let b = blades(kind, 1);
             assert!(b.lods[0].triangles() > 4 * b.lods[1].triangles());
             for v in b.lods.iter().flat_map(|m| &m.vertices) {
                 assert!(v.position[1] >= 0.0 && v.position[1] < 1.3 * b.top && v.ao.abs() <= 1.0);
                 assert!((0.0..=1.0).contains(&v.wind));
             }
         }
-        assert!(blades(GroundKind::Fern, 0).is_none());
     }
 }

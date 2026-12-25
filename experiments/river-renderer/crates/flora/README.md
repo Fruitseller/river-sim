@@ -4,36 +4,12 @@ Prozedurale Baum- und Strauch-Meshes für den River Renderer (Issue #344). Reine
 CPU-Bibliothek: keine GPU, keine Assets, kein fremder Code. Der Renderer erzeugt
 beim Start einen festen Satz Bäume und instanziert ihn auf der GPU.
 
-![Mischwald aus der Diorama-Sicht](preview/wald.png)
+Die Bilder hier zeigen den Stand vom 22.12.2026 (`0098aeea`). Das Programm, das sie
+zeichnete, ist entfernt; heutige Bäume zeigt `rr shot`.
 
 ## API
 
-```rust
-pub fn generate(species: Species, age: f32, seed: u64) -> Tree;
-pub fn generate_with(species: Species, age: f32, seed: u64, options: &Options) -> Tree;
-pub fn library(seed: u64) -> Vec<Tree>;                   // 15 Arten × 4 Alter × 3 Varianten
-pub fn library_index(species: Species, stage: usize, variant: usize) -> usize;
-
-pub struct Tree { species, age, seed, lods: Vec<Mesh>, crown: CrownHull,
-                  bounds: Sphere, albedo: [f32; 3] }
-pub struct Mesh { vertices: Vec<Vertex>, indices: Vec<u32> }
-pub struct CrownHull { base, top, radius, profile: [f32; 8], extinction }
-pub struct Options { normal_bend: f32 }                   // Standard 0,6
-
-pub fn generate_ground(kind: GroundKind, variant: usize, seed: u64) -> GroundPlant;
-pub fn ground_library(seed: u64) -> Vec<GroundPlant>;     // 14 Arten × 4 Varianten, je 2 LODs
-pub fn ground_index(kind: GroundKind, variant: usize) -> usize;
-pub fn pack(mesh: &Mesh) -> PackedMesh;                   // 20 Byte je Vertex, 16-Bit-Indizes
-
-pub fn stand_library(seed: u64) -> Vec<Stand>;            // 10 Bestände × 4 Varianten, je 3 LODs
-pub fn stands_from(trees: &[Tree], seed: u64) -> Vec<Stand>;  // dasselbe aus einer fertigen library(seed)
-pub fn stand_index(kind: StandKind, variant: usize) -> usize;
-pub fn Species::wind(self) -> Wind;                       // Tree::wind: auf die Baumhöhe umgerechnet
-
-pub fn library_cached(seed: u64, cache_dir: impl AsRef<Path>) -> Library;
-pub struct Library { trees: Vec<Tree<PackedMesh>>, ground: Vec<GroundPlant<PackedMesh>>,
-                     stands: Vec<Stand<PackedMesh>> }
-```
+Einstieg ist `library_cached`; Signaturen: `cargo doc -p flora --open`.
 
 `age` läuft von 0 (Sämling) bis 1 (überständig). Gleiche Eingabe ergibt
 bytegleiche Ausgabe, unabhängig von der Zahl der Kerne. Das gilt je Maschine:
@@ -48,13 +24,15 @@ braucht sie rund 2,5 s (release) und liefert 180 Bäume mit 125 MB, gepackt 49,5
 gepackt 4,8 MB groß.
 
 **Schneller Start.** `library_cached` liest alle drei Bibliotheken fertig gepackt aus
-`cache_dir/flora-<seed>.bin` (54,7 MB). Fehlt die Datei, ist sie beschädigt oder stammt
+`cache_dir/flora-<seed>.bin` (57,0 MB). Fehlt die Datei, ist sie beschädigt oder stammt
 sie aus anderen Quellen, wird still neu gerechnet und atomar ersetzt. Gemessen auf dem
 4-Kern-Linux-Host (release): kalt rund 3,5 s, warm rund 100 ms (Datei im Cache des
 Betriebssystems). Der Schlüssel ist ein Hash über alle Quelltexte des Crates
-(`build.rs`), Plattform und `seed`. `Tree`, `GroundPlant` und `Stand` sind dafür generisch über
-das Mesh-Format; `Tree` allein bleibt `Tree<Mesh>`. `store.rs` und `build.rs` stehen
-wortgleich auch in `lithos`.
+und von `bake`, Plattform und `seed`. `Tree`, `GroundPlant` und `Stand` sind dafür generisch über
+das Mesh-Format; `Tree` allein bleibt `Tree<Mesh>`.
+
+Mesh, Zufall, Rasterizer, Packen und Cache-Datei teilt sich das Crate mit `lithos`; sie
+stehen in `crates/bake`.
 
 ## Vertex (52 Byte, 13 × `f32`)
 
@@ -112,35 +90,8 @@ dunklen Kern je Teilkrone. Der Kern deckt, die Splitter geben Korn und einen
 aufgelösten Rand. Fichte, Tanne und Lärche behalten je Ast einen Fächer. LOD3 sind
 vier Schirme (Fichte, Tanne, Lärche) oder drei versetzte Oktaeder, jedes an die
 Blattspitzen seines Kronenteils angepasst. Ein kleiner Software-Rasterizer misst
-danach jede Stufe in drei Ansichten und eicht Laubgröße, Farbe und `ao` auf LOD0. Aus
-nicht geeichten Richtungen weicht die Silhouettenfläche in den Tests höchstens um
-5 % (LOD1), 9 % (LOD2) und 7 % (LOD3) ab.
-
-## Arten, Dreiecke, Kronen
-
-Mittel über die drei Varianten der reifen Stufe; Krone aus Variante 0.
-
-| Art | `Species` | LOD0 | LOD1 | LOD2 | LOD3 | Basis | Dach | Radius | σ |
-| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Fichte | `Spruce` | 7336 | 1490 | 286 | 30 | 0,02 | 1,08 | 0,26 | 3,4 |
-| Tanne | `Fir` | 6478 | 1244 | 238 | 30 | 0,12 | 1,09 | 0,22 | 5,1 |
-| Lärche | `Larch` | 4828 | 1090 | 212 | 30 | 0,13 | 1,02 | 0,23 | 1,9 |
-| Kiefer | `Pine` | 7759 | 1062 | 162 | 30 | 0,47 | 1,01 | 0,37 | 1,7 |
-| Krummholz | `MountainPine` | 7968 | 1296 | 198 | 30 | 0,03 | 0,25 | 0,25 | 3,1 |
-| Birke | `Birch` | 7246 | 1292 | 168 | 30 | 0,21 | 0,80 | 0,23 | 2,6 |
-| Weide | `Willow` | 6592 | 1289 | 185 | 30 | 0,03 | 0,51 | 0,31 | 1,6 |
-| Erle | `Alder` | 8294 | 1282 | 172 | 30 | 0,13 | 0,79 | 0,24 | 3,4 |
-| Pappel | `Poplar` | 8140 | 1386 | 178 | 30 | 0,16 | 1,14 | 0,23 | 4,3 |
-| Buche | `Beech` | 8214 | 1272 | 172 | 30 | 0,24 | 1,01 | 0,51 | 1,8 |
-| Bergahorn | `Maple` | 7266 | 1230 | 160 | 30 | 0,20 | 1,03 | 0,55 | 2,0 |
-| Strauch | `Shrub` | 6160 | 1274 | 182 | 30 | 0,01 | 0,25 | 0,19 | 4,5 |
-| Totholz | `Snag` | 794 | 234 | 36 | 20 | 0,14 | 0,66 | 0,15 | 0,0 |
-| Stieleiche | `Oak` | 8262 | 1292 | 174 | 30 | 0,15 | 1,01 | 0,58 | 1,4 |
-| Esche | `Ash` | 8592 | 1310 | 176 | 30 | 0,41 | 1,04 | 0,47 | 1,9 |
-
-Vorgeschlagene Umschaltung nach Pixelhöhe: LOD0 ab 90, LOD1 ab 45, LOD2 ab 16,
-darunter LOD3. Sträucher und Krummholz sind neben einem 300-Pixel-Baum nur rund
-70 Pixel hoch und erreichen LOD0 deshalb selten.
+danach jede Stufe in drei Ansichten und eicht Laubgröße, Farbe und `ao` auf LOD0. Die
+Schranken, auch für nicht geeichte Richtungen, stehen in `tests/trees.rs`.
 
 ## Wind
 
@@ -159,24 +110,6 @@ let nod = trunk_give * sin(TAU * trunk_hz * t + root_phase);
 let flutter = twig_give * leaf * sin(TAU * (twig_hz * t + in.phase));
 offset = in.wind * (nod + 0.3 * flutter) * gust;
 ```
-
-| Art | Stamm Hz | nachgiebig | Zweige Hz | nachgiebig |
-| --- | ---: | ---: | ---: | ---: |
-| Fichte | 0,22 | 0,45 | 0,8 | 0,30 |
-| Tanne | 0,22 | 0,42 | 0,8 | 0,26 |
-| Lärche | 0,27 | 0,60 | 1,3 | 0,55 |
-| Kiefer | 0,24 | 0,52 | 1,0 | 0,38 |
-| Krummholz | 0,90 | 0,20 | 1,3 | 0,30 |
-| Birke | 0,30 | 0,90 | 2,3 | 0,90 |
-| Weide | 0,45 | 0,85 | 1,6 | 0,90 |
-| Erle | 0,30 | 0,60 | 1,6 | 0,55 |
-| Pappel | 0,28 | 0,80 | 3,0 | 1,00 |
-| Buche | 0,24 | 0,48 | 1,5 | 0,50 |
-| Bergahorn | 0,24 | 0,48 | 1,4 | 0,50 |
-| Strauch | 0,90 | 0,60 | 1,8 | 0,65 |
-| Totholz | 0,35 | 0,12 | 0,0 | 0,00 |
-| Stieleiche | 0,18 | 0,28 | 1,1 | 0,35 |
-| Esche | 0,24 | 0,52 | 1,6 | 0,62 |
 
 ## Bestands-Körper
 
@@ -219,17 +152,15 @@ und Phase je Krone.
 
 ## Bodenpflanzen
 
-`ground_library` liefert Flecken (Horst, Polster, Blütengruppe), keine einzelnen
-Halme. Der Maßstab ist derselbe wie bei den Bäumen: 1 ist ein reifer Waldbaum. Wäre
-der 30 m hoch, stünde langes Gras mit 0,045 bei 1,35 m. Die Bodenschicht ist also
+`ground_library` liefert Flecken (Horst, Polster, Blütengruppe). Gras gehört nicht
+dazu, das baut der Renderer aus Halmen (`passes/vegetation/blades.rs`). Der Maßstab
+ist derselbe wie bei den Bäumen: 1 ist ein reifer Waldbaum. Wäre der 30 m hoch, stünde
+Farn mit 0,045 bei 1,35 m. Die Bodenschicht ist also
 wie Strauch und Krummholz rund doppelt überhöht, damit sie neben den Bäumen
 sichtbar bleibt. Sie steht auf y = 0; Stumpf und Stämme reichen darunter.
 
 | Art | `GroundKind` | LOD0 | LOD1 | Höhe | Radius |
 | --- | --- | ---: | ---: | ---: | ---: |
-| Kurzes Gras | `GrassShort` | 80 | 20 | 0,020 | 0,049 |
-| Langes Gras | `GrassLong` | 84 | 22 | 0,045 | 0,063 |
-| Trockenes Gras | `GrassDry` | 76 | 24 | 0,045 | 0,060 |
 | Segge | `Sedge` | 88 | 24 | 0,050 | 0,055 |
 | Schilf mit Rispen | `Reed` | 109 | 40 | 0,110 | 0,071 |
 | Farn | `Fern` | 96 | 16 | 0,045 | 0,050 |
@@ -243,75 +174,36 @@ sichtbar bleibt. Sie steht auf y = 0; Stumpf und Stämme reichen darunter.
 | Baumstumpf | `Stump` | 99 | 25 | 0,040 | 0,075 |
 
 Dreiecke im Mittel über die vier Varianten, Radius der Hüllkugel aus Variante 0.
-Bei einem 300 Pixel hohen Baum ist langes Gras rund 14 Pixel hoch; LOD1 trägt bis
+Bei einem 300 Pixel hohen Baum ist Farn rund 14 Pixel hoch; LOD1 trägt bis
 etwa 22 Pixel Fleckbreite, darunter lohnt nur noch die Bodenfarbe (`albedo`).
-
-![Bodenschicht und Bäume im gemeinsamen Maßstab](preview/waldrand.png)
 
 ## Gepacktes Format (20 Byte)
 
-| Feld | Vertexformat | Inhalt | Fehler höchstens |
-| --- | --- | --- | --- |
-| `position_ao` | `Snorm16x4` | Position in den Bounds des Meshs, w = `ao` | 1/65534 der halben Kantenlänge; 2e-5 |
-| `normal` | `Snorm16x2` | oktaedrisch | 1e-4 rad |
-| `color_leaf` | `Unorm8x4` | Wurzel der linearen Albedo, a = `leaf` | 0,004 linear |
-| `wind_phase` | `Unorm16x2` | `wind`, `phase` | 2e-5 |
+Das Format der Cache-Datei, KEIN Vertex-Layout auf der GPU: Der Renderer entpackt jedes
+Mesh (`PackedMesh::unpack`) und packt es mit Ankerpunkt und Rang je Laub-Element neu
+(`Packed` in `passes/vegetation/library.rs`). Der Umweg rundet, gehört also zum Aussehen:
+Wer ihn weglässt, ändert die Vertices im Spiel.
 
-Je Mesh kommen `center` und `extent` dazu (24 Byte Uniform oder Storage). Indizes
-sind `u16`, beim Zusammenlegen in einen Puffer also mit `base_vertex` zeichnen.
-`PackedMesh::unpack` rechnet dasselbe auf der CPU, `tests/ground.rs` prüft die
-Toleranzen.
+| Feld | Inhalt | Fehler höchstens |
+| --- | --- | --- |
+| `position_ao` | Position in den Bounds des Meshs, w = `ao` | 1/65534 der halben Kantenlänge; 2e-5 |
+| `normal` | oktaedrisch | 1e-4 rad |
+| `color_leaf` | Wurzel der linearen Albedo, a = `leaf` | 0,004 linear |
+| `wind_phase` | `wind`, `phase` | 2e-5 |
 
-```wgsl
-struct FloraIn {
-    @location(0) position_ao: vec4f,
-    @location(1) normal: vec2f,
-    @location(2) color_leaf: vec4f,
-    @location(3) wind_phase: vec2f,
-}
-
-fn oct_decode(e: vec2f) -> vec3f {
-    let z = 1.0 - abs(e.x) - abs(e.y);
-    let t = max(-z, 0.0);
-    return normalize(vec3f(e - select(vec2f(-t), vec2f(t), e >= vec2f(0.0)), z));
-}
-
-let position = mesh.center + in.position_ao.xyz * mesh.extent;
-let ao = in.position_ao.w;
-let normal = oct_decode(in.normal);
-let albedo = in.color_leaf.rgb * in.color_leaf.rgb;   // linear
-let leaf = in.color_leaf.a;
-```
+`tests/ground.rs` prüft die Toleranzen.
 
 ## Befehle
 
 ```sh
-cargo test --release                                  # etwa 35 s
-cargo clippy --release --all-targets --features preview
-cargo run --release --features preview --bin flora-preview   # Bilder nach preview/, Tabelle
+cargo test --release -p flora                         # etwa 12 s auf 8 Kernen
+cargo clippy --release -p flora --all-targets
 ```
 
 Das Crate ist Mitglied des Workspace in `experiments/river-renderer` und braucht
-weder wgpu noch die anderen Crates: `-p flora` baut nur dieses.
+von den anderen Crates nur `bake`, kein wgpu.
 
-Alle Bilder schreibt `flora-preview` bis auf `vorher-nachher-laub.png`: dort steht
-links der Stand `231e83f8` (Stufe 2), rechts dieser, mit derselben Kamera.
-
-## Kontaktbögen und was noch künstlich wirkt
-
-- `arten-*.png`: je Zeile Sämling, Jungwuchs, reif, überständig, zweite reife Variante;
-  `arten-aue.png` zeigt Eiche und Esche neben dem Ahorn.
-- `vorher-nachher-laub.png`: LOD0 bei 300, LOD1 bei 120 und 60, LOD2 bei 30, LOD3 bei
-  14 Pixeln (breite Arten kleiner, die Zahl steht darüber).
-- `bestand-*.png`: Einzelbäume, LOD0 bis LOD2, Rand, von oben. `bestand-flaeche.png`:
-  links Einzelbäume, rechts Körper, Kronen 30 und 13 Pixel hoch.
-- `nah-300.png`, `nah-600-*.png`: reife Bäume 300 und 600 Pixel hoch.
-- `lod-*.png`: 300/120/40/12 Pixel, die benutzte Stufe neben den anderen, oben
-  rechts die 12-Pixel-Gruppe vierfach vergrößert.
-- `boden.png`: vier Varianten LOD0, dann LOD1, dann beide klein.
-- `waldrand.png`, `wald.png`: Bodenschicht mit Bäumen, Mischwald.
-
-Die Vorschau hat keine Schlagschatten; Wind und GPU sind hier ungeprüft.
+## Was noch künstlich wirkt
 
 - Blätter sind weiter überhöht: an einer Buche von 300 Pixeln misst eines rund
   11 Pixel. Bei 600 Pixeln liest man gefaltete Rauten statt gerundeter Blätter.

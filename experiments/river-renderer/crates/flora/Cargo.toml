@@ -1,20 +1,12 @@
 [package]
 name = "flora"
-version = "0.1.0"
-edition = "2024"
-rust-version = "1.85"
+version.workspace = true
+edition.workspace = true
 description = "Prozedurale Baum- und Strauch-Meshes mit LOD-Kette (reine CPU-Bibliothek)"
 publish = false
-
-[features]
-# Nur für das Binary `flora-preview` (Kontaktbögen als PNG).
-preview = ["dep:png"]
+build = "../bake/source_hash.rs"
 
 [dependencies]
-bytemuck = { version = "1.25", features = ["derive"] }
-glam = "0.34"
-png = { version = "0.18", optional = true }
-
-[[bin]]
-name = "flora-preview"
-required-features = ["preview"]
+bake = { path = "../bake" }
+bytemuck.workspace = true
+glam.workspace = true

@@ -1,8 +1,8 @@
 //! Etagen-Nadelbäume: Stamm, Astquirle, jeder Ast ein Fächer benadelter Zweige.
 
 use crate::plan::{Bark, Blade, FLEX, KITE, Plan, Shell, Tube, along, growth, mix, smooth, wind};
-use crate::rng::Rng;
 use crate::species::Whorled;
+use bake::Rng;
 use glam::Vec3;
 use std::f32::consts::TAU;
 

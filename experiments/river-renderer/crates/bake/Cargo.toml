@@ -1,0 +1,10 @@
+[package]
+name = "bake"
+version.workspace = true
+edition.workspace = true
+description = "Unterbau von flora und lithos: Mesh, Zufall, LOD-Eichung, Packen, Platten-Cache"
+publish = false
+
+[dependencies]
+bytemuck.workspace = true
+glam.workspace = true

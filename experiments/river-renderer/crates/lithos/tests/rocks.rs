@@ -5,18 +5,25 @@ use lithos::*;
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
+/// Frisch, angewittert, kantengerundet, rund.
+const LIBRARY_ROUNDING: [f32; 4] = [0.0, 0.3, 0.65, 1.0];
+
+/// Alle Arten in allen Rundungen, auch solche, die nur in Haufen stecken.
 fn rocks() -> &'static [Rock] {
     static ROCKS: OnceLock<Vec<Rock>> = OnceLock::new();
-    ROCKS.get_or_init(|| library(3))
+    ROCKS.get_or_init(|| {
+        let rows: Vec<_> = RockKind::ALL.into_iter().flat_map(|k| LIBRARY_ROUNDING.map(|r| (k, r))).collect();
+        library(&rows, 3)
+    })
 }
 
 fn heaps() -> &'static [Aggregate] {
     static HEAPS: OnceLock<Vec<Aggregate>> = OnceLock::new();
-    HEAPS.get_or_init(|| aggregate_library(3))
+    HEAPS.get_or_init(|| aggregate_library(&AggregateKind::ALL, 3))
 }
 
 fn tag(r: &Rock) -> String {
-    format!("{:?} r={} {:?} seed={}", r.kind, r.rounding, r.size, r.seed)
+    format!("{:?} r={} seed={}", r.kind, r.rounding, r.seed)
 }
 
 /// Alle Meshes beider Bibliotheken mit Namen und Hüllkugel.
@@ -53,7 +60,7 @@ fn volume(m: &Mesh) -> (f32, Vec3) {
 #[test]
 fn library_is_ordered_and_reproducible() {
     assert_eq!(rocks().len(), RockKind::ALL.len() * LIBRARY_ROUNDING.len() * LIBRARY_VARIANTS);
-    let r = &rocks()[library_index(RockKind::Slate, 2, 4)];
+    let r = &rocks()[(2 * LIBRARY_ROUNDING.len() + 2) * LIBRARY_VARIANTS + 4];
     assert_eq!((r.kind, r.rounding), (RockKind::Slate, LIBRARY_ROUNDING[2]));
     for r in rocks().iter().step_by(7) {
         let again = generate(r.kind, r.rounding, r.seed);
@@ -65,13 +72,12 @@ fn library_is_ordered_and_reproducible() {
 #[test]
 fn aggregates_are_ordered_and_reproducible() {
     assert_eq!(heaps().len(), AggregateKind::ALL.len() * AGGREGATE_VARIANTS);
-    for kind in AggregateKind::ALL {
-        let a = &heaps()[aggregate_index(kind, 2)];
+    for (kind, heaps) in AggregateKind::ALL.into_iter().zip(heaps().chunks(AGGREGATE_VARIANTS)) {
+        let a = &heaps[2];
         assert_eq!((a.kind, a.variant), (kind, 2));
-        assert!((5..=40).contains(&a.bodies), "{kind:?}: {} Körper", a.bodies);
         let again = generate_aggregate(kind, 2, 3);
         assert!(bytes(&a.lods) == bytes(&again.lods), "{kind:?}");
-        assert_ne!(a.lods[0], heaps()[aggregate_index(kind, 3)].lods[0], "{kind:?}: Varianten gleich");
+        assert_ne!(a.lods[0], heaps[1].lods[0], "{kind:?}: Varianten gleich");
     }
 }
 
@@ -157,7 +163,6 @@ fn triangle_budgets_hold() {
 /// Ursprung, und der Schwerpunkt loser Steine liegt darüber.
 #[test]
 fn rocks_rest_on_the_ground() {
-    let mut least = f32::MAX;
     for r in rocks() {
         let near = &r.lods[0];
         let points = || near.vertices.iter().map(|v| Vec3::from(v.position));
@@ -167,9 +172,16 @@ fn rocks_rest_on_the_ground() {
             let low = m.vertices.iter().map(|v| v.position[1]).fold(f32::MAX, f32::min);
             assert_eq!(low, 0.0, "{} LOD{l}", tag(r));
         }
-        least = least.min(r.support.area);
-        assert!(r.support.area > 0.01, "{}: Auflage {}", tag(r), r.support.area);
-        assert!(r.sink > 0.0 && r.sink < 0.25, "{}", tag(r));
+        let area: f32 = near
+            .indices
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|t| t.map(|i| corner(near, i)))
+            .filter(|t| t.iter().all(|p| p.y < 1e-3))
+            .map(|[a, b, c]| (b - a).cross(c - a).length() * 0.5)
+            .sum();
+        assert!(area > 0.01, "{}: Auflage {area}", tag(r));
 
         let base: Vec<Vec2> = points().filter(|p| p.y == 0.0).map(|p| Vec2::new(p.x, p.z)).collect();
         let covers = |q: Vec2| {
@@ -182,50 +194,32 @@ fn rocks_rest_on_the_ground() {
         let mass = volume(near).1;
         assert!(covers(Vec2::new(mass.x, mass.z)), "{}: kippt, Schwerpunkt {mass}", tag(r));
     }
-    println!("kleinste Auflagefläche: {least:.3}");
-}
-
-#[test]
-fn axes_are_an_ordered_frame() {
-    for r in rocks() {
-        let d = r.axes.dirs.map(Vec3::from);
-        assert!(
-            d[0].dot(d[1]).abs() < 1e-3 && d[1].dot(d[2]).abs() < 1e-3 && d[0].dot(d[2]).abs() < 1e-3,
-            "{}",
-            tag(r)
-        );
-        assert!(r.axes.half[0] >= r.axes.half[1] && r.axes.half[1] >= r.axes.half[2], "{}", tag(r));
-        assert!(r.support.half[0] >= r.support.half[1] && r.support.half[1] > 0.0, "{}", tag(r));
-    }
 }
 
 /// Silhouette und Helligkeit gegen LOD0, aus Richtungen, die der Generator
 /// beim Eichen NICHT benutzt.
 #[test]
 fn lods_keep_silhouette_and_light() {
-    /// LOD1 lässt nur der zerklüfteten Schichtrippe mehr Spiel (150 Dreiecke),
     /// LOD3 (12 Dreiecke, Haufen 84) steht nur noch wenige Pixel hoch.
     const LIMITS: [[f32; 2]; LODS] = [[0.0; 2], [0.07; 2], [0.07; 2], [0.18, 0.22]];
-    const LEDGE: [f32; 2] = [0.11, 0.14];
     let mut worst = [[0.0f32; 2]; LODS];
-    let mut check = |tag: String, near_limit: [f32; 2], lods: &[Mesh], bounds: &Sphere| {
+    let mut check = |tag: String, lods: &[Mesh], bounds: &Sphere| {
         let look = |m: &Mesh| measure::look_turned(m, bounds.center.into(), bounds.radius * 1.1, 0.8);
         let near = look(&lods[0]);
         for (l, m) in lods.iter().enumerate().skip(1) {
             let far = look(m);
             let error = [(far.area / near.area - 1.0).abs(), (far.light / near.light - 1.0).abs()];
-            let limit = if l == 1 { near_limit } else { LIMITS[l] };
             for k in 0..2 {
                 worst[l][k] = worst[l][k].max(error[k]);
-                assert!(error[k] < limit[k], "{tag} LOD{l}: Fläche, Licht ± {error:?}");
+                assert!(error[k] < LIMITS[l][k], "{tag} LOD{l}: Fläche, Licht ± {error:?}");
             }
         }
     };
     for r in rocks() {
-        check(tag(r), if r.kind == RockKind::Ledge { LEDGE } else { LIMITS[1] }, &r.lods, &r.bounds);
+        check(tag(r), &r.lods, &r.bounds);
     }
     for a in heaps() {
-        check(format!("{:?}/{}", a.kind, a.variant), LIMITS[1], &a.lods, &a.bounds);
+        check(format!("{:?}/{}", a.kind, a.variant), &a.lods, &a.bounds);
     }
     println!("größte Abweichung je LOD (Fläche, Licht): {worst:?}");
 }
@@ -302,13 +296,6 @@ fn rounding_softens_edges() {
     };
     let (fresh, worn) = (hard(0.0), hard(1.0));
     assert!(worn < 0.7 * fresh, "frisch {fresh}, rund {worn}");
-}
-
-#[test]
-fn odd_rounding_is_clamped() {
-    for (odd, plain) in [(-3.0, 0.0), (7.0, 1.0), (f32::NAN, 0.0)] {
-        assert_eq!(generate(RockKind::River, odd, 1), generate(RockKind::River, plain, 1));
-    }
 }
 
 /// Entpacken ≈ Original. Toleranzen: Position eine halbe Stufe von 1/32767 der

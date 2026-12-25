@@ -12,13 +12,10 @@ mod lobed;
 pub mod measure;
 mod pack;
 mod plan;
-pub mod raster;
-mod rng;
 mod shade;
 mod snag;
 mod species;
 mod stand;
-mod store;
 
 pub use cache::{Library, library_cached};
 pub use ground::{
@@ -30,6 +27,8 @@ pub use stand::{
     STAND_CLOSED, STAND_LODS, STAND_TILE, STAND_VARIANTS, Stand, StandKind, stand_index, stand_library, stands_from,
 };
 
+pub use bake::Sphere;
+use bake::{bounds, on_all_cores};
 use bytemuck::{Pod, Zeroable};
 use emit::Emit;
 use glam::Vec3;
@@ -67,35 +66,13 @@ pub struct Vertex {
     pub phase: f32,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Mesh {
-    pub vertices: Vec<Vertex>,
-    /// Dreiecksliste, Vorderseite gegen den Uhrzeigersinn. Laub ist offene
-    /// Geometrie: ohne Backface-Culling zeichnen.
-    pub indices: Vec<u32>,
-}
-
-impl Mesh {
-    pub fn triangles(&self) -> usize {
-        self.indices.len() / 3
-    }
-
-    /// Attribute auf Dreieck `t`, baryzentrisch gemischt.
-    pub fn sample(&self, t: usize, w: [f32; 3]) -> Vertex {
-        let mut out = [0.0f32; 13];
-        for (k, w) in w.into_iter().enumerate() {
-            let v: [f32; 13] = bytemuck::cast(self.vertices[self.indices[3 * t + k] as usize]);
-            for (o, v) in out.iter_mut().zip(v) {
-                *o += w * v;
-            }
-        }
-        bytemuck::cast(out)
-    }
-}
+/// Laub ist offene Geometrie: ohne Backface-Culling zeichnen.
+pub type Mesh = bake::Mesh<Vertex>;
 
 /// Hüllkörper der Krone, Drehkörper um die Y-Achse; umschließt das Laub aller
 /// LOD-Stufen (bei Totholz das Astwerk). Für das Kronen-Höhenfeld der Schatten.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub struct CrownHull {
     pub base: f32,
     pub top: f32,
@@ -105,12 +82,6 @@ pub struct CrownHull {
     /// Mittlere Extinktion σ je Längeneinheit in dieser Hülle: der
     /// Sonnenanteil hinter der Wegstrecke L ist exp(−σ·L).
     pub extinction: f32,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Sphere {
-    pub center: [f32; 3],
-    pub radius: f32,
 }
 
 /// `M` ist das Mesh-Format: [`Mesh`] oder [`PackedMesh`] ([`library_cached`]).
@@ -150,14 +121,13 @@ impl Default for Options {
     }
 }
 
-/// Erzeugt einen Baum. `age` läuft von 0 (Sämling) bis 1 (überständig) und
-/// wird darauf begrenzt. Gleiche Eingabe ergibt bytegleiche Ausgabe.
+/// Erzeugt einen Baum. `age` läuft von 0 (Sämling) bis 1 (überständig).
+/// Gleiche Eingabe ergibt bytegleiche Ausgabe.
 pub fn generate(species: Species, age: f32, seed: u64) -> Tree {
     generate_with(species, age, seed, &Options::default())
 }
 
 pub fn generate_with(species: Species, age: f32, seed: u64, options: &Options) -> Tree {
-    let age = if age.is_nan() { 0.0 } else { age.clamp(0.0, 1.0) };
     let mature = species.mature_height();
     // Gleicher Seed, andere Art: andere Zufallsfolge.
     let stream = seed ^ ((species as u64 + 1) << 56);
@@ -170,15 +140,14 @@ pub fn generate_with(species: Species, age: f32, seed: u64, options: &Options) -
     let emit = Emit { plan: &plan, grid: &grid, normal_bend: options.normal_bend.clamp(0.0, 1.0) };
 
     let near = emit.lod(0, 1.0);
-    let frame = bounds(&[&near]);
+    let frame = bounds([&near]);
     let target = measure::look(&near, frame.center.into(), frame.radius);
     let mut lods = vec![near];
     for lod in 1..LODS {
         lods.push(calibrate(|scale| emit.lod(lod, scale), &target, &frame));
     }
 
-    let all: Vec<&Mesh> = lods.iter().collect();
-    Tree { species, age, seed, crown: crown(&lods, &plan), bounds: bounds(&all), albedo: target.albedo.into(), lods }
+    Tree { species, age, seed, crown: crown(&lods, &plan), bounds: bounds(&lods), albedo: target.albedo.into(), lods }
 }
 
 /// Eicht eine grobe Stufe auf `target`: erst die Laubgröße, bis die
@@ -209,16 +178,6 @@ fn calibrate(build: impl Fn(f32) -> Mesh, target: &measure::Look, frame: &Sphere
         }
     }
     mesh
-}
-
-fn bounds(meshes: &[&Mesh]) -> Sphere {
-    let points = || meshes.iter().flat_map(|m| &m.vertices).map(|v| Vec3::from(v.position));
-    let lo = points().fold(Vec3::splat(f32::MAX), Vec3::min);
-    let hi = points().fold(Vec3::splat(f32::MIN), Vec3::max);
-    let center = (lo + hi) * 0.5;
-    let radius = points().map(|p| p.distance(center)).fold(0.0, f32::max);
-    // Rundung der Wurzel darf keinen Eckpunkt hinauslassen.
-    Sphere { center: center.into(), radius: radius * 1.0001 }
 }
 
 fn crown(lods: &[Mesh], plan: &plan::Plan) -> CrownHull {
@@ -260,29 +219,6 @@ pub fn library(seed: u64) -> Vec<Tree> {
         .flat_map(|(s, a)| (0..LIBRARY_VARIANTS as u64).map(move |v| (s, a, seed.wrapping_mul(1000).wrapping_add(v))))
         .collect();
     on_all_cores(&jobs, |&(species, age, seed)| generate(species, age, seed))
-}
-
-/// Verteilt `jobs` auf alle Kerne; das Ergebnis steht in der Reihenfolge der
-/// Aufträge und hängt nicht von der Kernzahl ab.
-fn on_all_cores<J: Sync, T: Send>(jobs: &[J], make: impl Fn(&J) -> T + Sync) -> Vec<T> {
-    let next = std::sync::atomic::AtomicUsize::new(0);
-    let worker = || {
-        let mut out = vec![];
-        loop {
-            let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let Some(job) = jobs.get(i) else {
-                break out;
-            };
-            out.push((i, make(job)));
-        }
-    };
-    let workers = std::thread::available_parallelism().map_or(1, |n| n.get());
-    let mut done: Vec<(usize, T)> = std::thread::scope(|scope| {
-        let handles: Vec<_> = (0..workers).map(|_| scope.spawn(worker)).collect();
-        handles.into_iter().flat_map(|h| h.join().expect("Mesh-Erzeugung")).collect()
-    });
-    done.sort_by_key(|(i, _)| *i);
-    done.into_iter().map(|(_, t)| t).collect()
 }
 
 /// Platz eines Baums in [`library`]; `stage` zählt [`LIBRARY_AGES`].

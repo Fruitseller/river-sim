@@ -1,9 +1,9 @@
 //! Plan → Dreiecke: Röhren, Laub-Elemente und die Fernhülle.
 
 use crate::plan::{Blade, Outline, Plan, Shell, Tube, along, mix, smooth, wind};
-use crate::rng::Rng;
 use crate::shade::ShadeGrid;
 use crate::{Mesh, Vertex};
+use bake::Rng;
 use glam::{Quat, Vec3};
 use std::f32::consts::TAU;
 
@@ -92,7 +92,7 @@ impl Emit<'_> {
                     if part == 0 {
                         window = (rng.range(0.0, 0.45), rng.unit());
                     }
-                    let edge = [0.0, 0.08, 0.30, 0.38][part] * if group as u32 % 3 == 0 { 0.5 } else { 1.0 };
+                    let edge = [0.0, 0.08, 0.30, 0.38][part] * if (group as u32).is_multiple_of(3) { 0.5 } else { 1.0 };
                     h = if r + 1 == rings { 1.0 } else { (group + window.0 + edge) / BANDS as f32 };
                 }
                 k = (h.powf(1.35) * top * 1.004 - 0.004 * top - foot) / (top - foot);

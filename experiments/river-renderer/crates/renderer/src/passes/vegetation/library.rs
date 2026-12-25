@@ -1,7 +1,7 @@
 //! Die Pflanzen-Bibliothek: EINE Stelle zwischen Mesh-Quelle und Renderer.
 //!
-//! Quellen: `flora::library` (Bäume), `flora::ground_library` (Bodenpflanzen),
-//! `blades.rs` (Halme der Wiese), `clumps.rs` (Bestands-Körper für die Ferne). Alles liegt in einem Vertex- und
+//! Quellen: `flora::library` (Bäume), `blades.rs` (Gräser), `flora::ground_library`
+//! (übrige Bodenpflanzen), `clumps.rs` (Bestands-Körper für die Ferne). Alles liegt in einem Vertex- und
 //! einem Index-Puffer; ein Eintrag („Pflanzen-Mesh") ist nur seine Nummer. Wer die
 //! Meshes tauscht, ändert `entries`.
 //!
@@ -106,7 +106,7 @@ pub struct Library {
 }
 
 const TREES: usize = Species::ALL.len() * flora::LIBRARY_AGES.len() * flora::LIBRARY_VARIANTS;
-const GROUND: usize = GroundKind::ALL.len() * GROUND_VARIANTS;
+const GROUND: usize = (blades::GRASSES.len() + GroundKind::ALL.len()) * GROUND_VARIANTS;
 
 /// Zahl der Pflanzen-Meshes.
 pub const fn count() -> usize {
@@ -128,6 +128,9 @@ pub fn wgsl() -> String {
     let mut s = String::from("// generiert aus passes/vegetation/library.rs, nicht editieren\n");
     for sp in Species::ALL {
         let _ = writeln!(s, "const SP_{}: u32 = {}u;", format!("{sp:?}").to_uppercase(), sp as u32);
+    }
+    for (k, name) in blades::GRASSES.iter().enumerate() {
+        let _ = writeln!(s, "const GK_{name}: u32 = {k}u;");
     }
     for g in GroundKind::ALL {
         let _ = writeln!(s, "const GK_{}: u32 = {}u;", format!("{g:?}").to_uppercase(), g as u32);
@@ -212,30 +215,35 @@ fn entries() -> Vec<Entry> {
         };
         Entry { lods: t.lods, hull, rooted: false }
     });
-    let ground = library.ground.iter().map(|g| g.map(flora::PackedMesh::unpack)).map(|p| {
-        let h = p.kind.height();
+    let grass = (0..blades::GRASSES.len()).flat_map(|k| (0..GROUND_VARIANTS).map(move |v| blades::blades(k, v)));
+    // Halme färbt der Shader nach dem Boden, nicht nach der Hülle.
+    let grass = grass.map(|b| ground(b.lods, b.top, b.radius, [0.0, 0.0, 0.0, 1.0], b.sway));
+    let plants = library.ground.iter().map(|g| g.map(flora::PackedMesh::unpack)).map(|p| {
         let rigid = matches!(p.kind, GroundKind::Log | GroundKind::Driftwood | GroundKind::Stump);
-        let [r, g, bl] = p.albedo;
-        let radius = p.bounds.radius;
-        let hull = Hull {
-            top: h,
-            radius,
-            extinction: 1.0,
-            profile: [radius; 8],
-            albedo: [r, g, bl, 0.0],
-            wind: if rigid { [0.0; 4] } else { [0.45 * h, 0.5, 0.09 * h, 1.1] },
-            center: [0.0, 0.0, 0.0, if rigid { 0.0 } else { 0.5 }],
-            ..Default::default()
-        };
-        // Ihre zwei Stufen haben so viele Dreiecke wie die groben der Bäume.
-        let empty = [flora::Mesh::default(), flora::Mesh::default()];
-        if let Some(b) = blades::blades(p.kind, p.variant) {
-            let hull = Hull { top: b.top, radius: b.radius, profile: [b.radius; 8], albedo: [r, g, bl, 1.0], ..hull };
-            return Entry { lods: empty.into_iter().chain(b.lods).collect(), hull, rooted: true };
-        }
-        Entry { lods: empty.into_iter().chain(p.lods).collect(), hull, rooted: true }
+        let h = p.kind.height();
+        let [r, g, b] = p.albedo;
+        ground(p.lods, h, p.bounds.radius, [r, g, b, 0.0], if rigid { 0.0 } else { h })
     });
-    trees.chain(ground).chain(clumps::entries()).collect()
+    trees.chain(grass).chain(plants).chain(clumps::entries()).collect()
+}
+
+/// Bodenpflanze aus zwei Stufen. `sway`: Höhe, nach der sich der Ausschlag im
+/// Wind richtet, 0 = starr.
+fn ground(lods: impl IntoIterator<Item = flora::Mesh>, top: f32, radius: f32, albedo: [f32; 4], sway: f32) -> Entry {
+    let rigid = sway == 0.0;
+    let hull = Hull {
+        top,
+        radius,
+        extinction: 1.0,
+        profile: [radius; 8],
+        albedo,
+        wind: if rigid { [0.0; 4] } else { [0.45 * sway, 0.5, 0.09 * sway, 1.1] },
+        center: [0.0, 0.0, 0.0, if rigid { 0.0 } else { 0.5 }],
+        ..Default::default()
+    };
+    // Ihre zwei Stufen haben so viele Dreiecke wie die groben der Bäume.
+    let empty = [flora::Mesh::default(), flora::Mesh::default()];
+    Entry { lods: empty.into_iter().chain(lods).collect(), hull, rooted: true }
 }
 
 /// Wie viel heller die Blattunterseite ist, 0…1: Weide und Pappel filzig weiß, Esche
@@ -402,7 +410,10 @@ mod tests {
     #[test]
     fn library_order_matches_the_shader_constants() {
         assert_eq!(flora::library_index(Species::Larch, 2, 1), (Species::Larch as usize * 4 + 2) * 3 + 1);
-        assert_eq!(flora::ground_index(GroundKind::Fern, 3), GroundKind::Fern as usize * GROUND_VARIANTS + 3);
+        // Hinter den Gräsern: Platz in `ground_library` und Nummer `GK_FERN` meinen dasselbe Mesh.
+        let grass = blades::GRASSES.len() * GROUND_VARIANTS;
+        assert_eq!(grass + flora::ground_index(GroundKind::Fern, 3), GroundKind::Fern as usize * GROUND_VARIANTS + 3);
+        assert!(wgsl().contains("const GK_GRASSDRY: u32 = 2u;") && wgsl().contains("const GK_SEDGE: u32 = 3u;"));
         assert!(count() <= 256, "Mesh-Nummer hat 8 Bit");
         assert!(wgsl().contains("const SP_MOUNTAINPINE: u32 = 4u;"));
     }

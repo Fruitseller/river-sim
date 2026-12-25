@@ -212,7 +212,8 @@ experiments/river-renderer/
   crates/simbridge           FFI und sichere Hülle `World`
   crates/sim                 Sim-Thread: `Command` hinein, `Packet` heraus
   crates/scene               Weltstand prüfen; Gerinne und Aue auf der CPU
-  crates/renderer            wgpu-Renderer, dazu crates/flora und crates/lithos (Formen)
+  crates/renderer            wgpu-Renderer, dazu crates/flora und crates/lithos (Formen),
+                             beide auf crates/bake
   crates/game                das Spiel `riversim`
   crates/viewer              Werkzeug `rr`
   crates/columns             Gegenentwurf Säulenwelt, nicht Teil des Spiels

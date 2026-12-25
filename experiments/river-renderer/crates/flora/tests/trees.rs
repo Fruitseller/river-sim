@@ -23,10 +23,6 @@ fn sample() -> impl Iterator<Item = &'static Tree> {
         .iter()
 }
 
-fn bytes(t: &Tree) -> Vec<&[u8]> {
-    t.lods.iter().flat_map(|m| [bytemuck::cast_slice(&m.vertices), bytemuck::cast_slice(&m.indices)]).collect()
-}
-
 fn points(m: &Mesh) -> impl Iterator<Item = Vec3> + '_ {
     m.vertices.iter().map(|v| Vec3::from(v.position))
 }
@@ -34,9 +30,8 @@ fn points(m: &Mesh) -> impl Iterator<Item = Vec3> + '_ {
 #[test]
 fn same_input_gives_same_bytes() {
     for s in Species::ALL {
-        let (a, b) = (generate(s, 0.8, 42), generate(s, 0.8, 42));
-        assert!(bytes(&a) == bytes(&b), "{s:?}: Meshes weichen ab");
-        assert_eq!(a, b);
+        let a = generate(s, 0.8, 42);
+        assert!(a == generate(s, 0.8, 42), "{s:?}: Meshes weichen ab");
         assert_ne!(a.lods[0], generate(s, 0.8, 43).lods[0], "{s:?}: Seed ohne Wirkung");
     }
 }
@@ -47,7 +42,7 @@ fn meshes_are_valid() {
         let tag = format!("{:?} {}", t.species, t.age);
         assert_eq!(t.lods.len(), LODS);
         for (l, m) in t.lods.iter().enumerate() {
-            assert!(!m.indices.is_empty() && m.indices.len() % 3 == 0, "{tag} LOD{l}");
+            assert!(!m.indices.is_empty() && m.indices.len().is_multiple_of(3), "{tag} LOD{l}");
             assert!(m.indices.iter().all(|&i| (i as usize) < m.vertices.len()), "{tag} LOD{l}: Index");
             for v in &m.vertices {
                 let all: [f32; 13] = bytemuck::cast(*v);
@@ -131,21 +126,18 @@ fn silhouettes_match_from_other_sides() {
         }
         m
     };
-    let mut worst = [0.0f32; LODS];
     for t in sample().filter(|t| t.age > 0.0) {
         let centre = Vec3::new(0.0, t.bounds.center[1], 0.0);
         let radius = t.bounds.radius + Vec3::from(t.bounds.center).with_y(0.0).length();
         for a in [0.8, 2.4] {
             let area = |m: &Mesh| measure::look(&turn(m, a), centre, radius).area;
             let near = area(&t.lods[0]);
-            for (l, worst) in worst.iter_mut().enumerate().skip(1) {
-                let ratio = area(&t.lods[l]) / near;
-                *worst = worst.max((ratio - 1.0).abs());
+            for (l, m) in t.lods.iter().enumerate().skip(1) {
+                let ratio = area(m) / near;
                 assert!((ratio - 1.0).abs() < 0.20, "{:?} {} LOD{l}: Fläche × {ratio}", t.species, t.age);
             }
         }
     }
-    println!("größte Abweichung je LOD: {worst:?}");
 }
 
 #[test]

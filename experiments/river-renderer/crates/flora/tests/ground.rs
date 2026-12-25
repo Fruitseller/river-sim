@@ -24,10 +24,7 @@ fn library_is_ordered_and_reproducible() {
             let p = &plants()[ground_index(kind, v)];
             assert_eq!((p.kind, p.variant), (kind, v));
             let again = generate_ground(kind, v, 3);
-            for (a, b) in p.lods.iter().zip(&again.lods) {
-                assert!(bytemuck::cast_slice::<_, u8>(&a.vertices) == bytemuck::cast_slice::<_, u8>(&b.vertices));
-                assert_eq!(a.indices, b.indices);
-            }
+            assert!(*p == again, "{}: Meshes weichen ab", tag(p));
             assert_ne!(p.lods, generate_ground(kind, v, 4).lods, "{}: Seed ohne Wirkung", tag(p));
         }
         let first = &plants()[ground_index(kind, 0)];
@@ -76,7 +73,6 @@ fn plants_stand_on_the_ground() {
 
 #[test]
 fn far_lod_keeps_area_colour_and_light() {
-    let mut worst = [0.0f32; 3];
     for p in plants() {
         let look = |m: &Mesh| measure::look(m, p.bounds.center.into(), p.bounds.radius);
         let (near, far) = (look(&p.lods[0]), look(&p.lods[1]));
@@ -85,12 +81,8 @@ fn far_lod_keeps_area_colour_and_light() {
         if near.leaf_light > 0.0 {
             error[1] = (far.leaf_light / near.leaf_light - 1.0).abs();
         }
-        for (w, e) in worst.iter_mut().zip(error) {
-            *w = w.max(e);
-        }
         assert!(error[0] < 0.15 && error[1] < 0.15 && error[2] < 0.15, "{}: {error:?}", tag(p));
     }
-    println!("größte Abweichung (Fläche, Licht, Farbe): {worst:?}");
 }
 
 /// Entpacken ≈ Original. Toleranzen: Position eine halbe Stufe von 1/32767 der

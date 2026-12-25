@@ -127,6 +127,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
 
 [[package]]
+name = "bake"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "glam",
+]
+
+[[package]]
 name = "bit-set"
 version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -548,9 +556,9 @@ dependencies = [
 name = "flora"
 version = "0.1.0"
 dependencies = [
+ "bake",
  "bytemuck",
  "glam",
- "png",
 ]
 
 [[package]]
@@ -946,9 +954,9 @@ checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
 name = "lithos"
 version = "0.1.0"
 dependencies = [
+ "bake",
  "bytemuck",
  "glam",
- "png",
 ]
 
 [[package]]

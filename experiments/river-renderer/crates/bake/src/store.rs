@@ -1,8 +1,7 @@
 //! Cache-Datei auf der Platte: Kopf mit Schlüssel und Prüfsumme, dahinter ein
-//! flacher Byte-Strom. Wortgleich in `flora` und `lithos` (die Crates hängen
-//! nicht aneinander); das Schema steht je Crate in `cache.rs`.
+//! flacher Byte-Strom. Das Schema steht in `cache.rs` von `flora` und `lithos`.
 //!
-//! Der Schlüssel enthält den Hash aller Generator-Quellen (`build.rs`): jede
+//! Der Schlüssel enthält den Hash aller Generator-Quellen (`source_hash.rs`): jede
 //! Änderung an Formeln oder Parametern macht alte Dateien von selbst
 //! ungültig. Eine fehlende, fremde oder beschädigte Datei ist nie ein Fehler,
 //! der Aufrufer rechnet dann neu.
@@ -32,14 +31,38 @@ fn hash(mut bytes: &[u8], start: u64) -> u64 {
     bytes.iter().fold(h, |h, b| step(h, *b as u64))
 }
 
-/// Schlüssel einer Bibliothek: Quellen, Plattform und `seed`.
-pub(crate) fn key(sources: &str, seed: u64) -> u64 {
+/// Schlüssel einer Bibliothek: Quellen (und was sonst das Ergebnis bestimmt),
+/// Plattform und `seed`.
+pub fn key(sources: &str, seed: u64) -> u64 {
     let place = [sources, std::env::consts::OS, std::env::consts::ARCH].join("/");
     hash(place.as_bytes(), hash(&seed.to_le_bytes(), 0xcbf2_9ce4_8422_2325))
 }
 
+/// Liest `path` oder rechnet mit `make` neu und legt die Datei an. Eine Datei mit
+/// anderem Schlüssel oder Schaden wird still ersetzt; ohne Schreibrecht wird nur
+/// gerechnet.
+pub fn cached<T>(
+    path: &Path,
+    key: u64,
+    read: impl Fn(&mut Reader) -> Option<T>,
+    write: impl Fn(&mut Writer, &T),
+    make: impl FnOnce() -> T,
+) -> T {
+    if let Some(bytes) = load(path, key) {
+        let mut r = Reader(&bytes);
+        if let Some(found) = read(&mut r).filter(|_| r.0.is_empty()) {
+            return found;
+        }
+    }
+    let made = make();
+    let mut w = Writer::default();
+    write(&mut w, &made);
+    save(path, key, &w.0);
+    made
+}
+
 /// Nutzdaten, wenn die Datei unversehrt ist und zum Schlüssel passt.
-pub(crate) fn load(path: &Path, key: u64) -> Option<Vec<u8>> {
+fn load(path: &Path, key: u64) -> Option<Vec<u8>> {
     let mut file = std::fs::read(path).ok()?;
     let body = file.get(HEAD..)?;
     if file[..HEAD] != *head(key, body) {
@@ -51,7 +74,7 @@ pub(crate) fn load(path: &Path, key: u64) -> Option<Vec<u8>> {
 
 /// Schreibt atomar: erst eine eigene Datei daneben, dann umbenennen. Schlägt
 /// etwas fehl (Platte voll, kein Schreibrecht), bleibt es beim Rechnen.
-pub(crate) fn save(path: &Path, key: u64, body: &[u8]) {
+fn save(path: &Path, key: u64, body: &[u8]) {
     static COUNT: AtomicU32 = AtomicU32::new(0);
     let unique = format!("{}-{}.tmp", std::process::id(), COUNT.fetch_add(1, Ordering::Relaxed));
     let temp = path.with_extension(unique);
@@ -70,7 +93,7 @@ fn head(key: u64, body: &[u8]) -> Vec<u8> {
 }
 
 #[derive(Default)]
-pub(crate) struct Writer(pub Vec<u8>);
+pub struct Writer(Vec<u8>);
 
 impl Writer {
     pub fn one<T: Pod>(&mut self, value: T) {
@@ -82,19 +105,24 @@ impl Writer {
         self.0.extend_from_slice(bytemuck::cast_slice(values));
     }
 
-    pub fn meshes(&mut self, lods: &[PackedMesh]) {
-        self.one(lods.len() as u32);
-        for m in lods {
-            self.one(m.center);
-            self.one(m.extent);
-            self.many(&m.vertices);
-            self.many(&m.indices);
-        }
+    /// Mit `u32` gezählt, Gegenstück zu [`Reader::list`].
+    pub fn list<T>(&mut self, values: &[T], write: impl Fn(&mut Self, &T)) {
+        self.one(values.len() as u32);
+        values.iter().for_each(|v| write(self, v));
+    }
+
+    pub fn meshes<P: Pod>(&mut self, lods: &[PackedMesh<P>]) {
+        self.list(lods, |w, m| {
+            w.one(m.center);
+            w.one(m.extent);
+            w.many(&m.vertices);
+            w.many(&m.indices);
+        });
     }
 }
 
 /// Liest in derselben Reihenfolge; `None`, sobald etwas nicht passt.
-pub(crate) struct Reader<'a>(pub &'a [u8]);
+pub struct Reader<'a>(&'a [u8]);
 
 impl Reader<'_> {
     pub fn one<T: Pod>(&mut self) -> Option<T> {
@@ -112,17 +140,8 @@ impl Reader<'_> {
         Some(out)
     }
 
-    pub fn meshes(&mut self) -> Option<Vec<PackedMesh>> {
-        (0..self.one::<u32>()?)
-            .map(|_| {
-                Some(PackedMesh {
-                    center: self.one()?,
-                    extent: self.one()?,
-                    vertices: self.many()?,
-                    indices: self.many()?,
-                })
-            })
-            .collect()
+    pub fn meshes<P: Pod>(&mut self) -> Option<Vec<PackedMesh<P>>> {
+        self.list(|r| Some(PackedMesh { center: r.one()?, extent: r.one()?, vertices: r.many()?, indices: r.many()? }))
     }
 
     /// Eine mit `u32` gezählte Liste.
@@ -137,7 +156,7 @@ mod tests {
 
     #[test]
     fn only_the_intact_file_with_the_right_key_loads() {
-        let dir = std::env::temp_dir().join(format!("{}-store-{}", env!("CARGO_PKG_NAME"), std::process::id()));
+        let dir = std::env::temp_dir().join(format!("bake-store-{}", std::process::id()));
         let path = dir.join("a.bin");
         let body: Vec<u8> = (0..1003u32).map(|i| (i * i) as u8).collect();
         assert!(load(&path, 7).is_none());
@@ -166,6 +185,36 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// Warm gleich kalt, gerechnet wird nur ohne brauchbare Datei, und danach
+    /// liegt wieder die gute da.
+    #[test]
+    fn cached_makes_once_and_heals() {
+        let dir = std::env::temp_dir().join(format!("bake-cached-{}", std::process::id()));
+        let path = dir.join("a.bin");
+        let mesh =
+            |k: u16| PackedMesh { center: [1.0; 3], extent: [2.0; 3], vertices: vec![7u32], indices: vec![k; 3] };
+        let chains = vec![vec![mesh(0), mesh(1)], vec![], vec![mesh(2)]];
+        let made = std::cell::Cell::new(0);
+        let load = |key: u64| {
+            let make = || {
+                made.set(made.get() + 1);
+                chains.clone()
+            };
+            let found = cached(&path, key, |r| r.list(Reader::meshes), |w, c| w.list(c, |w, m| w.meshes(m)), make);
+            assert_eq!(found, chains);
+            made.take()
+        };
+        assert_eq!([load(1), load(1)], [1, 0], "kalt, warm");
+        let good = std::fs::read(&path).unwrap();
+        std::fs::write(&path, &good[..good.len() / 2]).unwrap();
+        assert_eq!([load(1), load(1)], [1, 0], "beschädigt, geheilt");
+        assert_eq!(std::fs::read(&path).unwrap(), good);
+        // Unversehrt, aber mit Bytes hinter dem Schema.
+        save(&path, 1, &[&good[HEAD..], &[0]].concat());
+        assert_eq!([load(1), load(2), load(1)], [1, 1, 1], "zu lang, fremder Schlüssel");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn keys_differ() {
         assert_ne!(key("a", 1), key("a", 2));
@@ -179,6 +228,6 @@ mod tests {
         assert_eq!(Reader(&w.0).many::<f32>(), Some(vec![1.5, 2.5]));
         assert_eq!(Reader(&w.0[..11]).many::<f32>(), None);
         assert_eq!(Reader(&[255; 8]).many::<f32>(), None);
-        assert_eq!(Reader(&[255; 8]).meshes(), None);
+        assert_eq!(Reader(&[255; 8]).meshes::<u32>(), None);
     }
 }

@@ -6,10 +6,10 @@
 
 use crate::emit::Emit;
 use crate::plan::{Bark, Blade, KITE, Outline, Plan, Shell, Tube, mix};
-use crate::rng::Rng;
 use crate::shade::ShadeGrid;
 use crate::species::srgb;
-use crate::{Mesh, Sphere, bounds, calibrate, measure, on_all_cores};
+use crate::{Mesh, Sphere, calibrate, measure};
+use bake::{Rng, bounds, on_all_cores};
 use glam::Vec3;
 use std::f32::consts::TAU;
 
@@ -21,17 +21,15 @@ pub const GROUND_VARIANTS: usize = 4;
 
 /// Arten der Bodenschicht. Alle Maße stehen im Maßstab der Bäume (1 = reifer
 /// Waldbaum) und sind wie die Sträucher rund doppelt überhöht.
+///
+/// Die Nummern 0 bis 2 sind die Gräser, die der Renderer aus Halmen baut
+/// (`passes/vegetation/blades.rs`). Die Zahlen gehen in die Zufallsfolge ein:
+/// Wer sie ändert, ändert alle Formen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum GroundKind {
-    /// Kurzes, dichtes Weidegras.
-    GrassShort,
-    /// Hohes, überhängendes Gras.
-    GrassLong,
-    /// Trockenes, strohfarbenes Gras mit Ähren.
-    GrassDry,
     /// Seggenhorst: steif, dunkel, nasser Boden.
-    Sedge,
+    Sedge = 3,
     /// Schilf mit Rispen, Ufer und Verlandung.
     Reed,
     /// Farn als Trichter aus gefiederten Wedeln.
@@ -55,10 +53,7 @@ pub enum GroundKind {
 }
 
 impl GroundKind {
-    pub const ALL: [GroundKind; 14] = [
-        GroundKind::GrassShort,
-        GroundKind::GrassLong,
-        GroundKind::GrassDry,
+    pub const ALL: [GroundKind; 11] = [
         GroundKind::Sedge,
         GroundKind::Reed,
         GroundKind::Fern,
@@ -75,9 +70,6 @@ impl GroundKind {
     /// Ungefähre Höhe über dem Boden, Baumhöhe = 1.
     pub fn height(self) -> f32 {
         match self {
-            GroundKind::GrassShort => 0.020,
-            GroundKind::GrassLong => 0.045,
-            GroundKind::GrassDry => 0.045,
             GroundKind::Sedge => 0.050,
             GroundKind::Reed => 0.110,
             GroundKind::Fern => 0.045,
@@ -122,11 +114,11 @@ pub fn generate_ground(kind: GroundKind, variant: usize, seed: u64) -> GroundPla
     // Bodenpflanzen lesen sich als Fläche: Normalen stark nach oben gebogen.
     let emit = Emit { plan: &plan, grid: &grid, normal_bend: 0.7 };
     let near = emit.lod(0, 1.0);
-    let frame = bounds(&[&near]);
+    let frame = bounds([&near]);
     let look = measure::look(&near, frame.center.into(), frame.radius);
     let far = calibrate(|scale| emit.lod(1, scale), &look, &frame);
-    let bounds = bounds(&[&near, &far]);
-    GroundPlant { kind, variant, seed, lods: vec![near, far], bounds, albedo: look.albedo.into() }
+    let lods = vec![near, far];
+    GroundPlant { kind, variant, seed, bounds: bounds(&lods), lods, albedo: look.albedo.into() }
 }
 
 /// Fester Satz: [`GroundKind::ALL`] × [`GROUND_VARIANTS`], in dieser
@@ -139,7 +131,7 @@ pub fn ground_library(seed: u64) -> Vec<GroundPlant> {
 
 /// Platz in [`ground_library`].
 pub fn ground_index(kind: GroundKind, variant: usize) -> usize {
-    kind as usize * GROUND_VARIANTS + variant
+    (kind as usize - GroundKind::ALL[0] as usize) * GROUND_VARIANTS + variant
 }
 
 /// Halm: schmale Linse, die sich in der Mitte biegt.
@@ -231,23 +223,6 @@ impl Bed {
         let h = self.height;
         let green = [srgb(58, 82, 30), srgb(118, 138, 58)];
         match kind {
-            GroundKind::GrassShort => self.tussock(40, 0.042, 0.45, 0.16, 0.0036, green, 4),
-            GroundKind::GrassLong => {
-                self.tussock(42, 0.034, 0.55, 0.42, 0.0046, [srgb(66, 90, 34), srgb(134, 146, 70)], 4)
-            }
-            GroundKind::GrassDry => {
-                let straw = [srgb(134, 116, 62), srgb(192, 172, 108)];
-                self.tussock(30, 0.034, 0.50, 0.30, 0.0044, straw, 4);
-                let from = self.near.len();
-                for i in 0..8 {
-                    let at = self.spot(i, 8, 0.026);
-                    let stem = Vec3::Y * h * self.rng.range(0.85, 1.1) + at * 0.6;
-                    let dir = Vec3::Y + at * 14.0;
-                    let ear = self.blade(KITE, at + stem, dir, h * 0.32, h * 0.10, straw[1]);
-                    self.near.push(ear);
-                }
-                self.thin(from, 2);
-            }
             GroundKind::Sedge => {
                 self.tussock(38, 0.026, 0.75, 0.30, 0.0050, [srgb(44, 66, 30), srgb(92, 112, 48)], 4);
                 let from = self.near.len();

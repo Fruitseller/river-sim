@@ -5,7 +5,7 @@
 //! 2·V − 4 Dreiecke. Gierig gewählt wird jeweils der Punkt, der am weitesten
 //! vor der bisherigen Hülle liegt, also der größte Fehler der Silhouette.
 
-use crate::rng::sphere;
+use crate::noise::sphere;
 use glam::{DVec3, Vec3};
 
 /// Stützpunkte der Wolke in 300 Richtungen; nur sie können Ecken der Hülle

@@ -7,7 +7,7 @@
 //! Eine gemeinsame Hülle rundet den Körper als Ganzes (Transport).
 
 use crate::Surface;
-use crate::rng::{chance, noise, scallop, smooth};
+use crate::noise::{chance, noise, scallop, smooth};
 use glam::Vec3;
 
 #[derive(Clone, Copy, Debug)]
@@ -184,15 +184,6 @@ pub(crate) struct Notch {
     pub foot: f32,
 }
 
-/// Seitlicher Verlauf der Bänke über Z (Streichen): Auskeilen und Versatz.
-#[derive(Clone, Debug)]
-pub(crate) struct Strike {
-    /// Dicke am Ende bei +Z, bezogen auf 1 bei −Z.
-    pub thin: f32,
-    /// Klüfte quer zum Streichen: Lage und Sprunghöhe dahinter.
-    pub faults: Vec<[f32; 2]>,
-}
-
 #[derive(Clone, Debug)]
 pub(crate) struct Body {
     pub cells: Vec<Cell>,
@@ -211,18 +202,10 @@ pub(crate) struct Body {
     pub pits: [f32; 3],
     pub rills: Option<Rills>,
     pub notch: Option<Notch>,
-    pub strike: Option<Strike>,
     /// Welligkeit der Schichtflächen: Verschiebung von Y über (x, z).
     pub wave: (f32, f32),
-    /// Krümmung der Längsachse (Treibholz).
-    pub bend: f32,
     pub rounding: f32,
     pub seed: u32,
-}
-
-pub(crate) struct Sample {
-    pub face: Surface,
-    pub tone: Vec3,
 }
 
 /// Bis hierhin wirkt das Relief; darüber lohnt das Rauschen nicht.
@@ -246,9 +229,7 @@ impl Body {
             pits: [0.0, 1.0, 0.0],
             rills: None,
             notch: None,
-            strike: None,
             wave: (0.0, 1.0),
-            bend: 0.0,
             rounding,
             seed,
         }
@@ -256,26 +237,18 @@ impl Body {
 
     fn lift(&self, x: f32, z: f32) -> f32 {
         let (a, f) = self.wave;
-        let wave = if a > 0.0 { a * noise(Vec3::new(x * f, 7.7, z * f * 0.6), self.seed ^ 0x51) } else { 0.0 };
-        let throw: f32 =
-            self.strike.iter().flat_map(|s| &s.faults).map(|f| f[1] * smooth(-0.012, 0.012, z - f[0])).sum();
-        wave + throw + self.bend * (4.0 * x * x - 0.5)
-    }
-
-    /// Dicke der Bänke an dieser Stelle des Streichens.
-    fn swell(&self, z: f32) -> f32 {
-        self.strike.as_ref().map_or(1.0, |s| 1.0 + (s.thin - 1.0) * smooth(-0.5, 0.6, z))
+        if a > 0.0 { a * noise(Vec3::new(x * f, 7.7, z * f * 0.6), self.seed ^ 0x51) } else { 0.0 }
     }
 
     /// Ort → ungewellte Schichtkoordinaten.
     fn unwarp(&self, p: Vec3) -> Vec3 {
-        Vec3::new(p.x, (p.y - self.lift(p.x, p.z)) / self.swell(p.z), p.z)
+        Vec3::new(p.x, p.y - self.lift(p.x, p.z), p.z)
     }
 
     /// Umkehrung von [`Self::unwarp`]: damit liegen die Gitterreihen des
     /// Mesh-Schritts genau auf den gewellten Schichtfugen.
     pub fn warp(&self, q: Vec3) -> Vec3 {
-        Vec3::new(q.x, q.y * self.swell(q.z) + self.lift(q.x, q.z), q.z)
+        Vec3::new(q.x, q.y + self.lift(q.x, q.z), q.z)
     }
 
     /// Kanten verwittern ungleichmäßig.
@@ -314,8 +287,6 @@ impl Body {
             let u = (q.y - n.y) / n.half;
             d += n.depth * sea * (1.0 - u * u).max(0.0).powf(0.75);
         }
-        // Gestauchte Bänke: Abstände wieder in Raumeinheiten.
-        d *= self.swell(q.z);
         if d.abs() < NEAR {
             d += self.relief_at(q) * (1.0 - smooth(0.6 * NEAR, NEAR, d.abs()));
         }
@@ -377,14 +348,14 @@ impl Body {
     }
 
     /// Flächenart und Grundton am nächsten Punkt der Oberfläche.
-    pub fn sample(&self, p: Vec3) -> Sample {
+    pub fn sample(&self, p: Vec3) -> (Surface, Vec3) {
         let q = self.unwarp(p);
         let wear = self.wear(q);
         let (mut d, i) = self.cells_at(q, wear);
         let cell = &self.cells[i];
         let (mut face, share) = cell.face(q, wear);
         // Runde Kante: dort ist nichts mehr Bruchfläche.
-        if share < 0.75 && self.rounding > 0.12 && !matches!(face, Surface::Wood | Surface::Soil) {
+        if share < 0.75 && self.rounding > 0.12 && face != Surface::Soil {
             face = Surface::Weathered;
         }
         if let Some(e) = &self.envelope {
@@ -402,7 +373,7 @@ impl Body {
         if face != Surface::Soil && self.ground.is_some_and(|g| g.at(p) > d - 1e-3) {
             face = Surface::Underside;
         }
-        Sample { face, tone: cell.tone }
+        (face, cell.tone)
     }
 
     /// Schichtfugen: hier braucht das Gitter eine eigene Reihe.

@@ -1,5 +1,5 @@
-//! Mesh-Satz der Blöcke aus dem Crate `lithos`, eine Auswahl der Bibliothek:
-//! was die Platzierung (`fields/relief/boulders.wgsl`) unterscheidet, nicht mehr.
+//! Mesh-Satz der Blöcke aus dem Crate `lithos`: was die Platzierung
+//! (`fields/relief/boulders.wgsl`) unterscheidet, nicht mehr.
 //! Die Bibliothek kostet beim allerersten Start einige Sekunden, danach liegt sie
 //! gepackt im Cache ([`crate::resources::cache`]).
 
@@ -7,22 +7,21 @@ use crate::memory::Tracked;
 use std::fmt::Write;
 use std::sync::OnceLock;
 
-use lithos::{AggregateKind, LODS, PackedVertex, RockKind, aggregate_index, library_index};
+use lithos::{AggregateKind, LODS, PackedVertex, RockKind};
 
 /// Fester Seed: die Meshes hängen nicht an der Welt.
 const SEED: u64 = 344;
 /// Varianten je Zeile, einzelne Steine und Haufen (Gegenstück `variant` in boulders.wgsl).
 const VARIANTS: usize = lithos::LIBRARY_VARIANTS;
-const PILE_VARIANTS: usize = 3;
-/// Einzelne Steine: Name in WGSL (`LITHOS_<NAME>`), Art, Rundung (Stufe in
-/// `lithos::LIBRARY_ROUNDING`: 0, 0,3, 0,65, 1).
-const ROWS: [(&str, RockKind, usize); 6] = [
-    ("TALUS", RockKind::Talus, 0),
-    ("GRANITE", RockKind::Granite, 0),
-    ("BEDDED", RockKind::Bedded, 0),
-    ("SLATE", RockKind::Slate, 0),
-    ("WORN", RockKind::Granite, 2),
-    ("RIVER", RockKind::River, 3),
+const PILE_VARIANTS: usize = lithos::AGGREGATE_VARIANTS;
+/// Einzelne Steine: Name in WGSL (`LITHOS_<NAME>`), Art, Rundung (0 frisch
+/// gebrochen, 1 vom Fluss gerundet).
+const ROWS: [(&str, RockKind, f32); 5] = [
+    ("TALUS", RockKind::Talus, 0.0),
+    ("BEDDED", RockKind::Bedded, 0.0),
+    ("SLATE", RockKind::Slate, 0.0),
+    ("WORN", RockKind::Granite, 0.65),
+    ("RIVER", RockKind::River, 1.0),
 ];
 /// Haufen aus vielen Steinen als EIN Mesh, ausgerichtet gesetzt (`cs_place_piles`).
 const PILES: [(&str, AggregateKind); 6] = [
@@ -75,12 +74,10 @@ struct Data {
 }
 
 fn build() -> Data {
-    let library = lithos::library_cached(SEED, crate::resources::cache());
-    let rocks = ROWS.iter().flat_map(|&(_, kind, stage)| (0..VARIANTS).map(move |v| library_index(kind, stage, v)));
-    let piles = PILES.iter().flat_map(|&(_, kind)| (0..PILE_VARIANTS).map(move |v| aggregate_index(kind, v)));
-    let chains = rocks.map(|k| &library.rocks[k].lods).chain(piles.map(|k| &library.aggregates[k].lods));
+    let (rows, piles) = (ROWS.map(|(_, kind, rounding)| (kind, rounding)), PILES.map(|(_, kind)| kind));
+    let library = lithos::library_cached(&rows, &piles, SEED, crate::resources::cache());
     let mut d = Data { vertices: Vec::new(), indices: Vec::new(), templates: Vec::new() };
-    for lods in chains {
+    for lods in library.rocks.iter().chain(&library.aggregates) {
         assert_eq!(lods.len(), LODS);
         for m in lods {
             let ext = |v: [f32; 3]| [v[0], v[1], v[2], 0.0];
@@ -149,7 +146,7 @@ mod tests {
             let range = t.first_index as usize..(t.first_index + t.index_count) as usize;
             assert!(d.indices[range].iter().all(|&i| t.base_vertex as usize + (i as usize) < end), "Mesh {k}");
         }
-        assert!(wgsl().contains("const LITHOS_RIVER: u32 = 30u;"));
-        assert!(wgsl().contains("const LITHOS_PILES: u32 = 36u;") && wgsl().contains("const LITHOS_STEP: u32 = 36u;"));
+        assert!(wgsl().contains("const LITHOS_RIVER: u32 = 24u;"));
+        assert!(wgsl().contains("const LITHOS_PILES: u32 = 30u;") && wgsl().contains("const LITHOS_STEP: u32 = 30u;"));
     }
 }

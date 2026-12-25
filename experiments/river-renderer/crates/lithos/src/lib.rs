@@ -1,8 +1,7 @@
 //! `lithos`: prozedurale Gesteinskörper und Haufen mit LOD-Kette.
 //!
 //! Reine CPU-Bibliothek ohne GPU und ohne Assets. [`generate`] baut einen
-//! Stein, [`library`] den festen Satz für den Renderer, [`aggregate_library`]
-//! fertige Haufen. Verfahren und Grenzen: `README.md`.
+//! Stein, [`library`] einen Satz davon, [`aggregate_library`] fertige Haufen. Verfahren und Grenzen: `README.md`.
 
 mod aggregate;
 mod cache;
@@ -10,22 +9,20 @@ mod field;
 mod hull;
 mod kinds;
 pub mod measure;
+mod noise;
 mod pack;
-pub mod raster;
 mod refine;
-mod rng;
 mod simplify;
 mod skin;
 mod solid;
-mod store;
 mod surface;
 
-pub use aggregate::{
-    AGGREGATE_VARIANTS, Aggregate, AggregateKind, Scour, aggregate_index, aggregate_library, generate_aggregate,
-};
+pub use aggregate::{AGGREGATE_VARIANTS, Aggregate, AggregateKind, Scour, aggregate_library, generate_aggregate};
 pub use cache::{Library, library_cached};
 pub use pack::{PackedMesh, PackedVertex, pack};
 
+pub use bake::Sphere;
+use bake::{bounds, on_all_cores};
 use bytemuck::{Pod, Zeroable};
 use glam::Vec3;
 use simplify::Simplifier;
@@ -34,10 +31,7 @@ use solid::Solid;
 /// Zahl der LOD-Stufen je Körper.
 pub const LODS: usize = 4;
 
-/// Rundungsstufen der Bibliothek: frisch, angewittert, kantengerundet, rund.
-pub const LIBRARY_ROUNDING: [f32; 4] = [0.0, 0.3, 0.65, 1.0];
-
-/// Varianten je Art und Rundungsstufe in der Bibliothek.
+/// Varianten je Zeile in [`library`].
 pub const LIBRARY_VARIANTS: usize = 6;
 
 /// 52 Byte, lauter `f32`, ohne Füllbytes. Aufbau wie `flora::Vertex`.
@@ -73,8 +67,6 @@ pub enum Surface {
     Bedding = 2,
     /// Auflage und Überhang: feucht, ohne Schnee.
     Underside = 3,
-    /// Treibholz im Spülsaum: kein Gestein.
-    Wood = 4,
     /// Feinmaterial (Erde, Grus) in Haufen: Farbe vom Boden nehmen.
     Soil = 5,
 }
@@ -85,41 +77,36 @@ impl Surface {
     }
 }
 
-/// Gesteinsart als Formgeber.
+/// Gesteinsart als Formgeber. Die Zahlen gehen in die Zufallsfolge ein: Wer sie
+/// ändert, ändert alle Formen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum RockKind {
     /// Massiges Hartgestein (Granit, Gneis) bis zum Wollsack.
-    Granite,
+    Granite = 0,
     /// Gebanktes Sedimentgestein (Kalk, Sandstein).
-    Bedded,
+    Bedded = 1,
     /// Schiefer.
-    Slate,
+    Slate = 2,
     /// Flussgeröll.
-    River,
+    River = 3,
     /// Frischer Sturzschutt.
-    Talus,
+    Talus = 4,
     /// Moränenblock, gekritzt.
-    Moraine,
-    /// Massiger Felskopf, der aus dem Hang ragt.
-    Knob,
-    /// Einfallende Schichtrippe, die aus dem Hang ragt, auskeilend nach +Z.
-    Ledge,
+    Moraine = 5,
     /// Küstenblock mit Brandungs-Hohlkehle; +X zeigt zur See.
-    Coast,
+    Coast = 8,
     /// Strandgeröll: flache Scheiben.
-    Shingle,
+    Shingle = 9,
 }
 
 impl RockKind {
-    pub const ALL: [RockKind; 10] = [
+    pub const ALL: [RockKind; 8] = [
         RockKind::Granite,
         RockKind::Bedded,
         RockKind::Slate,
         RockKind::River,
         RockKind::Talus,
         RockKind::Moraine,
-        RockKind::Knob,
-        RockKind::Ledge,
         RockKind::Coast,
         RockKind::Shingle,
     ];
@@ -127,73 +114,15 @@ impl RockKind {
 
 /// Größenklasse. Sie ändert die FORM (kleine Stücke haben weniger Bänke und
 /// Klüfte); das Mesh ist immer auf 1 normiert.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum SizeClass {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SizeClass {
     Gravel,
     Cobble,
     Boulder,
 }
 
-impl SizeClass {
-    /// Vorschlag für den Instanz-Maßstab in Welteinheiten (1 ≈ 100 m,
-    /// überhöht wie die Bäume).
-    pub fn world_size(self) -> [f32; 2] {
-        match self {
-            SizeClass::Gravel => [0.015, 0.045],
-            SizeClass::Cobble => [0.045, 0.12],
-            SizeClass::Boulder => [0.12, 0.45],
-        }
-    }
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Mesh {
-    pub vertices: Vec<Vertex>,
-    /// Dreiecksliste, Vorderseite gegen den Uhrzeigersinn, geschlossen:
-    /// Backface-Culling ist erlaubt.
-    pub indices: Vec<u32>,
-}
-
-impl Mesh {
-    pub fn triangles(&self) -> usize {
-        self.indices.len() / 3
-    }
-
-    /// Attribute auf Dreieck `t`, baryzentrisch gemischt.
-    pub fn sample(&self, t: usize, w: [f32; 3]) -> Vertex {
-        let mut out = [0.0f32; 13];
-        for (k, w) in w.into_iter().enumerate() {
-            let v: [f32; 13] = bytemuck::cast(self.vertices[self.indices[3 * t + k] as usize]);
-            for (o, v) in out.iter_mut().zip(v) {
-                *o += w * v;
-            }
-        }
-        bytemuck::cast(out)
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Sphere {
-    pub center: [f32; 3],
-    pub radius: f32,
-}
-
-/// Hauptachsen, lang nach kurz: halbe Ausdehnung und Einheitsrichtung.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Axes {
-    pub half: [f32; 3],
-    pub dirs: [[f32; 3]; 3],
-}
-
-/// Auflagefläche in y = 0 als Ellipse um den Ursprung.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Support {
-    /// Halbachsen, lang zuerst.
-    pub half: [f32; 2],
-    /// Winkel der langen Achse gegen +X in Richtung +Z (rad).
-    pub angle: f32,
-    pub area: f32,
-}
+/// Geschlossene Fläche: Backface-Culling ist erlaubt.
+pub type Mesh = bake::Mesh<Vertex>;
 
 /// Empfohlene Wasserlinie im Mesh-Raum, für Körper und Haufen am Wasser.
 /// Nass ist, was unter `level` liegt; zwischen `level` und `splash` wird der
@@ -211,22 +140,15 @@ pub struct Waterline {
     pub shore: f32,
 }
 
-/// `M` ist das Mesh-Format: [`Mesh`] oder [`PackedMesh`] ([`library_cached`]).
 #[derive(Clone, Debug, PartialEq)]
-pub struct Rock<M = Mesh> {
+pub struct Rock {
     pub kind: RockKind,
     pub rounding: f32,
-    pub size: SizeClass,
     pub seed: u64,
     /// [`LODS`] Stufen, fein nach grob.
-    pub lods: Vec<M>,
+    pub lods: Vec<Mesh>,
     /// Umschließt alle LOD-Stufen.
     pub bounds: Sphere,
-    pub axes: Axes,
-    pub support: Support,
-    /// Empfohlene Einsinktiefe (Anteil der größten Ausdehnung), damit der
-    /// Stein im Boden sitzt statt darauf zu stehen.
-    pub sink: f32,
     /// Nur Küstenblöcke.
     pub waterline: Option<Waterline>,
 }
@@ -240,7 +162,6 @@ fn budgets(kind: RockKind, size: SizeClass) -> [usize; LODS] {
         (RockKind::Granite | RockKind::Talus | RockKind::Coast, _) => 800,
         (RockKind::Bedded | RockKind::Slate, SizeClass::Boulder) => 800,
         (RockKind::Bedded | RockKind::Slate, _) => 600,
-        (RockKind::Knob | RockKind::Ledge, _) => 800,
     };
     [near, if near >= 600 { 150 } else { 110 }, 36, 12]
 }
@@ -251,33 +172,18 @@ fn grid_step(kind: RockKind) -> f32 {
     match kind {
         RockKind::River | RockKind::Shingle => 0.042,
         RockKind::Bedded | RockKind::Slate => 0.030,
-        // Im Material größer als 1: der Boden schneidet ihn an.
-        RockKind::Ledge => 0.037,
-        RockKind::Knob => 0.031,
         _ => 0.034,
     }
 }
 
 /// Erzeugt einen Stein; die Größenklasse folgt aus Art und `seed`.
-/// `rounding` läuft von 0 (frisch gebrochen) bis 1 (vom Fluss gerundet) und
-/// wird darauf begrenzt. Gleiche Eingabe ergibt bytegleiche Ausgabe.
+/// `rounding` läuft von 0 (frisch gebrochen) bis 1 (vom Fluss gerundet).
+/// Gleiche Eingabe ergibt bytegleiche Ausgabe.
 pub fn generate(kind: RockKind, rounding: f32, seed: u64) -> Rock {
-    generate_sized(kind, rounding, kinds::default_size(kind, seed), seed)
-}
-
-pub fn generate_sized(kind: RockKind, rounding: f32, size: SizeClass, seed: u64) -> Rock {
-    let rounding = if rounding.is_nan() { 0.0 } else { rounding.clamp(0.0, 1.0) };
+    let size = kinds::default_size(kind, seed);
     let (body, pose) = kinds::build(kind, rounding, size, seed);
     let notch = body.notch;
-    let (solid, lods, axes, support) = solidify(body, pose, budgets(kind, size), grid_step(kind));
-    let sink = match kind {
-        RockKind::Knob | RockKind::Ledge | RockKind::Coast => 0.05,
-        // Blöcke sacken ein, Kies liegt fast frei auf.
-        _ => {
-            let height = lods[0].vertices.iter().map(|v| v.position[1]).fold(0.0, f32::max);
-            height * [0.10, 0.14, 0.20][size as usize]
-        }
-    };
+    let (solid, lods) = solidify(body, pose, budgets(kind, size), grid_step(kind));
     let bounds = bounds(&lods);
     // Die Hohlkehle sitzt knapp über dem mittleren Wasserspiegel.
     let waterline = notch.map(|n| {
@@ -285,20 +191,13 @@ pub fn generate_sized(kind: RockKind, rounding: f32, size: SizeClass, seed: u64)
         let (level, splash) = (height(n.y - 0.5 * n.half), height(n.y + 1.6 * n.half));
         Waterline { level, splash, toward: [1.0, 0.0], shore: -1.0 }
     });
-    Rock { kind, rounding, size, seed, lods, bounds, axes, support, sink, waterline }
+    Rock { kind, rounding, seed, lods, bounds, waterline }
 }
 
 /// Feld → Standlage → Rohnetz → LOD-Kette, geeicht auf LOD0.
-fn solidify(
-    body: field::Body,
-    pose: solid::Pose,
-    budgets: [usize; LODS],
-    step: f32,
-) -> (Solid, Vec<Mesh>, Axes, Support) {
+fn solidify(body: field::Body, pose: solid::Pose, budgets: [usize; LODS], step: f32) -> (Solid, Vec<Mesh>) {
     let mut solid = Solid::rest(body, pose);
     let soup = solid.polygonise(step);
-    let axes = solid::axes(&soup.points, &soup.tris);
-    let support = solid::support(&soup.points, &soup.tris).1;
     // Nah: Kantenkollaps mit allen Fugen. Fern: konvexe Hülle.
     let mut simplifier = Simplifier::new(&soup.points, &soup.normals, &soup.tris);
     let extremes = hull::extremes(&soup.points);
@@ -319,14 +218,14 @@ fn solidify(
         lods.push(skin::dress(&points, &tris, &solid));
     }
     match_look(&mut lods);
-    (solid, lods, axes, support)
+    (solid, lods)
 }
 
 /// Eicht jede Stufe: mittlerer Ton genau 1 (die Gesteinsfarbe kommt im
 /// Renderer aus dem Gelände, kein Stein darf sie verschieben), dann die groben
 /// auf Silhouettenfläche und Licht von LOD0.
 fn match_look(lods: &mut [Mesh]) {
-    let frame = bounds(lods);
+    let frame = bounds(&*lods);
     let look = |m: &Mesh| measure::look(m, frame.center.into(), frame.radius * 1.1);
     let mut target = measure::Look::default();
     for (lod, mesh) in lods.iter_mut().enumerate() {
@@ -358,55 +257,13 @@ fn match_look(lods: &mut [Mesh]) {
     }
 }
 
-fn bounds(meshes: &[Mesh]) -> Sphere {
-    let points = || meshes.iter().flat_map(|m| &m.vertices).map(|v| Vec3::from(v.position));
-    let lo = points().fold(Vec3::splat(f32::MAX), Vec3::min);
-    let hi = points().fold(Vec3::splat(f32::MIN), Vec3::max);
-    let center = (lo + hi) * 0.5;
-    let radius = points().map(|p| p.distance(center)).fold(0.0, f32::max);
-    // Rundung der Wurzel darf keinen Eckpunkt hinauslassen.
-    Sphere { center: center.into(), radius: radius * 1.0001 }
-}
-
-/// Fester Satz für den Renderer: Arten × [`LIBRARY_ROUNDING`] ×
-/// [`LIBRARY_VARIANTS`], in dieser Reihenfolge ([`library_index`]). Rechnet
-/// auf allen Kernen; das Ergebnis hängt nicht von deren Zahl ab.
-pub fn library(seed: u64) -> Vec<Rock> {
-    let jobs: Vec<(RockKind, f32, u64)> = RockKind::ALL
-        .into_iter()
-        .flat_map(|k| LIBRARY_ROUNDING.into_iter().map(move |r| (k, r)))
-        .flat_map(|(k, r)| {
-            // Vielfache von 6: die Variante bestimmt die Größenklasse.
-            (0..LIBRARY_VARIANTS as u64).map(move |v| (k, r, seed.wrapping_mul(600).wrapping_add(v)))
-        })
-        .collect();
+/// Steine für den Renderer: je Zeile (Art, Rundung) [`LIBRARY_VARIANTS`]
+/// Varianten hintereinander. Rechnet auf allen Kernen; das Ergebnis hängt
+/// nicht von deren Zahl ab.
+pub fn library(rows: &[(RockKind, f32)], seed: u64) -> Vec<Rock> {
+    // Vielfache von 6: die Variante bestimmt die Größenklasse.
+    let seeds = (0..LIBRARY_VARIANTS as u64).map(|v| seed.wrapping_mul(600).wrapping_add(v));
+    let jobs: Vec<(RockKind, f32, u64)> =
+        rows.iter().flat_map(|&(k, r)| seeds.clone().map(move |s| (k, r, s))).collect();
     on_all_cores(&jobs, |&(kind, rounding, seed)| generate(kind, rounding, seed))
-}
-
-/// Platz eines Steins in [`library`]; `stage` zählt [`LIBRARY_ROUNDING`].
-pub fn library_index(kind: RockKind, stage: usize, variant: usize) -> usize {
-    (kind as usize * LIBRARY_ROUNDING.len() + stage) * LIBRARY_VARIANTS + variant
-}
-
-/// Verteilt `jobs` auf alle Kerne; das Ergebnis steht in der Reihenfolge der
-/// Aufträge und hängt nicht von der Kernzahl ab.
-fn on_all_cores<J: Sync, T: Send>(jobs: &[J], make: impl Fn(&J) -> T + Sync) -> Vec<T> {
-    let next = std::sync::atomic::AtomicUsize::new(0);
-    let worker = || {
-        let mut out = vec![];
-        loop {
-            let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let Some(job) = jobs.get(i) else {
-                break out;
-            };
-            out.push((i, make(job)));
-        }
-    };
-    let workers = std::thread::available_parallelism().map_or(1, |n| n.get());
-    let mut done: Vec<(usize, T)> = std::thread::scope(|scope| {
-        let handles: Vec<_> = (0..workers).map(|_| scope.spawn(worker)).collect();
-        handles.into_iter().flat_map(|h| h.join().expect("Mesh-Erzeugung")).collect()
-    });
-    done.sort_by_key(|(i, _)| *i);
-    done.into_iter().map(|(_, t)| t).collect()
 }

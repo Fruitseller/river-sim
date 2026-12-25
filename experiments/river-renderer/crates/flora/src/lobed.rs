@@ -9,8 +9,8 @@
 use crate::plan::{
     Bark, Blade, FLEX, KITE, Outline, Plan, RAGGED, SHARD, SPIKY, Shell, Tube, along, growth, mix, smooth, wind,
 };
-use crate::rng::Rng;
 use crate::species::Lobed;
+use bake::Rng;
 use glam::Vec3;
 use std::f32::consts::TAU;
 
@@ -282,7 +282,7 @@ pub(crate) fn plan(s: &Lobed, mature_height: f32, age: f32, seed: u64) -> Plan {
                 let long = (reach + len * 0.9) * 0.70;
                 let wide = mix(0.75, 1.25, (s.leaf_width / s.leaf_len).min(1.0));
                 for k in (t..shards).step_by(s.twigs) {
-                    let hand = if (t + k / s.twigs) % 2 == 0 { 1.0 } else { -1.0 };
+                    let hand = if (t + k / s.twigs).is_multiple_of(2) { 1.0 } else { -1.0 };
                     let dir = (axis + side * (0.45 * hand) + r.dir() * 0.35).normalize_or(axis);
                     let twist = (up + side * (0.5 * hand) + r.dir() * 0.4).normalize_or(up);
                     let base = root + axis * (reach * r.unit()) - dir * (long * 0.4);
@@ -435,9 +435,6 @@ fn core(s: &Lobed, r: &mut Rng, c: &Clump, flat: f32, outline: Outline) -> Blade
 
 /// LOD2: Splitter in den Büscheln, reihum verteilt.
 fn far(s: &Lobed, seed: u64, clumps: &[Clump], out: &mut Vec<Blade>) {
-    if clumps.is_empty() {
-        return;
-    }
     let grow = (clumps.len() as f32 / FAR_SHARDS as f32).sqrt();
     for i in 0..FAR_SHARDS {
         let c = &clumps[i * clumps.len() / FAR_SHARDS];

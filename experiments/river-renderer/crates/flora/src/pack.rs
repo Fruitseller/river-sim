@@ -1,107 +1,51 @@
-//! Kompaktes GPU-Format: 20 statt 52 Byte je Vertex, 16-Bit-Indizes.
+//! Kompaktes Format der Cache-Datei: 20 statt 52 Byte je Vertex, 16-Bit-Indizes.
 //!
-//! Jedes Feld hat ein natives Vertexformat, der Shader rechnet nur Position,
-//! Normale und Farbe zurück (WGSL dazu im `README.md`).
+//! Kein Vertex-Layout auf der GPU: Der Renderer entpackt und packt mit Ankerpunkt
+//! und Rang neu (`passes/vegetation/library.rs`).
 
 use crate::{Mesh, Vertex};
+use bake::{Packed, oct_decode, oct_encode, real, snorm, unorm8, unorm16};
 use bytemuck::{Pod, Zeroable};
-use glam::{Vec2, Vec3};
+use glam::Vec3;
 
 /// 20 Byte ohne Füllbytes.
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Pod, Zeroable)]
 pub struct PackedVertex {
-    /// `Snorm16x4`: xyz auf die Bounds des Meshs normiert, w = `ao`.
+    /// xyz auf die Bounds des Meshs normiert, w = `ao`.
     pub position_ao: [i16; 4],
-    /// `Snorm16x2`: Normale, oktaedrisch.
+    /// Normale, oktaedrisch.
     pub normal: [i16; 2],
-    /// `Unorm8x4`: Wurzel der linearen Albedo (mehr Stufen im Dunkeln), a = `leaf`.
+    /// Wurzel der linearen Albedo (mehr Stufen im Dunkeln), a = `leaf`.
     pub color_leaf: [u8; 4],
-    /// `Unorm16x2`: `wind`, `phase`.
+    /// `wind`, `phase`.
     pub wind_phase: [u16; 2],
 }
 
-/// Gepacktes Mesh; `position = center + position_ao.xyz * extent`.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct PackedMesh {
-    pub center: [f32; 3],
-    /// Halbe Kantenlängen der Bounding-Box.
-    pub extent: [f32; 3],
-    pub vertices: Vec<PackedVertex>,
-    pub indices: Vec<u16>,
-}
+pub type PackedMesh = bake::PackedMesh<PackedVertex>;
 
-/// Packt ein Mesh dieser Bibliothek.
-///
-/// # Panics
-/// Bei mehr als 65 536 Vertices; LOD0 hat höchstens rund 20 000.
 pub fn pack(mesh: &Mesh) -> PackedMesh {
-    assert!(mesh.vertices.len() <= 1 << 16, "zu viele Vertices für 16-Bit-Indizes");
-    if mesh.vertices.is_empty() {
-        return PackedMesh::default();
+    bake::pack(mesh)
+}
+
+impl Packed for PackedVertex {
+    type Vertex = Vertex;
+
+    fn pack(v: &Vertex, p: Vec3) -> Self {
+        let c = Vec3::from(v.color).max(Vec3::ZERO).map(f32::sqrt);
+        PackedVertex {
+            position_ao: [p.x, p.y, p.z, v.ao].map(snorm),
+            normal: oct_encode(v.normal),
+            color_leaf: [c.x, c.y, c.z, v.leaf].map(unorm8),
+            wind_phase: [v.wind, v.phase].map(unorm16),
+        }
     }
-    let points = || mesh.vertices.iter().map(|v| Vec3::from(v.position));
-    let lo = points().fold(Vec3::splat(f32::MAX), Vec3::min);
-    let hi = points().fold(Vec3::splat(f32::MIN), Vec3::max);
-    let (center, extent) = ((lo + hi) * 0.5, ((hi - lo) * 0.5).max(Vec3::splat(1e-9)));
-    let vertices = mesh
-        .vertices
-        .iter()
-        .map(|v| {
-            let p = (Vec3::from(v.position) - center) / extent;
-            let n = oct_encode(v.normal.into());
-            let c = Vec3::from(v.color).max(Vec3::ZERO).map(f32::sqrt);
-            PackedVertex {
-                position_ao: [snorm(p.x), snorm(p.y), snorm(p.z), snorm(v.ao)],
-                normal: [snorm(n.x), snorm(n.y)],
-                color_leaf: [c.x, c.y, c.z, v.leaf].map(|x| (x.clamp(0.0, 1.0) * 255.0).round() as u8),
-                wind_phase: [v.wind, v.phase].map(|x| (x.clamp(0.0, 1.0) * 65535.0).round() as u16),
-            }
-        })
-        .collect();
-    let indices = mesh.indices.iter().map(|&i| i as u16).collect();
-    PackedMesh { center: center.into(), extent: extent.into(), vertices, indices }
-}
 
-impl PackedMesh {
-    /// Gegenstück zu [`pack`]; rechnet wie der Shader.
-    pub fn unpack(&self) -> Mesh {
-        let real = |x: i16| (x as f32 / 32767.0).max(-1.0);
-        let vertices = self
-            .vertices
-            .iter()
-            .map(|v| {
-                let [x, y, z, ao] = v.position_ao.map(real);
-                let [r, g, b, leaf] = v.color_leaf.map(|x| x as f32 / 255.0);
-                let [wind, phase] = v.wind_phase.map(|x| x as f32 / 65535.0);
-                Vertex {
-                    position: (Vec3::from(self.center) + Vec3::new(x, y, z) * Vec3::from(self.extent)).into(),
-                    normal: oct_decode(Vec2::from(v.normal.map(real))).into(),
-                    color: [r * r, g * g, b * b],
-                    ao,
-                    leaf,
-                    wind,
-                    phase,
-                }
-            })
-            .collect();
-        Mesh { vertices, indices: self.indices.iter().map(|&i| i as u32).collect() }
+    fn unpack(&self) -> Vertex {
+        let [x, y, z, ao] = self.position_ao.map(real);
+        let [r, g, b, leaf] = self.color_leaf.map(|x| x as f32 / 255.0);
+        let [wind, phase] = self.wind_phase.map(|x| x as f32 / 65535.0);
+        let normal = oct_decode(self.normal);
+        Vertex { position: [x, y, z], normal, color: [r * r, g * g, b * b], ao, leaf, wind, phase }
     }
-}
-
-fn snorm(x: f32) -> i16 {
-    (x.clamp(-1.0, 1.0) * 32767.0).round() as i16
-}
-
-/// Einheitskugel → Oktaeder → Quadrat [−1, 1]².
-fn oct_encode(n: Vec3) -> Vec2 {
-    let n = n / (n.x.abs() + n.y.abs() + n.z.abs()).max(1e-9);
-    let p = Vec2::new(n.x, n.y);
-    if n.z >= 0.0 { p } else { (Vec2::ONE - Vec2::new(p.y.abs(), p.x.abs())) * p.map(|x| 1f32.copysign(x)) }
-}
-
-fn oct_decode(e: Vec2) -> Vec3 {
-    let z = 1.0 - e.x.abs() - e.y.abs();
-    let t = (-z).max(0.0);
-    Vec3::new(e.x - t.copysign(e.x), e.y - t.copysign(e.y), z).normalize()
 }

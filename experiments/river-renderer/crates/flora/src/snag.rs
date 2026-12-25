@@ -1,8 +1,8 @@
 //! Totholz: gebrochener, ausgebleichter Stamm mit Aststummeln.
 
 use crate::plan::{Bark, Blade, FLEX, KITE, Plan, Shell, Tube, along, growth, mix, wind};
-use crate::rng::Rng;
 use crate::species::srgb;
+use bake::Rng;
 use glam::Vec3;
 use std::f32::consts::TAU;
 

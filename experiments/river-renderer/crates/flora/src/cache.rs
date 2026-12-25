@@ -1,14 +1,14 @@
 //! Alle drei Bibliotheken gepackt in EINER Datei, damit der Renderer sie nur beim
 //! ersten Start rechnet.
 
-use crate::store::{self, Reader, Writer};
 use crate::{
-    CrownHull, GroundKind, GroundPlant, PackedMesh, Species, Sphere, Stand, StandKind, Tree, ground_library, library,
-    on_all_cores, pack, stands_from,
+    GroundKind, GroundPlant, PackedMesh, Species, Stand, StandKind, Tree, ground_library, library, pack, stands_from,
 };
+use bake::on_all_cores;
+use bake::store::{self, Reader, Writer};
 use std::path::Path;
 
-/// Alles, was der Renderer aus diesem Crate braucht, GPU-fertig gepackt.
+/// Alle drei Bibliotheken, gepackt wie in der Datei.
 /// Reihenfolge wie [`library`], [`ground_library`] und
 /// [`crate::stand_library`], also gelten [`crate::library_index`],
 /// [`crate::ground_index`] und [`crate::stand_index`].
@@ -25,17 +25,14 @@ pub struct Library {
 pub fn library_cached(seed: u64, cache_dir: impl AsRef<Path>) -> Library {
     let path = cache_dir.as_ref().join(format!("flora-{seed:016x}.bin"));
     let key = store::key(env!("SOURCE_HASH"), seed);
-    if let Some(found) = store::load(&path, key).and_then(|bytes| read(&bytes)) {
-        return found;
-    }
-    let trees = library(seed);
-    let made = Library {
-        stands: on_all_cores(&stands_from(&trees, seed), |s| s.map(pack)),
-        trees: on_all_cores(&trees, |t| t.map(pack)),
-        ground: on_all_cores(&ground_library(seed), |g| g.map(pack)),
-    };
-    store::save(&path, key, &write(&made));
-    made
+    store::cached(&path, key, read, write, || {
+        let trees = library(seed);
+        Library {
+            stands: on_all_cores(&stands_from(&trees, seed), |s| s.map(pack)),
+            trees: on_all_cores(&trees, |t| t.map(pack)),
+            ground: on_all_cores(&ground_library(seed), |g| g.map(pack)),
+        }
+    })
 }
 
 impl<M> Tree<M> {
@@ -62,79 +59,80 @@ impl<M> Stand<M> {
     }
 }
 
-fn write(library: &Library) -> Vec<u8> {
-    let w = &mut Writer::default();
-    w.one(library.trees.len() as u32);
-    for t in &library.trees {
+fn write(w: &mut Writer, library: &Library) {
+    w.list(&library.trees, |w, t| {
         w.one(t.species as u8);
-        w.one(t.seed);
         w.one(t.age);
-        hull(w, &t.crown);
-        sphere(w, &t.bounds);
+        w.one(t.seed);
+        w.one(t.crown);
+        w.one(t.bounds);
         w.one(t.albedo);
         w.meshes(&t.lods);
-    }
-    w.one(library.ground.len() as u32);
-    for g in &library.ground {
+    });
+    w.list(&library.ground, |w, g| {
         w.one(g.kind as u8);
         w.one([g.variant as u64, g.seed]);
-        sphere(w, &g.bounds);
+        w.one(g.bounds);
         w.one(g.albedo);
         w.meshes(&g.lods);
-    }
-    w.one(library.stands.len() as u32);
-    for s in &library.stands {
+    });
+    w.list(&library.stands, |w, s| {
         w.one(s.kind as u8);
         w.one([s.variant as u64, s.seed]);
-        hull(w, &s.crown);
-        sphere(w, &s.bounds);
+        w.one(s.crown);
+        w.one(s.bounds);
         w.one(s.albedo);
         w.meshes(&s.lods);
-    }
-    std::mem::take(&mut w.0)
+    });
 }
 
-fn read(bytes: &[u8]) -> Option<Library> {
-    let r = &mut Reader(bytes);
+/// Die Felder stehen in der Reihenfolge von [`write`].
+fn read(r: &mut Reader) -> Option<Library> {
     let trees = r.list(|r| {
-        let species = *Species::ALL.get(r.one::<u8>()? as usize)?;
-        let seed = r.one()?;
-        let age = r.one()?;
-        let crown = read_hull(r)?;
-        let bounds = read_sphere(r)?;
-        Some(Tree { species, age, seed, crown, bounds, albedo: r.one()?, lods: r.meshes()? })
+        Some(Tree {
+            species: *Species::ALL.get(r.one::<u8>()? as usize)?,
+            age: r.one()?,
+            seed: r.one()?,
+            crown: r.one()?,
+            bounds: r.one()?,
+            albedo: r.one()?,
+            lods: r.meshes()?,
+        })
     })?;
     let ground = r.list(|r| {
-        let kind = *GroundKind::ALL.get(r.one::<u8>()? as usize)?;
+        let code = r.one::<u8>()?;
+        let kind = GroundKind::ALL.into_iter().find(|k| *k as u8 == code)?;
         let [variant, seed] = r.one::<[u64; 2]>()?;
-        let bounds = read_sphere(r)?;
-        Some(GroundPlant { kind, variant: variant as usize, seed, bounds, albedo: r.one()?, lods: r.meshes()? })
+        let variant = variant as usize;
+        Some(GroundPlant { kind, variant, seed, bounds: r.one()?, albedo: r.one()?, lods: r.meshes()? })
     })?;
     let stands = r.list(|r| {
         let kind = *StandKind::ALL.get(r.one::<u8>()? as usize)?;
         let [variant, seed] = r.one::<[u64; 2]>()?;
-        let crown = read_hull(r)?;
-        let bounds = read_sphere(r)?;
-        Some(Stand { kind, variant: variant as usize, seed, crown, bounds, albedo: r.one()?, lods: r.meshes()? })
+        let variant = variant as usize;
+        Some(Stand { kind, variant, seed, crown: r.one()?, bounds: r.one()?, albedo: r.one()?, lods: r.meshes()? })
     })?;
-    r.0.is_empty().then_some(Library { trees, ground, stands })
+    Some(Library { trees, ground, stands })
 }
 
-fn hull(w: &mut Writer, c: &CrownHull) {
-    w.one([c.base, c.top, c.radius, c.extinction]);
-    w.one(c.profile);
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::generate;
 
-fn read_hull(r: &mut Reader) -> Option<CrownHull> {
-    let [base, top, radius, extinction] = r.one()?;
-    Some(CrownHull { base, top, radius, profile: r.one()?, extinction })
-}
+    /// Was in der Datei steht, kommt heil zurück. Den Rest prüft `bake::store`.
+    #[test]
+    fn library_survives_the_file() {
+        let trees = [(Species::Willow, 0.35), (Species::Snag, 1.0)].map(|(s, age)| generate(s, age, 5).map(pack));
+        let Tree { crown, bounds, albedo, ref lods, .. } = trees[1];
+        let stand = Stand { kind: StandKind::Shrub, variant: 3, seed: 5, lods: lods.clone(), crown, bounds, albedo };
+        let ground = on_all_cores(&ground_library(5), |g| g.map(pack));
+        let made = Library { trees: trees.into(), ground, stands: vec![stand] };
 
-fn sphere(w: &mut Writer, s: &Sphere) {
-    w.one(s.center);
-    w.one(s.radius);
-}
-
-fn read_sphere(r: &mut Reader) -> Option<Sphere> {
-    Some(Sphere { center: r.one()?, radius: r.one()? })
+        let path = std::env::temp_dir().join(format!("flora-cache-{}.bin", std::process::id()));
+        store::cached(&path, 1, read, write, || made.clone());
+        let warm = store::cached(&path, 1, read, write, || panic!("Datei nicht gelesen"));
+        std::fs::remove_file(&path).unwrap();
+        assert!(warm == made);
+    }
 }
