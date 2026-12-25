@@ -22,7 +22,7 @@
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use anyhow::Context;
+use anyhow::{Context, bail};
 use glam::{Vec2, Vec3};
 use renderer::Camera;
 use renderer::orbit::Ground;
@@ -63,7 +63,7 @@ impl Source {
         let found = String::from_utf8_lossy(&probe.stdout).trim().to_string();
         anyhow::ensure!(found == format!("{},{}", size[0], size[1]), "{}: {found} statt {size:?}", path.display());
         let child = std::process::Command::new("ffmpeg")
-            .args(["-loglevel", "error", "-i"])
+            .args(["-loglevel", "error", "-xerror", "-i"])
             .arg(path)
             .args(["-vf", "scale=in_range=tv:out_range=pc", "-f", "rawvideo", "-pix_fmt", "gray", "-"])
             .stdout(std::process::Stdio::piped())
@@ -72,8 +72,9 @@ impl Source {
         Ok(Source::Video(child))
     }
 
-    /// Luminanz von Bild `f`; Videos liefern der Reihe nach, `None` am Ende
-    /// bzw. wenn der Ordner dieses Bild nicht enthält.
+    /// Luminanz von Bild `f`, `None`, wenn der Ordner es nicht enthält. Videos liefern der
+    /// Reihe nach und müssen bis zum Ende der Fahrt reichen: Ein abgebrochener Clip sähe
+    /// sonst wie ein kürzerer aus. Für einen Ausschnitt gibt es `--to`.
     fn frame(&mut self, f: usize, size: [u32; 2]) -> anyhow::Result<Option<Vec<f32>>> {
         match self {
             Source::Folder(dir) => {
@@ -89,7 +90,7 @@ impl Source {
                 let mut raw = vec![0u8; (size[0] * size[1]) as usize];
                 match child.stdout.as_mut().context("Pipe")?.read_exact(&mut raw) {
                     Ok(()) => Ok(Some(raw.into_iter().map(f32::from).collect())),
-                    Err(_) => Ok(None),
+                    Err(_) => bail!("Clip endet vor Bild {f}"),
                 }
             }
         }
@@ -382,9 +383,6 @@ pub fn run(args: &Args) -> anyhow::Result<()> {
         for f in 0..fahrt.frames.len() {
             // Nur Paare (k·every, k·every + 1) werden gebraucht.
             let Some(now) = source.frame(f, size)? else {
-                if matches!(source, Source::Video(_)) {
-                    break;
-                }
                 before = None;
                 continue;
             };
@@ -506,6 +504,19 @@ mod tests {
         let b: Vec<_> = blocks(now, before, SIZE, &starts).into_iter().filter(|b| b.rest >= 0.0).collect();
         assert!(b.len() > 50);
         (b.iter().map(|b| b.rest).sum::<f32>() / b.len() as f32, b.iter().map(|b| b.jump).sum::<f32>() / b.len() as f32)
+    }
+
+    /// Ein abgebrochener Clip ergab sonst eine Tabelle aus dem Anfang der Fahrt.
+    #[test]
+    fn a_clip_that_ends_early_is_an_error() {
+        let child = std::process::Command::new("head")
+            .args(["-c", "100", "/dev/zero"])
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .expect("head");
+        let mut clip = Source::Video(child);
+        assert_eq!(clip.frame(0, [8, 8]).unwrap(), Some(vec![0.0; 64]));
+        assert!(clip.frame(1, [8, 8]).is_err());
     }
 
     /// Unbekannte Verschiebung innerhalb der Suche ist keine Unruhe, Rauschen
