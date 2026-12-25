@@ -1132,9 +1132,9 @@ impl Game {
                     if let Some(l) = self.last_stroke.as_mut().filter(|_| trigger == Trigger::Settled) {
                         l.state.get_or_insert(stamp.state);
                     }
-                    let ended = self.waiting.as_ref().is_some_and(|w| w.ended.is_some() && w.state.is_none());
                     if let Some(s) = self.shown.as_mut().filter(|s| s.stamp.world == stamp.world) {
-                        if trigger == Trigger::Stroke || (trigger == Trigger::Settled && ended) {
+                        // Die letzten Hiebe stecken erst im Paket am Strichende.
+                        if matches!(trigger, Trigger::Stroke | Trigger::Settled) {
                             let scale = s.renderer.scene().manifest.world.height_scale;
                             add_cut(&mut self.cut, s.clock.last(), &heights, scale);
                             let n = s.renderer.scene().manifest.world.n;
@@ -2609,6 +2609,33 @@ mod tests {
         let free = stroke((-12.0, -22.0), (12.0, -36.0), 0.0);
         assert_eq!(free.len(), 1 + (Vec2::new(24.0, 14.0).length() / spacing) as usize, "{free:?}");
         assert!(free.windows(2).all(|p| (p[0].distance(p[1]) - spacing).abs() < 1e-2), "Lücke am freien Hang");
+        let _ = std::fs::remove_file(log);
+    }
+
+    /// Jeder Strich zählt bis zu seinem letzten Hieb, auch wenn der erst im Paket am Strichende steckt und noch kein Stand
+    /// den Strich davor enthält.
+    #[test]
+    fn every_stroke_counts_to_its_last_dab() {
+        let Some(_turn) = crate::gpu_turn() else { return };
+        let scene = island("hiebe");
+        let (scale, sea) = (scene.manifest.world.height_scale, scene.manifest.world.sea_level);
+        let mut heights = scene.buffer("heights").unwrap().f32s().unwrap();
+        let land = heights.iter().position(|h| *h > sea + 0.1).unwrap();
+        let (mut game, packets, log) = playing(scene, "hiebe");
+        game.cursor = Some(Vec2::new(32.0, 18.0));
+        for state in 1..=3 {
+            game.begin_stroke();
+            assert!(game.waiting.is_some(), "der Strich beginnt nicht");
+            game.end_stroke();
+            heights[land] -= 0.01;
+            let stamp = Stamp { world: 1, state, year: 0.0 };
+            let (trigger, heights) = (Trigger::Settled, heights.clone().into());
+            packets.send(Packet::Fast { stamp, trigger, heights, filled: None, fields: Vec::new() }).unwrap();
+            game.receive();
+            let (cut, struck) = (game.cut[land], game.strokes.last().unwrap().1.by[0] * scale);
+            let dug = 0.01 * state as f32 * scale;
+            assert!((cut - dug).abs() < 1e-3 && (struck + dug).abs() < 1e-3, "Strich {state}: {cut}, {struck}");
+        }
         let _ = std::fs::remove_file(log);
     }
 
