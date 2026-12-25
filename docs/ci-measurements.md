@@ -164,10 +164,9 @@ färbte `test` rot, obwohl das Testprogramm aus dem Cache kam.
 
 ### Swift-Brücke und Rust-Spiel (Job `rust-sim`)
 
-Den größten Teil der Testzeit brauchen `check_thread` (rund 2 min) und `live` (rund 1 min). Seit dem
-25.12.2026 fehlen in `check_thread` vier Tests, darunter der, der fast die ganze Zeit wartete. Seit
-PR #393 (2026-12-24) laufen die Tests von `game` mit, dafür übersetzt der Bau den Renderer samt wgpu
-und egui.
+In `rust-teil (sim)` brauchen `live` (16 bis 26 s), `save_after_dab` (16 bis 19 s) und `check_thread`
+(15 s) die meiste Testzeit (Läufe 51802105027, 51802166070 und 51802199290 vom 25.12.2026). Seit PR #393
+(2026-12-24) laufen die Tests von `game` mit, dafür übersetzt der Bau den Renderer samt wgpu und egui.
 
 Seit dem 24.12. laufen die Tests auf zwei Runnern (`rust-teil`), `rust-sim` fasst sie
 zusammen. Median aus 16 grünen PR-Läufen in einem Job: Bau 83 s, Tests von `sim` 156 s, alle
