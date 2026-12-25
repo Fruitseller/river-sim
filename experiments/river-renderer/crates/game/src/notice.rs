@@ -2,11 +2,16 @@
 
 use std::time::{Duration, Instant};
 
+use renderer::between::Why;
+use renderer::pace::Lack;
+
 use crate::ui::format::years;
 use crate::worlds::Ends;
 
 const LEAST: Duration = Duration::from_secs(4);
 const LEAST_ERROR: Duration = Duration::from_secs(12);
+/// So lange gibt es keine Zwischenbilder, bis das eine Meldung wert ist. Bis die ersten kommen, dauert es kürzer.
+const LACKING: Duration = Duration::from_millis(1500);
 
 /// Meldung für den Menschen.
 #[derive(Clone, Debug, PartialEq)]
@@ -24,6 +29,75 @@ pub enum About {
     Halt,
     /// Die Welt, aus der man eben kam: Der nächste Sprung oder Tausch macht eine andere daraus.
     Before,
+    /// Die Zwischenbilder. Die nächste Meldung darüber löst sie ab, vor anderen wartet sie.
+    Pictures,
+}
+
+/// Was Zwischenbilder gerade bringen, und was sie kosten.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Extra {
+    /// Bilder/s.
+    pub real: u32,
+    pub shown: u32,
+    /// So viele ms später als ohne sie ist eine Eingabe ganz zu sehen.
+    pub later: u32,
+}
+
+impl Extra {
+    pub fn text(&self) -> String {
+        let Extra { real, shown, later } = self;
+        format!("Zwischenbilder: {real} echte, {shown} gezeigte Bilder/s, Bedienung rund {later} ms später")
+    }
+}
+
+/// Weshalb gerade keine laufen. `pace` zählt nur, wenn der Takt keine vorsieht.
+pub fn lack(why: Why, pace: Lack) -> &'static str {
+    match why {
+        Why::Room => match pace {
+            Lack::Free => "der geregelte Takt ist aus",
+            Lack::Screen => "die Bildrate des Schirms passt nicht",
+            Lack::Locked => "sie kamen zu spät, bald neuer Versuch",
+            Lack::Load => "die Grafikkarte ist ausgelastet",
+        },
+        Why::Unsupported => "dieses System kann sie nicht",
+        Why::Building => "sie werden noch vorbereitet",
+        Why::Still => "das Bild steht",
+        Why::Stroke => "der Pinsel formt",
+        Why::Gap => "die Bilder kommen zu ungleichmäßig",
+        Why::Loading => "die Welt lädt",
+        _ => "das Bild wechselt",
+    }
+}
+
+/// Wann über Zwischenbilder etwas zu sagen ist.
+#[derive(Default)]
+pub struct Pictures {
+    /// Echte und gezeigte Bilder/s der letzten Meldung, darin `None` = keine Zwischenbilder.
+    told: Option<Option<[u32; 2]>>,
+    /// Seit wann es keine gibt.
+    lacking: Option<Instant>,
+}
+
+impl Pictures {
+    /// Gehen sie an oder auf eine andere Stufe, sofort. Gibt es länger keine, einmal mit dem Grund, bis wieder welche
+    /// laufen. `Err(None)`: Es gibt keine, und jeder sieht, warum (Strich, Ruhe).
+    pub fn news(&mut self, state: Result<Extra, Option<&str>>, now: Instant) -> Option<String> {
+        let (new, text) = match state {
+            Ok(extra) => (Some([extra.real, extra.shown]), extra.text()),
+            Err(Some(why)) => (None, format!("Keine Zwischenbilder: {why}")),
+            Err(None) => {
+                self.lacking = None;
+                return None;
+            }
+        };
+        let since = *self.lacking.get_or_insert(now);
+        if new.is_some() {
+            self.lacking = None;
+        } else if now - since < LACKING {
+            return None;
+        }
+        (self.told.replace(new) != Some(new)).then_some(text)
+    }
 }
 
 /// Was davon gerade stimmt.
@@ -37,7 +111,7 @@ pub struct Now {
 pub struct Told {
     pub notice: Notice,
     pub at: Instant,
-    about: About,
+    pub about: About,
 }
 
 impl Told {
@@ -51,7 +125,7 @@ impl Told {
         let least = if self.notice.error { LEAST_ERROR } else { LEAST };
         let reading = Duration::from_millis(1000 + self.notice.text.chars().count() as u64 * 1000 / 15);
         let true_yet = match self.about {
-            About::Event => true,
+            About::Event | About::Pictures => true,
             About::Halt => !now.running && !now.busy,
             About::Before => !now.busy,
         };
@@ -104,6 +178,27 @@ mod tests {
             "Gespeichert: Jahr 1.895, 103 MB. Das Bild zeigte noch Jahr 1.860. Der Spielstand davor ist aufgehoben";
         assert!((7.0..9.0).contains(&stays(&told(long, false, About::Event))));
         assert!(stays(&told(&long.repeat(3), true, About::Event)) > 20.0);
+    }
+
+    /// Wer Zwischenbilder einschaltet, erfährt, ob sie laufen, und wenn nicht, warum. Aber nur einmal.
+    #[test]
+    fn pictures_between_say_what_they_do() {
+        let start = Instant::now();
+        let mut pictures = Pictures::default();
+        let mut at = |s: f32, state| pictures.news(state, start + Duration::from_secs_f32(s));
+        let extra = |real| Extra { real, shown: 120, later: 12 };
+        let busy = Err(Some(lack(Why::Room, Lack::Load)));
+        let says = |why: &str| Some(format!("Keine Zwischenbilder: {why}"));
+        assert_eq!((at(0.0, busy), at(1.4, busy)), (None, None), "vielleicht kommen gleich welche");
+        assert_eq!(at(1.6, busy), says("die Grafikkarte ist ausgelastet"));
+        assert_eq!(at(9.0, Err(Some("etwas anderes"))), None, "einmal genügt");
+        assert_eq!(at(10.0, Ok(extra(60))), Some(extra(60).text()));
+        assert_eq!(at(11.0, Ok(Extra { later: 13, ..extra(60) })), None);
+        assert_eq!(at(12.0, Ok(extra(40))), Some(extra(40).text()));
+        // Ein Aussetzer, ein Strich und die Ruhe danach sind keine Meldung wert.
+        assert_eq!((at(13.0, busy), at(14.0, Ok(extra(40)))), (None, None));
+        assert_eq!((at(15.0, busy), at(16.0, Err(None)), at(17.0, busy)), (None, None, None));
+        assert_eq!(at(18.6, Err(Some(lack(Why::Room, Lack::Locked)))), says("sie kamen zu spät, bald neuer Versuch"));
     }
 
     /// Gibt es vor einen Zeitsprung kein Zurück, ist das ein Fehler.

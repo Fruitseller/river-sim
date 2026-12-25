@@ -5,6 +5,7 @@
 //! (`mock.rs`), die einen Szenen-Export verformt. Der Hauptthread wartet nie auf sie: `Game::frame` holt nur ab, was
 //! fertig ist.
 
+mod age;
 mod brush;
 mod camera;
 mod clock;
@@ -20,10 +21,13 @@ mod presence;
 mod refill;
 mod saves;
 mod script;
+mod sequence;
 mod still;
 mod takeover;
 mod tick;
 mod tools;
+mod trail;
+mod twice;
 mod ui;
 mod worlds;
 
@@ -34,6 +38,9 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail};
 use glam::Vec2;
+use renderer::between::Picture;
+use renderer::shown::{self, Image, Kind};
+use renderer::timer::GpuTimer;
 use renderer::{Gpu, Offscreen, Screen};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition};
@@ -42,9 +49,12 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key, KeyCode, ModifiersState, PhysicalKey};
 use winit::window::{Window, WindowId};
 
+use age::Age;
 use game::{Action, Game};
 use journal::Journal;
 use script::{Script, Step};
+use trail::Trail;
+use twice::Twice;
 use ui::{Request, Ui};
 
 const USAGE: &str =
@@ -70,6 +80,8 @@ const USAGE: &str =
   --still ziel      Standbilder F1 bis F3 (--view: nur eine) in den Ordner ziel, ohne Fenster und Uhr; die
                     Szene steht davor: riversim <szene> --still <ziel>. Dazu --size 1728x1052, --time s,
                     --orbit, --timings
+  --between ziel    feste Folge mit Zwischenbildern in den Ordner ziel, ohne Fenster: jedes gezeigte Bild als PNG,
+                    dazu folge.txt. Auch mit --size und --set between=3. Im Fenster: --set between=1 oder Taste I
   --mood name       Lichtstimmung nachmittag (Vorgabe), abend, morgen, sturm, tag, gegenlicht oder schauer; --set gilt darüber
   --quality film    Filmqualität für Standbilder und Clips: langsam, dafür volle Auflösung, alle Pflanzen, mehr Gischt
   --orbit x,z,abstand,gier,neigung   mit --still oder mit --lapse, --rate und --out: diese Kamera statt einer Ansicht
@@ -87,7 +99,7 @@ Bedienung (im Spiel: H)
                     mit S und O)                      Esc        zurück, abbrechen, beenden
   R                 Shader neu laden                  M          Speicher-Aufstellung
   L                 nächste Lichtstimmung             G          Wind: normal, Sturm, still, leicht
-  B                 Pinselring zeigen/verbergen
+  B                 Pinselring zeigen/verbergen       I          Zwischenbilder an/aus (Versuch)
 Spielstand: ein Platz im Datenordner des Systems (RR_SAVES = anderer Ordner), daneben
             bis zu sieben Sicherungen, die das Spiel selbst schreibt (Menü Zeitsprung)
 Protokoll der Bildzeiten: ~/Library/Logs/RiverSim/frames.log (RR_LOG)";
@@ -124,6 +136,8 @@ struct Options {
     out: Option<PathBuf>,
     /// Standbilder eines Szenen-Ordners hierhin, s. `still.rs`.
     still: Option<still::Still>,
+    /// Folge durch den Ablauf mit Zwischenbildern hierhin, s. `sequence.rs`.
+    sequence: Option<sequence::Sequence>,
 }
 
 impl Options {
@@ -150,9 +164,10 @@ impl Options {
             memory: false,
             out: None,
             still: None,
+            sequence: None,
         };
         let (mut size, mut time, mut timings) = (None, None, false);
-        let (mut stills, mut mood, mut quality, mut sets) = (None, None, None, Vec::new());
+        let (mut stills, mut between, mut mood, mut quality, mut sets) = (None, None, None, None, Vec::new());
         let mut args = args.peekable();
         while let Some(a) = args.next() {
             let mut value = || args.next_if(|v| !v.starts_with("--"));
@@ -183,6 +198,7 @@ impl Options {
                 "--out" => o.out = Some(value().context("--out ordner")?.into()),
                 "--clip" => o.clip = true,
                 "--still" => stills = Some(PathBuf::from(value().context("--still ziel")?)),
+                "--between" => between = Some(PathBuf::from(value().context("--between ziel")?)),
                 "--size" => {
                     size = Some(still::numbers(&value().context("--size 1728x1052")?, 'x')?.map(|v| v as u32));
                 }
@@ -223,9 +239,12 @@ impl Options {
         for set in sets {
             o.switches.set_from_arg(&set).map_err(anyhow::Error::msg)?;
         }
-        let given = size.is_some() || time.is_some() || timings;
-        anyhow::ensure!(stills.is_some() || !given, "--size, --time und --timings gelten nur mit --still <ziel>");
+        let given = time.is_some() || timings;
+        anyhow::ensure!(stills.is_some() || !given, "--time und --timings gelten nur mit --still <ziel>");
+        let sized = stills.is_some() || between.is_some();
+        anyhow::ensure!(sized || size.is_none(), "--size gilt nur mit --still <ziel> oder --between <ziel>");
         let (orbit, size, time) = (o.orbit, size.unwrap_or([1728, 1052]), time.unwrap_or(12.0));
+        o.sequence = between.map(|out| sequence::Sequence { out, size });
         o.still = stills.map(|out| still::Still { out, size, time, orbit, timings });
         Ok(o)
     }
@@ -295,8 +314,9 @@ impl Options {
         let gpu = Arc::new(gpu);
         let worker = takeover::Worker::start(gpu.clone(), self.switches.clone(), self.shaders.clone(), format);
         let mut game = Game::new(gpu, source, worker, format, size, scale, journal);
-        let scripted = self.out.is_some() || self.script().is_some();
+        let scripted = self.out.is_some() || self.sequence.is_some() || self.script().is_some();
         game.begin_with(self.seed, self.world.as_deref(), scripted);
+        game.begin_between();
         game
     }
 }
@@ -312,6 +332,9 @@ fn main() -> anyhow::Result<()> {
             .as_deref()
             .context("--still <ziel> braucht dazu eine Szene: riversim <szene> --still <ziel>")?;
         still.run(world, options.view, options.switches.clone(), &options.shaders)?;
+    } else if let Some(sequence) = &options.sequence {
+        let source = options.source()?;
+        sequence.run(Gpu::headless, |gpu| options.game(source, gpu, Offscreen::FORMAT, sequence.size, 1.0))?;
     } else if let Some(out) = options.out.clone() {
         offscreen(&options, &out)?;
     } else {
@@ -378,7 +401,7 @@ fn offscreen(options: &Options, out: &std::path::Path) -> anyhow::Result<()> {
         game.frame(now, Duration::ZERO, &offscreen.view, &|_, _| false);
         if let Some((ui, paint)) = &mut shell {
             ui.run(&game.hud(), SIZE, 1.0);
-            ui.draw(paint, game.gpu(), &offscreen.view, SIZE);
+            ui.draw(paint, game.gpu(), &offscreen.view, SIZE, None);
         }
         if options.rate.is_some() && script.filming() {
             let tick = match &mut tick {
@@ -546,8 +569,67 @@ struct State {
     rest: Rest,
     /// Bilder und Zeit seit der letzten Anzeige der Bildzeit.
     counted: (u32, Instant),
+    /// Ablauf mit Zwischenbildern, solange der Schalter an ist, und der Schirm dazu, solange jemand zusieht.
+    twice: Option<Twice>,
+    seat: Option<Seat>,
+    /// Nur mit dem Schalter `screen_age`.
+    age: Option<Age>,
     /// Jetzt beenden.
     quit: bool,
+}
+
+/// Der Schirm, auf dem das Fenster liegt.
+struct Seat {
+    /// S. `display`.
+    display: (Option<u32>, f64),
+    /// Zuletzt nachgesehen.
+    asked: Instant,
+    /// Hält ihn auf dieser Rate.
+    _full: Option<presence::FullRate>,
+}
+
+/// Das Fenster als Ziel der Bilder: holen, Oberfläche darüber, übergeben.
+struct Pane<'a> {
+    screen: &'a Screen,
+    ui: &'a mut Ui,
+    paint: &'a mut ui::Paint,
+    frame: Option<(wgpu::SurfaceTexture, wgpu::TextureView)>,
+    age: Option<&'a mut Age>,
+}
+
+impl twice::Canvas for Pane<'_> {
+    fn open(&mut self, game: &mut Game) -> Option<wgpu::TextureView> {
+        let since = Instant::now();
+        self.frame = self.screen.acquire(game.gpu());
+        let Some((_, view)) = &self.frame else {
+            // Verdeckt: nicht im Leerlauf drehen.
+            std::thread::sleep(Duration::from_millis(20));
+            return None;
+        };
+        game.journal.stage("Warten auf die Bildfläche", since.elapsed());
+        Some(view.clone())
+    }
+
+    fn touches(&self, low: Vec2, high: Vec2) -> bool {
+        self.ui.touches(low, high)
+    }
+
+    fn newest(&self) -> Option<f64> {
+        self.age.as_ref()?.newest()
+    }
+
+    fn close(&mut self, game: &mut Game, _: Picture, image: Image, timer: Option<&GpuTimer>) {
+        let Some((frame, view)) = self.frame.take() else { return };
+        let since = Instant::now();
+        self.ui.draw(self.paint, game.gpu(), &view, self.screen.size(), timer);
+        game.journal.stage("Oberfläche", since.elapsed());
+        let since = Instant::now();
+        self.screen.present(game.gpu(), frame);
+        game.journal.stage("Zeigen", since.elapsed());
+        if let Some(age) = &mut self.age {
+            age.handed(image);
+        }
+    }
 }
 
 impl ApplicationHandler for App {
@@ -575,15 +657,23 @@ impl ApplicationHandler for App {
         match event {
             WindowEvent::CloseRequested => s.close(self.script.is_some()),
             WindowEvent::RedrawRequested => {
+                s.follow_between();
+                s.follow_screen();
                 // Vor allem anderen: Was danach kommt, gehört zum nächsten Bild.
                 let slept = s.rest.frame();
-                if let Some(pace) = &mut s.game.pace {
-                    let since = Instant::now();
+                let since = Instant::now();
+                if let Some(twice) = &mut s.twice {
+                    twice.wait(&mut s.game);
+                } else if let Some(pace) = &mut s.game.pace {
                     pace.wait();
+                }
+                if s.game.pace.is_some() {
                     s.game.journal.stage("Takt", slept + since.elapsed());
                 }
                 let now = Instant::now();
-                if let Some(script) = &mut self.script
+                // Abläufe zählen echte Bilder.
+                let starts = s.twice.as_ref().is_none_or(Twice::starts);
+                if let Some(script) = self.script.as_mut().filter(|_| starts)
                     && let Step::Done = script.step(&mut s.game, s.screen.size(), now)
                 {
                     el.exit();
@@ -595,6 +685,9 @@ impl ApplicationHandler for App {
                     s.game.watching = s.ui.hidden();
                 }
                 s.redraw(now, scripted);
+                if let Some(age) = &mut s.age {
+                    age.report(&mut s.game.journal, s.twice.is_some());
+                }
             }
             _ => {
                 if self.options.input {
@@ -616,6 +709,9 @@ impl ApplicationHandler for App {
             if self.options.memory {
                 s.game.report_memory();
             }
+            if let Some(age) = &mut s.age {
+                age.close(&mut s.game.journal);
+            }
             s.game.finish();
         }
     }
@@ -623,11 +719,18 @@ impl ApplicationHandler for App {
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
         if let Some(s) = &mut self.state {
             let seen = s.presence.seen();
+            // Was noch zu zeigen wäre, gehört gleich nicht mehr zur Welt.
+            if !seen {
+                s.break_off();
+                // Auch sein Takt weckte die Schleife weiter.
+                s.seat = None;
+            }
             // Jede Eingabe weckt. Pakete holt im Warten trotzdem niemand ab, nur gleich nach dem Bild und das nächste
-            // Bild selbst: Ein großes Paket verzögert so keinen Bildbeginn.
+            // Bild selbst: Ein großes Paket verzögert so keinen Bildbeginn. Mit Zwischenbildern stehen auch danach noch
+            // Bilder dieses Bodens aus, dort holt nur die Szene selbst ab.
             if !seen {
                 s.game.receive();
-            } else if s.rest.over() {
+            } else if s.rest.over() && s.twice.is_none() {
                 s.game.receive_after_frame();
             }
             if s.presence.watch(seen && s.game.active()) {
@@ -637,7 +740,12 @@ impl ApplicationHandler for App {
                 if s.hidden.take().is_some() {
                     s.game.hide(false);
                 }
-                let spare = s.game.pace.as_mut().and_then(|p| p.spare());
+                let twice = &s.twice;
+                let spare = |p: &mut renderer::pace::Pace| match twice {
+                    Some(t) => t.spare(p),
+                    None => p.spare(),
+                };
+                let spare = s.game.pace.as_mut().and_then(spare);
                 el.set_control_flow(match s.rest.until(spare, Instant::now()) {
                     Some(at) => ControlFlow::WaitUntil(at),
                     None => {
@@ -648,6 +756,9 @@ impl ApplicationHandler for App {
             } else {
                 // Nicht im Leerlauf drehen; ein Ereignis weckt sofort.
                 s.game.hide(true);
+                if let Some(age) = &mut s.age {
+                    age.pause();
+                }
                 let since = *s.hidden.get_or_insert_with(Instant::now);
                 if self.script.is_some() && since.elapsed() > UNSEEN {
                     self.error = Some(anyhow::anyhow!(
@@ -666,6 +777,17 @@ impl ApplicationHandler for App {
     }
 }
 
+/// Kennung und Bildrate (Hz) des Schirms, auf dem das Fenster liegt.
+fn display(window: &Window) -> (Option<u32>, f64) {
+    let monitor = window.current_monitor();
+    let hertz = monitor.as_ref().and_then(|m| m.refresh_rate_millihertz()).map_or(60.0, |h| h as f64 / 1e3);
+    #[cfg(target_os = "macos")]
+    let id = monitor.map(|m| winit::platform::macos::MonitorHandleExtMacOS::native_id(&m));
+    #[cfg(not(target_os = "macos"))]
+    let id = None;
+    (id, hertz)
+}
+
 impl State {
     fn new(el: &ActiveEventLoop, options: &Options) -> anyhow::Result<State> {
         let source = options.source()?;
@@ -677,15 +799,11 @@ impl State {
         let (gpu, screen) = Screen::new(window.clone(), window.inner_size().into(), options.vsync)?;
         let mut game = options.game(source, gpu, screen.format(), screen.size(), window.scale_factor() as f32);
         if options.vsync {
-            let monitor = window.current_monitor();
-            let hertz = monitor.as_ref().and_then(|m| m.refresh_rate_millihertz()).map_or(60.0, |h| h as f64 / 1e3);
-            #[cfg(target_os = "macos")]
-            let id = monitor.map(|m| winit::platform::macos::MonitorHandleExtMacOS::native_id(&m));
-            #[cfg(not(target_os = "macos"))]
-            let id = None;
+            let (id, hertz) = display(&window);
             let set = &options.switches;
             game.pace = Some(renderer::pace::Pace::new(id, hertz, set.on("dyn_scale"), set.get("dyn_min")));
         }
+        let age = options.switches.on("screen_age").then(|| Age::new(screen.watch(display(&window).1)));
         // Aus dem Terminal gestartet, kann das Fenster hinten liegen. Dann meldet das System keinen Verlust des Fokus.
         let front = Front { away: !window.has_focus(), back: None };
         Ok(State {
@@ -704,8 +822,58 @@ impl State {
             hidden: None,
             rest: Rest::default(),
             counted: (0, Instant::now()),
+            twice: None,
+            seat: None,
+            age,
             quit: false,
         })
+    }
+
+    /// Stellt auf den Ablauf mit oder ohne Zwischenbilder um, wenn der Schalter es verlangt.
+    fn follow_between(&mut self) {
+        let on = self.game.between() > 0.0;
+        if on && self.twice.is_none() {
+            match Twice::new(&self.game, self.screen.format()) {
+                Ok(twice) => self.twice = Some(twice),
+                Err(e) => self.game.refuse_between(format!("{e:#}")),
+            }
+        } else if !on && self.twice.is_some() {
+            self.break_off();
+            (self.twice, self.seat) = (None, None);
+            if let Some(pace) = &mut self.game.pace {
+                pace.between(0);
+            }
+        }
+    }
+
+    /// Was mit Zwischenbildern noch zu zeigen wäre, gilt nicht mehr.
+    fn break_off(&mut self) {
+        if let Some(twice) = &mut self.twice {
+            twice.interrupt(&mut self.game);
+        }
+    }
+
+    /// Mit Zwischenbildern muss der Takt der des Schirms sein, auf dem das Fenster gerade liegt, und der muss seine
+    /// volle Rate halten. Nachgesehen wird vor einer Szene, zweimal je Sekunde: Wayland meldet keinen Umzug und nennt
+    /// den Schirm erst nach dem ersten Bild.
+    fn follow_screen(&mut self) {
+        const ASK: Duration = Duration::from_millis(500);
+        let due = self.seat.as_ref().is_none_or(|s| s.asked.elapsed() > ASK);
+        if !due || !self.twice.as_ref().is_some_and(Twice::starts) {
+            return;
+        }
+        let (display, asked) = (display(&self.window), Instant::now());
+        match &mut self.seat {
+            Some(seat) if seat.display == display => seat.asked = asked,
+            seat => {
+                // Erst geht die Ansage für den alten.
+                *seat = None;
+                *seat = Some(Seat { display, asked, _full: presence::FullRate::hold(&self.window, display.1) });
+            }
+        }
+        if let Some(pace) = &mut self.game.pace {
+            pace.screen(display.0, display.1);
+        }
     }
 
     /// Der rote Knopf und Cmd+Q. Die Frage braucht ein Fenster, das zu sehen ist.
@@ -721,9 +889,28 @@ impl State {
 
     /// `scripted`: Ein Ablauf spielt, der Mensch darf nur schließen.
     fn input(&mut self, event: WindowEvent, scripted: bool) {
+        use WindowEvent as E;
+        if let WindowEvent::Resized(_) = event {
+            self.break_off();
+        }
+        if let Some(age) = self.age.as_mut().filter(|_| !scripted)
+            && matches!(
+                event,
+                E::KeyboardInput { .. }
+                    | E::CursorMoved { .. }
+                    | E::MouseInput { .. }
+                    | E::MouseWheel { .. }
+                    | E::PinchGesture { .. }
+            )
+        {
+            age.input();
+        }
         let g = &mut self.game;
         match event {
             WindowEvent::Resized(size) => {
+                if let Some(age) = &mut self.age {
+                    age.resized();
+                }
                 self.screen.resize(g.gpu(), size.into());
                 g.resize(size.into());
             }
@@ -745,6 +932,7 @@ impl State {
             WindowEvent::CursorMoved { position: PhysicalPosition { x, y }, .. } => {
                 let to = Vec2::new(x as f32, y as f32);
                 let from = g.cursor.replace(to);
+                g.trail.add(shown::event_time(), to);
                 if let Some(from) = from.filter(|_| self.turning) {
                     g.camera.turn((to - from) / g.scale);
                 }
@@ -756,6 +944,7 @@ impl State {
             }
             WindowEvent::CursorLeft { .. } if !self.turning => {
                 g.cursor = None;
+                g.trail = Trail::default();
                 g.lift_stroke();
                 self.hover();
             }
@@ -913,10 +1102,15 @@ impl State {
             KeyCode::Space => g.toggle_running(),
             KeyCode::KeyF => g.act(Action::Fly),
             KeyCode::KeyM => g.report_memory(),
-            KeyCode::KeyR => g.reload_shaders(),
+            KeyCode::KeyR => {
+                // Die neuen Pässe kennen die Bewegung der wartenden Bilder nicht.
+                self.break_off();
+                self.game.reload_shaders();
+            }
             KeyCode::KeyL => g.next_mood(),
             KeyCode::KeyG => g.next_wind(),
             KeyCode::KeyB => g.toggle_rim(),
+            KeyCode::KeyI => g.toggle_between(),
             KeyCode::F1 => g.act(Action::View(0)),
             KeyCode::F2 => g.act(Action::View(1)),
             KeyCode::F3 => g.act(Action::View(2)),
@@ -947,6 +1141,24 @@ impl State {
         let since = Instant::now();
         self.quit |= self.game.leave();
         let left = since.elapsed();
+        if let Some(twice) = &mut self.twice {
+            let starts = twice.starts();
+            let mut pane = Pane {
+                screen: &self.screen,
+                ui: &mut self.ui,
+                paint: &mut self.paint,
+                frame: None,
+                age: self.age.as_mut(),
+            };
+            let shown = twice.turn(&mut self.game, now, &mut pane);
+            self.game.journal.stage("Ablauf", scripted);
+            self.game.journal.stage("Beenden", left);
+            self.game.journal.stage("Oberfläche bauen", built);
+            if shown && starts {
+                self.count(now);
+            }
+            return;
+        }
         let since = Instant::now();
         let Some((frame, view)) = self.screen.acquire(self.game.gpu()) else {
             // Verdeckt: nicht im Leerlauf drehen.
@@ -958,12 +1170,20 @@ impl State {
         self.game.journal.stage("Ablauf", scripted);
         self.game.journal.stage("Beenden", left);
         let since = Instant::now();
-        self.ui.draw(&mut self.paint, self.game.gpu(), &view, self.screen.size());
+        self.ui.draw(&mut self.paint, self.game.gpu(), &view, self.screen.size(), None);
         self.game.journal.stage("Oberfläche", built + since.elapsed());
         let since = Instant::now();
-        self.game.gpu().queue.present(frame);
+        self.screen.present(self.game.gpu(), frame);
         self.game.journal.stage("Zeigen", since.elapsed());
+        if let Some(age) = &mut self.age {
+            // Seit dem Beginn des Bilds nahm niemand ein Ereignis an.
+            age.handed(Image { kind: Kind::Real, content: shown::host(now), input: age.newest() });
+        }
+        self.count(now);
+    }
 
+    /// Bildzeit für die Anzeige: Es zählen nur echte Bilder.
+    fn count(&mut self, now: Instant) {
         self.counted.0 += 1;
         let since = self.counted.1.elapsed().as_secs_f32();
         if since > 0.5 {

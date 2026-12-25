@@ -856,12 +856,25 @@ zusammen (`LOOKS` in `passes/compose/mod.rs`); ohne gilt `dof=0`.
 - Forward-Flächen (vor der opaken Tiefe) bekommen ihre Bewegung aus Tiefe und
   Kamera und gelten höchstens als halb verlässlich. Das Wasser meldet Bewegung samt
   Strömung und Reaktivität selbst (`WaterPass::surface_out`); deckende Wolken tragen dort
-  ihre Bewegung ein, ihre Verlässlichkeit steht in `HDR.a`. Wandernde Wolkenschatten senkt
-  der Licht-Pass in `HDR.a`.
+  ihre Bewegung ein und in z negativ ihre Tiefe (für die Zwischenbilder), ihre
+  Verlässlichkeit steht in `HDR.a`. Wandernde Wolkenschatten senkt der Licht-Pass in `HDR.a`.
 - Bildrauschen (Kronen- und Kontaktschatten) addiert `noise_phase()`: das TAAU
   mittelt es weg, ohne TAAU steht ein festes Muster.
 - Was am Bild hängt, nimmt `lod_bias()`; Standort und Geometrie
   nehmen `surface_level` (ohne Versatz).
+
+**Zwischenbilder, eigener Interpolator** (`renderer/src/between/own.rs`, Shader `shaders/between/`): rechnet aus
+zwei fertigen Bildern in Ausgabegröße das zu jeder Phase dazwischen, bei 40 echten Bildern auf 120 Hz also
+die bei 1/3 und 2/3. Ohne Metal, die Bewegung kommt aus denselben Quellen wie beim TAAU. Je Paar einmal
+`Own::prepare`, je Zwischenbild `Own::phase`. Wer kein `Own` baut, zahlt nichts. Regeln:
+
+- Die Bewegung kennt nur das jetzige Bild. Sie wird zur Phase nach vorn gestreut, das Vorderste gewinnt.
+- Was nur in einem der beiden Bilder zu sehen ist (verdeckt, aufgedeckt, am Bildrand), kommt allein aus dem.
+- Wo beide Bilder sich trotz Bewegung widersprechen (Glitzern, Schatten, Laub), zählt das zeitlich nähere.
+- Grenze: Was im jetzigen Bild schon draußen liegt, hat dort keine Bewegung. Verlässt ein Vordergrund das Bild,
+  steht sein letztes Stück bis t < ½ am alten Platz, danach erscheint der Grund. Falsch ist nur sein Weg am Rand:
+  im NumPy-Modell (512×384 Pixel, 60 Pixel hinaus) höchstens 1,6 % des Bilds bei einem Block von 120×100, bis
+  2,5 % bei einem von 60×100, der dabei ganz verschwindet.
 
 **Kamerafahrten** (`paths/*.json`, Format im Kopf von `crates/viewer/src/path.rs`):
 Stützpunkte in Orbit-Größen, relativ zu den Kameras der Geschwister-Exporte

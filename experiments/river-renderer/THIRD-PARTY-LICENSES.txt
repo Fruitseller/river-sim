@@ -2111,6 +2111,7 @@ MIT License (MIT)
       Mads Marquart <mads@marquart.dk>
   objc2-foundation 0.2.2  https://github.com/madsmtm/objc2
   objc2-foundation 0.3.2  https://github.com/madsmtm/objc2
+  objc2-metal-fx 0.3.2  https://github.com/madsmtm/objc2
   objc2-metal 0.3.2  https://github.com/madsmtm/objc2
   objc2-quartz-core 0.3.2  https://github.com/madsmtm/objc2
   objc2 0.5.3  https://github.com/madsmtm/objc2

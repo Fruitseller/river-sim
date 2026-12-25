@@ -9,9 +9,11 @@
 //! - `programs`: Shader, Layouts und Pipelines, je GPU-Gerät einmal.
 //! - `resources`: Ordner der Shader, Scans, Fahrten und des Caches.
 //! - `shader`: WGSL von der Platte mit `#import`, Fehler mit Datei/Zeile.
+//! - `shown`: welches Bild wann am Schirm stand, samt Latenz der Eingabe.
 //! - `trace`: CPU-Zeiten und Ereignisse des letzten Bilds.
 //! - `switches`: Feature-Schalter (`--set name=wert`).
 
+pub mod between;
 pub mod camera;
 pub mod carry;
 pub mod fields;
@@ -19,7 +21,10 @@ pub mod frame;
 pub mod fresh;
 pub mod gpu;
 pub mod memory;
+pub mod metalfx;
 pub mod orbit;
+#[path = "between/own.rs"]
+pub mod own;
 pub mod pace;
 pub mod passes;
 pub mod pool;
@@ -27,6 +32,7 @@ pub mod programs;
 pub mod resources;
 pub mod screen;
 pub mod shader;
+pub mod shown;
 pub mod switches;
 pub mod targets;
 pub mod timer;
@@ -54,6 +60,11 @@ pub fn default_switches() -> Switches {
             name: "pause_rollout",
             default: 1.0,
             doc: "Spiel: nach dem Anhalten bis zum Jahr der Simulation ausrollen, 0 = sofort stehen, der erste Strich holt nach",
+        },
+        switches::Switch {
+            name: "screen_age",
+            default: 0.0,
+            doc: "Spiel: misst am Schirm, wie alt jedes Bild dort ankommt, alle 5 s eine Zeile (nur macOS, wirkt beim Start)",
         },
         switches::Switch { name: "jitter", default: 0.0, doc: "Sub-Pixel-Jitter auch ohne TAA (mit TAA immer an)" },
         switches::Switch {
@@ -149,8 +160,9 @@ fn jitter_phases(scale: f32) -> u32 {
 
 /// Schalter, die sich ändern dürfen, ohne dass der Verlauf des TAAU verfällt: Die Sonne
 /// wandert stetig (`--sun`), und das Spiel schaltet bei jedem Strich zwischen gerechneter und
-/// analytischer Strömung um, das Wasser ist ohnehin reaktiv. Den Wind stellt eine Taste.
-const CONTINUOUS: &[&str] = &["sun_elevation", "sun_azimuth", "water_sim", "wind_gust", "veg_wind"];
+/// analytischer Strömung um, das Wasser ist ohnehin reaktiv. Den Wind stellt eine Taste, ebenso die
+/// Zwischenbilder, und die ändern am Bild selbst nichts.
+const CONTINUOUS: &[&str] = &["sun_elevation", "sun_azimuth", "water_sim", "wind_gust", "veg_wind", "between"];
 
 pub struct Renderer {
     scene: Arc<scene::Scene>,
@@ -195,7 +207,21 @@ pub struct Renderer {
     /// Höchstens so viel GPU-Zeit (ms) je Bild für Felder, die der Kamera nachlaufen. Wer im selben
     /// Bild am nächsten Stand rechnet (`advance`), senkt sie; `catching_up` sagt, ob es darauf ankommt.
     pub field_ms: f32,
+    /// [`Renderer::render`] reicht nur ein, was vor dem Wasser liegt, etwa die Hälfte der GPU-Zeit. Den Rest holt
+    /// [`Renderer::finish`]: Dazwischen kann ein fertiges Bild auf den Schirm, ohne auf dieses zu warten.
+    pub halves: bool,
+    rest: Option<wgpu::CommandBuffer>,
     pub trace: trace::Trace,
+}
+
+/// Bewegung und Tiefe eines Bilds in interner Auflösung, s. [`Renderer::moved`]. Das nächste Bild
+/// überschreibt beide.
+pub struct Moved {
+    pub motion: wgpu::Texture,
+    pub depth: wgpu::Texture,
+    pub jitter: glam::Vec2,
+    /// Es schließt an das vorige Bild an; sonst gehört die Bewegung zu nichts.
+    pub follows: bool,
 }
 
 impl Renderer {
@@ -286,6 +312,8 @@ impl Renderer {
             focus,
             timer: None,
             field_ms: f32::INFINITY,
+            halves: false,
+            rest: None,
             trace: Default::default(),
         })
     }
@@ -369,6 +397,23 @@ impl Renderer {
     #[allow(clippy::misnamed_getters)]
     pub fn size(&self) -> [u32; 2] {
         self.targets.view
+    }
+
+    /// Was `metalfx::Between` zum zuletzt gezeichneten Bild braucht; `None`, solange `between` aus ist.
+    pub fn moved(&self) -> Option<Moved> {
+        let passes::moving::Moving { motion, .. } = self.passes.moving.latest()?;
+        let j = self.uniforms.jitter;
+        Some(Moved {
+            motion,
+            depth: self.targets.depth.texture().clone(),
+            jitter: glam::Vec2::new(j.x, j.y),
+            follows: self.follows(),
+        })
+    }
+
+    /// Schloss das letzte Bild an das davor an? Sonst gehört seine Bewegung zu nichts.
+    pub fn follows(&self) -> bool {
+        self.uniforms.jitter.w > 0.0
     }
 
     /// Größe von G-Buffer und HDR (`render_scale`).
@@ -574,6 +619,7 @@ impl Renderer {
     ///   gleich blieb, steht das Bild, wo sie sich änderte, blendet es über den Verlauf des TAAU
     ///   hinein. Mit `taa_swap=0` verwirft es dort sein Vorbild (`taa.wgsl`, `world_changed`).
     pub fn continue_from(&mut self, old: &Renderer) {
+        debug_assert!(old.rest.is_none(), "erst `finish`: Der Rest des letzten Bilds schreibt die Verläufe");
         self.passes.water.continue_from(&old.passes.water);
         if self.settle_seconds > 0.0 && self.passes.can_glide(old.lift.base()) {
             self.passes.glide_from(&old.passes);
@@ -751,7 +797,17 @@ impl Renderer {
         done
     }
 
-    /// Ein Bild nach `output` (Größe = `size()`), eingereicht, nicht abgewartet.
+    /// Reicht den Rest des letzten Bilds ein (`halves`), falls er noch fehlt. Vorher liest niemand, was es schreibt:
+    /// `output`, [`Renderer::moved`] und die Verläufe, die ein Nachfolger übernimmt.
+    pub fn finish(&mut self, gpu: &Gpu) -> Option<wgpu::SubmissionIndex> {
+        let submission = gpu.queue.submit([self.rest.take()?]);
+        if let Some(t) = &self.timer {
+            t.submitted(&gpu.queue);
+        }
+        submission
+    }
+
+    /// Ein Bild nach `output` (Größe = `size()`), eingereicht, nicht abgewartet. Mit `halves` erst zur Hälfte.
     pub fn render(
         &mut self,
         gpu: &Gpu,
@@ -760,11 +816,13 @@ impl Renderer {
         dt: f32,
         output: &wgpu::TextureView,
     ) -> Option<wgpu::SubmissionIndex> {
+        self.finish(gpu);
         self.trace.begin();
         if self.settled() {
             self.passes.fields.release_then();
         }
         self.fit_targets(gpu, self.targets.view);
+        self.passes.moving.prepare(gpu, &self.shaders, &self.layouts, &self.switches);
         if self.fields_state.is_none() {
             self.trace.event("erstes Bild des Stands");
         }
@@ -828,7 +886,10 @@ impl Renderer {
         if let Some(t) = &self.timer {
             t.begin();
         }
-        let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame") });
+        let new_encoder =
+            || gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame") });
+        let mut encoder = new_encoder();
+        let halves = self.halves;
         let ctx = FrameCtx {
             frame: &self.frame.bind_group,
             surface: self.passes.fields.surface(),
@@ -848,12 +909,20 @@ impl Renderer {
             trace: &self.trace,
         };
         self.trace.stage("Vorbereiten");
-        self.passes.record(&mut encoder, &ctx);
-        let submission = gpu.queue.submit([encoder.finish()]);
-        self.trace.stage("Einreichen");
-        if let Some(t) = &self.timer {
-            t.submitted(&gpu.queue);
+        let mut submission = None;
+        self.passes.record(&mut encoder, &ctx, |encoder| {
+            if halves {
+                submission = gpu.queue.submit([std::mem::replace(encoder, new_encoder()).finish()]);
+                if let Some(t) = &self.timer {
+                    t.halved();
+                }
+            }
+        });
+        self.rest = Some(encoder.finish());
+        if !halves {
+            submission = self.finish(gpu);
         }
+        self.trace.stage("Einreichen");
         self.fields_state = Some(self.switches.values().to_vec());
         self.seen = self.fields_state.clone();
         self.prev_view_proj = Some(uniforms.view_proj_stable);

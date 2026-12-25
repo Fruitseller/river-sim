@@ -1,9 +1,12 @@
 //! Die Oberfläche ohne Fenster und GPU: Sie bekommt dieselben Aufrufe wie im Spiel.
 
+use renderer::between::Why;
+use renderer::pace::Lack;
+
 use super::panels::CHOICE_REST;
 use super::*;
 use crate::game::Leap;
-use crate::notice::Notice;
+use crate::notice::{Extra, Notice, lack};
 use crate::tools::TOOLS;
 use crate::worlds::{Ends, Entry, Way};
 
@@ -15,6 +18,17 @@ const WINDOWS: [([f32; 2], f32); 5] = [
     ([3008.0, 1630.0], 2.0),
     ([760.0, 520.0], 2.0),
 ];
+
+/// Breiter wird die Zeile nicht.
+const EXTRA: Extra = Extra { real: 60, shown: 240, later: 88 };
+
+/// Weshalb es keine Zwischenbilder gibt, alles, was dastehen kann.
+fn lacks() -> impl Iterator<Item = &'static str> {
+    use Why::*;
+    let room = [Lack::Free, Lack::Screen, Lack::Locked, Lack::Load].map(|pace| lack(Room, pace));
+    let other = [Unsupported, Building, Still, Stroke, Gap, Loading, Start].map(|why| lack(why, Lack::Load));
+    room.into_iter().chain(other)
+}
 
 struct Bench {
     ui: Ui,
@@ -47,6 +61,7 @@ fn hud() -> Hud {
         gone: false,
         unguarded: false,
         failed: None,
+        extra: None,
     }
 }
 
@@ -890,6 +905,7 @@ fn the_font_knows_every_letter() {
         hud.until = (k == 1).then_some(23_796.0);
         hud.jump = (k > 1).then(|| Leap { ending: k == 3, ..leap(0.5, 100_000.0) });
         hud.capped = (k == 1).then_some(0.5);
+        hud.extra = Some(Ok(EXTRA));
         hud.change = (k == 1).then_some("Neue Insel entsteht");
         hud.failed = (k == 2).then(|| "Größe 64×64 … „Übernahme“ −5 °C".into());
         (hud.tool, hud.effective) = (k, k);
@@ -902,7 +918,13 @@ fn the_font_knows_every_letter() {
         }
     }
     seen.extend(TOOLS.iter().map(|t| t.about));
-    assert!(["Anheben", "Zeitsprung", "Spiel beenden?", "bricht ab"].iter().all(|w| seen.contains(w)));
+    seen += &EXTRA.text();
+    seen.extend(lacks());
+    assert!(
+        ["Anheben", "Bedienung rund 88 ms später", "Zeitsprung", "Spiel beenden?", "bricht ab"]
+            .iter()
+            .all(|w| seen.contains(w))
+    );
     let font = egui::FontId::proportional(13.0);
     let missing: std::collections::BTreeSet<char> =
         ctx.fonts_mut(|f| seen.chars().filter(|c| *c != '\n' && !f.has_glyph(&font, *c)).collect());
@@ -999,6 +1021,8 @@ fn every_text_can_be_read() {
                 (b.hud.year, b.hud.settling, b.hud.until) = (1_000_000.0, true, Some(1_000_000.0));
                 b.hud.jump = (busy == 1).then(|| leap(1.0, 100_000.0));
                 b.hud.change = (busy == 2).then_some("Die andere Welt lädt");
+                b.hud.extra =
+                    Some(if flying { Err(lacks().max_by_key(|why| why.chars().count()).unwrap()) } else { Ok(EXTRA) });
                 (b.ui.state.menu, b.ui.state.help) = (menu, help);
                 for message in longest_messages() {
                     b.hud.notice = Some(message);
@@ -1014,7 +1038,11 @@ fn every_text_can_be_read() {
                     assert!(below.is_none(), "{what}: Meldung {card} liegt auf {below:?}");
                     let all = b.texts();
                     for (k, (text, r)) in all.iter().enumerate() {
-                        let inside = panels.iter().any(|(_, p)| p.contains_rect(*r)) || card.contains_rect(*r);
+                        // Die Hilfe ist eng: Ihre Zeilen dürfen auch nicht in den Innenrand laufen.
+                        let room = |(name, p): &(&str, Rect)| {
+                            if *name == "hilfe" { p.shrink2(egui::vec2(11.0, 0.0)) } else { *p }
+                        };
+                        let inside = panels.iter().any(|p| room(p).contains_rect(*r)) || card.contains_rect(*r);
                         assert!(inside, "{what}: „{text}“ {r} ragt aus seiner Karte");
                         for (other, o) in &all[k + 1..] {
                             assert!(!r.shrink(1.5).intersects(*o), "{what}: „{text}“ {r} auf „{other}“ {o}");

@@ -18,6 +18,114 @@ const SLOTS: usize = 5;
 /// Millisekunden je Pass eines Bilds in Aufzeichnungsreihenfolge, zuletzt `gesamt`.
 pub type FrameTimes = Vec<(&'static str, f64)>;
 
+/// Ein Bild oder Auftrag, den die GPU fertig hat. Zeitpunkte in ns, auf dem Mac auf der Systemuhr
+/// (`mach_absolute_time`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Done {
+    /// Nummer im Timer, s. [`GpuTimer::serial`].
+    pub serial: u64,
+    /// `gesamt` (ms).
+    pub ms: f64,
+    pub from: f64,
+    pub end: f64,
+    /// Wann (ns, Uhr der CPU) die erste Hälfte eingereicht war, s. [`GpuTimer::halved`].
+    pub handed: Option<f64>,
+    /// Anfang und Ende jedes Passes in der Reihenfolge der Aufzeichnung.
+    pub passes: Vec<[f64; 2]>,
+}
+
+impl Done {
+    /// Ein Stück ohne eigenen Timer, etwa ein Befehlspuffer von MetalFX.
+    pub fn span(from: f64, end: f64) -> Done {
+        let ms = (end - from).max(0.0) * 1e-6;
+        Done { serial: 0, ms, from, end, handed: None, passes: vec![[from, end]] }
+    }
+}
+
+/// Wofür die GPU rechnet, wenn Aufträge aus mehreren Timern nebeneinander laufen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Work {
+    Scene,
+    /// Tiefe und Bewegung für den Interpolator.
+    Inputs,
+    /// Der Interpolator.
+    Middle,
+    /// Ein Bild auf seine Fläche bringen, samt Pinselring und Oberfläche.
+    Show,
+}
+
+/// Teilt die GPU-Zeit unter Aufträge aus mehreren Timern auf. Metal stempelt den Anfang, sobald die Vertex-Arbeit
+/// beginnt, und die läuft neben den Fragmenten des vorigen Auftrags: Anfang bis Ende zählte fremde Zeit mit. Deshalb
+/// liegen alle Passenden in EINER Liste, und jedes bekommt nur die Zeit seit dem vorigen. Das stimmt auch, wenn ein
+/// fertiges Bild mitten in einer Szene liegt (`Renderer::halves`). Kommt die zweite Hälfte erst später, etwa weil die CPU
+/// auf eine Fläche wartete, zählt der Leerlauf davor nicht: Hinter einem fremden Auftrag gilt der eigene Anfang.
+#[derive(Default)]
+pub struct Ledger {
+    open: Vec<Part>,
+    /// Bis hier (ns) ist alles verteilt.
+    until: f64,
+    /// Auftrag, der zuletzt an der Reihe war.
+    last: Option<(Work, u64)>,
+    /// Angefangene Aufträge und ihre Summe (ms).
+    sums: Vec<(Work, u64, f64)>,
+}
+
+/// Ein Pass. `last`: Mit ihm ist der Auftrag fertig.
+struct Part {
+    work: Work,
+    serial: u64,
+    from: f64,
+    end: f64,
+    last: bool,
+}
+
+/// Ein Auftrag mit der Zeit (ms), die ihm allein gehört. `end` wie in [`Done`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Share {
+    pub work: Work,
+    pub serial: u64,
+    pub ms: f64,
+    pub end: f64,
+}
+
+impl Ledger {
+    pub fn add(&mut self, work: Work, done: &Done) {
+        // Ohne Abrechnung nicht wachsen.
+        if self.open.len() > 4096 {
+            self.open.clear();
+        }
+        let serial = done.serial;
+        let last = (0..done.passes.len()).max_by(|a, b| done.passes[*a][1].total_cmp(&done.passes[*b][1]));
+        let parts = done.passes.iter().enumerate();
+        self.open.extend(parts.map(|(k, &[from, end])| Part { work, serial, from, end, last: Some(k) == last }));
+    }
+
+    /// Rechnet alles ab, was bis `until` (ns) endete, in der Reihenfolge der Enden. Wer danach noch etwas Früheres
+    /// meldet, bekommt nichts mehr davon: `until` ist erst dran, wenn alle Timer so weit gelesen sind.
+    pub fn settle(&mut self, until: f64) -> Vec<Share> {
+        self.open.sort_by(|a, b| a.end.total_cmp(&b.end));
+        let count = self.open.partition_point(|p| p.end <= until);
+        let mut out = Vec::new();
+        for p in self.open.drain(..count) {
+            // Im eigenen Auftrag zählt mit, was zwischen den Passen ohne Stempel läuft.
+            let goes_on = self.last.replace((p.work, p.serial)) == Some((p.work, p.serial));
+            let from = if goes_on { self.until } else { p.from.max(self.until) };
+            let ms = (p.end - from).max(0.0) * 1e-6;
+            self.until = self.until.max(p.end);
+            let k = self.sums.iter().position(|s| (s.0, s.1) == (p.work, p.serial)).unwrap_or_else(|| {
+                self.sums.push((p.work, p.serial, 0.0));
+                self.sums.len() - 1
+            });
+            self.sums[k].2 += ms;
+            if p.last {
+                let (work, serial, ms) = self.sums.swap_remove(k);
+                out.push(Share { work, serial, ms, end: p.end });
+            }
+        }
+        out
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Phase {
     Free,
@@ -32,6 +140,8 @@ struct Slot {
     resolve: wgpu::Buffer,
     readback: wgpu::Buffer,
     names: RefCell<Vec<&'static str>>,
+    /// So viele Passe hat die erste Hälfte, und wann (ns) sie eingereicht war, s. [`GpuTimer::halved`].
+    seam: Cell<Option<(usize, f64)>>,
     serial: Cell<u64>,
     phase: Cell<Phase>,
     done: RefCell<Arc<AtomicBool>>,
@@ -46,11 +156,16 @@ pub struct GpuTimer {
     /// Spätestes Ende (Ticks) aller schon gelesenen Bilder.
     ended: Cell<u64>,
     period_ns: f32,
-    ends: RefCell<Vec<(u64, f64, f64)>>,
+    ends: RefCell<Vec<Done>>,
 }
 
 impl GpuTimer {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Option<GpuTimer> {
+        GpuTimer::with_slots(device, queue, SLOTS)
+    }
+
+    /// `slots`: so viele Bilder dürfen zugleich unterwegs sein, die übrigen bleiben ungemessen.
+    pub(crate) fn with_slots(device: &wgpu::Device, queue: &wgpu::Queue, slots: usize) -> Option<GpuTimer> {
         if !device.features().contains(wgpu::Features::TIMESTAMP_QUERY) {
             return None;
         }
@@ -73,12 +188,13 @@ impl GpuTimer {
             resolve: buffer("timestamp resolve", U::QUERY_RESOLVE | U::COPY_SRC),
             readback: buffer("timestamp readback", U::MAP_READ | U::COPY_DST),
             names: Default::default(),
+            seam: Default::default(),
             serial: Default::default(),
             phase: Cell::new(Phase::Free),
             done: Default::default(),
         };
         Some(GpuTimer {
-            slots: (0..SLOTS).map(|_| slot()).collect(),
+            slots: (0..slots).map(|_| slot()).collect(),
             current: Cell::new(None),
             count: Cell::new(0),
             ended: Cell::new(0),
@@ -88,18 +204,26 @@ impl GpuTimer {
     }
 
     /// Vor dem Aufzeichnen eines Bilds. Ohne freien Platz bleibt es ungemessen.
-    pub(crate) fn begin(&self) {
+    pub fn begin(&self) {
         let free = self.slots.iter().position(|s| s.phase.get() == Phase::Free);
         self.count.set(self.count.get() + 1);
         if let Some(k) = free {
             self.slots[k].names.borrow_mut().clear();
+            self.slots[k].seam.set(None);
             self.slots[k].serial.set(self.count.get());
         }
         self.current.set(free);
     }
 
+    /// Die erste Hälfte des Bilds ist eingereicht. Dazwischen liegt fremde Arbeit, und die GPU kann warten.
+    pub fn halved(&self) {
+        if let Some(slot) = self.current.get().map(|k| &self.slots[k]) {
+            slot.seam.set(Some((slot.names.borrow().len(), crate::pace::now())));
+        }
+    }
+
     /// Nach dem Einreichen dieses Bilds.
-    pub(crate) fn submitted(&self, queue: &wgpu::Queue) {
+    pub fn submitted(&self, queue: &wgpu::Queue) {
         let Some(slot) = self.current.take().map(|k| &self.slots[k]) else { return };
         let done = Arc::new(AtomicBool::new(false));
         *slot.done.borrow_mut() = done.clone();
@@ -148,11 +272,10 @@ impl GpuTimer {
         self.collect_numbered(device, queue).into_iter().map(|(_, times)| times).collect()
     }
 
-    /// Ende der inzwischen ausgelesenen Bilder auf der GPU: Nummer, `gesamt` (ms), Zeitpunkt
-    /// (ns; auf dem Mac die Systemuhr `mach_absolute_time`). Leert die Liste.
-    pub fn take_ends(&self) -> Vec<(u64, f64, f64)> {
+    /// Die inzwischen ausgelesenen Bilder. Leert die Liste.
+    pub fn take_ends(&self) -> Vec<Done> {
         let mut ends = std::mem::take(&mut *self.ends.borrow_mut());
-        ends.sort_by_key(|e| e.0);
+        ends.sort_by_key(|e| e.serial);
         ends
     }
 
@@ -187,12 +310,22 @@ impl GpuTimer {
             let ticks: Option<Vec<u64>> = if count > 0 { read() } else { None };
             if let Some(ticks) = ticks {
                 slot.readback.unmap();
-                let times = frame_times(&slot.names.borrow(), &ticks, self.ended.get(), self.period_ns);
+                let (seam, handed) = slot.seam.get().unzip();
+                let times = frame_times(&slot.names.borrow(), &ticks, seam, self.ended.get(), self.period_ns);
                 self.ended.set(ticks.iter().copied().fold(self.ended.get(), u64::max));
                 let total = times.last().map_or(0.0, |t| t.1);
-                let end = ticks.iter().max().copied().unwrap_or(0) as f64 * self.period_ns as f64;
+                let ns = |t: u64| t as f64 * self.period_ns as f64;
+                let pairs = ticks.as_chunks::<2>().0;
+                let done = Done {
+                    serial: slot.serial.get(),
+                    ms: total,
+                    from: ns(pairs.iter().map(|t| t[0]).min().unwrap_or(0)),
+                    end: ns(ticks.iter().max().copied().unwrap_or(0)),
+                    handed,
+                    passes: pairs.iter().map(|t| t.map(ns)).collect(),
+                };
                 let mut ends = self.ends.borrow_mut();
-                ends.push((slot.serial.get(), total, end));
+                ends.push(done);
                 // Ohne Abnehmer (`rr bench`) nicht wachsen.
                 if ends.len() > 64 {
                     ends.remove(0);
@@ -210,12 +343,19 @@ impl GpuTimer {
 /// bekommt deshalb nur die Zeit seit dem Ende aller früheren, auch derer des
 /// vorigen Bilds (`before`): sonst trüge der erste Pass dessen Rest. Letzter
 /// Eintrag `gesamt`: erster Anfang bis letztes Ende, samt Kopien (die haben
-/// keine eigenen Stempel, `gesamt` − Summe ist ihr Rest).
-fn frame_times(names: &[&'static str], ticks: &[u64], before: u64, period_ns: f32) -> FrameTimes {
+/// keine eigenen Stempel, `gesamt` − Summe ist ihr Rest). Kam das Bild in zwei
+/// Hälften, die zweite ab Pass `seam`, zählt die Lücke dazwischen nicht: Dort
+/// lief das wartende Bild, oder die GPU stand.
+fn frame_times(names: &[&'static str], ticks: &[u64], seam: Option<usize>, before: u64, period_ns: f32) -> FrameTimes {
     let ms = |a: u64, b: u64| b.saturating_sub(a) as f64 * period_ns as f64 * 1e-6;
     let mut out = FrameTimes::with_capacity(names.len() + 1);
-    let (mut first, mut last) = (u64::MAX, before);
-    for (name, t) in names.iter().zip(ticks.as_chunks::<2>().0) {
+    let (mut first, mut last, mut gap) = (u64::MAX, before, 0.0);
+    let passes = ticks.as_chunks::<2>().0;
+    for (k, (name, t)) in names.iter().zip(passes).enumerate() {
+        if seam == Some(k) && k > 0 {
+            let begin = passes[k..].iter().map(|t| t[0]).min().unwrap_or(last);
+            gap = ms(last, begin);
+        }
         let time = ms(t[0].max(last), t[1]);
         match out.iter_mut().find(|(n, _)| n == name) {
             Some((_, sum)) => *sum += time,
@@ -224,7 +364,7 @@ fn frame_times(names: &[&'static str], ticks: &[u64], before: u64, period_ns: f3
         first = first.min(t[0]);
         last = last.max(t[1]);
     }
-    out.push(("gesamt", ms(first.max(before), last)));
+    out.push(("gesamt", ms(first.max(before), last) - gap));
     out
 }
 
@@ -232,11 +372,77 @@ fn frame_times(names: &[&'static str], ticks: &[u64], before: u64, period_ns: f3
 mod tests {
     use super::*;
 
+    /// Passe, die alle bei `from` beginnen, mit ihrem Ende (ms).
+    fn done(serial: u64, from: f64, ends: &[f64]) -> Done {
+        passes(serial, &ends.iter().map(|end| [from, *end]).collect::<Vec<_>>())
+    }
+
+    fn passes(serial: u64, passes: &[[f64; 2]]) -> Done {
+        let ns: Vec<_> = passes.iter().map(|p| p.map(|t| t * 1e6)).collect();
+        Done { serial, ms: 0.0, passes: ns.clone(), ..Done::span(ns[0][0], ns.last().expect("ein Pass")[1]) }
+    }
+
+    fn settled(ledger: &mut Ledger, until: f64) -> Vec<(Work, u64, f64)> {
+        ledger.settle(until * 1e6).iter().map(|s| (s.work, s.serial, (s.ms * 1e6).round() / 1e6)).collect()
+    }
+
+    /// Eingaben, Interpolator und Kopie beginnen ihre Vertex-Arbeit, während die Szene noch rechnet. Wie lange die
+    /// braucht, ändert nichts an ihren Kosten, und die Summe ist die Zeit, die wirklich verging.
+    #[test]
+    fn work_from_several_timers_is_counted_once() {
+        for scene in [5.0, 20.0] {
+            let mut ledger = Ledger::default();
+            // Gemeldet wird in beliebiger Reihenfolge.
+            ledger.add(Work::Show, &done(7, scene - 1.0, &[scene + 1.75, scene + 2.0]));
+            ledger.add(Work::Inputs, &done(3, 1.0, &[scene + 0.25]));
+            ledger.add(Work::Scene, &done(1, 0.0, &[2.0, scene]));
+            ledger.add(Work::Middle, &done(0, 0.5, &[scene + 1.5]));
+            assert_eq!(settled(&mut ledger, scene), [(Work::Scene, 1, scene)]);
+            let rest = [(Work::Inputs, 3, 0.25), (Work::Middle, 0, 1.25), (Work::Show, 7, 0.5)];
+            assert_eq!(settled(&mut ledger, 100.0), rest);
+        }
+    }
+
+    /// Ein fertiges Bild zwischen den Hälften einer Szene: Es bekommt seine Zeit, die Szene beide Hälften, samt dem, was
+    /// zwischen ihren Passen ohne Stempel läuft.
+    #[test]
+    fn a_picture_in_the_middle_of_a_scene_is_not_part_of_it() {
+        let mut ledger = Ledger::default();
+        ledger.add(Work::Scene, &done(1, 0.0, &[4.0, 10.0, 16.5, 20.5]));
+        ledger.add(Work::Show, &done(9, 6.0, &[10.5]));
+        assert_eq!(settled(&mut ledger, 20.5), [(Work::Show, 9, 0.5), (Work::Scene, 1, 20.0)]);
+        // Die nächste zählt ab dem Ende der vorigen.
+        ledger.add(Work::Scene, &done(2, 15.0, &[22.5]));
+        assert_eq!(settled(&mut ledger, 30.0), [(Work::Scene, 2, 2.0)]);
+    }
+
+    /// Wartet die CPU vor der zweiten Hälfte auf eine Fläche, steht die GPU. Das ist keine Zeit der Szene. Was in einer
+    /// Hälfte zwischen den Passen liegt, schon.
+    #[test]
+    fn an_idle_gpu_between_the_halves_costs_nothing() {
+        let mut ledger = Ledger::default();
+        ledger.add(Work::Scene, &passes(1, &[[0.0, 4.0], [3.0, 7.0], [11.5, 17.0], [18.0, 24.5]]));
+        ledger.add(Work::Show, &done(9, 6.0, &[7.5]));
+        assert_eq!(settled(&mut ledger, 24.5), [(Work::Show, 9, 0.5), (Work::Scene, 1, 20.0)]);
+    }
+
     #[test]
     fn a_frame_counts_from_the_end_of_the_previous_one() {
         let ticks = [2_000_000, 6_000_000, 5_000_000, 9_000_000];
-        let times = |before| frame_times(&["a", "b"], &ticks, before, 1.0);
+        let times = |before| frame_times(&["a", "b"], &ticks, None, before, 1.0);
         assert_eq!(times(0), [("a", 4.0), ("b", 3.0), ("gesamt", 7.0)]);
         assert_eq!(times(5_000_000), [("a", 1.0), ("b", 3.0), ("gesamt", 4.0)]);
+    }
+
+    /// Dasselbe im Protokoll: Zwischen den Hälften lief das wartende Bild, und dann nichts.
+    #[test]
+    fn a_frame_in_two_halves_leaves_out_what_lies_between() {
+        let ticks = [0, 7_000_000, 11_500_000, 24_500_000];
+        let total = |seam| frame_times(&["a", "b"], &ticks, seam, 0, 1.0)[2];
+        assert_eq!((total(Some(1)), total(None)), (("gesamt", 20.0), ("gesamt", 24.5)));
+        // Ganz ohne Passe in der ersten Hälfte gibt es keine Lücke, und überlappen sie, auch nicht.
+        assert_eq!(total(Some(0)), ("gesamt", 24.5));
+        let ticks = [0, 7_000_000, 6_500_000, 20_000_000];
+        assert_eq!(frame_times(&["a", "b"], &ticks, Some(1), 0, 1.0)[2], ("gesamt", 20.0));
     }
 }

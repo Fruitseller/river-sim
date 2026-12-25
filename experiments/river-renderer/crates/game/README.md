@@ -37,6 +37,7 @@ neue Insel und kein Spielstand.
 | `L` | nächste Lichtstimmung |
 | `G` | Wind: normal, Sturm, still, leicht |
 | `B` | Pinselring zeigen, verbergen |
+| `I` | Zwischenbilder an, aus (Versuch), siehe unten |
 | Esc | schließt, was offen ist, dann bricht es den Zeitsprung ab, dann fragt es nach dem Beenden |
 | Fenster schließen, Cmd+Q | fragt sofort nach dem Beenden |
 
@@ -122,9 +123,13 @@ und Wolken.
 | `takeover.rs` | Feld-Worker und Messung der Übernahmen |
 | `camera.rs`, `brush.rs`, `outlook.rs` | Orbit, Ansichten, freier Flug; Rand und Zeichen des Pinsels, Profil der Spitzhacke; Ausblick auf Abtrag und Auftrag |
 | `journal.rs` | Hänger-Protokoll |
+| `age.rs` | Wann Bilder wirklich am Schirm standen (`screen_age`), siehe § Zwischenbilder |
 | `presence.rs` | Sieht jemand zu? Tätigkeit bei macOS anmelden, unbesehen anhalten |
 | `script.rs`, `events.rs` | `--check`, `--demo`, `--strokes`, `--lapse`; `--input` |
 | `still.rs` | `--still`: Standbilder F1 bis F3 eines Szenen-Ordners bei fester Zeit |
+| `twice.rs` | Ablauf mit Zwischenbildern, siehe unten |
+| `trail.rs` | Weg des Zeigers, damit der Ring dabei gleichmäßig läuft |
+| `sequence.rs` | `--between`: feste Folge durch diesen Ablauf, ohne Fenster |
 | `main.rs` | Fenster und Eingabe |
 
 ## Oberfläche
@@ -146,6 +151,53 @@ Eine Meldung steht mindestens 4 s, eine lange so lange, wie man zum Lesen brauch
 Sekunde). Stimmt sie nicht mehr, geht sie sofort (`About` in `notice.rs`), „angehalten“ etwa mit dem Zeitraffer.
 
 Gemalt wird nach dem Renderer in voller Auflösung, ohne Eingriff in `crates/renderer`.
+
+## Zwischenbilder (Versuch)
+
+`--set between=1` oder die Taste `I`: Zwischen zwei echten Bildern zeigt das Spiel ein oder zwei gerechnete
+(`renderer/src/between/`). Auf einem Schirm mit 120 Hz sind das 60 echte und 120 gezeigte Bilder/s oder 40 echte und
+120 gezeigte. Ohne den Schalter läuft alles wie bisher.
+
+- **Zwei Interpolatoren:** Der eigene (`renderer/src/between/own.rs`) kann jede Phase und läuft überall. MetalFX kann
+  nur die Mitte und braucht macOS 26: Es rechnet bei einem Zwischenbild, solange es da ist und nicht ausfällt.
+  Am Anfang jeder Folge braucht es drei Bilder Anlauf, so lange springt der eigene ein.
+  `between=3` nimmt immer den eigenen, zum Vergleichen an derselben Stelle.
+- **Latenz:** Ein echtes Bild erscheint später als ohne, denn die Zwischenbilder gehen ihm voraus: im Modell je nach
+  Ansicht rund 7 bis 16 ms, mit `between=4` 18 bis 22 (`Pace::later`). Der Wert steht in der Hilfe, im Protokoll und in
+  der Meldung, wenn Zwischenbilder angehen oder die Stufe wechselt. Ein Teil der Bewegung ist dafür schon da zu sehen,
+  wo sonst die ganze käme. Wie die Bilder aufeinander folgen, steht im Kopf von `twice.rs` und von
+  `renderer/src/pace.rs`.
+- **Ohne Zwischenbild** bleiben Striche, Ruhe, Schnitte der Kamera, Laden, Pause und Tempowechsel und alles, was
+  unregelmäßig kommt (`renderer/src/between/judge.rs`). Im Strich und in Ruhe geht das echte Bild sofort hinaus. Mit
+  `between=2` läuft es auch über den Wechsel des Weltstands hinweg, zum Vergleichen.
+- **Platz:** Echte Bilder/s kommen so viele wie ohne den Schalter. Laufen 60, werden 120 daraus oder es bleibt bei 60,
+  laufen 40, werden 120 daraus. Das entscheidet je Runde der Takt (`renderer/src/pace.rs`): Die GPU-Zeit der
+  Zwischenbilder geht von der des Bilds ab, dafür sinkt die interne Auflösung. Im Zeitraffer müssen sie auch neben die
+  Scheiben des nächsten Weltstands passen, sonst pausieren sie so lange. `between=4` erzwingt 40 → 120 auch da, wo 60
+  liefen, zum Vergleichen; dabei rechnet nur der eigene Interpolator. Passt es nicht oder verpasst der Schirm zu viele
+  Wechsel, bleibt es bei echten Bildern, und warum, steht in der Hilfe und nach anderthalb Sekunden einmal als Meldung
+  (`notice.rs`). Nötig ist der geregelte Takt (`dyn_scale`).
+- **Ring und Oberfläche** zeichnet das Spiel auf jedes gezeigte Bild neu, mit Eingaben, die es kurz davor holt. Ein
+  Klick zielt aus der Kamera des Bilds, das zu sehen ist, nicht aus der schon weiter gefahrenen.
+- **Ring bei 40 → 120:** Die drei Bilder einer Runde entstehen kurz nacheinander, der neueste Zeigerort wäre auf ihnen
+  rund 9, 14 und 18 ms alt, und der Ring ruckte. Deshalb steht er auf allen dreien da, wo der Zeiger gleich lange
+  vorher war (`trail.rs`). Zwei der drei Bilder zeigen ihn also älter als nötig, gerechnet rund 18 ms und dazu, wie
+  lange die Maus sich zuletzt nicht gemeldet hat (bis 8 ms bei 125 Hz). Ein Hieb trifft den neuesten Ort. Im Strich, in
+  Ruhe, bei 60 → 120 und ohne Zwischenbilder steht der Ring immer dort.
+- **Bekannte Grenze:** Fallende Blätter, Vögel, Pollen und Gischt schreiben keine eigene Bewegung. Dazwischen folgen
+  sie dem, was hinter ihnen liegt.
+- **Protokoll:** alle fünf Sekunden eine Zeile `ZWISCHENBILDER` mit echten und gezeigten Bildern/s, den GPU-Zeiten, den
+  Gründen, aus denen es keines gab, und dem, was der Takt verpasst hat. Gezeigt heißt hier: der Fläche übergeben.
+- **Am Schirm messen** (`--set screen_age=1`, nur macOS, wirkt beim Start, mit und ohne Zwischenbilder): alle fünf
+  Sekunden eine Zeile `ALTER` (`age.rs`, `renderer/src/shown.rs`) mit echten und wirklich gezeigten Bildern/s, ihren
+  Abständen, ihrem Alter beim Erscheinen und der Zeit von der Eingabe bis zum Bildwechsel, jeweils p50/p95/p99.
+  Wer erst ohne und dann mit Zwischenbildern spielt (Taste `I`), liest am Ende der Zeile, wie viel später ein echtes
+  Bild seitdem kommt. Beide Werte gelten für die Ansicht, die gerade zu sehen war. Beim Beenden schreibt das Spiel
+  alle Bilder einzeln nach `frames.schirm.csv` neben das Protokoll.
+
+`riversim <szene> --between <ziel>` geht ohne Fenster eine feste Folge durch denselben Ablauf und legt jedes gezeigte
+Bild als PNG ab: Ruhe, Fahrt mit einem und mit zwei Zwischenbildern, Neigung, Strich, Schnitt, Zeitraffer mit Tausch,
+anderes Fenster. Fehlen Zwischenbilder, wo welche sein müssen, endet er mit einem Fehler.
 
 ## Strich im Zeitraffer
 
@@ -310,7 +362,9 @@ ein Hänger. Zeilen:
   aktualisiert den Zähler dann nicht bei jeder Ablesung; steht er ganz, gilt die Last von davor mit
   ihrem Alter (`0.3 s alt`).
 - `SAMMEL`: alle 5 s Median, p95, Maximum, die Zahl langer Bilder, die mittlere GPU-Zeit je Pass
-  und wie oft welches Ereignis vorkam.
+  und wie oft welches Ereignis vorkam. `Teilung bei x %`: So viel der GPU-Zeit liegt vor der Stelle, an der
+  Zwischenbilder eine Szene teilen; genau ist das nur, solange sie aus sind.
+- `ALTER`: nur mit `screen_age`, s. § Zwischenbilder.
 - `Übernahme`: Dauer im Worker je Abschnitt, Tausch, erstes Bild.
 - `START`: Gerät, Fenster, Netz oder Akku, Energiemodus, alle Schalter.
 - `Strom`: Das Netzteil kam oder ging (bemerkt binnen rund 5 s; die Zeile steht rund 5 s später im

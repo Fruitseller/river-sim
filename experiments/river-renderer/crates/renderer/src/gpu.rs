@@ -17,6 +17,13 @@ pub fn check_errors() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Ein Fehler, den nicht wgpu meldet (`metalfx`, eigener Interpolator): zählt wie einer von dort.
+pub(crate) fn note_error(what: String) {
+    if ERRORS.fetch_add(1, Ordering::Relaxed) < 5 {
+        eprintln!("GPU-Fehler: {what}");
+    }
+}
+
 pub struct Gpu {
     pub instance: wgpu::Instance,
     pub adapter: wgpu::Adapter,

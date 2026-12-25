@@ -7,6 +7,7 @@ use egui::epaint::{ClippedPrimitive, ImageData, Primitive, Vertex};
 use egui::{TextureId, TexturesDelta};
 use renderer::Gpu;
 use renderer::memory::Tracked;
+use renderer::timer::GpuTimer;
 
 use crate::refill::Refill;
 
@@ -132,6 +133,7 @@ impl Paint {
         size: [u32; 2],
         scale: f32,
         parts: &[ClippedPrimitive],
+        timer: Option<&GpuTimer>,
     ) {
         let meshes = || {
             parts.iter().filter_map(|p| match &p.primitive {
@@ -161,6 +163,7 @@ impl Paint {
                     resolve_target: None,
                     ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
                 })],
+                timestamp_writes: timer.and_then(|t| t.pass("Oberfläche")),
                 ..Default::default()
             });
             pass.set_pipeline(&self.pipeline);

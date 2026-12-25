@@ -1958,6 +1958,30 @@ fn taau_converges_to_reference_and_holds_still() {
     assert!(calm < 0.25 * raw, "{calm} gegen {raw}");
 }
 
+/// In zwei Hälften eingereicht (`Renderer::halves`), fremde Arbeit auf der GPU dazwischen: dasselbe Bild, auch über
+/// Bilder hinweg. Vergisst jemand `finish`, holt das nächste Bild den Rest nach.
+#[test]
+fn a_picture_in_two_halves_is_the_same_picture() {
+    let sets = ["taa=1", "render_scale=0.67", "bloom=1", "stress=1", "cloud_grow=4"];
+    let Some(mut whole) = rig("ganz", &sets) else { return };
+    let mut halves = rig("haelften", &sets).unwrap();
+    halves.r.halves = true;
+    let other = Offscreen::new(&halves.gpu.device, SIZE);
+    let mut camera = whole.camera;
+    for n in 0..12 {
+        camera.world_from_camera = Mat4::from_rotation_y(0.01) * camera.world_from_camera;
+        whole.r.render(&whole.gpu, &camera, n as f32 / 60.0, 1.0 / 60.0, &whole.off.view);
+        halves.r.render(&halves.gpu, &camera, n as f32 / 60.0, 1.0 / 60.0, &halves.off.view);
+        other.read(&halves.gpu);
+        if n != 5 {
+            assert!(halves.r.finish(&halves.gpu).is_some(), "der Rest fehlte noch");
+            assert!(halves.r.finish(&halves.gpu).is_none(), "nur einmal");
+            assert_same(&whole.off.read(&whole.gpu), &halves.off.read(&halves.gpu), &format!("Bild {n}"));
+        }
+    }
+    renderer::gpu::check_errors().unwrap();
+}
+
 /// Regelt `pace` die interne Auflösung, bleibt das Bild stehen: Der Verlauf überlebt den
 /// Wechsel, und kein Weltfeld rechnet neu.
 #[test]
@@ -5077,4 +5101,55 @@ fn relief_cost_by_ground() {
             println!("  Relief {:.1} ms: {event}", ms - quiet[4]);
         }
     }
+}
+
+/// Der Haken an `nextDrawable` (`shown.rs`) an einer Ebene ohne Fenster: Jede Fläche behält ihre Nummer, wird
+/// gemalt und gemeldet, und ein zweites Anhängen stört nicht. Ohne Fenster zeigt sie niemand (`presentedTime` 0).
+#[cfg(target_os = "macos")]
+#[test]
+fn every_presented_drawable_reports_back() {
+    use objc2::rc::Retained;
+    use objc2::runtime::AnyObject;
+    use objc2::{class, msg_send};
+    use renderer::shown::{Image, Kind, Shown, now};
+    if std::env::var_os("RR_GPU_TESTS").is_none() {
+        return;
+    }
+    // SAFETY: `new` ohne Argumente; die Ebene lebt länger als die Fläche.
+    let layer: Retained<AnyObject> = unsafe { msg_send![class!(CAMetalLayer), new] };
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+    let target = wgpu::SurfaceTargetUnsafe::CoreAnimationLayer(Retained::as_ptr(&layer) as *mut _);
+    // SAFETY: gültige `CAMetalLayer`.
+    let surface = unsafe { instance.create_surface_unsafe(target) }.unwrap();
+    let gpu = Gpu::with_instance(instance, Some(&surface)).unwrap();
+    let config = surface.get_default_config(&gpu.adapter, 64, 64).unwrap();
+    surface.configure(&gpu.device, &config);
+    drop(Shown::new(&surface, 120.0));
+    let mut shown = Shown::new(&surface, 120.0);
+    for _ in 0..40 {
+        let wgpu::CurrentSurfaceTexture::Success(frame) = surface.get_current_texture() else {
+            panic!("keine Fläche")
+        };
+        let view = frame.texture.create_view(&Default::default());
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        drop(encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: Default::default(),
+            })],
+            ..Default::default()
+        }));
+        gpu.queue.submit([encoder.finish()]);
+        gpu.queue.present(frame);
+        shown.handed(Image { kind: Kind::Real, content: now(), input: None });
+        std::thread::sleep(std::time::Duration::from_millis(9));
+    }
+    let csv = shown.csv();
+    println!("{csv}{}", shown.take().describe());
+    let ids: Vec<u64> = csv.lines().skip(1).map(|l| l.split(',').nth(1).unwrap().parse().unwrap()).collect();
+    assert!(ids.is_sorted_by(|a, b| a < b), "{ids:?}");
+    let told = csv.lines().skip(1).filter(|l| !l.ends_with(',')).count();
+    assert!(told >= 30, "nur {told} von 40 gemeldet");
 }

@@ -639,10 +639,22 @@ impl ImageCompute {
         entry: &str,
         types: &[wgpu::BindGroupLayoutEntry],
     ) -> anyhow::Result<ImageCompute> {
-        let device = init.device;
+        ImageCompute::build(init.device, init.shaders, init.layouts, label, path, entry, types)
+    }
+
+    /// Dasselbe außerhalb eines Baus.
+    pub fn build(
+        device: &wgpu::Device,
+        shaders: &ShaderLib,
+        layouts: &Layouts,
+        label: &'static str,
+        path: &str,
+        entry: &str,
+        types: &[wgpu::BindGroupLayoutEntry],
+    ) -> anyhow::Result<ImageCompute> {
         let layout = device.group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(label), entries: types });
-        let module = init.shaders.module(device, path)?;
-        let pipeline = compute_pipeline(device, &module, &init.layouts.image(device, Some(&layout)), entry);
+        let module = shaders.module(device, path)?;
+        let pipeline = compute_pipeline(device, &module, &layouts.image(device, Some(&layout)), entry);
         Ok(ImageCompute { device: device.clone(), layout, pipeline, label })
     }
 

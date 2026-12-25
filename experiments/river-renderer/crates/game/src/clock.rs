@@ -180,7 +180,7 @@ impl Clock {
         &self.frames.back().expect("nie leer").heights
     }
 
-    fn last_year(&self) -> f64 {
+    pub fn last_year(&self) -> f64 {
         self.frames.back().expect("nie leer").year
     }
 

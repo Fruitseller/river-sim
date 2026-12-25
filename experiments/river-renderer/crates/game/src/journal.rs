@@ -21,6 +21,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use renderer::pace::{Shown, shares};
+use renderer::passes::SECOND_HALF;
 use renderer::timer::FrameTimes;
 
 use crate::machine::{self, Load, Meter};
@@ -161,7 +162,9 @@ pub struct Journal {
     bundle_since: Instant,
     /// Summe der GPU-Zeiten je Pass und Zahl der gemessenen Bilder im Bündel.
     bundle_gpu: (FrameTimes, u32),
-    /// Dasselbe seit dem letzten `take_phase`.
+    /// Im Bündel: GPU-Zeit vor der Teilung und im ganzen Bild, s. `halves`.
+    bundle_halves: [f64; 2],
+    /// Wie `bundle_gpu`, seit dem letzten `take_phase`.
     phase_gpu: (FrameTimes, u32),
     /// Bildtakt im Bündel und seit dem letzten `take_paced`.
     bundle_pace: Paced,
@@ -199,6 +202,7 @@ impl Journal {
             bundle: Vec::new(),
             bundle_since: now,
             bundle_gpu: Default::default(),
+            bundle_halves: Default::default(),
             phase_gpu: Default::default(),
             bundle_pace: Default::default(),
             phase_pace: Default::default(),
@@ -272,6 +276,9 @@ impl Journal {
 
     pub fn gpu(&mut self, times: Vec<(u64, FrameTimes)>) {
         for (serial, t) in times {
+            let [first, whole] = halves(&t).unwrap_or_default();
+            self.bundle_halves[0] += first;
+            self.bundle_halves[1] += whole;
             for (sums, frames) in [&mut self.bundle_gpu, &mut self.phase_gpu] {
                 *frames += 1;
                 for (name, ms) in &t {
@@ -342,6 +349,10 @@ impl Journal {
             if let Some((_, total)) = gpu.iter().find(|(n, _)| *n == "gesamt").copied() {
                 gpu.retain(|(n, _)| *n != "gesamt");
                 line += &format!(" | GPU im Mittel {total:.1} ms: {}", all(&gpu));
+            }
+            let [first, whole] = std::mem::take(&mut self.bundle_halves);
+            if whole > 0.0 {
+                line += &format!(" | Teilung bei {:.0} %", 100.0 * first / whole);
             }
             line += &std::mem::take(&mut self.bundle_pace).describe();
             let events = std::mem::take(&mut self.bundle_events);
@@ -436,6 +447,16 @@ impl Drop for Journal {
     fn drop(&mut self) {
         self.flush();
     }
+}
+
+/// GPU-Zeit (ms) bis dahin, wo `Renderer::halves` ein Bild teilt, und die des ganzen Bilds. Kopien haben keinen Stempel
+/// und zählen zur ersten Hälfte: Dort liegen zwei der drei. Wird wirklich geteilt, liegt an der Stelle noch das
+/// wartende Bild und zählt mit, genau ist der Wert deshalb nur ohne Zwischenbilder.
+fn halves(times: &[(&'static str, f64)]) -> Option<[f64; 2]> {
+    let ((_, whole), passes) = times.split_last()?;
+    let k = passes.iter().position(|(name, _)| SECOND_HALF.iter().any(|s| name.starts_with(s)))?;
+    let second: f64 = passes[k..].iter().map(|(_, ms)| ms).sum();
+    Some([whole - second, *whole])
 }
 
 fn mean((mut sums, frames): (FrameTimes, u32)) -> FrameTimes {
@@ -567,6 +588,18 @@ mod tests {
     fn quantiles() {
         assert_eq!([0.0, 0.5, 1.0].map(|q| quantile(&mut [5.0, 1.0, 3.0], q)), [1.0, 3.0, 5.0]);
         assert_eq!(quantile(&mut [], 0.5), 0.0);
+    }
+
+    #[test]
+    fn a_frame_is_split_before_the_water() {
+        let mut times =
+            vec![("geometry", 5.0), ("light", 2.5), ("forward/water", 3.0), ("taau", 4.0), ("gesamt", 15.0)];
+        assert_eq!(halves(&times), Some([8.0, 15.0]));
+        times.insert(2, ("water/sim", 2.0));
+        times[5].1 = 17.0;
+        assert_eq!(halves(&times), Some([8.0, 17.0]), "die Strömung rechnet hinter der Teilung");
+        assert_eq!(halves(&[("light", 2.0), ("gesamt", 2.0)]), None, "ohne Wasser unbekannt");
+        assert_eq!(halves(&[]), None);
     }
 
     /// Der Hänger zeigt sich ein Bild nach seiner Ursache; die Zeile nennt sie trotzdem.

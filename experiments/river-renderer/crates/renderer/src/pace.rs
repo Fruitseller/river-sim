@@ -15,9 +15,49 @@
 //!
 //! Aufruf je Bild: `wait` (vor dem Holen der Fläche) → `Renderer::set_scale(scale())` →
 //! zeichnen → `begun` → `measured` mit dem, was der `GpuTimer` inzwischen weiß.
+//!
+//! **Mit Zwischenbildern** (`between`, s. `crate::between`) zeigt eine Runde n + 1 Bilder in gleichem Abstand: n
+//! Zwischenbilder, dann das echte, zu dem sie führen. Ist `g` der Bildwechsel, zu dem dieses ohne sie erschiene, und
+//! `s` der Abstand, dann steht Zug k (`Turn::Middle`, zuletzt `Slot::Held`) ab g + (k − 1)·s auf der Phase k/(n + 1).
+//! Das echte Bild kommt also um n·s später, dazu um das, was der Interpolator davor rechnet, und um die Kopie des vorigen
+//! mitten in seiner Szene (`later`).
+//!
+//! ```text
+//! 60 → 120:  g Mitte, +1 Takt echt                     40 → 120:  g ein Drittel, +1 zwei Drittel, +2 echt
+//! ```
+//!
+//! Der Schirm hat drei Flächen, die des echten Bilds wird erst zu g frei. Wartete die nächste Szene darauf, blieben ihr
+//! bei 40 → 120 höchstens 18 ms der GPU. Deshalb liegt das echte Bild MITTEN in der nächsten Szene (`Renderer::halves`):
+//! erste Hälfte, echtes Bild, zweite Hälfte. Im Modell (`rounds.rs`) trägt das 21 ms Szene, auch wenn die Fläche erst
+//! einen halben Takt später frei wird. Bei einem ganzen Takt sind es noch 15 ms, für mehr fällt der Regler zurück.
+//!
+//! Die Stufe wählt der Regler wie ohne Zwischenbilder (`middles.rs`): Laufen 60 echte Bilder/s, gibt es 60 → 120 oder nur
+//! die 60, und 40 → 120 nur, wo auch sonst 40 liefen. Die Szene gibt dafür höchstens Auflösung ab.
+//!
+//! Nach einem Ereignis (`Verdict::Begin`) steht das neue echte Bild ohne Zwischenbilder an, und nichts hält ihm in der
+//! Schlange der Fläche den Platz frei. Damit es nicht zu früh erscheint, kommt auf deren Plätzen das vorige noch einmal
+//! (`Verdict::repeats`). Ein einzelner Platz bleibt leer: Früher als an seinem ist es dann nicht fertig.
+//!
+//! Ohne die Uhr des Schirms (nicht macOS) läuft das Raster frei mit seiner gemeldeten Bildrate. Die Schlange der Fläche
+//! (Fifo) zeigt jedes Bild einen Takt lang und gleicht aus, was das Raster danebenliegt. Deshalb gibt es dort nur
+//! Zwischenbilder, die genau einen Takt stehen. Zu späte Bilder zählen dann nur, wo die CPU sie bemerkt.
+//!
+//! Aufruf je Zug: `between` → `spare`, `wait` sagt, was dran ist → Szene: `round`, zeichnen, `begun`, `measured`, bei
+//! `held` erst `hold`, dann das echte Bild zeigen, `judged` | Zwischenbild: zeigen → nach jedem gezeigten Bild
+//! `showing`, je Runde einmal `composed`.
 
 use std::collections::VecDeque;
 use std::time::Duration;
+
+use crate::between::{Verdict, Why};
+use crate::timer::{Done, Ledger, Share, Work};
+
+mod middles;
+#[cfg(test)]
+mod rounds;
+
+use middles::Middles;
+pub use middles::{Choice, Lack};
 
 /// Stufen der internen Auflösung je Achse. Grob genug, dass ein Wechsel selten ist, fein
 /// genug, dass man ihn nicht sieht (rund 15 % der Pixel je Schritt).
@@ -47,6 +87,22 @@ const BLIND: u32 = 6;
 const ODD: u32 = 3;
 /// Fertig vor dem Bildwechsel, als Anteil eines Takts des Schirms.
 const MARGIN: f64 = 0.35;
+
+/// Größter Abstand (ms) echter Bilder, zwischen denen Zwischenbilder noch taugen: 40 Bilder/s, auch auf einem Schirm, der
+/// sich mit 118 Hz meldet. Darunter legt die Szene je Bild zu viel Weg zurück.
+pub const LONGEST_MS: f64 = 25.5;
+/// So lange vorher (ns) beginnt die CPU ein Bild, das nur noch zusammenzusetzen ist: Eingaben holen, Oberfläche
+/// bauen, einreichen.
+const COMPOSE: f64 = 3e6;
+/// Rückfall nach so vielen gestörten Runden. Jede Runde baut etwas ab: Ein Riese alle paar Sekunden zählt nicht.
+const FALL: f64 = 5.0;
+const CALM: f64 = 0.05;
+/// Ist die Szene dabei auch noch zu teuer, sinkt ihre Auflösung schon nach so vielen.
+const HURRY: f64 = 1.5;
+/// Um so viele Takte rückt das Raster nach einem zu späten Bild höchstens auf einmal.
+const PUSH: u32 = 3;
+/// Glättung der gemessenen Kosten.
+const COST: f64 = 0.1;
 
 /// Wählt Stufe und Auflösung aus der GPU-Zeit. Rein: Zeiten kommen von außen.
 #[derive(Clone, Debug)]
@@ -262,22 +318,156 @@ impl Governor {
 /// Bilder je gezeigter Dauer, in Takten des Schirms (Stelle 0 = ein Takt).
 pub type Shown = [u32; 6];
 
+/// Was als Nächstes dran ist.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Turn {
+    /// Eine neue Runde: die nächste Szene, in ihrer Mitte das wartende echte Bild (`Pace::held`).
+    #[default]
+    Scene,
+    /// Zwischenbild 1 … n zeigen, seine Phase nennt [`Round::phase`]. Nach einem Ereignis steht da statt seiner das
+    /// vorige echte Bild noch einmal, s. [`Verdict::repeats`].
+    Middle(usize),
+}
+
+/// Platz eines gezeigten Bilds in seiner Runde.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Slot {
+    Middle(usize),
+    /// Das echte, das die Zwischenbilder abgewartet hat. Es ist in der nächsten Szene dran.
+    Held,
+    /// Ein echtes, das gleich hinausgeht.
+    Alone,
+}
+
+/// Die laufende Runde.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Round {
+    /// Zwischenbilder vor dem neuen echten: 0, 1 oder 2.
+    pub between: usize,
+    /// Abstand (s), in dem das neue echte Bild auf das vorige folgen soll. Wechselt die Stufe, ist es noch einmal der
+    /// alte: Den Unterschied verteilen die Zwischenbilder.
+    pub interval: f32,
+}
+
+impl Round {
+    /// Wo Zug `k` zwischen dem vorigen echten Bild (0) und dem neuen (1) steht.
+    pub fn phase(&self, k: usize) -> f32 {
+        k as f32 / (self.between + 1) as f32
+    }
+}
+
+/// Was seit dem letzten Abholen schiefging.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Missed {
+    /// Zwischenbilder, die ausfielen, weil die CPU zu spät kam.
+    pub late: u32,
+    /// Takte, um die das Raster nach hinten rückte.
+    pub slipped: u32,
+    /// Rückfälle auf nur echte Bilder.
+    pub falls: u32,
+}
+
+/// Gemessene GPU-Zeiten (ms, geglättet) je Auftrag.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Costs {
+    pub inputs: Option<f64>,
+    pub middle: Option<f64>,
+    pub show: Option<f64>,
+    /// Alles zusammen je Runde, nur solange Zwischenbilder laufen.
+    pub round: Option<f64>,
+}
+
+/// Ein gezeigtes Bild auf dem Weg zum Schirm.
+struct Plate {
+    /// Nummer im Timer von `between::Flow`.
+    serial: u64,
+    slot: Slot,
+    round: u64,
+    /// Bildwechsel, zu dem es erscheinen soll (ns).
+    due: f64,
+}
+
+/// Alles, was es nur mit Zwischenbildern gibt.
+#[derive(Default)]
+struct Rounds {
+    turn: Turn,
+    /// Die laufende Runde: Nummer, Zwischenbilder, Abstand ihrer Bilder (ns).
+    number: u64,
+    between: usize,
+    slot: f64,
+    /// Geplanter Abstand (ns) ihrer Szene zur vorigen.
+    gap: f64,
+    /// Bildwechsel (ns), zu dem das wartende echte Bild erscheint.
+    held: Option<f64>,
+    /// Vom Ende der Szene bis zum Ende des ersten Bilds, das danach gezeigt wird (ns): ohne und mit Zwischenbildern.
+    tail: [Option<f64>; 2],
+    /// So lange (ns) braucht die CPU vom Beginn bis zur ersten Arbeit für die GPU und bis die ganze Szene aufgezeichnet
+    /// ist.
+    prelude: f64,
+    record: f64,
+    ledger: Ledger,
+    plates: VecDeque<Plate>,
+    /// Runde und Ende (ns) der letzten abgerechneten Szene, dahinter das Ende der letzten gemeldeten.
+    scene: (u64, f64),
+    heard: f64,
+    /// GPU-Zeit (ms) neben der Szene seit der letzten, und Zwischenbilder darin.
+    aside: (f64, usize),
+    costs: Costs,
+    /// Runden in Folge, in denen das echte Bild gleich hinausging.
+    alone: u32,
+    /// Um so viele Takte hängt der Schirm hinterher. Was vor `caught_up` (ns) erscheinen sollte, zählt nicht mehr.
+    behind: u32,
+    caught_up: f64,
+    /// Seit der letzten Runde kam `interrupt`: Wie lange es bis zur nächsten dauert, sagt nichts über den Takt.
+    broken: bool,
+    /// Gestörte Runden, abklingend, und die letzte davon.
+    trouble: f64,
+    troubled: u64,
+    missed: Missed,
+}
+
+impl Rounds {
+    fn disturbed(&mut self, round: u64) {
+        if round > self.troubled {
+            self.troubled = round;
+            self.trouble += 1.0;
+        }
+    }
+}
+
+/// Ein eingereichtes Bild.
+struct Sent {
+    /// Nummer im `GpuTimer`.
+    serial: u64,
+    /// Beginn (ns).
+    start: f64,
+    round: u64,
+    /// Auflösung, Stelle in `SCALES`.
+    scale: usize,
+}
+
 pub struct Pace {
     governor: Governor,
-    clock: clock::Clock,
+    middles: Middles,
+    time: Box<dyn Time>,
     /// Takt des Schirms (ns).
     period: f64,
     on: bool,
-    /// Bildwechsel, für den das zuletzt geplante Bild gedacht ist (ns).
+    /// Schirm, auf den der Takt sich bezieht, s. `screen`.
+    display: (Option<u32>, f64),
+    /// Bildwechsel, für den die zuletzt geplante Szene gedacht ist (ns), und wo er ohne Verspätung läge.
     goal: f64,
-    /// Beginn des nächsten Bilds (ns), sobald er feststeht.
+    wanted: f64,
+    /// Beginn des nächsten Zugs (ns), sobald er feststeht. Geplant wird je Zug nur einmal: Wer nach jedem Aufwachen neu
+    /// zielte, verlöre mit jedem späten Wecker einen Bildwechsel.
     at: Option<f64>,
-    /// Beginn des laufenden Bilds (ns).
+    /// Beginn der laufenden Szene (ns).
     start: f64,
-    /// Bilder unterwegs: Nummer im `GpuTimer`, Beginn.
-    sent: VecDeque<(u64, f64)>,
+    /// Szenen unterwegs.
+    sent: VecDeque<Sent>,
     /// Beginn bis Ende auf der GPU, geglättet (ns).
     lead: f64,
+    rounds: Rounds,
     /// Bildwechsel, zu dem das letzte fertige Bild erscheint, als Nummer des Takts.
     last_shown: Option<i64>,
     shown: Shown,
@@ -287,18 +477,42 @@ impl Pace {
     /// `display`: Kennung des Schirms (`CGDirectDisplayID`), `hertz` seine Bildrate. `on` =
     /// Schalter `dyn_scale`; ausgeschaltet zählt `Pace` nur mit. `least` = `dyn_min`.
     pub fn new(display: Option<u32>, hertz: f64, on: bool, least: f32) -> Pace {
-        let clock = clock::Clock::start(display);
+        Pace { display: (display, hertz), ..Pace::with(Box::new(clock::Clock::start(display)), hertz, on, least) }
+    }
+
+    /// Auf diesem Schirm liegt das Fenster gerade (wie in `new`). Ist es ein anderer als bisher, gelten ab jetzt dessen
+    /// Takt und Bildwechsel, die Auflösung bleibt.
+    pub fn screen(&mut self, display: Option<u32>, hertz: f64) {
+        if self.display != (display, hertz) {
+            self.move_to(Box::new(clock::Clock::start(display)), hertz);
+            self.display = (display, hertz);
+        }
+    }
+
+    fn move_to(&mut self, time: Box<dyn Time>, hertz: f64) {
+        let old = &self.governor;
+        let mut new = Pace::with(time, hertz, self.on, SCALES[old.least]);
+        new.middles.forced = self.middles.forced;
+        (new.governor.scale, new.governor.mean, new.lead) = (old.scale, old.mean, self.lead);
+        *self = new;
+    }
+
+    fn with(time: Box<dyn Time>, hertz: f64, on: bool, least: f32) -> Pace {
         let period = 1e9 / hertz.clamp(24.0, 500.0);
         Pace {
             governor: Governor::new(period * 1e-6, least),
-            clock,
+            middles: Middles::new(period * 1e-6),
+            time,
             period,
             on,
+            display: (None, hertz),
             goal: 0.0,
+            wanted: 0.0,
             at: None,
             start: 0.0,
             sent: VecDeque::new(),
             lead: 0.0,
+            rounds: Rounds::default(),
             last_shown: None,
             shown: Default::default(),
         }
@@ -306,21 +520,246 @@ impl Pace {
 
     /// Interne Auflösung fürs nächste Bild, `None` = Schalter `render_scale` gilt.
     pub fn scale(&self) -> Option<f32> {
-        self.on.then(|| self.governor.scale())
+        self.on.then(|| self.governor().scale())
     }
 
-    pub fn governor(&self) -> &Governor {
-        &self.governor
+    /// Was der Regler gerade wählt, samt Zwischenbildern.
+    pub fn governor(&self) -> Choice {
+        self.middles.choice(&self.governor)
     }
 
     /// S. `Governor::background`.
     pub fn background(&mut self, ms: f64) {
+        let before = self.governor.background;
         self.governor.background(ms);
+        self.middles.sliced(&self.governor, before);
     }
 
     /// S. `Governor::rest`, einmal je Bild.
     pub fn rest(&mut self, still: bool) -> bool {
-        self.on && self.governor.rest(still, clock::now() * 1e-9)
+        let changed = self.on && self.governor.rest(still, self.time.now() * 1e-9);
+        if changed {
+            self.middles.follow(&self.governor, self.rounds.scene.1 * 1e-9);
+        }
+        changed
+    }
+
+    /// Einmal je Runde, vor `wait`: So viele Zwischenbilder kann der Interpolator höchstens (0 = aus oder kaputt, 1 = nur
+    /// die Mitte, 2 = auch Drittel). Wie viele es werden, steht in `round`. Ohne Takt (`dyn_scale` aus) gibt es keine.
+    /// Mit 0 gilt sofort, was der Regler ohne sie gewählt hat.
+    pub fn between(&mut self, most: usize) {
+        let most = if self.on { most } else { 0 };
+        if most == 0 && self.middles.most > 0 {
+            self.interrupt();
+            self.rounds = Rounds { missed: self.rounds.missed, ..Default::default() };
+            self.sent.clear();
+            let forced = self.middles.forced;
+            self.middles = Middles::new(self.period());
+            self.middles.forced = forced;
+        }
+        (self.middles.most, self.middles.known) = (most, self.time.flip().is_some());
+    }
+
+    /// 40 → 120 auch da, wo sonst 60 echte liefen, zum Vergleichen am Schirm (`between=4`).
+    pub fn force(&mut self, on: bool) {
+        self.middles.forced = on;
+    }
+
+    /// Um so viel (ms) erscheint ein echtes Bild derzeit später als ohne Zwischenbilder. `None` = es laufen keine.
+    pub fn later(&self) -> Option<f64> {
+        let now = self.governor();
+        if now.between() == 0 || self.middles.idle || self.governor.rest.is_some() {
+            return None;
+        }
+        let n = now.between();
+        let wait = n as f64 * now.interval() / (n + 1) as f64;
+        // So lange vor ihrem Bildwechsel beginnt eine Szene jetzt, und so lange ohne sie.
+        let with = (self.before() - MARGIN * self.period) * 1e-6;
+        let without = self.rounds.record * 1e-6 + self.governor.mean()?;
+        Some(wait + with - without)
+    }
+
+    /// Weshalb der Takt keine vorsieht. Gilt nur, wenn `between` welche erlaubt und gerade keine laufen.
+    pub fn lack(&self) -> Lack {
+        if self.on { self.middles.lack(&self.governor) } else { Lack::Free }
+    }
+
+    /// Die Runde, die der letzte `Turn::Scene` begonnen hat.
+    pub fn round(&self) -> Round {
+        Round { between: self.rounds.between, interval: (self.rounds.gap * 1e-9) as f32 }
+    }
+
+    /// Wartet noch ein echtes Bild auf seinen Platz? Dann gehört es in die Mitte dieser Szene.
+    pub fn held(&self) -> bool {
+        self.rounds.held.is_some()
+    }
+
+    /// Bildwechsel, zu dem ein Bild der laufenden Runde erscheinen soll (ns, Uhr wie im `GpuTimer`).
+    pub fn due(&self, slot: Slot) -> f64 {
+        match slot {
+            Slot::Middle(k) => self.goal + (k as f64 - 1.0) * self.rounds.slot,
+            Slot::Held => self.rounds.held.unwrap_or(self.goal),
+            Slot::Alone => self.goal,
+        }
+    }
+
+    /// So lange (ns) dauert es von jetzt an noch bis dahin.
+    pub fn until(&self, slot: Slot) -> f64 {
+        self.due(slot) - self.time.now()
+    }
+
+    /// Das Urteil über das neue echte Bild. `true`: Es wartet. Nach einem Ereignis (`Verdict::Begin`) wartet es ohne
+    /// Zwischenbilder auf denselben Platz, sonst käme es zu früh und die Bewegung spränge. `false`: Es geht gleich hinaus
+    /// (`Slot::Alone`), etwa im Strich.
+    pub fn judged(&mut self, verdict: Verdict) -> bool {
+        let slack = self.slack();
+        let r = &mut self.rounds;
+        let waits = r.between > 0 && !matches!(verdict, Verdict::Real(_));
+        if waits {
+            r.alone = 0;
+            r.held = Some(self.goal + r.between as f64 * r.slot);
+            let fills = verdict == Verdict::Between || verdict.repeats(r.between);
+            r.turn = if fills { Turn::Middle(1) } else { Turn::Scene };
+        } else {
+            r.alone += 1;
+            if slack {
+                (r.behind, r.caught_up) = (0, self.goal);
+            }
+        }
+        self.middles.idle = r.alone > 1 && verdict != Verdict::Real(Why::Room);
+        waits
+    }
+
+    /// Bleibt hinter einem echten Bild, das gleich hinausgeht, Platz, in dem ein Rückstand vergeht? Kommt zu jedem
+    /// Bildwechsel eins (60 Hz), bleibt er in der Schlange der Fläche stehen, und jedes ist um einen Takt älter.
+    fn slack(&self) -> bool {
+        self.governor().interval() * 1e6 > 1.5 * self.period
+    }
+
+    /// Unmittelbar bevor das wartende Bild an der Reihe ist. Soll jedes mehrere Takte stehen (240 Hz), hält ihm die
+    /// Schlange der Fläche seinen Platz nicht frei: Dann wartet es hier, bis es nicht mehr zu früh erscheinen kann.
+    pub fn hold(&self) {
+        if let Some(due) = self.rounds.held.filter(|_| self.rounds.slot > 1.5 * self.period) {
+            self.time.sleep_until(due - 0.9 * self.period);
+        }
+    }
+
+    /// Ein Bild ist eingereicht. `serial` = seine Nummer aus `between::Flow::show`.
+    pub fn showing(&mut self, serial: u64, slot: Slot) {
+        if self.middles.most == 0 {
+            return;
+        }
+        let due = self.due(slot);
+        let r = &mut self.rounds;
+        if slot == Slot::Held {
+            r.held = None;
+        }
+        r.plates.push_back(Plate { serial, slot, round: r.number, due });
+        if r.plates.len() > 32 {
+            r.plates.pop_front();
+        }
+    }
+
+    /// Es gibt nichts mehr zu zeigen, was gewartet hat (Fenster verdeckt, andere Größe): Als Nächstes kommt eine Szene.
+    pub fn interrupt(&mut self) {
+        let r = &mut self.rounds;
+        // Der Beginn eines verworfenen Zwischenbilds gilt nicht für sie. War schon sie geplant, bleibt es dabei: Ein
+        // zweites `aim` ließe eine Runde aus.
+        if r.turn != Turn::Scene {
+            self.at = None;
+        }
+        (r.turn, r.held, r.behind, r.caught_up) = (Turn::Scene, None, 0, self.goal);
+        r.broken = true;
+    }
+
+    /// Einmal je Runde, nach `measured`: was die GPU neben den Szenen fertig hat (`between::Flow::take_times`). `true` =
+    /// neue Auflösung oder Stufe.
+    pub fn composed(&mut self, parts: impl IntoIterator<Item = (Work, Done)>) -> bool {
+        if self.middles.most == 0 {
+            return false;
+        }
+        let (slack, before) = (self.slack(), self.governor());
+        for (work, done) in parts {
+            let plate = self.rounds.plates.iter().find(|p| work == Work::Show && p.serial == done.serial);
+            if let Some(&Plate { slot, round, due, .. }) = plate {
+                let known = self.time.flip().is_some();
+                let r = &mut self.rounds;
+                if known && !(slack && slot == Slot::Alone) && due >= r.caught_up && done.end > due {
+                    r.behind = r.behind.max(((done.end - due) / self.period).ceil() as u32);
+                    r.disturbed(round);
+                }
+                self.count(done.end);
+            }
+            self.rounds.ledger.add(work, &done);
+        }
+        // Bis zum Ende der letzten Szene ist alles gemeldet, was davor lag.
+        let shares = self.rounds.ledger.settle(self.rounds.heard);
+        for share in shares {
+            self.settled(share);
+        }
+        // Hat der Regler eben selbst geantwortet, gilt der Rückstand noch der alten Wahl.
+        let mut changed = !before.same(&self.governor());
+        let most = if self.middles.dear(&self.governor) { HURRY } else { FALL };
+        if !changed && self.middles.running() && self.rounds.trouble >= most {
+            self.rounds.missed.falls += self.middles.fall(&self.governor) as u32;
+            changed = true;
+        }
+        if changed || !self.middles.running() {
+            (self.rounds.trouble, self.rounds.troubled) = (0.0, self.rounds.number + 1);
+        }
+        changed
+    }
+
+    /// Ein Auftrag mit der GPU-Zeit, die ihm allein gehört.
+    fn settled(&mut self, share: Share) {
+        let smooth = |mean: &mut Option<f64>, new: f64| *mean = Some(mean.map_or(new, |m| m + (new - m) * COST));
+        let r = &mut self.rounds;
+        if share.work == Work::Scene {
+            // Zwischen zwei Szenen liegt genau eine Runde. Unvollständige sagen nichts über ihre Kosten.
+            let (ms, shown) = std::mem::take(&mut r.aside);
+            if shown > 0 && shown == self.middles.choice(&self.governor).between() && !self.middles.shares() {
+                self.middles.paid(shown, ms);
+            }
+            r.costs.round = self.middles.cost(&self.governor);
+            while self.sent.front().is_some_and(|s| s.serial < share.serial) {
+                self.sent.pop_front();
+            }
+            let Some(sent) = self.sent.pop_front_if(|s| s.serial == share.serial) else { return };
+            r.scene = (sent.round, share.end);
+            // Ohne Uhr des Schirms stempelt auch die GPU auf ihrer eigenen.
+            let own = r.prelude + share.ms * 1e6;
+            self.led(if self.time.flip().is_some() { share.end - sent.start } else { own });
+            // Der Regler rechnet mit seiner eigenen Auflösung weiter, als liefen keine Zwischenbilder.
+            let weight = |k: usize| FIXED + (1.0 - FIXED) * (SCALES[k] / SCALES[FIRST]).powi(2) as f64;
+            let ms = share.ms * weight(self.governor.scale) / weight(sent.scale);
+            self.governor.measured(ms, share.end * 1e-9);
+            self.middles.follow(&self.governor, share.end * 1e-9);
+            return;
+        }
+        r.aside.0 += share.ms;
+        match share.work {
+            Work::Inputs => smooth(&mut r.costs.inputs, share.ms),
+            Work::Middle => smooth(&mut r.costs.middle, share.ms),
+            _ => smooth(&mut r.costs.show, share.ms),
+        }
+        let Some(k) = r.plates.iter().position(|p| share.work == Work::Show && p.serial == share.serial) else {
+            return;
+        };
+        let plate = r.plates.remove(k).expect("eben gefunden");
+        let middle = matches!(plate.slot, Slot::Middle(_));
+        r.aside.1 += middle as usize;
+        if plate.round == r.scene.0 && matches!(plate.slot, Slot::Middle(1) | Slot::Alone) {
+            smooth(&mut r.tail[middle as usize], (share.end - r.scene.1).max(0.0));
+        }
+    }
+
+    /// Kosten der Zwischenbilder, fürs Protokoll.
+    pub fn costs(&self) -> Costs {
+        self.rounds.costs
+    }
+
+    pub fn take_missed(&mut self) -> Missed {
+        std::mem::take(&mut self.rounds.missed)
     }
 
     /// So lange kann die Ereignisschleife noch schlafen, bevor `wait` an der Reihe ist. `None` = jetzt.
@@ -328,45 +767,132 @@ impl Pace {
         if !self.on {
             return None;
         }
-        self.left(clock::now(), self.clock.last())
+        self.left(self.time.now())
     }
 
-    fn left(&mut self, now: f64, phase: Option<f64>) -> Option<Duration> {
-        let left = self.plan(now, phase) - now - SPIN.as_nanos() as f64;
+    fn left(&mut self, now: f64) -> Option<Duration> {
+        let left = self.plan(now) - now - SPIN.as_nanos() as f64;
         (left >= 1.0).then(|| Duration::from_nanos(left as u64))
     }
 
-    /// Wartet auf den Beginn des nächsten Bilds.
-    pub fn wait(&mut self) {
-        let now = clock::now();
-        self.start = now;
-        if !self.on {
-            return;
+    /// Wartet auf den Beginn des nächsten Zugs und nennt ihn. Ein Zwischenbild, für das es zu spät ist, fällt aus, ein
+    /// neues echtes nie. Ohne Zwischenbilder ist es immer die nächste Szene.
+    pub fn wait(&mut self) -> Turn {
+        loop {
+            let turn = self.rounds.turn;
+            let now = self.time.now();
+            if turn == Turn::Scene {
+                self.start = now;
+                if !self.on {
+                    return turn;
+                }
+            }
+            let at = self.begin(now);
+            self.time.sleep_until(at);
+            let now = self.time.now();
+            let Turn::Middle(k) = turn else {
+                self.start = now;
+                self.open();
+                return turn;
+            };
+            self.rounds.turn = if k < self.rounds.between { Turn::Middle(k + 1) } else { Turn::Scene };
+            if now < self.due(Slot::Middle(k)) - MARGIN * self.period {
+                return turn;
+            }
+            self.rounds.missed.late += 1;
+            self.rounds.disturbed(self.rounds.number);
         }
-        let at = self.begin(now, self.clock.last());
-        clock::sleep_until(at);
-        self.start = clock::now();
     }
 
     /// Nimmt den geplanten Beginn heraus. Liegt er mehr als einen Abstand zurück, etwa weil das Fenster verdeckt war, gilt
     /// er nicht mehr. Nur hier: Fragte `left` neu, schliefe eine Schleife, die immer zu spät aufwacht, ohne je zu zeichnen.
-    fn begin(&mut self, now: f64, phase: Option<f64>) -> f64 {
-        let interval = self.governor.interval() * 1e6;
+    fn begin(&mut self, now: f64) -> f64 {
+        let interval = self.governor().interval() * 1e6;
         self.at = self.at.filter(|at| *at > now - interval);
-        let at = self.plan(now, phase);
+        let at = self.plan(now);
         self.at = None;
         at
     }
 
-    /// Legt den Beginn des nächsten Bilds fest (ns), einmal je Bild. Wie oft die Ereignisschleife danach fragt und wie
-    /// spät sie aufwacht, ändert ihn nicht. `phase` = ein Bildwechsel des Schirms.
-    fn plan(&mut self, now: f64, phase: Option<f64>) -> f64 {
+    /// Legt den Beginn des nächsten Zugs fest (ns). Wie oft die Ereignisschleife danach fragt und wie spät sie aufwacht,
+    /// ändert ihn nicht.
+    fn plan(&mut self, now: f64) -> f64 {
         if let Some(at) = self.at {
             return at;
         }
-        let interval = self.governor.interval() * 1e6;
-        let before = self.lead + MARGIN * self.period;
-        self.goal += interval;
+        let at = match self.rounds.turn {
+            Turn::Scene => self.aim(now, self.time.flip()),
+            Turn::Middle(k) => {
+                // So spät wie möglich, damit Ring und Oberfläche frisch sind, aber alle vor der nächsten Szene: Was
+                // nach ihr eingereicht ist, wartet auf sie.
+                let r = &self.rounds;
+                let last = self.due(Slot::Middle(k)) - MARGIN * self.period - COMPOSE;
+                let scene = self.goal + (r.between + 1) as f64 * r.slot - self.before();
+                last.min(scene - (r.between - k + 1) as f64 * COMPOSE)
+            }
+        };
+        *self.at.insert(at)
+    }
+
+    /// Eine neue Runde beginnt, ihr Bildwechsel steht in `goal`.
+    fn open(&mut self) {
+        let now = self.governor();
+        let n = now.between();
+        let slot = now.interval() * 1e6 / (n + 1) as f64;
+        let queued = self.middles.most > 0 && !self.slack();
+        let r = &mut self.rounds;
+        let slipped = ((self.goal - self.wanted) / self.period).round();
+        // Vor der ersten gab es noch kein Raster, und eine Unterbrechung ist kein Ruckeln.
+        let broken = std::mem::take(&mut r.broken);
+        if slipped > 0.0 && r.number > 0 && (r.between > 0 || queued) {
+            if !broken {
+                r.missed.slipped += slipped as u32;
+                r.disturbed(r.number + 1);
+            }
+            (r.behind, r.caught_up) = (0, self.goal);
+        }
+        r.trouble = (r.trouble - CALM).max(0.0);
+        (r.number, r.between, r.slot, r.turn) = (r.number + 1, n, slot, Turn::Scene);
+    }
+
+    /// So lange (ns) vor dem Bildwechsel beginnt eine Szene.
+    fn before(&self) -> f64 {
+        let margin = MARGIN * self.period;
+        if self.middles.most == 0 {
+            return self.lead + margin;
+        }
+        let (r, now) = (&self.rounds, self.governor());
+        let n = now.between();
+        // Im Strich rechnet kein Interpolator, dafür gibt es auch keinen Vorlauf. Ein einzelnes Bild ohne ihn zählt nicht.
+        let middle = n > 0 && (r.between != n || r.alone < 2);
+        let guess = if middle { self.middles.price(n) * 1e6 } else { 0.0 };
+        let mut lead = self.lead + r.tail[middle as usize].unwrap_or(guess);
+        if n > 0 {
+            // Noch früher bringt nichts: Da rechnet die GPU an der vorigen Runde.
+            lead = lead.min(now.interval() * 1e6 + r.prelude);
+        }
+        if r.held.is_some() {
+            // Das wartende Bild kommt erst dran, wenn diese Szene aufgezeichnet ist.
+            lead = lead.max(r.slot + COMPOSE + r.record);
+        }
+        lead + margin
+    }
+
+    /// Beginn der nächsten Szene (ns), dazu ihr Bildwechsel in `goal`. `phase` = ein Bildwechsel des Schirms.
+    fn aim(&mut self, now: f64, phase: Option<f64>) -> f64 {
+        let choice = self.governor();
+        let interval = choice.interval() * 1e6;
+        let before = self.before();
+        let last = self.goal;
+        self.goal = match self.rounds.held {
+            Some(due) => due + self.rounds.slot,
+            None => self.goal + interval,
+        };
+        (self.wanted, self.rounds.gap) = (self.goal, self.goal - last);
+        // Der Schirm hängt hinterher: Eine Lücke holt ihn ein und gibt der GPU Zeit, es auch zu tun.
+        if choice.between() > 0 || !self.slack() {
+            self.goal += self.rounds.behind.min(PUSH) as f64 * self.period;
+        }
         // Zu spät dran oder noch kein Takt: auf den nächsten erreichbaren Bildwechsel.
         if self.goal - before < now - 0.25 * self.period || self.goal - before > now + 2.0 * interval {
             self.goal = now + before;
@@ -374,46 +900,69 @@ impl Pace {
         if let Some(phase) = phase {
             self.goal = phase + ((self.goal - phase) / self.period - 0.25).ceil() * self.period;
         }
-        *self.at.insert(self.goal - before)
+        self.goal - before
     }
 
     /// Das Bild `serial` (Nummer im `GpuTimer`) ist eingereicht.
     pub fn begun(&mut self, serial: u64) {
-        self.sent.push_back((serial, self.start));
+        let Rounds { number: round, .. } = self.rounds;
+        self.sent.push_back(Sent { serial, start: self.start, round, scale: self.governor().scale });
+        if self.middles.most > 0 {
+            let took = self.time.now() - self.start;
+            self.rounds.record += (took - self.rounds.record) * COST;
+        }
         if self.sent.len() > 16 {
             self.sent.pop_front();
         }
     }
 
-    /// Gemessene Bilder: Nummer, GPU-Zeit (ms), Ende auf der GPU (ns). `true` = neue Auflösung.
-    pub fn measured(&mut self, frames: impl IntoIterator<Item = (u64, f64, f64)>) -> bool {
+    /// Gemessene Szenen (`GpuTimer::take_ends`). `true` = neue Auflösung oder Stufe. Mit Zwischenbildern rechnet erst
+    /// `composed` sie ab.
+    pub fn measured(&mut self, frames: impl IntoIterator<Item = Done>) -> bool {
         let mut changed = false;
-        for (serial, ms, end) in frames {
-            while self.sent.front().is_some_and(|s| s.0 < serial) {
+        for done in frames {
+            if self.middles.most > 0 {
+                let r = &mut self.rounds;
+                let start = self.sent.iter().find(|s| s.serial == done.serial).map(|s| s.start);
+                let first = done.handed.zip(start).map_or(r.record, |(at, start)| at - start);
+                r.prelude += (first - r.prelude) * COST;
+                r.ledger.add(Work::Scene, &done);
+                r.heard = done.end;
+                continue;
+            }
+            while self.sent.front().is_some_and(|s| s.serial < done.serial) {
                 self.sent.pop_front();
             }
-            if let Some(&(_, start)) = self.sent.front().filter(|s| s.0 == serial) {
-                let lead = end - start;
-                // Steigt schnell, fällt langsam: Zu spät fertig kostet einen ganzen Takt.
-                let k = if lead > self.lead { 0.25 } else { 0.03 };
-                if (0.0..10.0 * self.period).contains(&lead) {
-                    self.lead += (lead - self.lead) * if self.lead == 0.0 { 1.0 } else { k };
-                }
+            if let Some(start) = self.sent.front().filter(|s| s.serial == done.serial).map(|s| s.start) {
+                self.led(done.end - start);
             }
-            if let Some(phase) = self.clock.last() {
-                let mut at = ((end - phase) / self.period).ceil() as i64 + (phase / self.period).round() as i64;
-                if let Some(last) = self.last_shown {
-                    at = at.max(last + 1);
-                    let gap = (at - last).clamp(1, self.shown.len() as i64);
-                    self.shown[gap as usize - 1] += 1;
-                }
-                self.last_shown = Some(at);
-            }
+            self.count(done.end);
             if self.on {
-                changed |= self.governor.measured(ms, end * 1e-9);
+                changed |= self.governor.measured(done.ms, done.end * 1e-9);
             }
         }
         changed
+    }
+
+    /// So lange (ns) brauchte ein Bild vom Beginn bis zu seinem Ende auf der GPU.
+    fn led(&mut self, lead: f64) {
+        // Steigt schnell, fällt langsam: Zu spät fertig kostet einen ganzen Takt.
+        let k = if lead > self.lead { 0.25 } else { 0.03 };
+        if (0.0..10.0 * self.period).contains(&lead) {
+            self.lead += (lead - self.lead) * if self.lead == 0.0 { 1.0 } else { k };
+        }
+    }
+
+    /// Zählt, wie lange das vorige Bild stand, wenn dieses bei `end` (ns) fertig war.
+    fn count(&mut self, end: f64) {
+        let Some(phase) = self.time.flip() else { return };
+        let mut at = ((end - phase) / self.period).ceil() as i64 + (phase / self.period).round() as i64;
+        if let Some(last) = self.last_shown {
+            at = at.max(last + 1);
+            let gap = (at - last).clamp(1, self.shown.len() as i64);
+            self.shown[gap as usize - 1] += 1;
+        }
+        self.last_shown = Some(at);
     }
 
     /// Wie lange die Bilder seit dem letzten Aufruf zu sehen waren (leer ohne Uhr des Schirms).
@@ -435,7 +984,7 @@ impl Pace {
     pub fn describe(&mut self) -> String {
         let shares = shares(&self.take_shown(), self.period());
         let scale = self.scale().map_or("fest".into(), |s| format!("{s}"));
-        format!("gezeigt {shares} | Auflösung {scale}, Takt {:.1} ms", self.governor.interval())
+        format!("gezeigt {shares} | Auflösung {scale}, Takt {:.1} ms", self.governor().interval())
     }
 }
 
@@ -445,6 +994,33 @@ pub fn shares(shown: &Shown, period: f64) -> String {
     let share = |(k, n): (usize, &u32)| format!("{:.1} ms {:.1} %", k as f64 * period, 100.0 * *n as f64 / all);
     let parts: Vec<_> = (1..).zip(shown).filter(|(_, n)| **n > 0).map(share).collect();
     if parts.is_empty() { "unbekannt".into() } else { parts.join(", ") }
+}
+
+/// Jetzt (ns), dieselbe Uhr, auf der `Pace` plant.
+pub(crate) fn now() -> f64 {
+    clock::now()
+}
+
+/// Die Uhr, eingespeist, damit Prüfungen nicht an der echten hängen. Zeiten in ns.
+trait Time {
+    fn now(&self) -> f64;
+    /// Zeitpunkt eines Bildwechsels, die übrigen liegen ganze Takte daneben. `None`, solange niemand einen kennt.
+    fn flip(&self) -> Option<f64>;
+    fn sleep_until(&self, at: f64);
+}
+
+impl Time for clock::Clock {
+    fn now(&self) -> f64 {
+        clock::now()
+    }
+
+    fn flip(&self) -> Option<f64> {
+        self.last()
+    }
+
+    fn sleep_until(&self, at: f64) {
+        clock::sleep_until(at);
+    }
 }
 
 /// Wartet nicht genau genug: Der Rest wird gedreht.
@@ -733,32 +1309,29 @@ mod tests {
         assert!((g.interval() - 2.0 * HZ120).abs() < 1e-9 && g.scale() < 0.58);
     }
 
-    /// Takt eines Schirms mit 120 Hz (ns). Er meldet seine Bildwechsel bis 0,1 ms daneben.
+    /// Takt eines Schirms mit 120 Hz (ns).
     const T: f64 = 1e9 / 120.0;
-
-    fn phase(t: f64) -> Option<f64> {
-        Some((t / T).floor() * T + (t * 1e-6).sin() * 1e5)
-    }
 
     /// Bildanfänge (ns) einer Ereignisschleife. Eingaben wecken sie `asked`-mal je Bild, ihr Wecker kommt `late` zu spät.
     fn looped(asked: u32, late: impl Fn(u32) -> f64) -> Vec<f64> {
-        let mut p = Pace::new(None, 120.0, true, 0.5);
+        let (time, now) = rounds::Fake::new(120.0);
+        let mut p = Pace::with(Box::new(time), 120.0, true, 0.5);
         p.lead = 14e6;
-        let (mut now, mut starts) = (1e9, Vec::new());
+        let mut starts = Vec::new();
         for n in 0..200 {
-            if let Some(left) = p.left(now, phase(now)) {
-                let (from, left) = (now, left.as_nanos() as f64);
+            if let Some(left) = p.left(now.get()) {
+                let (from, left) = (now.get(), left.as_nanos() as f64);
                 for k in 1..=asked {
-                    now = from + left * k as f64 / (asked + 1) as f64;
-                    let again = p.left(now, phase(now)).expect("noch nicht dran").as_nanos() as f64;
-                    assert!((now + again - from - left).abs() < 2.0, "Bild {n}: der Beginn wandert");
+                    now.set(from + left * k as f64 / (asked + 1) as f64);
+                    let again = p.left(now.get()).expect("noch nicht dran").as_nanos() as f64;
+                    assert!((now.get() + again - from - left).abs() < 2.0, "Bild {n}: der Beginn wandert");
                 }
-                now = from + left + 1.0 + late(n);
-                assert_eq!(p.left(now, phase(now)), None, "Bild {n}: schläft noch einmal, statt zu zeichnen");
+                now.set(from + left + 1.0 + late(n));
+                assert_eq!(p.left(now.get()), None, "Bild {n}: schläft noch einmal, statt zu zeichnen");
             }
-            now = p.begin(now, phase(now)).max(now);
-            starts.push(now);
-            now += 5e6;
+            now.set(p.begin(now.get()).max(now.get()));
+            starts.push(now.get());
+            now.set(now.get() + 5e6);
         }
         starts
     }
@@ -772,7 +1345,7 @@ mod tests {
             if goal - before < now - 0.25 * T || goal - before > now + 2.0 * interval {
                 goal = now + before;
             }
-            let phase = phase(now).unwrap();
+            let phase = rounds::flip(now, T);
             goal = phase + ((goal - phase) / T - 0.25).ceil() * T;
             let woken = goal - before - SPIN.as_nanos() as f64;
             if woken >= now + 1.0 {
@@ -810,16 +1383,17 @@ mod tests {
     /// Bildwechsel, und das zweite folgt im gewohnten Abstand statt sofort.
     #[test]
     fn a_plan_from_before_a_pause_is_void() {
-        let mut p = Pace::new(None, 120.0, true, 0.5);
+        let (time, now) = rounds::Fake::new(120.0);
+        let mut p = Pace::with(Box::new(time), 120.0, true, 0.5);
         p.lead = 14e6;
-        let mut now = p.begin(1e9, phase(1e9)).max(1e9) + 5e6;
-        assert!(p.left(now, phase(now)).is_some());
-        now += 60e9;
-        assert_eq!(p.left(now, phase(now)), None);
-        let first = p.begin(now, phase(now));
-        assert!((-0.25 * T..=0.76 * T).contains(&(first - now)), "{} ms", (first - now) * 1e-6);
-        now = first.max(now) + 5e6;
-        let second = p.begin(now, phase(now));
+        now.set(p.begin(now.get()).max(now.get()) + 5e6);
+        assert!(p.left(now.get()).is_some());
+        now.set(now.get() + 60e9);
+        assert_eq!(p.left(now.get()), None);
+        let first = p.begin(now.get());
+        assert!((-0.25 * T..=0.76 * T).contains(&(first - now.get())), "{} ms", (first - now.get()) * 1e-6);
+        now.set(first.max(now.get()) + 5e6);
+        let second = p.begin(now.get());
         assert!((second - first - 2.0 * T).abs() < 3e5, "{} ms", (second - first) * 1e-6);
     }
 

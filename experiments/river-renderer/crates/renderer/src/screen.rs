@@ -1,6 +1,7 @@
 //! Fensterfläche: Anlegen, Größe, nächstes Bild. Ohne Bindung an ein Fenster-Paket.
 
 use crate::Gpu;
+use crate::shown::Shown;
 
 /// Fensterfläche samt Konfiguration (`rr view`, `rr bench --window 1`, Spiel).
 pub struct Screen {
@@ -67,5 +68,16 @@ impl Screen {
             .texture
             .create_view(&wgpu::TextureViewDescriptor { format: Some(self.config.format), ..Default::default() });
         Some((frame, view))
+    }
+
+    /// Schreibt von jetzt an mit, wann jedes Bild wirklich zu sehen ist. Vor dem ersten Bild rufen; `hertz` = Bildrate
+    /// des Schirms.
+    pub fn watch(&self, hertz: f64) -> Shown {
+        Shown::new(&self.surface, hertz)
+    }
+
+    /// Übergibt ein geholtes Bild dem Schirm. Jedes Bild eines Fensters geht hier durch, echte wie Zwischenbilder.
+    pub fn present(&self, gpu: &Gpu, frame: wgpu::SurfaceTexture) {
+        gpu.queue.present(frame);
     }
 }

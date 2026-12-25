@@ -71,6 +71,12 @@ behält den Verlauf von TAAU und Wolken und lässt die Detailstufen stehen. Bis 
 nächsten Bilds schläft im Spiel die Ereignisschleife (`Pace::spare`, `about_to_wait`), damit Eingaben aus
 dieser Zeit noch ins Bild kommen.
 
+Mit `between=1` (Versuch, Vorgabe 0) zeigt das Spiel zwischen zwei echten Bildern ein oder zwei gerechnete:
+`renderer/src/between/` hält die Bilder, entscheidet und rechnet (MetalFX für die Mitte, sonst `own.rs`), `pace.rs`
+teilt den Takt, `crates/game/src/twice.rs` ist der Ablauf (`crates/game/README.md` § Zwischenbilder). Damit das
+wartende echte Bild nicht hinter der ganzen nächsten Szene ansteht, reicht der Renderer diese dort in zwei Hälften ein
+(`Renderer::halves`, `finish`). Jedes Bild eines Fensters geht durch `Screen::present`.
+
 | Ziel | Format | Inhalt |
 | --- | --- | --- |
 | Tiefe | Depth32Float, Reverse-Z | gelöscht 0 = fern |
@@ -123,3 +129,7 @@ maximierten Fenster, und meldet Mittel, Median, p95 und p99 der Bildzeit samt
 interner Auflösung, `rr flicker` die zeitliche Instabilität einer Kamerafahrt. Zeitmessungen auf dem Mac nur ohne
 fremde GPU-Last (`rr foreign` meldet 0; `rr bench` kennzeichnet Fremdlast selbst).
 Screenshot-Läufe sind davon ausgenommen.
+
+Wann ein Bild wirklich am Schirm stand, weiß nur `renderer/src/shown.rs` (macOS, Fenster): je Bild Art, Inhalt,
+jüngste Eingabe und gemeldeter Bildwechsel, daraus gezeigte und echte Bilder/s, Eingabe bis Schirm und Ruck. Die
+Zeile „gezeigt“ aus `pace.rs` ist dagegen aus dem Ende der GPU gerechnet. Im Spiel schaltet `--set screen_age=1` es ein.

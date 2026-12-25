@@ -13,6 +13,7 @@ pub mod compose;
 pub mod dof;
 pub mod life;
 pub mod light;
+pub mod moving;
 pub mod probe;
 pub mod stress;
 pub mod taa;
@@ -47,12 +48,17 @@ pub const SWITCHES: &[&[Switch]] = &[
     // air
     clouds::SWITCHES,
     // post
+    moving::SWITCHES,
     taa::SWITCHES,
     dof::SWITCHES,
     bloom::SWITCHES,
     compose::SWITCHES,
     tonemap::SWITCHES,
 ];
+
+/// So beginnt der erste Pass hinter der Stelle, an der `Renderer::halves` ein Bild teilt: die Strömung (`water_sim`),
+/// ohne sie das Wasser selbst.
+pub const SECOND_HALF: [&str; 2] = ["water/", "forward"];
 
 pub struct Passes {
     pub fields: FieldStage,
@@ -70,6 +76,7 @@ pub struct Passes {
     clouds: clouds::CloudPass,
     // post
     accumulate: accumulate::AccumulatePass,
+    pub moving: moving::MovingPass,
     taa: taa::TaaPass,
     dof: dof::DofPass,
     bloom: bloom::BloomPass,
@@ -144,6 +151,7 @@ impl Passes {
             life: life::LifePass::new(init)?,
             clouds: clouds::CloudPass::new(init)?,
             accumulate: accumulate::AccumulatePass::new(init)?,
+            moving: moving::MovingPass::new(init)?,
             taa: taa::TaaPass::new(init)?,
             dof: dof::DofPass::new(init)?,
             bloom: bloom::BloomPass::new(init)?,
@@ -242,7 +250,13 @@ impl Passes {
         )
     }
 
-    pub fn record(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx) {
+    /// `halfway` kommt nach dem Licht, vor dem Wasser: Hier darf der Encoder wechseln.
+    pub fn record(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        ctx: &FrameCtx,
+        halfway: impl FnOnce(&mut wgpu::CommandEncoder),
+    ) {
         let debug = ctx.switches.on("debug_view");
 
         // fields: Weltfelder (Compute), nur bei neuem Stand.
@@ -289,6 +303,7 @@ impl Passes {
         ctx.targets.copy_color(encoder);
         ctx.targets.copy_depth(encoder);
         ctx.trace.stage("Licht");
+        halfway(encoder);
 
         // forward: liest die Kopien, schreibt HDR und Tiefe. Das Wasser hat einen
         // eigenen Pass (zweites Ziel mit der Bewegung der Oberfläche); weitere
@@ -306,6 +321,7 @@ impl Passes {
 
         // post: HDR intern → (Referenzbild: Mittel | sonst TAAU) → Unschärfe- und
         // Bloom-Ebenen → Schärfen, Zusammensetzen und Tonemapping in einem Vollbild.
+        self.moving.record(encoder, ctx, self.water.surface_out());
         let resolved = self.taa.record(encoder, ctx, self.water.surface_out());
         let source = match resolved {
             Some(history) => history,

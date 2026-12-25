@@ -245,7 +245,7 @@ impl State {
             self.renderer.focus += (hit - self.renderer.focus) * (1.0 - (-dt / 0.15).exp());
         }
         self.renderer.render(&self.gpu, &camera, t, dt, &view);
-        self.gpu.queue.present(frame);
+        self.screen.present(&self.gpu, frame);
 
         self.frames += 1;
         let since = (now - self.fps_since).as_secs_f32();

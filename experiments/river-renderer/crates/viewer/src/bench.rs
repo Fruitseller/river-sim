@@ -486,7 +486,7 @@ mod window {
             } else {
                 done = self.meter.frame(&self.gpu, &mut self.renderer, &view);
             }
-            self.gpu.queue.present(frame);
+            self.screen.present(&self.gpu, frame);
             done
         }
     }

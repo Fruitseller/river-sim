@@ -11,6 +11,7 @@ use std::f32::consts::TAU;
 
 use glam::{Vec2, Vec3};
 use renderer::orbit::Ground;
+use renderer::timer::GpuTimer;
 use renderer::{Camera, Gpu};
 use sim::Tool;
 
@@ -138,8 +139,9 @@ impl Brush {
         scale: f32,
         ground: &Ground,
         look: &Preview,
+        timer: Option<&GpuTimer>,
     ) {
-        self.submit(gpu, view, &vertices(camera, size, scale, ground, look), wgpu::LoadOp::Load);
+        self.submit(gpu, view, &vertices(camera, size, scale, ground, look), wgpu::LoadOp::Load, timer);
     }
 
     /// Ladezustand: dunkle Fläche mit einem umlaufenden Bogen, `t` in Sekunden.
@@ -151,10 +153,17 @@ impl Brush {
             band(&mut vertices, at(k), at(k + 1), &ARC, size, scale);
         }
         let dark = wgpu::Color { r: 0.01, g: 0.02, b: 0.03, a: 1.0 };
-        self.submit(gpu, view, &vertices, wgpu::LoadOp::Clear(dark));
+        self.submit(gpu, view, &vertices, wgpu::LoadOp::Clear(dark), None);
     }
 
-    fn submit(&mut self, gpu: &Gpu, view: &wgpu::TextureView, vertices: &[Vertex], load: wgpu::LoadOp<wgpu::Color>) {
+    fn submit(
+        &mut self,
+        gpu: &Gpu,
+        view: &wgpu::TextureView,
+        vertices: &[Vertex],
+        load: wgpu::LoadOp<wgpu::Color>,
+        timer: Option<&GpuTimer>,
+    ) {
         if vertices.is_empty() {
             return;
         }
@@ -169,6 +178,7 @@ impl Brush {
                     resolve_target: None,
                     ops: wgpu::Operations { load, store: wgpu::StoreOp::Store },
                 })],
+                timestamp_writes: timer.and_then(|t| t.pass("Pinselring")),
                 ..Default::default()
             });
             pass.set_pipeline(&self.pipeline);
@@ -584,7 +594,7 @@ mod tests {
         let at = |[x, y]: [f32; 2]| Vertex { ndc: [x, y], across: 2.0 * x, width: [-0.8, 0.0], color: [0.0; 4] };
         let area = [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]].map(at);
         let clear = wgpu::LoadOp::Clear(wgpu::Color::BLACK);
-        Brush::new(&gpu, renderer::Offscreen::FORMAT).submit(&gpu, &out.view, &area, clear);
+        Brush::new(&gpu, renderer::Offscreen::FORMAT).submit(&gpu, &out.view, &area, clear, None);
         let image = out.read(&gpu);
         let linear = |v: u8| ((v as f32 / 255.0 + 0.055) / 1.055).powf(2.4).max(v as f32 / 255.0 / 12.92);
         let pixel = |x: usize| Vec3::from([0, 1, 2].map(|c| linear(image[4 * x + c])));

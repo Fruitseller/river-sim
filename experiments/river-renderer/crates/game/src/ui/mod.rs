@@ -14,6 +14,7 @@ use egui::epaint::ClippedPrimitive;
 use egui::{Context, Event, Id, Modifiers, PointerButton, Pos2, RawInput, Rect, TexturesDelta, ViewportId};
 use glam::Vec2;
 use renderer::Gpu;
+use renderer::timer::GpuTimer;
 
 use crate::game::{Action, Hud};
 use crate::worlds::{Choice, Yield};
@@ -185,10 +186,17 @@ impl Ui {
         self.steady() && !self.asked && !self.events.iter().any(|e| matches!(e, Event::PointerButton { .. }))
     }
 
-    pub fn draw(&mut self, paint: &mut Paint, gpu: &Gpu, view: &wgpu::TextureView, size: [u32; 2]) {
+    pub fn draw(
+        &mut self,
+        paint: &mut Paint,
+        gpu: &Gpu,
+        view: &wgpu::TextureView,
+        size: [u32; 2],
+        timer: Option<&GpuTimer>,
+    ) {
         self.picture();
         paint.update(gpu, &mut self.textures);
-        paint.draw(gpu, view, size, self.scale, &self.parts);
+        paint.draw(gpu, view, size, self.scale, &self.parts, timer);
     }
 
     /// Der letzte Aufbau kommt ins Bild.

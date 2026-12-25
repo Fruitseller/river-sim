@@ -118,7 +118,7 @@ pub fn show(ctx: &Context, hud: &Hud, state: &mut State, hidden: bool, out: &mut
             None => {}
         }
         if state.help {
-            help(ctx, state);
+            help(ctx, hud, state);
         }
     }
     messages(ctx, hud, state, hidden, out);
@@ -526,13 +526,14 @@ const KEYS: [(&str, &str); 16] = [
     ("F", "freier Flug (Q E Höhe)"),
     ("F5  F9", "speichern, laden"),
     ("Tab", "zuschauen, ohne Oberfläche"),
-    ("L  G  B", "Licht, Wind, Pinselring"),
+    ("L  G  B  I", "Licht, Wind, Ring, Zwischenbild"),
     ("H", "diese Hilfe"),
     ("Esc", "zurück, abbrechen, beenden"),
 ];
 
-fn help(ctx: &Context, state: &mut State) {
-    let size = vec2(330.0, 30.0 + KEYS.len() as f32 * 19.5 + 22.0);
+fn help(ctx: &Context, hud: &Hud, state: &mut State) {
+    let foot = if hud.extra.is_some() { 36.0 } else { 22.0 };
+    let size = vec2(330.0, 30.0 + KEYS.len() as f32 * 19.5 + foot);
     let offset = vec2(-EDGE, EDGE + BAR_HEIGHT + 10.0 + GAP);
     card(ctx, "hilfe", Align2::RIGHT_TOP, offset, size, |ui, rect| {
         let p = ui.painter().clone();
@@ -547,8 +548,18 @@ fn help(ctx: &Context, state: &mut State) {
             text(&p, pos2(rect.left(), y), Align2::LEFT_CENTER, key, plain(12.5), ACCENT);
             text(&p, pos2(rect.left() + 142.0, y), Align2::LEFT_CENTER, what, plain(12.5), TEXT);
         }
-        let ms = format!("{} ms je Bild", decimal(state.frame_ms, 1));
-        text(&p, rect.left_bottom(), Align2::LEFT_BOTTOM, ms, plain(11.0), DIM);
+        let foot = |rise: f32, what| {
+            let at = rect.left_bottom() - vec2(0.0, rise);
+            text(&p, at, Align2::LEFT_BOTTOM, what, plain(11.0), DIM);
+        };
+        let pictures = hud.extra.map(|extra| match extra {
+            Ok(e) => format!("Zwischenbilder: gezeigt {}/s, Bedienung rund {} ms später", e.shown, e.later),
+            Err(why) => format!("Keine Zwischenbilder: {why}"),
+        });
+        foot(if pictures.is_some() { 14.0 } else { 0.0 }, format!("{} ms je Bild", decimal(state.frame_ms, 1)));
+        if let Some(what) = pictures {
+            foot(0.0, what);
+        }
     });
 }
 

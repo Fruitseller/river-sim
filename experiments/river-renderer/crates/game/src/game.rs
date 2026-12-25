@@ -6,11 +6,12 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use glam::{Vec2, Vec3};
+use renderer::between::{Moment, Verdict, Why};
 use renderer::fields::lift::Stroke;
 use renderer::fields::light::{mood_switches, set_mood};
 use renderer::orbit::Ground;
-use renderer::pace::Pace;
-use renderer::timer::GpuTimer;
+use renderer::pace::{Lack, Pace};
+use renderer::timer::{Done, GpuTimer, Work};
 use renderer::{Gpu, Renderer, Switches};
 use sim::{Command, Failed, Packet, Stamp, Trigger, WorldSource};
 
@@ -18,11 +19,12 @@ use crate::brush::{Brush, Preview};
 use crate::camera::{Drive, GameCamera, PRESETS};
 use crate::clock::Clock;
 use crate::journal::Journal;
-use crate::notice::{About, Notice, Now, Told};
+use crate::notice::{self, About, Extra, Notice, Now, Pictures, Told};
 use crate::outlook::Cells;
 use crate::saves::Folder;
 use crate::takeover::{Built, Log, Worker};
 use crate::tools::{self, Setting, TOOLS};
+use crate::trail::Trail;
 use crate::worlds::{Choice, Disk, Do, Entry, View, Way, Wish, Worlds, Yield};
 
 /// Jahre je Sekunde.
@@ -153,6 +155,8 @@ pub struct Hud {
     pub unguarded: bool,
     /// Damit endet das Spiel: keine Welt, kein neuer Stand mehr.
     pub failed: Option<String>,
+    /// Zwischenbilder, `Err` = weshalb gerade keine laufen, `None` = sie sind aus.
+    pub extra: Option<Result<Extra, &'static str>>,
 }
 
 /// Lichtstimmungen der Taste L. Der Schauer fehlt: Seine Pipelines entstehen nur beim Start
@@ -175,6 +179,17 @@ fn weather(base: &Switches, mood: usize, wind: usize) -> Switches {
         }
     }
     out
+}
+
+/// Protokolliert eine neue Auflösung oder Stufe. Selten, und nur mit Zeitpunkt neben einem langen Bild zu gebrauchen.
+fn regulated(journal: &mut Journal, pace: &Pace) {
+    let g = pace.governor();
+    let mut what = format!("Auflösung {}, Takt {:.1} ms", g.scale(), g.interval());
+    if g.between() > 0 {
+        what += &format!(", Zwischenbilder {}", g.between());
+    }
+    journal.write(&format!("{what} (GPU im Mittel {:.1} ms)", g.mean().unwrap_or(0.0)));
+    journal.event(what);
 }
 
 /// Die Stimmung nach `mood`. Die, mit der das Spiel begann, kommt nur einmal vor, als „wie beim Start“.
@@ -306,6 +321,8 @@ pub struct Game {
 
     /// Mauszeiger (Pixel), `None` außerhalb des Fensters.
     pub cursor: Option<Vec2>,
+    /// Sein Weg, für den Ring auf zwei Zwischenbildern.
+    pub trail: Trail,
     /// Der Zeiger liegt auf der Oberfläche: Dort gibt es keinen Pinsel, und ein Strich setzt aus.
     pub covered: bool,
     /// Letzte Regung der Maus oder Wahl am Pinsel.
@@ -344,6 +361,34 @@ pub struct Game {
     halting: usize,
     /// Schalterwert der Strömungssimulation bei stehender Welt.
     water_sim: f32,
+    /// Schalterwert `between`, s. [`Game::between`].
+    between: f32,
+    /// Meldungen darüber ([`Game::announce`]), und weshalb es zuletzt eine Runde lang keine gab.
+    pictures: Pictures,
+    without: Why,
+    /// Zählt für [`Moment::strikes`].
+    strikes: u64,
+    /// S. [`Game::look`].
+    eye: Option<renderer::Camera>,
+    /// Beginn eines Bilds, dessen zweite Hälfte noch fehlt ([`Game::complete`]).
+    half: Option<Instant>,
+}
+
+/// Was der Ablauf mit Zwischenbildern vom Bild will.
+#[derive(Clone, Copy, Default)]
+pub struct Ask {
+    /// Nur die erste Hälfte einreichen (`Renderer::halves`), den Rest holt [`Game::complete`].
+    pub halves: bool,
+    /// Bewegung und Tiefe für MetalFX (`Renderer::moved`).
+    pub moved: bool,
+}
+
+/// Ein gezeichnetes Bild der Welt, noch ohne Pinselring und Oberfläche.
+pub struct Painted {
+    pub camera: renderer::Camera,
+    /// S. [`Game::aimed`].
+    pub pointer: Option<Vec3>,
+    pub moment: Moment,
 }
 
 impl Game {
@@ -396,6 +441,7 @@ impl Game {
             scale,
             time: 0.0,
             cursor: None,
+            trail: Trail::default(),
             covered: false,
             moved: Instant::now(),
             watching: false,
@@ -418,6 +464,12 @@ impl Game {
             sim_rate: 0.0,
             halting: 0,
             water_sim: 0.0,
+            between: 0.0,
+            pictures: Pictures::default(),
+            without: Why::Building,
+            strikes: 0,
+            eye: None,
+            half: None,
         }
     }
 
@@ -445,7 +497,7 @@ impl Game {
         self.worlds.begin(seed, file, scripted, &found);
     }
 
-    pub fn gpu(&self) -> &Gpu {
+    pub fn gpu(&self) -> &Arc<Gpu> {
         &self.gpu
     }
 
@@ -453,7 +505,6 @@ impl Game {
         self.shown.is_some()
     }
 
-    #[cfg(target_os = "macos")]
     pub fn size(&self) -> [u32; 2] {
         self.size
     }
@@ -509,6 +560,7 @@ impl Game {
             gone: self.worlds.gone(),
             unguarded: self.worlds.unguarded(),
             failed: self.failed.clone(),
+            extra: (self.between > 0.0).then(|| self.extra().ok_or_else(|| self.lack().0)),
         }
     }
 
@@ -794,6 +846,89 @@ impl Game {
         self.tell(format!("Wind: {name}"), false);
     }
 
+    /// Zwischenbilder (`crate::twice`): 0 = aus, 1 = an, 2 = auch über einen Wechsel des Weltstands hinweg, 3 = nie
+    /// über MetalFX, 4 = immer 40 echte und 120 gezeigte.
+    pub fn between(&self) -> f32 {
+        self.between
+    }
+
+    /// Zwischenbilder an und aus, zum Vergleichen im laufenden Spiel.
+    pub fn toggle_between(&mut self) {
+        self.between = if self.between > 0.0 { 0.0 } else { self.base.get("between").max(1.0) };
+        // Neue Weltstände bringen gleich mit, was MetalFX vom Renderer braucht.
+        self.worker.switches.set("between", self.between).expect("Schalter der Zwischenbilder");
+        (self.pictures, self.without) = (Pictures::default(), Why::Building);
+        let on = if self.between > 0.0 { "an, sobald sie hineinpassen" } else { "aus" };
+        self.journal.event(format!("Zwischenbilder {on}"));
+        self.note(format!("Zwischenbilder {on}"), false, About::Pictures);
+    }
+
+    fn extra(&self) -> Option<Extra> {
+        let pace = self.pace.as_ref().filter(|_| self.between > 0.0)?;
+        let (later, real) = (pace.later()?, 1000.0 / pace.governor().interval());
+        let shown = real * (pace.governor().between() + 1) as f64;
+        let [real, shown, later] = [real, shown, later].map(|v| v.round() as u32);
+        Some(Extra { real, shown, later })
+    }
+
+    /// Weshalb keine laufen, und ob das eine Meldung wert ist. Strich und Ruhe kommen ohne sie aus.
+    fn lack(&self) -> (&'static str, bool) {
+        let pace = self.pace.as_ref().map_or(Lack::Free, Pace::lack);
+        let why = match self.without {
+            Why::Room if matches!(pace, Lack::Free | Lack::Screen) => Why::Room,
+            Why::Room if self.stroking() => Why::Stroke,
+            Why::Room if self.resting() => Why::Still,
+            why => why,
+        };
+        (notice::lack(why, pace), matches!(why, Why::Room | Why::Unsupported | Why::Gap))
+    }
+
+    /// Nach jeder Runde. Zwischenbilder kosten Bedienung, und das soll niemand nur spüren: Gehen sie an oder auf eine
+    /// andere Stufe, steht es im Bild. Bleiben sie aus, steht da, warum.
+    pub fn announce(&mut self, verdict: Verdict) {
+        if let Verdict::Real(why) = verdict {
+            self.without = why;
+        }
+        let state = match (self.extra(), verdict) {
+            (Some(extra), Verdict::Between) => Ok(extra),
+            (None, Verdict::Real(_)) => {
+                let (why, matters) = self.lack();
+                Err(matters.then_some(why))
+            }
+            _ => return,
+        };
+        // Vor anderen Meldungen wartet sie.
+        if self.standing().is_some_and(|t| t.about != About::Pictures) {
+            return;
+        }
+        if let Some(text) = self.pictures.news(state, Instant::now()) {
+            self.note(text, false, About::Pictures);
+        }
+    }
+
+    /// Es gibt keine.
+    pub fn refuse_between(&mut self, why: String) {
+        self.between = 0.0;
+        self.tell(format!("Keine Zwischenbilder: {why}"), true);
+    }
+
+    /// Beim Start mit `--set between=1`.
+    pub fn begin_between(&mut self) {
+        if self.base.get("between") > 0.0 {
+            self.toggle_between();
+        }
+    }
+
+    /// Wer das gezeigte Bild zeichnet, `None` beim Ladebild.
+    pub fn renderer(&self) -> Option<&Renderer> {
+        self.shown.as_ref().map(|s| &s.renderer)
+    }
+
+    /// Schalter vom Start (`--set`).
+    pub fn switch(&self, name: &str) -> f32 {
+        self.base.get(name)
+    }
+
     /// Ohne Ring formt nichts: Ein laufender Strich endet, und der nächste Druck holt den Ring nur zurück (`press`).
     pub fn toggle_rim(&mut self) {
         self.show_rim = !self.show_rim;
@@ -942,8 +1077,19 @@ impl Game {
 
     /// Strahl durch diesen Ort des Bilds (Pixel).
     fn ray(&self, cursor: Vec2) -> Option<(Vec3, Vec3)> {
-        let camera = self.camera.camera(&self.shown.as_ref()?.ground);
+        let camera = self.eye.unwrap_or(self.camera.camera(&self.shown.as_ref()?.ground));
         Some((camera.position(), camera.ray(cursor.into(), self.size)))
+    }
+
+    /// Das Bild am Schirm zeigt die Welt aus dieser Kamera, `None` = aus der jetzigen. Mit Zwischenbildern ist die
+    /// schon weiter, gezielt wird aber auf das, was zu sehen ist.
+    pub fn look(&mut self, eye: Option<renderer::Camera>) {
+        self.eye = eye;
+    }
+
+    /// Pause, und die Kamera steht seit dem vorigen Bild.
+    pub fn resting(&self) -> bool {
+        !self.rolling() && self.view.1 > 0.0
     }
 
     /// Wo er die gezeigte Fläche trifft.
@@ -1007,18 +1153,30 @@ impl Game {
         view: &wgpu::TextureView,
         taken: &dyn Fn(Vec2, Vec2) -> bool,
     ) {
-        let gap = self.journal.begin(now).unwrap_or(Duration::from_millis(16));
+        let gap = self.begin(now);
         self.journal.stage("Warten auf die Bildfläche", waited);
+        let Some(painted) = self.picture(gap, view, Ask::default()) else { return };
+        self.ring(view, &painted.camera, painted.pointer, taken, None);
+        self.proceed(&painted.camera);
+    }
+
+    /// Schließt das vorige Bild ab. Liefert seine Dauer.
+    pub fn begin(&mut self, now: Instant) -> Duration {
+        self.journal.begin(now).unwrap_or(Duration::from_millis(16))
+    }
+
+    /// Die Welt ohne Pinselring und Oberfläche, `gap` nach dem vorigen Bild. `None`: Es gibt noch keine, zu sehen ist
+    /// das Ladebild.
+    pub fn picture(&mut self, gap: Duration, view: &wgpu::TextureView, ask: Ask) -> Option<Painted> {
         self.log.frame(gap, self.building > 0);
         self.journal.building(self.building > 0);
         self.strike_then_receive(gap);
         self.write_log();
         let dt = gap.as_secs_f32().min(MAX_DT);
-        let aiming = self.aiming();
         let Some(s) = &mut self.shown else {
             self.time += dt;
             self.brush.loading(&self.gpu, view, self.size, self.scale, self.time);
-            return;
+            return None;
         };
         self.time += dt;
         s.clock.step(dt.into(), self.running, SPEEDS[self.speed]);
@@ -1031,10 +1189,8 @@ impl Game {
         self.late = late;
         self.camera.step(self.drive, &s.ground, dt);
         let camera = self.camera.camera(&s.ground);
-        let middle = Vec2::new(self.size[0] as f32, self.size[1] as f32) * 0.5;
-        let sized = if self.sizing { self.ray(middle).and_then(|r| self.hit(r)) } else { None };
-        let pointer = sized.or(if aiming { self.pointer() } else { None });
-        let (held, tool) = (self.held(), self.effective());
+        let pointer = self.aimed(&camera, self.cursor);
+        let held = self.held();
         let s = self.shown.as_mut().expect("eben geprüft");
 
         // Scharf ist der Pinsel, sonst die Bildmitte; die Schärfe gleitet nach.
@@ -1049,6 +1205,8 @@ impl Game {
         // im Strich weiter: Der nächste Stand übernimmt ihre Strömung (`Renderer::continue_from`).
         let still = !rolling;
         let _ = s.renderer.switches.set("water_sim", if still { self.water_sim } else { 0.0 });
+        let _ = s.renderer.switches.set("between", ask.moved.into());
+        s.renderer.halves = ask.halves;
 
         let view_now = camera.world_from_camera;
         self.view = if view_now == self.view.0 { (view_now, self.view.1 + dt) } else { (view_now, 0.0) };
@@ -1069,9 +1227,13 @@ impl Game {
         let started = Instant::now();
         s.renderer.set_scale(self.pace.as_ref().and_then(Pace::scale));
         s.renderer.render(&self.gpu, &camera, self.time, dt, view);
+        self.half = Some(started);
         self.drawn =
             Drawn { state: self.log.takeovers(), settle: s.renderer.frame_uniforms().settle.x, year: s.clock.now() };
-        self.log.submitted(&self.gpu, started);
+        if !ask.halves {
+            self.complete();
+        }
+        let s = self.shown.as_ref().expect("eben geprüft");
         let timer = s.renderer.timer.as_ref();
         self.journal.rendered(&s.renderer.trace, timer.map(|t| t.serial()));
         if let Some(t) = timer {
@@ -1079,18 +1241,80 @@ impl Game {
             if let Some(p) = &mut self.pace {
                 p.begun(t.serial());
                 if p.measured(t.take_ends()) {
-                    let g = p.governor();
-                    let what = format!("Auflösung {}, Takt {:.1} ms", g.scale(), g.interval());
-                    // Selten, und nur mit Zeitpunkt neben einem langen Bild zu gebrauchen.
-                    self.journal.write(&format!("{what} (GPU im Mittel {:.1} ms)", g.mean().unwrap_or(0.0)));
-                    self.journal.event(what);
+                    regulated(&mut self.journal, p);
                 }
                 let [w, h] = [s.renderer.internal_size()[1], s.renderer.size()[1]];
                 self.journal.paced(&p.take_shown(), p.period(), w as f32 / h as f32);
             }
             self.journal.gpu(times);
         }
-        if let Some(p) = pointer.filter(|_| self.show_rim) {
+        let moment = Moment {
+            camera,
+            reach: s.renderer.focus,
+            size: self.size,
+            world: s.stamp.world,
+            state: s.stamp.state,
+            running: self.running,
+            speed: self.speed,
+            jumping: self.worlds.jump().is_some(),
+            stroking: self.stroke.is_some(),
+            strikes: self.strikes,
+            still,
+            follows: s.renderer.follows(),
+            gap: gap.as_secs_f32(),
+        };
+        Some(Painted { camera, pointer, moment })
+    }
+
+    /// Was die GPU neben den Szenen fertig hat (`Flow::take_times`), für den Takt.
+    pub fn composed(&mut self, parts: Vec<(Work, Done)>) {
+        if let Some(p) = &mut self.pace
+            && p.composed(parts)
+        {
+            regulated(&mut self.journal, p);
+        }
+    }
+
+    /// Reicht ein, was vom letzten Bild noch fehlt.
+    pub fn complete(&mut self) {
+        let Some(started) = self.half.take() else { return };
+        if let Some(s) = &mut self.shown {
+            s.renderer.finish(&self.gpu);
+        }
+        self.log.submitted(&self.gpu, started);
+    }
+
+    /// Was der Pinsel in einem Bild aus dieser Kamera trifft, `None` = nichts oder er ist nicht zu sehen. `cursor` =
+    /// [`Game::cursor`] oder ein Ort davor.
+    pub fn aimed(&self, camera: &renderer::Camera, cursor: Option<Vec2>) -> Option<Vec3> {
+        let through = |at: Vec2| self.hit((camera.position(), camera.ray(at.into(), self.size)));
+        if self.sizing
+            && let Some(p) = through(Vec2::new(self.size[0] as f32, self.size[1] as f32) * 0.5)
+        {
+            return Some(p);
+        }
+        if !self.aiming() {
+            None
+        } else if self.aim.is_some() {
+            self.pointer()
+        } else {
+            through(cursor.filter(|_| !self.covered)?)
+        }
+    }
+
+    /// Der Pinselring auf ein Bild aus dieser Kamera, `pointer` nach [`Game::aimed`], gemessen mit `timer`.
+    pub fn ring(
+        &mut self,
+        view: &wgpu::TextureView,
+        camera: &renderer::Camera,
+        pointer: Option<Vec3>,
+        taken: &dyn Fn(Vec2, Vec2) -> bool,
+        timer: Option<&GpuTimer>,
+    ) {
+        let tool = self.effective();
+        if let Some(p) = pointer.filter(|_| self.show_rim)
+            && let Some(s) = &self.shown
+        {
             let scene = s.renderer.scene();
             let w = &scene.manifest.world;
             let grid = |at: Vec2| (at - Vec2::from(w.grid_origin)) / w.cell;
@@ -1115,10 +1339,14 @@ impl Game {
                 // Auf dem Meer zählt der Grund, nicht der Wasserspiegel im Bild.
                 level: if y > s.ground.sea() { y } else { sim * w.height_scale },
             };
-            self.brush.draw(&self.gpu, view, &camera, self.size, self.scale, &s.ground, &look);
+            self.brush.draw(&self.gpu, view, camera, self.size, self.scale, &s.ground, &look, timer);
         }
+    }
+
+    /// Nach dem Bild: nächster Weltstand, und ruht nach dem Anhalten alles?
+    pub fn proceed(&mut self, camera: &renderer::Camera) {
         self.since_swap = self.since_swap.saturating_add(1);
-        self.advance_next(&camera);
+        self.advance_next(camera);
         // Am Ende des Bilds: Ein Ablauf hört auf, sobald es ruht.
         if let Some((at, year)) = self.paused.filter(|_| self.settled()) {
             self.paused = None;
@@ -1140,6 +1368,10 @@ impl Game {
                         l.state.get_or_insert(stamp.state);
                     }
                     if let Some(s) = self.shown.as_mut().filter(|s| s.stamp.world == stamp.world) {
+                        // Neue Höhen zu einem Jahr, das schon da ist, stehen sofort im Bild.
+                        if stamp.year <= s.clock.last_year() && s.clock.last()[..] != heights[..] {
+                            self.strikes += 1;
+                        }
                         // Die letzten Hiebe stecken erst im Paket am Strichende.
                         if matches!(trigger, Trigger::Stroke | Trigger::Settled) {
                             let scale = s.renderer.scene().manifest.world.height_scale;
@@ -1172,6 +1404,7 @@ impl Game {
                             let water = StrokeWater { stamp, heights: shape, filled, fields };
                             water.show(&mut s.renderer, self.time, &self.journal);
                             self.water = Some(water);
+                            self.strikes += 1;
                         }
                     } else {
                         self.early = Some((stamp, heights));
@@ -1359,6 +1592,8 @@ impl Game {
     }
 
     fn install(&mut self, mut b: Built) {
+        // Der Nachfolger übernimmt die Verläufe, an denen der Rest noch schreibt.
+        self.complete();
         let started = Instant::now();
         (self.dropped, self.since_swap, self.prepared) = (0, 0, false);
         b.renderer.resize(&self.gpu, self.size);
@@ -1515,7 +1750,7 @@ fn attach(scene: &mut scene::Scene, name: &str, by: &[f32]) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::path::PathBuf;
     #[cfg(feature = "bridge")]
     use std::time::SystemTime;
@@ -1665,7 +1900,7 @@ mod tests {
         let _ = std::fs::remove_file(log);
     }
 
-    fn island(name: &str) -> scene::Scene {
+    pub(crate) fn island(name: &str) -> scene::Scene {
         let dir = std::env::temp_dir().join(format!("riversim-insel-{name}-{}", std::process::id()));
         scene::synth::write(&dir, 64).unwrap();
         let scene = scene::Scene::load(&dir).unwrap();
@@ -1680,23 +1915,48 @@ mod tests {
         (game, packets, log)
     }
 
+    /// Dasselbe mit Zwischenbildern vom eigenen Interpolator.
+    pub(crate) fn playing_between(name: &str) -> (Game, std::sync::mpsc::Sender<Packet>, PathBuf) {
+        let (mut game, packets, log) = loading_with(island(name), name, &["between=3"]);
+        game.begin_between();
+        show(&mut game);
+        (game, packets, log)
+    }
+
+    /// Welt im Bild, und wie viele Bilder seit dem letzten Tausch ganz fertig sind (`Game::proceed`).
+    pub(crate) fn shown_world(game: &Game) -> Option<u32> {
+        game.shown.as_ref().map(|s| s.stamp.world)
+    }
+
+    pub(crate) fn proceeded(game: &Game) -> u32 {
+        game.since_swap
+    }
+
     /// Dasselbe noch im Ladebild.
     fn loading(scene: scene::Scene, name: &str) -> (Game, std::sync::mpsc::Sender<Packet>, PathBuf) {
+        loading_with(scene, name, &[])
+    }
+
+    fn loading_with(
+        scene: scene::Scene,
+        name: &str,
+        sets: &[&str],
+    ) -> (Game, std::sync::mpsc::Sender<Packet>, PathBuf) {
         let (packets, from) = std::sync::mpsc::channel();
-        let (game, log) = showing(Box::new(Fed(from)), name);
+        let (game, log) = showing(Box::new(Fed(from)), name, sets);
         let stamp = Stamp { world: 1, state: 0, year: 0.0 };
         packets.send(Packet::Full { stamp, trigger: Trigger::Settled, scene }).unwrap();
         (game, packets, log)
     }
 
     /// Spiel, das zeigt, was von dort kommt, und sein Protokoll.
-    fn showing(source: Box<dyn WorldSource>, name: &str) -> (Game, PathBuf) {
+    fn showing(source: Box<dyn WorldSource>, name: &str, sets: &[&str]) -> (Game, PathBuf) {
         const SIZE: [u32; 2] = [64, 36];
         let format = renderer::Offscreen::FORMAT;
         let gpu = Arc::new(Gpu::headless().unwrap());
         let mut switches = renderer::default_switches();
         let small = ["height_res=256", "channel_res=256", "relief_res=256", "sun_res=1024", "tree_shadow_res=512"];
-        for s in small.iter().chain(&["water_sim_warmup=0", "vegetation=0", "clouds=0"]) {
+        for s in small.iter().chain(&["water_sim_warmup=0", "vegetation=0", "clouds=0"]).chain(sets) {
             switches.set_from_arg(s).unwrap();
         }
         let worker = Worker::start(gpu.clone(), switches, renderer::resources::shaders(), format);
@@ -1747,7 +2007,7 @@ mod tests {
         fn loading(name: &'static str, dir: Dir, file: Option<&Path>, scripted: bool) -> Stage {
             let (packets, from) = std::sync::mpsc::channel();
             let sent = Arc::new(std::sync::Mutex::new(Vec::new()));
-            let (mut game, log) = showing(Box::new(Noted(Fed(from), sent.clone())), name);
+            let (mut game, log) = showing(Box::new(Noted(Fed(from), sent.clone())), name, &[]);
             game.worlds = Worlds::new(Folder::closed(dir.file()));
             game.begin_with(1337, file, scripted);
             let (scene, stamp) = (island(name), Stamp { world: 1, state: 0, year: 0.0 });
@@ -2273,7 +2533,7 @@ mod tests {
         let (dir, logs) = (Dir::new(), std::cell::RefCell::new(PathBuf::new()));
         let file = dir.file();
         let start = || {
-            let (mut game, log) = showing(Box::new(sim::LiveWorld::with_grid(1337, 128, Some(400.0))), "jede");
+            let (mut game, log) = showing(Box::new(sim::LiveWorld::with_grid(1337, 128, Some(400.0))), "jede", &[]);
             game.worlds = Worlds::new(Folder::closed(file.clone()));
             game.begin_with(1337, None, false);
             show(&mut game);
