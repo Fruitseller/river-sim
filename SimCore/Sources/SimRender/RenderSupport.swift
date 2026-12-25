@@ -170,9 +170,7 @@ func openWaterSurface(_ k: Int, h: [Double], wl: [Double], sea: Double) -> Doubl
 func oxbowNodeRange(count: Int) -> ClosedRange<Int>? {
     guard count >= WaterRender.oxbowMinimumNodes else { return nil }
     let trim = min(WaterRender.oxbowMaximumTrimmedNodes, max(1, count / 8))
-    let first = trim, last = count - trim - 1
-    guard last - first >= 2 else { return nil }
-    return first...last
+    return trim...(count - trim - 1)
 }
 
 /// Knotenzahl eines Mäanderlaufs, die der Render zeichnet. Der letzte Knoten eines Zubringers
