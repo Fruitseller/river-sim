@@ -340,6 +340,23 @@ fn only_the_first_takeover_translates() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Fehlt einem Stand ein Feld, scheitert der Bau und nennt es. Sonst läse der Talnebel die Höhe als Temperatur.
+#[test]
+fn a_missing_field_is_named() {
+    if std::env::var_os("RR_GPU_TESTS").is_none() {
+        return;
+    }
+    let mut scene = synth("feld");
+    scene.buffers.remove("sim_temperature").expect("die Synth-Szene hat das Feld");
+    let mut switches = renderer::default_switches();
+    apply(&mut switches, "height_res=256");
+    let shaders = renderer::resources::shaders();
+    let Err(e) = Renderer::new(&device(), scene, switches, &shaders, Offscreen::FORMAT, SIZE) else {
+        panic!("gebaut ohne `sim_temperature`");
+    };
+    assert!(format!("{e:#}").contains("sim_temperature"), "{e:#}");
+}
+
 /// Taste R beim Bearbeiten: Ein geänderter Shader übersetzt nur sich selbst, ein kaputter
 /// hinterlässt nichts, der alte liegt noch da.
 #[test]

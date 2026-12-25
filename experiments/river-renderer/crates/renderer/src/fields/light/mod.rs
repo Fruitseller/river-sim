@@ -949,7 +949,7 @@ impl LightField {
         step(&mut steps, "fields/tower-shape", &tower_mod, "cs_main", own, &[Slot::TowerShape], groups, 0);
 
         let bank_mod = init.shaders.module(device, "fields/light/cloud_bank.wgsl")?;
-        let rain = init.fields.get("sim_rain").or_else(|_| init.fields.get("heights"))?;
+        let rain = init.fields.get("sim_rain")?;
         let own = vec![out(&cloud_bank), Read(1, &rain.view, FLOAT)];
         step(&mut steps, "fields/cloud-bank", &bank_mod, "cs_main", own, &[Slot::CloudBank], square(BANK_RES), 0);
         let own = vec![out(&fades[0].next), Read(1, &rain.view, FLOAT)];
@@ -959,8 +959,7 @@ impl LightField {
         // Der Kaltluftsee liest Gruppe 4 nicht, schreibt also in kein gebundenes Feld:
         // sein Ziel bleibt dort durch die leere Textur ersetzt.
         let pool_mod = init.shaders.module(device, "fields/light/fog_pool.wgsl")?;
-        let or_height = |name: &str| init.fields.get(name).or_else(|_| init.fields.get("heights"));
-        let (temperature, area) = (or_height("sim_temperature")?, or_height("sim_area")?);
+        let (temperature, area) = (init.fields.get("sim_temperature")?, init.fields.get("sim_area")?);
         for target in [&fog_pool, &fades[1].next] {
             let own = vec![
                 out(target),
