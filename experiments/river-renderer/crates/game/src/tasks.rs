@@ -178,7 +178,7 @@ pub struct Tasks {
     line: u32,
     /// Die höchste, die schon vergeben ist.
     lines: u32,
-    /// Und die der Welt im Spielstand, sobald ihn diese Sitzung lud oder schrieb: Nach jedem F9 ist es wieder dieselbe.
+    /// Und die der Welt im Spielstand, sobald diese Sitzung F5 oder F9 drückte: Nach jedem F9 ist es wieder dieselbe.
     save_line: Option<u32>,
     /// Traf seit ihrer Ankunft ein Strich die Welt im Bild? `built` erbt sie vielleicht nur.
     shaped: bool,
@@ -479,7 +479,8 @@ impl Tasks {
         };
         self.line = back.unwrap_or(self.lines + 1);
         self.lines = self.lines.max(self.line);
-        if loaded || matches!(self.change, Some(Change::Load { .. })) {
+        // Nur F9 und F5 meinen den Spielstand. `loaded` gilt auch, wenn die Sitzung mit einer anderen Datei begann.
+        if matches!(self.change, Some(Change::Load { .. })) {
             self.save_line = Some(self.line);
         }
         self.shaped = false;
@@ -759,13 +760,13 @@ mod tests {
         const IDLE: [[bool; 3]; 3] = [[false; 3], [true; 3], [false, true, true]];
         let now = Instant::now();
         let ways = [Way::Last, Way::Other];
-        let walk = |start: &[(usize, bool)], idle: [bool; 3], run: usize| {
+        let walk = |start: &[(usize, bool)], idle: [bool; 3], loaded: bool, run: usize| {
             let codes = [0, 1, 2].map(|step| run / WAYS.pow(step) % WAYS);
             if codes.iter().any(|code| code / 5 % 6 < 2 && code / 60 == 1) {
                 // Ein Sprung bringt keine andere Welt: Das spielt schon ein anderer Lauf.
                 return;
             }
-            let what = |step: usize| format!("{start:?}, {idle:?}, Lauf {run}, Schritt {step}");
+            let what = |step: usize| format!("{start:?}, {idle:?}, Datei {loaded}, Lauf {run}, Schritt {step}");
             let mut t = Tasks::default();
             let mut disk: [Option<Place>; SLOTS] = [None; SLOTS];
             let (mut here, mut game, mut count, mut number) = ((1337, 10), (9, 3), 10, 1);
@@ -773,13 +774,21 @@ mod tests {
             let (mut built, mut untouched, mut past) = (vec![game], vec![here], Vec::new());
             // Traf seit der Ankunft ein Strich die Welt im Bild?
             let mut struck = false;
+            // Wie `Game::from_file`: Kommt eine andere Welt an, gilt das noch von der davor.
+            let mut from_file = loaded;
             for &(slot, shaped) in start {
                 let place = (20 + slot as i64, 1);
                 disk[slot] = Some(place);
                 built.extend(shaped.then_some(place));
             }
             t.adopt(start, false);
-            t.meet(stand(1, 10), false, now);
+            t.meet(stand(1, 10), loaded, now);
+            // Auch die Datei, mit der das Spiel begann, hat ihre Welt.
+            let in_file = |game: Place, place: Place| place == game || loaded && place == (1337, 10);
+            if loaded {
+                built.push(here);
+                untouched.clear();
+            }
             'steps: for step in 0..3 {
                 let code = codes[step];
                 let (before, action, saves, comes) = (code % 5, code / 5 % 6, code / 30 % 2 == 1, code / 60 == 1);
@@ -857,11 +866,12 @@ mod tests {
                     assert_eq!(t.change_due(), None, "geht, bevor die Sicherung steht");
                     if saves {
                         let filed = t.filed(stamp(here, number));
-                        assert_eq!(filed, game == here, "{}", what(step));
+                        assert!(filed || here != game, "{}: der Spielstand hat sie", what(step));
+                        assert!(!filed || in_file(game, here), "{}: keine Datei hat sie", what(step));
                         disk[slot] = Some(here);
                         t.end_save(true);
                         t.secured(stamp(here, number), now);
-                        t.backed_up(slot, worth, World { island: here.0, filed, ..world(here.1) });
+                        t.backed_up(slot, worth, World { island: here.0, filed, from_file, ..world(here.1) });
                     } else {
                         t.lost(Failed::Save);
                         // Vor einem Sprung nimmt `game.rs` nur die Antwort an.
@@ -885,13 +895,18 @@ mod tests {
                     assert_eq!(t.change_due(), change, "{}", what(step));
                     if comes {
                         (goes, number, here, struck) = (true, number + 1, to, false);
-                        t.meet(stamp(here, number), false, now);
+                        t.meet(stamp(here, number), from_file, now);
                         // Endet das Spiel jetzt, ist die andere Welt noch nicht im Bild.
                         let rank = t.order().into_iter().find(|&(slot, _)| disk[slot] == Some(left));
                         let rank = rank.map(|(_, shaped)| shaped);
-                        let stays = kept && worth > Worth::Fresh && game != left;
+                        let stays = kept && worth > Worth::Fresh && !in_file(game, left);
                         assert!(!stays || rank == Some(built.contains(&left)), "{}: {rank:?}", what(step));
-                        t.end_change(here.0);
+                        let arrived = t.end_change(here.0).unwrap();
+                        from_file = match arrived.change {
+                            Change::Island(_) => false,
+                            Change::Load { .. } => true,
+                            Change::Rewind { .. } => arrived.from.and_then(|l| l.world).is_none_or(|w| w.from_file),
+                        };
                         let same = matches!(change, Some(Change::Load { .. })) && to == left;
                         if same { past.push(left) } else { past.clear() }
                     } else {
@@ -945,7 +960,11 @@ mod tests {
                     let mut t =
                         Tasks { last: t.last, other: t.other, rest: t.rest.clone(), own: t.own, ..Tasks::default() };
                     let mut disk = disk;
-                    if quits && here.1 != 0 && t.own.is_none_or(|(slot, _)| disk[slot] != Some(here)) && game != here {
+                    if quits
+                        && here.1 != 0
+                        && t.own.is_none_or(|(slot, _)| disk[slot] != Some(here))
+                        && !in_file(game, here)
+                    {
                         let slot = if worth > Worth::Fresh { t.begin_autosave(worth) } else { None };
                         assert!(slot.is_some() || worth < Worth::Built, "{}: die Welt im Bild ist fort", what(step));
                         slot.into_iter().for_each(|slot| disk[slot] = Some(here));
@@ -956,21 +975,24 @@ mod tests {
                     assert!(offers.iter().all(|p| !untouched.contains(p)), "{}: bietet Unberührtes an", what(step));
                     let first = offers.iter().position(|p| !built.contains(p)).unwrap_or(offers.len());
                     assert!(offers[first..].iter().all(|p| !built.contains(p)), "{}: {offers:?}", what(step));
-                    if quits && worth == Worth::Built && game != here {
+                    if quits && worth == Worth::Built && !in_file(game, here) {
                         assert_eq!(offers[0], here, "{}: die Welt im Bild steht nicht vorn", what(step));
                     }
                     // Von den geformten fehlt eine nur, wenn die vier Plätze voll davon sind.
                     let shaped = is.iter().flatten().filter_map(|l| disk[l.slot]);
-                    let mut shaped = shaped.filter(|p| built.contains(p) && !past.contains(p) && *p != game);
+                    let mut shaped = shaped.filter(|p| built.contains(p) && !past.contains(p) && !in_file(game, *p));
                     assert!(shaped.all(|p| offers.contains(&p)), "{}: {offers:?}", what(step));
                 }
                 assert!(t.free() && !t.saving());
             }
         };
+        let mut walks: Vec<_> = STARTS.iter().flat_map(|start| IDLE.map(|idle| (*start, idle, false))).collect();
+        // Das Spiel begann mit einer Datei, die nicht der Spielstand ist.
+        walks.push((&[(0, true)], IDLE[0], true));
         std::thread::scope(|s| {
-            for (start, idle) in STARTS.iter().flat_map(|start| IDLE.map(|idle| (start, idle))) {
+            for (start, idle, loaded) in walks {
                 let walk = &walk;
-                s.spawn(move || (0..WAYS.pow(3)).for_each(|run| walk(start, idle, run)));
+                s.spawn(move || (0..WAYS.pow(3)).for_each(|run| walk(start, idle, loaded, run)));
             }
         });
     }
@@ -1398,11 +1420,54 @@ mod tests {
             for attempt in 0..4 {
                 t.touch();
                 exchange(&mut t, load, (1337, 10 + attempt), (1337, stand(3 + attempt, 2)), now);
-                assert!([2, 0].iter().all(|slot| kept(&t).contains(slot)), "Versuch {attempt}: {:?}", kept(&t));
+                // Ihre Plätze allein sagen es nicht, die sind gleich wieder belegt.
+                let old = t.last.iter().chain(&t.other).chain(&t.rest).filter(|l| l.line.is_none()).count();
+                assert_eq!(old, 2, "Versuch {attempt}: eine Insel von gestern ist fort");
                 let own = t.left(Way::Last).unwrap();
                 assert_eq!(own.world.unwrap().year, f64::from(10 + attempt), "der letzte Versuch");
             }
             assert!(kept(&t).len() <= 4, "{:?}", kept(&t));
+        }
+    }
+
+    /// Die Nummer des Spielstands kommt nur von F5 und F9. Kommt eine neue Insel an, solange die Welt davor aus einer Datei
+    /// war, oder begann die Sitzung mit einer anderen Datei, ist er trotzdem eine andere Welt: Wer nach F9 in ihm baut und
+    /// geht, behält die Insel davor.
+    #[test]
+    fn the_save_is_no_attempt_at_another_island() {
+        let (now, load) = (Instant::now(), Change::Load { running: false });
+        let shows = |t: &mut Tasks, change: Change, place: Place, number: u32| {
+            t.meet(stand(number, 0), true, now);
+            t.end_change(place.0).unwrap_or_else(|| panic!("{change:?}"));
+        };
+        for other_file in [false, true] {
+            let mut t = Tasks::default();
+            // Eine geformte von gestern hält den Weg, der bleibt.
+            t.adopt(&shaped(&[3]), false);
+            t.meet(stand(1, 1), other_file, now);
+            if !other_file {
+                t.begin_change(load);
+                shows(&mut t, load, (9, 0), 2);
+                t.begin_change(Change::Island(3));
+                shows(&mut t, Change::Island(3), (3, 0), 3);
+            }
+            // Bauen, F9, im Spielstand bauen, springen.
+            t.touch();
+            t.begin_change(load);
+            let island = t.begin_backup(Worth::Built);
+            t.end_save(true);
+            t.backed_up(island, Worth::Built, World { island: 3, ..world(0) });
+            shows(&mut t, load, (9, 0), 4);
+            t.touch();
+            let before = t.begin_backup(Worth::Built);
+            t.begin_jump(0.0, 100.0);
+            t.end_save(true);
+            t.backed_up(before, Worth::Built, World { island: 9, ..world(0) });
+            assert!(t.end_jump(100.0));
+            exchange(&mut t, Change::Island(4), (9, 100), (4, stand(5, 0)), now);
+            // Der Platz allein sagt es nicht, er ist gleich wieder belegt.
+            let mut all = t.last.iter().chain(&t.other).chain(&t.rest);
+            assert!(all.any(|l| l.world.is_some_and(|w| w.island == 3)), "Datei {other_file}: die Insel ist fort");
         }
     }
 
