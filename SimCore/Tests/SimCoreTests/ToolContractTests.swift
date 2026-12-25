@@ -7,50 +7,10 @@ import XCTest
 /// im Spiel sähe das wie ein Physik-Bug aus.
 ///
 /// Dass die NUMMERN der Werkzeuge im Spiel zu den `case` passen, prüft
-/// `every_tool_shapes_the_real_world` (`crates/sim/tests/live.rs`) über die Brücke.
+/// `every_tool_shapes_the_real_world` (`crates/sim/tests/live.rs`) über die Brücke. Das
+/// Profil (1 − d²)^p, an dem auch der Pinsel-Ausblick des Spiels hängt, prüft
+/// `the_outlook_is_what_the_simulation_does` (`crates/game/src/tools.rs`).
 final class ToolContractTests: XCTestCase {
-
-    /// Die Exponenten p im Pinsel-Ausblick des Spiels passen zur Wirkung
-    /// (1 − d²)^p. Sie kommen aus seiner Quelle, die Vorgabe aus `const fn spec`
-    /// und der Wert der Spitzhacke aus `TOOLS`. Gemessen wird Δh je Zelle
-    /// geteilt durch Δh im Zentrum (`Terrain.forEachBrushCell`,
-    /// `Terrain.pickaxe`). Rot wird der Test, wenn sich p nur auf einer Seite
-    /// ändert oder die Simulation ihre Form. Ob der Ausblick mit p dieselbe Form
-    /// rechnet (`Spec::weight`), prüft `the_outlook_is_what_the_simulation_does`
-    /// im selben Rust-Modul (CI: `rust-sim`).
-    ///
-    /// `SourceProbe` liest Swift, `tools.rs` ist Rust: Ein `'"'` öffnet dort bis
-    /// zum Zeilenende eine Zeichenkette, ein mehrzeiliger Rohstring bringt die
-    /// Zeilen danach durcheinander. Verschluckt das einen Exponenten oder zählt
-    /// einen aus einem Kommentar mit, wird der Test rot.
-    func testBrushProfileFollowsTheFalloff() throws {
-        let tools = try RepoSource.probe("experiments/river-renderer/crates/game/src/tools.rs")
-        func falloff(_ pattern: String) throws -> Double {
-            try XCTUnwrap(tools.captures(pattern: pattern).first.flatMap(Double.init),
-                          "kein Exponent in tools.rs: \(pattern)")
-        }
-        let usual = try falloff(#"const fn spec\([^}]*falloff: (\d+)"#)
-        let pickaxe = try falloff(#"falloff: (\d+),[^{}]*\.\.spec\("Spitzhacke""#)
-        XCTAssertEqual(try tools.captures(pattern: #"falloff: (\d+)"#).count, 2,
-                       "ein weiteres Werkzeug weicht von der Vorgabe ab und ist hier ungeprüft")
-        func assertProfile(_ tool: BrushTool, cells: Double, power: Double, sign: Double) {
-            let t = makeTerrain()
-            let before = t.h
-            tool.apply(to: t, gx: gx, gz: gz, radiusWorld: cells * cfg.cellSize,
-                       strength: 1, target: 0)
-            let center = t.h[centerIndex] - before[centerIndex]
-            XCTAssertGreaterThan(center * sign, 0, "\(tool) wirkt im Zentrum")
-            for di in 1..<Int(cells.rounded(.up)) {
-                let k = centerIndex + di
-                let d = Double(di) / cells
-                let expected = pow(1 - d * d, power)
-                XCTAssertEqual((t.h[k] - before[k]) / center, expected, accuracy: 1e-9,
-                               "\(tool): Profil bei d = \(d) weicht von (1 − d²)^\(power) ab")
-            }
-        }
-        assertProfile(.raise, cells: 6, power: usual, sign: 1)
-        assertProfile(.pickaxe, cells: Terrain.pickaxeMaxCells, power: pickaxe, sign: -1)
-    }
 
     // MARK: - Wirkung je Werkzeug (Issue #79)
     //
