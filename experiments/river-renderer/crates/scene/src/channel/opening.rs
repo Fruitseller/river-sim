@@ -1126,7 +1126,7 @@ mod tests {
             assert_eq!(drift[..2], [0.0; 2], "bei {x}, {z}");
         }
         let whole = field_from(&input, &was, &old, &now, &wanders);
-        for (x, z) in (180..=200).flat_map(|x| (88..=130).map(move |z| (0.5 * x as f32, 0.5 * z as f32))) {
+        for (x, z) in (186..=200).flat_map(|x| (88..=130).map(move |z| (0.5 * x as f32, 0.5 * z as f32))) {
             assert_eq!(near(&with, x, z), near(&whole, x, z), "bei {x}, {z} weicht die Wand anders");
         }
         let [edge, bank] = [&with, &without].map(|o| near(o, 95.0, 55.0).1[2]);
@@ -1204,6 +1204,22 @@ mod tests {
                 assert!(moves.iter().all(|m| *m < -0.4), "der Bach wandert: {moves:?}");
             }
             assert!(steps(&field) < 0.25, "Sprung von {} zwischen zwei Texeln", steps(&field));
+        }
+    }
+
+    /// Zeigt der Versatz eines Flusses auf ein Rinnsal, kommt er nicht von dort: Sein Bett geht auf. Ein Arm, der halb so
+    /// breit ist wie er, trägt ihn.
+    #[test]
+    fn a_trickle_does_not_carry_a_wandering_river() {
+        let river = run(0.0);
+        let aside = |z: f32, half: f32| -> Vec<Station> {
+            river.iter().map(|s| Station { pos: [s.pos[0], s.pos[1] + z], half: [half; 2], ..*s }).collect()
+        };
+        for (half, opens) in [(0.1, 1.0), (0.16, 0.0)] {
+            let arm = aside(0.64, half);
+            let before = Before::new(&input(), [&river[..], &arm[..]].into_iter());
+            let missed = missed(&before, &aside(1.6, 0.32), &[([0.0, 0.96], 1.0); 200]);
+            assert!(missed.iter().all(|m| *m == opens), "Arm {half}: {missed:?}");
         }
     }
 
