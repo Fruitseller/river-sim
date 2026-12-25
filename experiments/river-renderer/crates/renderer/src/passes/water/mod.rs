@@ -11,6 +11,7 @@ use std::cell::RefCell;
 
 use crate::fields::{Dirty, Field};
 use crate::frame::{self, FrameCtx, PassInit, tex_entry};
+use crate::fresh::Fresh;
 use crate::memory::Tracked;
 use crate::programs::Reused;
 use crate::switches::Switch;
@@ -266,6 +267,16 @@ impl WaterPass {
         if let (Some(sim), Some(old)) = (&self.sim, &old.sim) {
             sim.continue_from(old);
         }
+    }
+
+    /// Atlanten der Strömungssimulation, s. `crate::fresh`.
+    pub fn fresh(&self) -> Vec<Fresh> {
+        self.sim.as_ref().map_or(Vec::new(), |s| s.fresh())
+    }
+
+    /// Ihre Zellen: Boden und Zustand.
+    pub fn fresh_cells(&self) -> Vec<Fresh> {
+        self.sim.as_ref().map_or(Vec::new(), |s| s.fresh_cells())
     }
 
     /// Was die Strömungssimulation im letzten Bild gerechnet hat.

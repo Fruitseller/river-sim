@@ -27,6 +27,7 @@ use scene::channel::{SIM_TILE, SimTile};
 
 use crate::fields::Field;
 use crate::frame::{self, FrameCtx, PassInit, storage_entry, tex_entry};
+use crate::fresh::Fresh;
 use crate::targets::HDR_FORMAT;
 
 /// Gegenstück `DT` in sim_common.wgsl.
@@ -173,7 +174,8 @@ impl Sim {
                 format: HDR_FORMAT,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING
                     | wgpu::TextureUsages::STORAGE_BINDING
-                    | wgpu::TextureUsages::COPY_SRC,
+                    | wgpu::TextureUsages::COPY_SRC
+                    | wgpu::TextureUsages::RENDER_ATTACHMENT, // zum Nullen, s. fresh.rs
                 view_formats: &[],
                 texture_binding_view_dimension: None,
             });
@@ -363,6 +365,16 @@ impl Sim {
             entries: &entries,
         });
         *self.past.borrow_mut() = Some(Past { group, time, age });
+    }
+
+    /// Atlanten, s. `crate::fresh`. Der Wasserpass bindet sie auch ohne Strömung.
+    pub fn fresh(&self) -> Vec<Fresh> {
+        [&self.flow, &self.tracers[0], &self.tracers[1]].map(|v| Fresh::Texture(v.clone())).to_vec()
+    }
+
+    /// Boden und Zustand. Ohne Strömung fasst sie kein Bild an.
+    pub fn fresh_cells(&self) -> Vec<Fresh> {
+        self.cells.iter().cloned().map(Fresh::Buffer).collect()
     }
 
     pub fn work(&self) -> SimWork {

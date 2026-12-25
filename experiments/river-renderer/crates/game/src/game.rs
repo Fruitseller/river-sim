@@ -1545,6 +1545,12 @@ impl Game {
             let since = Instant::now();
             let behind = self.shown.as_ref().is_some_and(|s| s.renderer.catching_up());
             let budget = if behind { SLICE_MS - CATCH_UP_MS } else { SLICE_MS };
+            // Im Zeitraffer braucht sein erstes Bild die Zellen der Strömung nicht. Beim Ausrollen schon: Bis zum
+            // Tausch steht die Welt meist. Den ersten Stand lassen wir, von ihm kommt `self.water_sim`.
+            if self.shown.is_some() {
+                let sim = if self.running { 0.0 } else { self.water_sim };
+                let _ = b.renderer.switches.set("water_sim", sim);
+            }
             self.prepared = b.renderer.advance(&self.gpu, camera, budget);
             self.journal.stage("Scheibe", since.elapsed());
             self.slices += 1;

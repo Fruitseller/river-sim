@@ -11,6 +11,7 @@ use wgpu::BufferUsages as U;
 
 use crate::fields::relief::Relief;
 use crate::frame::{self, FrameCtx, GeometryPipeline, PassInit};
+use crate::fresh::Fresh;
 use crate::switches::Switch;
 use library::{BUCKETS, Library, VERTEX_LAYOUT};
 
@@ -25,6 +26,8 @@ pub struct BoulderPass {
     cull_group: wgpu::BindGroup,
     pipeline: wgpu::RenderPipeline,
     draw_group: wgpu::BindGroup,
+    /// Was `prepare` je Bild auswählt: Nummer und V jedes Blocks.
+    lists: [wgpu::Buffer; 2],
 }
 
 /// Gruppe 3 aus Speicher-Puffern, Bindung = Platz; `writable` ab diesem Platz. Dahinter `more`.
@@ -69,8 +72,8 @@ impl BoulderPass {
             device.buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage, mapped_at_creation: false })
         };
         let counts = buffer("boulder counts", BUCKETS as u64 * 4, U::STORAGE);
-        let visible = buffer("boulder visible", instances.size() / 8, U::STORAGE);
-        let lifts = buffer("boulder lifts", instances.size() / 4, U::STORAGE);
+        let visible = buffer("boulder visible", instances.size() / 8, U::STORAGE | U::COPY_DST);
+        let lifts = buffer("boulder lifts", instances.size() / 4, U::STORAGE | U::COPY_DST);
         let args = buffer("boulder draw args", BUCKETS as u64 * 20, U::STORAGE | U::INDIRECT);
 
         let module = init.shaders.module(device, "passes/boulders/cull.wgsl")?;
@@ -98,7 +101,13 @@ impl BoulderPass {
             bias: Default::default(),
         }
         .build(device);
-        Ok(BoulderPass { library, counter: counter.clone(), args, cull, cull_group, pipeline, draw_group })
+        let (counter, lists) = (counter.clone(), [visible, lifts]);
+        Ok(BoulderPass { library, counter, args, cull, cull_group, pipeline, draw_group, lists })
+    }
+
+    /// S. `crate::fresh`.
+    pub fn fresh(&self) -> Vec<Fresh> {
+        self.lists.iter().cloned().map(Fresh::Buffer).collect()
     }
 
     /// Nach den Feldern, vor `geometry`.

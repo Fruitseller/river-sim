@@ -16,6 +16,7 @@ pub mod camera;
 pub mod carry;
 pub mod fields;
 pub mod frame;
+pub mod fresh;
 pub mod gpu;
 pub mod memory;
 pub mod orbit;
@@ -539,6 +540,11 @@ impl Renderer {
         self.passes.vegetation.stats(gpu)
     }
 
+    /// Speicher, den `advance` vorab nullt; für Tests.
+    pub fn fresh(&self) -> Vec<fresh::Fresh> {
+        self.passes.fresh(self.switches.on("water_sim"))
+    }
+
     /// Schritte und Kacheln der Strömungssimulation im letzten Bild.
     pub fn water_sim_work(&self) -> passes::water::sim::SimWork {
         self.passes.water.sim_work()
@@ -697,8 +703,10 @@ impl Renderer {
     /// Scheibe von höchstens rund `budget_ms` GPU, eingereicht, nicht abgewartet. `true`: die
     /// Felder stehen, das nächste `render` rechnet sie nicht noch einmal. `camera` sagt, worum
     /// die feinen Relief-Fenster liegen sollen; was sich bis zum ersten Bild ändert, zieht
-    /// dieses nach.
+    /// dieses nach. Auch großer Speicher, den erst dieses Bild beschriebe, ist dann schon genullt
+    /// (`fresh`), deshalb darf der Stand noch kein Bild gezeichnet haben.
     pub fn advance(&mut self, gpu: &Gpu, camera: &Camera, budget_ms: f32) -> bool {
+        assert!(self.fields_state.is_none(), "`advance` nach dem ersten Bild löschte dessen Wasser");
         self.trace.begin();
         let input = FrameInput {
             camera,

@@ -9,6 +9,7 @@ use super::bind::{Slot, group};
 use super::library::{self, Library};
 use super::plants::{self, Plants};
 use crate::frame::{self, FrameCtx, PassInit};
+use crate::fresh::Fresh;
 
 /// Einträge der Instanzlisten je Bild (Übergänge zählen doppelt).
 const MAX_VISIBLE: u64 = 3 << 18;
@@ -33,6 +34,7 @@ pub struct View {
     pub draw_layout: wgpu::BindGroupLayout,
     draw_group: wgpu::BindGroup,
     pub visible: wgpu::Buffer,
+    picks: wgpu::Buffer,
 }
 
 impl View {
@@ -44,8 +46,8 @@ impl View {
         let buckets = library::buckets() as u64;
         let uniform = buffer("veg view", size_of::<ViewUniform>() as u64, U::UNIFORM | U::COPY_DST);
         let counts = buffer("veg counts", buckets * 4, U::STORAGE);
-        let visible = buffer("veg visible", MAX_VISIBLE * INSTANCE_BYTES, U::STORAGE | U::COPY_SRC);
-        let picks = buffer("veg picks", plants::MAX_PLANTS * 8, U::STORAGE);
+        let visible = buffer("veg visible", MAX_VISIBLE * INSTANCE_BYTES, U::STORAGE | U::COPY_SRC | U::COPY_DST);
+        let picks = buffer("veg picks", plants::MAX_PLANTS * 8, U::STORAGE | U::COPY_DST);
         let args = buffer("veg draw args", buckets * 20, U::STORAGE | U::INDIRECT | U::COPY_SRC);
         // Ohne Vorgänger die eigenen: Dann steht die Uhr auf 1, und niemand liest sie.
         let old = init.carry.and_then(|c| c.flora.as_ref()).map(|f| f.river.clone());
@@ -76,7 +78,12 @@ impl View {
             .map(|entry| frame::compute_pipeline(device, &module, &layout, entry));
         let slots = [(1, Slot::Read(&visible)), (2, Slot::Read(&library.hulls)), (7, Slot::Uniform(&uniform))];
         let (draw_layout, draw_group) = group(device, "veg draw", &slots);
-        Ok(View { uniform, args, pipelines, cull_group, draw_layout, draw_group, visible })
+        Ok(View { uniform, args, pipelines, cull_group, draw_layout, draw_group, visible, picks })
+    }
+
+    /// Die Listen, die `cull` je Bild füllt, s. `crate::fresh`.
+    pub fn fresh(&self) -> [Fresh; 2] {
+        [&self.visible, &self.picks].map(|b| Fresh::Buffer(b.clone()))
     }
 
     /// Eigene Matrix setzen, `aggregate` = Anteil der Bestands-Körper 0…1; ohne Aufruf gilt die Kamera des Bilds.

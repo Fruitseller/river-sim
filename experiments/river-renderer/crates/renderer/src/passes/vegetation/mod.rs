@@ -29,6 +29,7 @@ use std::cell::Cell;
 
 use crate::fields::Dirty;
 use crate::frame::{self, FrameCtx, GeometryPipeline, PassInit};
+use crate::fresh::Fresh;
 use crate::switches::Switch;
 use library::Library;
 pub use plants::FloraCarry;
@@ -169,6 +170,11 @@ impl VegetationPass {
         let mut carry = self.plants.carry();
         carry.crown = Some(self.crown.field.clone());
         carry
+    }
+
+    /// Instanzlisten beider Ansichten, s. `crate::fresh`.
+    pub fn fresh(&self) -> Vec<Fresh> {
+        [self.camera.fresh(), self.depth_view.fresh()].concat()
     }
 
     /// Bestand eines noch nicht gezeigten Stands, ein Schritt je Aufruf, wenn Höhe und Fels

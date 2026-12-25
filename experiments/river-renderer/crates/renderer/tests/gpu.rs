@@ -4455,6 +4455,151 @@ fn advancing_in_slices_equals_the_first_frame() {
     }
 }
 
+/// Den Speicher, den `advance` nullt, nullt wgpu im ersten Bild nicht noch einmal. Der Test legt an
+/// wgpu vorbei Werte hinein und liest sie über wgpu: Sie überleben nur, wo der Speicher schon als
+/// belegt gilt. Ohne `advance` löscht wgpu sie, das prüft der erste Durchgang. Der letzte nullt in
+/// mehreren Scheiben, wie auf einer großen Welt.
+#[cfg(target_os = "macos")]
+#[test]
+fn memory_cleared_ahead_is_not_cleared_again() {
+    use renderer::fresh::Fresh;
+    let mut calls = Vec::new();
+    for budget in [None, Some(1e3), Some(1.0)] {
+        let Some(mut t) = rig("speicher", &["height_res=512", "channel_res=512"]) else { return };
+        let (camera, ahead) = (t.camera, budget.is_some());
+        calls.push(budget.map_or(0, |ms| (1..).find(|_| t.r.advance(&t.gpu, &camera, ms)).unwrap()));
+        let fresh = t.r.fresh();
+        let textures = fresh.iter().filter(|f| matches!(f, Fresh::Texture(_))).count();
+        assert_eq!((textures, fresh.len()), (3, 12), "Atlanten und alles zusammen");
+        for (k, memory) in fresh.iter().enumerate() {
+            let kept = match memory {
+                Fresh::Buffer(b) => buffer_keeps(&t.gpu, b),
+                Fresh::Texture(v) => {
+                    let other = behind_wgpu::texture(&t.gpu, v.texture());
+                    // Außerhalb der Kacheln muss null stehen, auch in A. Über den zweiten Griff gelesen,
+                    // sonst nullte wgpu hier und merkte es sich.
+                    let empty = read_half(&t.gpu, &other).iter().all(|c| *c == [0.0; 4]);
+                    assert!(empty || !ahead, "Atlas {k} ist nicht null");
+                    texture_keeps(&t.gpu, v.texture(), &other)
+                }
+            };
+            assert_eq!(kept, ahead, "Stück {k}, Budget {budget:?}");
+        }
+        renderer::gpu::check_errors().unwrap();
+    }
+    println!("Aufrufe von `advance`: {calls:?}");
+}
+
+/// Zweite Griffe auf denselben Metal-Speicher: Was über sie hineinkommt, weiß wgpu vom ersten nicht.
+#[cfg(target_os = "macos")]
+mod behind_wgpu {
+    use objc2::Message;
+    use wgpu::hal::{api::Metal, metal};
+
+    pub fn buffer(gpu: &super::Gpu, b: &wgpu::Buffer) -> wgpu::Buffer {
+        let usage = wgpu::BufferUsages::COPY_DST;
+        let desc = wgpu::BufferDescriptor { label: None, size: b.size(), usage, mapped_at_creation: false };
+        // SAFETY: derselbe Speicher auf demselben Gerät, gleich groß; er lebt so lange wie der Griff.
+        unsafe {
+            let raw = b.as_hal::<Metal>().unwrap().raw_handle().retain();
+            gpu.device.create_buffer_from_hal::<Metal>(metal::Device::buffer_from_raw(raw), &desc)
+        }
+    }
+
+    /// Eine Stufe, eine Schicht.
+    pub fn texture(gpu: &super::Gpu, t: &wgpu::Texture) -> wgpu::Texture {
+        let desc = wgpu::TextureDescriptor {
+            label: None,
+            size: t.size(),
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: t.format(),
+            usage: wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        };
+        let kind = objc2_metal::MTLTextureType::Type2D;
+        // SAFETY: wie bei `buffer`; `true`, damit wgpu über diesen Griff nichts nullt.
+        unsafe {
+            let raw = t.as_hal::<Metal>().unwrap().raw_handle().retain();
+            let raw = metal::Device::texture_from_raw(raw, t.format(), kind, 1, 1, t.size().into(), None);
+            gpu.device.create_texture_from_hal::<Metal>(raw, &desc, wgpu::TextureUses::UNINITIALIZED, true)
+        }
+    }
+}
+
+/// Steht noch da, was an acht Stellen hineinkam, wenn wgpu `b` danach zum ersten Mal liest?
+#[cfg(target_os = "macos")]
+fn buffer_keeps(gpu: &Gpu, b: &wgpu::Buffer) -> bool {
+    use wgpu::BufferUsages as U;
+    const VALUE: u32 = 0x5a5a_5a5a;
+    let device = &gpu.device;
+    let other = behind_wgpu::buffer(gpu, b);
+    for k in 0..8 {
+        gpu.queue.write_buffer(&other, b.size() / 32 * 4 * k, &VALUE.to_ne_bytes());
+    }
+    gpu.queue.submit([]);
+
+    let code = "
+@group(0) @binding(0) var<storage, read> data: array<u32>;
+@group(0) @binding(1) var<storage, read_write> seen: array<u32>;
+@compute @workgroup_size(8)
+fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
+    seen[id.x] = data[arrayLength(&data) / 8u * id.x];
+}
+";
+    let source = wgpu::ShaderSource::Wgsl(code.into());
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: None, source });
+    let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: None,
+        layout: None,
+        module: &module,
+        entry_point: Some("cs_main"),
+        compilation_options: Default::default(),
+        cache: None,
+    });
+    let buffer = |usage| {
+        device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 32, usage, mapped_at_creation: false })
+    };
+    let (seen, back) = (buffer(U::STORAGE | U::COPY_SRC), buffer(U::COPY_DST | U::MAP_READ));
+    let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: None,
+        layout: &pipeline.get_bind_group_layout(0),
+        entries: &[
+            wgpu::BindGroupEntry { binding: 0, resource: b.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 1, resource: seen.as_entire_binding() },
+        ],
+    });
+    let mut encoder = device.create_command_encoder(&Default::default());
+    {
+        let mut pass = encoder.begin_compute_pass(&Default::default());
+        pass.set_pipeline(&pipeline);
+        pass.set_bind_group(0, &group, &[]);
+        pass.dispatch_workgroups(1, 1, 1);
+    }
+    encoder.copy_buffer_to_buffer(&seen, 0, &back, 0, 32);
+    gpu.queue.submit([encoder.finish()]);
+    back.map_async(wgpu::MapMode::Read, .., |r| r.unwrap());
+    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    let seen: Vec<u32> = bytemuck::pod_collect_to_vec(&back.get_mapped_range(..).unwrap());
+    assert!(seen.iter().all(|v| *v == seen[0]), "teils gelöscht: {seen:x?}");
+    seen[0] == VALUE
+}
+
+/// Dasselbe für eine ganze Rgba16Float-Textur; `other` ist ihr zweiter Griff.
+#[cfg(target_os = "macos")]
+fn texture_keeps(gpu: &Gpu, t: &wgpu::Texture, other: &wgpu::Texture) -> bool {
+    let row = t.width() * 8;
+    let layout = wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: None };
+    // 0x3c3c = 1,06
+    gpu.queue.write_texture(other.as_image_copy(), &vec![0x3c; (row * t.height()) as usize], layout, t.size());
+    gpu.queue.submit([]);
+    let seen = read_half(gpu, t);
+    assert!(seen.iter().all(|v| *v == seen[0]), "teils gelöscht");
+    seen[0][0] > 1.0
+}
+
 /// Blöcke im Übergang zwischen zwei Ständen: im ersten Bild die des alten, am Ende genau die, die
 /// der neue Stand ohne Vorgänger zeigt. Braucht die echte Welt.
 #[test]

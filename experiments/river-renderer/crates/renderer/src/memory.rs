@@ -187,7 +187,7 @@ fn note(label: wgpu::Label, what: String, bytes: u64, alive: live::Handle, from:
 }
 
 /// Rechnerische Größe über alle Mips, Schichten und Tiefen.
-fn texture_bytes(t: &wgpu::Texture) -> u64 {
+pub(crate) fn texture_bytes(t: &wgpu::Texture) -> u64 {
     let texel = t.format().block_copy_size(None).unwrap_or(4) as u64;
     let volume = t.dimension() == wgpu::TextureDimension::D3;
     (0..t.mip_level_count())

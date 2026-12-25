@@ -28,6 +28,7 @@ use crate::fields::past_water::PastWater;
 use crate::fields::rest::Rest;
 use crate::fields::synth::Prepared;
 use crate::frame::{FrameCtx, PassInit};
+use crate::fresh::{self, Fresh};
 use crate::switches::Switch;
 use crate::targets::Targets;
 
@@ -88,6 +89,8 @@ enum Ahead {
     Fields,
     Plants,
     Rest,
+    /// Ab diesem Byte von `Passes::fresh`.
+    Memory(u64),
     Sun,
     Done,
 }
@@ -168,7 +171,11 @@ impl Passes {
             Ahead::Rest => {
                 self.rest.record(encoder, ctx);
                 self.past_water.record(encoder, ctx);
-                Ahead::Sun
+                Ahead::Memory(0)
+            }
+            Ahead::Memory(from) => {
+                let list = self.fresh(ctx.switches.on("water_sim"));
+                fresh::clear(encoder, &list, from, ms).map_or(Ahead::Sun, Ahead::Memory)
             }
             Ahead::Sun => {
                 self.fields.light().advance_sun(encoder, ctx);
@@ -178,6 +185,14 @@ impl Passes {
         };
         self.ahead.set(next);
         next == Ahead::Done
+    }
+
+    /// Großer Speicher, den erst das erste Bild beschriebe. Texturen zuerst, nur Puffer lassen sich teilen. Die
+    /// Zellen der Strömung braucht es nur mit ihr (`sim`), im Zeitraffer also nicht. Sie stehen hinten: Geht
+    /// `sim` zwischen zwei Scheiben an oder aus, stimmt der Rest der Liste noch.
+    pub fn fresh(&self, sim: bool) -> Vec<Fresh> {
+        let cells = if sim { self.water.fresh_cells() } else { Vec::new() };
+        [self.water.fresh(), self.vegetation.fresh(), self.boulders.fresh(), cells].concat()
     }
 
     /// Kann der Stand mit der Form seines Vorgängers beginnen?
