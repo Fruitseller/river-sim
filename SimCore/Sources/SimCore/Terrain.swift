@@ -4465,11 +4465,9 @@ public final class Terrain {
     private func hillslopeDiffusion(base: Double) {
         if base <= 0 { return }
         let nn = n, cnt = cfg.count
-        // Lithologie (Issue #12): harte Bänke kriechen langsamer. OHNE das gibt es
-        // keinen dauerhaften Hangknick — die Diffusion rundet die Kante der harten
-        // Bank weg, egal wie langsam der Fluss sie einschneidet (Wächter:
-        // `Lithology.testDiffusionContrastEffectIsMeasured`). Faktor exakt 1.0, wenn
-        // das Feld fehlt oder der Kontrast 0 ist → bit-identische Arithmetik.
+        // Lithologie (Issue #12): harte Bänke kriechen langsamer. Auf den Hangknick
+        // wirkt das nicht messbar (`SimConfig.lithDiffusionContrast`). Faktor exakt
+        // 1.0, wenn das Feld fehlt oder der Kontrast 0 ist → bit-identische Arithmetik.
         let lithDC = lithHardness.count == cnt ? cfg.lithDiffusionContrast : 0
         let lithArr = lithDC != 0 ? lithHardness : [0.0]
         // Kanal-Schutz (Issue #108): im aktiven Kanal räumt die Strömung das

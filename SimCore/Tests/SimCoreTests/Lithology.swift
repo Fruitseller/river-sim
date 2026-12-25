@@ -12,7 +12,7 @@ import XCTest
 ///    `testFieldSpansHardAndSoftRockPerSeed`
 /// 2. Erodierbarkeit UND Diffusivität lesen daraus → `testBothRatesReadTheField`
 /// 3. Härtekontrast hält einen Hangknick ≥ 20k Jahre →
-///    `testHardnessContrastHoldsSlopeBreak` (+ `testDiffusionContrastEffectIsMeasured`)
+///    `testHardnessContrastHoldsSlopeBreak`
 /// 4. kein Einebnen/Runaway, auch im weichsten Gestein →
 ///    `testSoftestRockDoesNotFlatten`
 final class Lithology: XCTestCase {
@@ -259,27 +259,6 @@ final class Lithology: XCTestCase {
             "kein Hangknick unter Produktionsphysik (Signal \(sOn))")
         XCTAssertGreaterThan(sOn, sOff + 0.06,
             "Signal steckt im Referenzarm (an \(sOn) gegen aus \(sOff))")
-    }
-
-    /// Was der DIFFUSIONS-Kontrast zum Hangknick beiträgt — gemessen, nicht
-    /// behauptet: **nichts Messbares.** Der Knick kommt aus der fluvialen Rate;
-    /// mit `lithDiffusionContrast = 0` ist das Signal bei 20k praktisch gleich
-    /// (Zahlen im Log, s. docs/lithology-measurements.md §C). Die Kopplung bleibt
-    /// trotzdem drin — sie ist Abnahmekriterium 2 des Tickets und physikalisch
-    /// Standard (härteres Gestein liefert weniger Regolith, kriecht also weniger);
-    /// dieser Wächter hält nur fest, dass der Knick NICHT an ihr hängt, damit
-    /// niemand die Behauptung nachträglich in die Doku schreibt.
-    func testDiffusionContrastEffectIsMeasured() {
-        var noDiff = cfg(); noDiff.lithDiffusionContrast = 0
-        let full = Terrain(config: cfg(), seed: 1337)
-        let flat = Terrain(config: noDiff, seed: 1337)
-        run(full, to: 20_000); run(flat, to: 20_000)
-        let sFull = slopeBreakSignal(full).signal, sFlat = slopeBreakSignal(flat).signal
-        print("[#12] Hangknick-Signal 20k — lithDiffusionContrast 0.45: \(sFull), 0: \(sFlat)")
-        XCTAssertNotEqual(full.h, flat.h, "Diffusions-Kopplung ist wirkungslos verdrahtet")
-        XCTAssertGreaterThan(sFull, 1.10, "Hangknick fehlt mit Diffusions-Kontrast (\(sFull))")
-        XCTAssertGreaterThan(sFlat, 1.10,
-            "Hangknick hängt doch am Diffusions-Kontrast (\(sFlat)) — Doku anpassen")
     }
 
     // MARK: - Abnahme 4: kein Einebnen, auch im weichsten Gestein

@@ -280,12 +280,11 @@ public struct SimConfig: Sendable, Codable, Equatable {
     /// real an Boden/Klima, nicht nur am Fels.
     /// **Ehrliche Messung:** auf den Hangknick hat diese Kopplung KEINEN
     /// messbaren Einfluss — Signal bei 20k mit 0.45 = 1.163, mit 0 = 1.180 (n=192,
-    /// Seed 1337, Wächter `Lithology.testDiffusionContrastEffectIsMeasured`, der
-    /// genau das festhält). Der Knick kommt aus der fluvialen Rate. Die Kopplung
-    /// bleibt, weil sie (a) Abnahmekriterium 2 des Tickets ist und (b)
-    /// physikalisch Standard: härteres Gestein liefert weniger Regolith, kriecht
-    /// also weniger. Sie ist damit ein Kandidat für eine spätere Kalibrierung,
-    /// keine belegte Notwendigkeit.
+    /// Seed 1337, `docs/lithology-measurements.md` § C). Der Knick kommt aus der
+    /// fluvialen Rate. Die Kopplung bleibt, weil sie (a) Abnahmekriterium 2 des
+    /// Tickets ist und (b) physikalisch Standard: härteres Gestein liefert
+    /// weniger Regolith, kriecht also weniger. Sie ist damit ein Kandidat für
+    /// eine spätere Kalibrierung, keine belegte Notwendigkeit.
     public var lithDiffusionContrast: Double = 0.45
     /// Globale Härte-Verschiebung (auf hard addiert, danach auf [−1, 1]
     /// geklemmt). Produktion 0 = die Bandbreite des Seeds. Der Regler existiert,

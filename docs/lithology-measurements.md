@@ -100,8 +100,8 @@ Wächter fordert deshalb AN > 1.10 **und** AN ≥ Referenz + 0.06 **und** |Refer
 `lithDiffusionContrast = 0.45`: **1.163**, mit `0`: **1.180**. Der Knick kommt aus der
 fluvialen Rate. Die Kopplung bleibt trotzdem (Abnahmekriterium 2 „Diffusivität liest
 daraus" + physikalisch Standard), aber sie ist als *unbelegt* dokumentiert statt als
-Notwendigkeit behauptet — Wächter `testDiffusionContrastEffectIsMeasured` hält beide
-Zahlen fest.
+Notwendigkeit behauptet. Messcode: `testDiffusionContrastEffectIsMeasured` in
+`git show 9b200936:SimCore/Tests/SimCoreTests/Lithology.swift`.
 
 **Extremgestein, Langlauf** (n=160, 100k Jahre, Abnahmekriterium 4 — dieselben
 Schwellen wie `LongRunCollapse`: Relief > 0.30, See-Anteil < 0.30, maxH wächst nicht):
