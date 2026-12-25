@@ -100,8 +100,7 @@ mod tests {
         let mb = |size: u64, whole| (size * 1_000_000, whole);
         // Etwa Welt 1337: drei Atlanten, Boden und Zustand der Strömung, zwei Ansichten des Bewuchses, Blöcke.
         let world =
-            [[mb(34, true); 3].to_vec(), [107, 54, 54, 38, 17, 38, 17, 4, 8].map(|size| mb(size, false)).to_vec()]
-                .concat();
+            [[mb(34, true); 3].to_vec(), [107, 54, 54, 38, 17, 38, 4, 8].map(|size| mb(size, false)).to_vec()].concat();
         // Texturen, die nicht mehr passen, und eine, die nie passt.
         let odd = vec![mb(100, false), mb(80, true), mb(400, true), mb(0, false), mb(300, false)];
         for (sizes, most, slices) in [(world, 150_000_000, 3), (odd, 400_000_000, 5)] {

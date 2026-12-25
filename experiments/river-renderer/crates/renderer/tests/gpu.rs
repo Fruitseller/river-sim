@@ -2496,7 +2496,11 @@ fn plants_are_fixed_and_the_crown_field_matches_them() {
     t.r.switches.set_from_arg("veg_full=1").unwrap();
     t.frame(&camera);
     // Das Feld steht für das volle Mesh, nicht für die ausgedünnte Fassung von 10 Pixeln.
-    let depth = t.r.vegetation_depth(&t.gpu, ortho * look, WIN as u32, 8.0 / texel, 0.0);
+    let second = |t: &Rig| t.r.vegetation_depth(&t.gpu, ortho * look, WIN as u32, 8.0 / texel, 0.0);
+    let depth = second(&t);
+    // Kamera und zweite Ansicht teilen den Zwischenspeicher der Auswahl: Was die eine hinterlässt, stört die andere nicht.
+    t.frame(&camera);
+    assert!(second(&t) == depth, "zweite Ansicht nach einem Kamerabild");
     let alpha = read_crown_mip(&t.gpu, &field.texture, 0);
     let crown: Vec<bool> =
         (0..WIN * WIN).map(|k| alpha[(wz * WIN + k / WIN) * res + wx * WIN + k % WIN] > 0.0).collect();
@@ -4756,7 +4760,7 @@ fn memory_cleared_ahead_is_not_cleared_again() {
         assert!(fresh.starts_with(&always) && always.len() < fresh.len(), "Zellen der Strömung hinten");
         let fresh = if flip { always } else { fresh };
         let textures = fresh.iter().filter(|f| matches!(f, Fresh::Texture(_))).count();
-        assert_eq!((textures, fresh.len()), (3, if flip { 9 } else { 12 }), "Atlanten und alles zusammen");
+        assert_eq!((textures, fresh.len()), (3, if flip { 8 } else { 11 }), "Atlanten und alles zusammen");
         for (k, memory) in fresh.iter().enumerate() {
             let kept = match memory {
                 Fresh::Buffer(b) => buffer_keeps(&t.gpu, b),

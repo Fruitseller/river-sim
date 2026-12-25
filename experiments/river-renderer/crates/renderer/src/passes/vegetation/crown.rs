@@ -24,7 +24,7 @@ pub struct Crown {
     pipeline: wgpu::RenderPipeline,
     group: wgpu::BindGroup,
     target: wgpu::TextureView,
-    depth: wgpu::TextureView,
+    device: wgpu::Device,
     mip_pipeline: wgpu::ComputePipeline,
     mips: Vec<wgpu::BindGroup>,
 }
@@ -47,8 +47,6 @@ impl Crown {
                 ..Default::default()
             })
         };
-        let depth = world_texture(device, "crown depth", RES, 1, DEPTH_FORMAT, T::RENDER_ATTACHMENT)
-            .create_view(&Default::default());
         let module = init.shaders.module(device, "passes/vegetation/crown.wgsl")?;
         let slots = [(0, Slot::Read(&plants.buffer)), (1, Slot::Read(&library.hulls))];
         let (layout, group) = group(device, "crown", &slots);
@@ -91,11 +89,14 @@ impl Crown {
         let target = level(0);
         let field = Field::new(texture, world_rect(&init.scene.manifest.world));
         init.fields.register("crown", field.clone());
-        Ok(Crown { field, pipeline, group, target, depth, mip_pipeline, mips })
+        Ok(Crown { field, pipeline, group, target, device: device.clone(), mip_pipeline, mips })
     }
 
     pub fn record(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx, plants: &Plants) {
         {
+            // Nur für diesen einen Durchgang, sonst lägen dauerhaft 64 MiB dafür brach.
+            let depth = world_texture(&self.device, "crown depth", RES, 1, DEPTH_FORMAT, T::RENDER_ATTACHMENT)
+                .create_view(&Default::default());
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("crown"),
                 // Deckung 0 löschen: `color_attachment` löscht mit Alpha 1.
@@ -109,7 +110,7 @@ impl Crown {
                     },
                 })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &self.depth,
+                    view: &depth,
                     depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store: wgpu::StoreOp::Discard }),
                     stencil_ops: None,
                 }),

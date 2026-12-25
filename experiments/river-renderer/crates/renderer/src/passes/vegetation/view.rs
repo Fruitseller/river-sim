@@ -9,7 +9,6 @@ use super::bind::{Slot, group};
 use super::library::{self, Library};
 use super::plants::{self, Plants};
 use crate::frame::{self, FrameCtx, PassInit};
-use crate::fresh::Fresh;
 
 /// Einträge der Instanzlisten je Bild (Übergänge zählen doppelt).
 const MAX_VISIBLE: u64 = 3 << 18;
@@ -26,6 +25,22 @@ struct ViewUniform {
     params: glam::Vec4,
 }
 
+/// Zwischenspeicher der Auswahl. Jede füllt ihn neu und liest ihn danach nicht mehr, darum teilen ihn alle
+/// Ansichten.
+pub struct Scratch {
+    counts: wgpu::Buffer,
+    pub picks: wgpu::Buffer,
+}
+
+impl Scratch {
+    pub fn new(device: &wgpu::Device) -> Scratch {
+        Scratch {
+            counts: device.buffer("veg counts", library::buckets() as u64 * 4, U::STORAGE),
+            picks: device.buffer("veg picks", plants::MAX_PLANTS * 8, U::STORAGE | U::COPY_DST),
+        }
+    }
+}
+
 pub struct View {
     uniform: wgpu::Buffer,
     pub args: wgpu::Buffer,
@@ -34,19 +49,16 @@ pub struct View {
     pub draw_layout: wgpu::BindGroupLayout,
     draw_group: wgpu::BindGroup,
     pub visible: wgpu::Buffer,
-    picks: wgpu::Buffer,
 }
 
 impl View {
-    pub fn new(init: &PassInit, world: &Plants, library: &Library) -> anyhow::Result<View> {
+    pub fn new(init: &PassInit, world: &Plants, library: &Library, scratch: &Scratch) -> anyhow::Result<View> {
         let device = init.device;
-        let buckets = library::buckets() as u64;
         let uniform = device.buffer("veg view", size_of::<ViewUniform>() as u64, U::UNIFORM | U::COPY_DST);
-        let counts = device.buffer("veg counts", buckets * 4, U::STORAGE);
         let visible =
             device.buffer("veg visible", MAX_VISIBLE * INSTANCE_BYTES, U::STORAGE | U::COPY_SRC | U::COPY_DST);
-        let picks = device.buffer("veg picks", plants::MAX_PLANTS * 8, U::STORAGE | U::COPY_DST);
-        let args = device.buffer("veg draw args", buckets * 20, U::STORAGE | U::INDIRECT | U::COPY_SRC);
+        let args =
+            device.buffer("veg draw args", library::buckets() as u64 * 20, U::STORAGE | U::INDIRECT | U::COPY_SRC);
         // Ohne Vorgänger die eigenen: Dann steht die Uhr auf 1, und niemand liest sie.
         let old = init.carry.and_then(|c| c.flora.as_ref()).map(|f| f.river.clone());
         let river = match old {
@@ -60,11 +72,11 @@ impl View {
             (1, Slot::Read(&library.hulls)),
             (2, Slot::Read(&library.templates)),
             (3, Slot::Read(&world.counter)),
-            (4, Slot::Write(&counts)),
+            (4, Slot::Write(&scratch.counts)),
             (5, Slot::Write(&visible)),
             (6, Slot::Write(&args)),
             (7, Slot::Uniform(&uniform)),
-            (8, Slot::Write(&picks)),
+            (8, Slot::Write(&scratch.picks)),
             (9, Slot::Field(&river[0])),
             (10, Slot::Field(&river[1])),
             (11, Slot::Field(now)),
@@ -76,12 +88,7 @@ impl View {
             .map(|entry| frame::compute_pipeline(device, &module, &layout, entry));
         let slots = [(1, Slot::Read(&visible)), (2, Slot::Read(&library.hulls)), (7, Slot::Uniform(&uniform))];
         let (draw_layout, draw_group) = group(device, "veg draw", &slots);
-        Ok(View { uniform, args, pipelines, cull_group, draw_layout, draw_group, visible, picks })
-    }
-
-    /// Die Listen, die `cull` je Bild füllt, s. `crate::fresh`.
-    pub fn fresh(&self) -> [Fresh; 2] {
-        [&self.visible, &self.picks].map(|b| Fresh::Buffer(b.clone()))
+        Ok(View { uniform, args, pipelines, cull_group, draw_layout, draw_group, visible })
     }
 
     /// Eigene Matrix setzen, `aggregate` = Anteil der Bestands-Körper 0…1; ohne Aufruf gilt die Kamera des Bilds.

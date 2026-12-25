@@ -101,6 +101,8 @@ pub struct VegetationPass {
     ahead: Cell<u32>,
     crown: crown::Crown,
     meadow: meadow::Meadow,
+    /// Zwischenspeicher der Auswahl, für beide Ansichten derselbe.
+    scratch: view::Scratch,
     camera: view::View,
     pipeline: wgpu::RenderPipeline,
     /// Zweite Ansicht (Schattenkarte), nur Tiefe.
@@ -115,8 +117,9 @@ impl VegetationPass {
         let plants = plants::Plants::new(init, &library)?;
         let crown = crown::Crown::new(init, &plants, &library)?;
         let meadow = meadow::Meadow::new(init, &plants)?;
-        let camera = view::View::new(init, &plants, &library)?;
-        let depth_view = view::View::new(init, &plants, &library)?;
+        let scratch = view::Scratch::new(device);
+        let camera = view::View::new(init, &plants, &library, &scratch)?;
+        let depth_view = view::View::new(init, &plants, &library, &scratch)?;
         let module = init.shaders.module(device, "passes/vegetation/tree.wgsl")?;
         let layout = init.layouts.world(device, Some(&camera.draw_layout));
         let pipeline = GeometryPipeline {
@@ -153,6 +156,7 @@ impl VegetationPass {
             ahead: Cell::new(0),
             crown,
             meadow,
+            scratch,
             camera,
             pipeline,
             depth_view,
@@ -167,9 +171,9 @@ impl VegetationPass {
         carry
     }
 
-    /// Instanzlisten beider Ansichten, s. `crate::fresh`.
+    /// Was die Auswahl je Bild füllt, s. `crate::fresh`.
     pub fn fresh(&self) -> Vec<Fresh> {
-        [self.camera.fresh(), self.depth_view.fresh()].concat()
+        [&self.camera.visible, &self.scratch.picks, &self.depth_view.visible].map(|b| Fresh::Buffer(b.clone())).into()
     }
 
     /// Bestand eines noch nicht gezeigten Stands, ein Schritt je Aufruf, wenn Höhe und Fels
