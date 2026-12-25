@@ -225,8 +225,7 @@ Gruppe 1).
   einzelne Wellenlängen machten Horizont und Abendsonne lila. Der Dunst ist Seesalz: er
   verschluckt fast nichts, der Horizont ist hell und weißlich, darüber wird es blau.
 - **Verdeckung durch das Gelände** lesen Sonne, Horizonte und Abpraller nur über
-  `fields/light/hull.wgsl` (heute das Höhenfeld; dort kommt die Hüllhöhe des verschobenen
-  Felses hinein).
+  `fields/light/hull.wgsl` (Feld `surface_top`, die Fläche samt verschobenem Fels).
 - **Kumuli** (`common/clouds.wgsl`): eine einmal gerechnete Kachel als Abstandsfeld
   (`cloud_shape`, 38 km Periode), alle mit flacher Basis auf EINEM Kondensationsniveau
   (`cloud_base`). Wo sie stehen, sagt `cloud_bank` (a): über der Insel und im Ring um sie halten
@@ -279,13 +278,13 @@ Gruppe 1).
   wurde das Flache im Dunst rot, denn Rot schluckt das Wasser zuerst.
 - **Farbe der Kamera:** Weißabgleich in Kelvin (`camera_kelvin`), kein freier Farbton. Ein
   warmer Abgleich (7000) nimmt Himmel und Meer das Blau; die Wärme soll aus der Sonne kommen.
-  Die Vorgabe (6400) macht besonnten Fels golden und lässt das Meer blau.
+  Die Vorgabe (6250) macht besonnten Fels golden und lässt das Meer blau.
 - **Klare Luft vor Sättigung:** Wirkt das Bild blass, zuerst `air_ap` und `air_layer` senken, dann
   erst `agx_saturation` heben. Der Dunst hob die dunkelsten 5 % des Lands von 53 auf 72 (von 255)
   und nahm ihm ein Drittel der Sättigung. Den weichen Horizont hält `air_far`.
 - **Belichtung** in zwei Schritten (`passes/tonemap`): global nach dem einfallenden Licht,
   dann lokal, wo der Berg die Sonne nimmt (`local_shadows`: Anteil der fehlenden Blenden;
-  Führungsfilter in 1/8 der Auflösung). Gemessen wird das LICHT, nicht die Helligkeit im
+  Führungsfilter in 1/10 der Auflösung). Gemessen wird das LICHT, nicht die Helligkeit im
   Bild: wer dunkle Flächen aufhellt, macht das tiefe Meer milchig, wer helle abdunkelt,
   den Himmel grau. Prüfgröße: besonntes Land im Bild wie in den Zielbildern rund 2,5
   Blenden über dem Schatten (p80/p15). Werden Schatten schwarz, ist zuerst die Tonkurve
@@ -368,9 +367,8 @@ Gruppe 1).
   Pässen und erscheint dort als ≈ 0. Wolken in voller Auflösung kosteten im Marsch 16.
   Einmal beim Start: Wolkenkachel ≈ 45, Rauschen 4–7. Wandernde Sonne: indirektes Licht
   7 je Bild mit `light_budget=4` (das Budget ist eine grobe Schätzung) statt 29 am Stück.
-- **Albedo des Abprallers** steht als Schichtmittel in `land_albedo`
-  (`fields/light/bounce.wgsl`), gemessen am Material des Geländes; wer dort die Farben
-  ändert, zieht sie nach.
+- **Albedo des Abprallers** ist das gebackene Material des Geländes (`relief_albedo`), im Wald
+  gemischt mit dem Mittel der Kronenhüllen (`land_albedo` in `fields/light/bounce.wgsl`).
 
 ## Aufbau
 
@@ -603,7 +601,8 @@ magenta. `rr sweep … --arc 0 --zoom 1 --ramp veg_budget=0.45:0.3` zeigt nur LO
 - **Muster im Gestein:** ein Zellmaß (Kluftabstand) muss je Körper fest sein. Hängt es stetig an Ort
   oder Höhe, zieht es fern vom Ursprung das ganze Muster durch und zackt im Raster.
 - **Zeitraffer:** `height` entsteht in Scheiben (`synth_budget`, Mio. Texel je Bild), bis zum letzten
-  Schritt gilt der alte Stand. Erstes Bild eines Stands und Referenzbild rechnen am Stück.
+  Schritt gilt der alte Stand. Das Spiel rechnet einen neuen Stand vor dem Tausch in Scheiben
+  (`Renderer::advance`); ohne das rechnet sein erstes Bild am Stück, ebenso das Referenzbild.
   Die zwei feinsten Stufen rechnen nur, wo sich das Gelände neu formt (`surface_keep`), und ein Stück ringsum, von wo
   das Wasser kommt (`Blocks` in `fields/synth.rs`; `surface_local=0` rechnet überall). Große Durchgänge laufen in
   Streifen, damit keiner allein eine Scheibe füllt. Gemessen an fünf Paaren (170 bis 2000 Jahre Abstand) bewegen
@@ -652,7 +651,7 @@ Eis und Meeresspiegel vier Raster; `common/channel.wgsl` (Gruppe 1, überall mit
 | `sim_flow` (Rgba16Float, Kachelatlas, lesen über `sim_atlas.wgsl`, je Bild) | RG simulierte Geschwindigkeit · B Spiegel − W · A 0 außerhalb der Kacheln, sonst 1 + Schaumquelle |
 
 ```wgsl
-struct Channel { level: f32, depth: f32, shore: f32, side: f32, riffle: f32 }
+struct Channel { level: f32, depth: f32, shore: f32, side: f32, riffle: f32, boil: f32 }
 fn channel_at(xz: vec2<f32>) -> Channel
 fn water_level_at(xz: vec2<f32>) -> f32        // < NO_WATER: weit und breit kein Wasser
 fn flow_at(xz: vec2<f32>) -> vec4<f32>         // dazu flow_at_lod(xz, lod)
@@ -841,9 +840,9 @@ zusammen (`LOOKS` in `passes/compose/mod.rs`); ohne gilt `dof=0`.
   selbst bewegt (Halme, Laub), wird enger geklemmt und vergisst schneller: sonst zieht es Spuren.
   Wer eine Fläche bewegt, setzt also `world_prev` (Wind, Morph), und wer nur ihre
   FARBE bewegt (Kaustik, wandernder Wolkenschatten), meldet das über `HDR.a`.
-- `HDR.a` = zeitliche Verlässlichkeit: 1 ruhig (Vorgabe, so schreiben es heute
-  alle), 0 reaktiv, dazwischen stufenlos. Reaktiv heißt: Farbe eng klemmen, nur ein
-  Drittel des Gedächtnisses. Für Glitzern, Schaum, Gischt, ziehende Wolken, Nebel.
+- `HDR.a` = zeitliche Verlässlichkeit: 1 ruhig (Vorgabe), 0 reaktiv, dazwischen stufenlos.
+  Reaktiv heißt: Farbe eng klemmen, nur ein Zehntel des Gedächtnisses (`REACTIVE_MEMORY`).
+  Für Glitzern, Schaum, Gischt, ziehende Wolken, Nebel.
 - Forward-Flächen (vor der opaken Tiefe) bekommen ihre Bewegung aus Tiefe und
   Kamera und gelten höchstens als halb verlässlich. Das Wasser meldet Bewegung samt
   Strömung und Reaktivität selbst (`WaterPass::surface_out`); deckende Wolken tragen dort
@@ -939,8 +938,4 @@ pollster 1.0.3, anyhow 1.0.105. MP4 schreibt ein installiertes ffmpeg. Toolchain
   In 1728×1052 zeigt der Fluss weniger Weiß als in 3456×2104, weil seine Flocken dort kleiner als ein Pixel sind.
 - Wasser: der Sehstrahl muss fallen (Kamera nie unter der Wasserfläche); Bäche unter
   fünf Texeln Breite sind nicht simuliert.
-- Die Fels-Verschiebung (bis 0,42 Welteinheiten) entsteht erst im Vertex-Shader:
-  Schattenhöhen, Abpraller und Pflanzenfüße kennen nur das Feld `height`. Bänke werfen
-  nur Kontaktschatten, Pflanzen am Wandfuß verschwinden stellenweise im Fels.
-- Vegetation: Verdeckung nur durch das Gelände (kein Hi-Z), Stämme werfen keinen
-  Schatten, `crown` rechnet bei jedem geänderten Schalter neu (`fields_dirty`).
+- Vegetation: Verdeckung nur durch das Gelände (kein Hi-Z).
