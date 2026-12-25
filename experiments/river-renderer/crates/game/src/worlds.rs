@@ -1061,7 +1061,10 @@ impl<D: Disk> Worlds<D> {
         }
         let said = match what {
             Yield::World(way) => {
-                let Some(name) = self.named(way) else { return };
+                let Some(name) = self.named(way) else {
+                    // Ihre Datei nahm jemand, seit die Frage im Bild steht.
+                    return self.tell("Zu dieser Welt führt kein Weg mehr. Bitte noch einmal", true);
+                };
                 // Danach soll er auch erfahren, wenn nichts daraus wurde.
                 (self.given, self.told) = (Some(way), false);
                 self.tell(format!("„{name}“ weicht, sobald die andere Welt gesichert ist"), false);

@@ -536,6 +536,25 @@ fn an_answer_does_not_start_a_second_change() {
     assert_eq!((&walk.worlds.todo[..], walk.worlds.choice()), (&[says][..], None));
 }
 
+/// Jemand nahm die Datei der gewählten Welt, und das Spiel merkte es erst zwischen Bild und Klick: Es weicht keine, und der
+/// Spieler erfährt es.
+#[test]
+fn an_answer_whose_world_is_gone_says_so() {
+    for all in ["Stroke Sim", "Stroke Jump", "Stroke Island", "Stroke F5"] {
+        let mut walk = play(5, all);
+        let left = walk.worlds.all[0];
+        assert_eq!(walk.step(Step::Take, left.slot), Ok(true), "{all}");
+        let shown = walk.worlds.choice().unwrap_or_else(|| panic!("{all}: keine Frage"));
+        assert!(shown.rows.iter().any(|(_, what)| *what == Yield::World(left.way)), "{all}");
+        walk.worlds.look();
+        walk.worlds.todo.clear();
+        walk.worlds.answer(Yield::World(left.way), &View { island: 0, seen: 0.0, running: false, now: Instant::now() });
+        let says = "Zu dieser Welt führt kein Weg mehr. Bitte noch einmal";
+        assert_eq!(walk.worlds.todo[..], [Do::Tell(says.into(), true, About::Event)], "{all}");
+        assert!(walk.worlds.free() && walk.worlds.saving.is_empty() && walk.worlds.given.is_none(), "{all}");
+    }
+}
+
 /// Was der Dialog zum Beenden mitten in einem Sprung weiß, und was der nächste Start danach wirklich anbietet. „Beenden“:
 /// ohne einen Strich die Welt davor, wenn eine Datei sie hat, sonst die mitten daraus. Nach „Speichern und beenden“ steht
 /// die mitten daraus im Spielstand, und die davor ist fort.
