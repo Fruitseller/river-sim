@@ -1164,7 +1164,8 @@ public final class Terrain {
 
     /// Baut die **fixen** Anteile des Gesteinsfelds: die geneigte, gefaltete
     /// Schichtebene (`lithBed`) und die Härte-Provinzen (`lithProvince`). Beide
-    /// hängen ausschließlich am Seed → gleicher Seed, gleiches Feld (Wächter:
+    /// hängen ausschließlich am Seed: gleicher Seed, gleiches Feld (Wächter:
+    /// `SimCoreTests.testDeterminism`), anderer Seed, anderes Feld (Wächter:
     /// `Lithology.testFieldSpansHardAndSoftRockPerSeed`).
     ///
     /// Eigener Noise-/PRNG-Zweig (`seed ^ 0x1170`), damit die Lithologie NICHT mit

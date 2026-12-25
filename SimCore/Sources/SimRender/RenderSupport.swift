@@ -96,8 +96,8 @@ func smoothstep(_ edge0: Double, _ edge1: Double, _ x: Double) -> Double {
 /// Extension wäre die schlechtere Antwort als ein sichtbar falsches Pixel.
 /// NaN wird deshalb zu 0, ±∞ zu 0 bzw. 255.
 ///
-/// Für ENDLICHE Werte ist das Ergebnis bit-identisch zur alten Schreibweise;
-/// an der Darstellung ändert sich also nichts (Wächter: `RenderByteTests`).
+/// ENDLICHE Werte in 0…1 schneidet sie ab wie die alte Schreibweise: Jedes Byte
+/// belegt `[b/255, (b+1)/255)` (Wächter: `RenderByteTests`).
 @inline(__always)
 func byte01(_ value: Double) -> UInt8 {
     guard value > 0 else { return 0 }   // NaN fällt hier heraus
