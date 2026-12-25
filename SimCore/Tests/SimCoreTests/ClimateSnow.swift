@@ -7,8 +7,8 @@ import XCTest
 /// Modellherleitung `docs/research-climate-cryosphere.md`).
 ///
 /// Die Abnahmekriterien des Tickets und ihre Wächter hier:
-/// 1. deterministisch und dt-invariant → `testSnowBalanceIsDtInvariant`,
-///    `testSnowBalanceIsDeterministic`
+/// 1. deterministisch und dt-invariant → `SimCoreTests.testDeterminism`,
+///    `testSnowBalanceIsDtInvariant`
 /// 2. Färbung und Waldgrenze lesen das Schneefeld →
 ///    `testSnowCoverIsTheSingleSourceForColouring`,
 ///    `HeightBandTests.testBandsFollowFlatteningTerrain`
@@ -195,20 +195,6 @@ final class ClimateSnow: XCTestCase {
         let before = t.snow
         t.updateClimate(dt: 0)
         XCTAssertEqual(before, t.snow, "dt = 0 hat die Schneebilanz verändert")
-    }
-
-    /// Determinismus je Seed: zwei Läufe derselben Config sind bit-gleich, und die
-    /// parallelisierte Zelle-für-Zelle-Rechnung ändert daran nichts.
-    func testSnowBalanceIsDeterministic() {
-        let c = cfg(n: 128)
-        let a = Terrain(config: c, seed: 99)
-        let b = Terrain(config: c, seed: 99)
-        run(a, to: 3000); run(b, to: 3000)
-        for k in 0..<c.count {
-            XCTAssertEqual(a.snow[k].bitPattern, b.snow[k].bitPattern, "snow[\(k)]")
-            XCTAssertEqual(a.temperature[k].bitPattern, b.temperature[k].bitPattern,
-                           "temperature[\(k)]")
-        }
     }
 
     // MARK: - Modell: Temperatur und Bilanz tun, was draufsteht

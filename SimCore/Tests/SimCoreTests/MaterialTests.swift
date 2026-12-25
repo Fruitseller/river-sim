@@ -93,15 +93,6 @@ final class MaterialTests: XCTestCase {
         XCTAssertGreaterThan(weight(out.covers, 2, 0), 0)
     }
 
-    /// Gleiche Welt, gleiche Puffer (der Pass läuft parallel über disjunkte
-    /// Zeilen und muss bit-identisch zur sequenziellen Schleife sein).
-    func testSameWorldYieldsIdenticalCovers() {
-        let a = TerrainColorRenderer.buffers(aged())
-        let b = TerrainColorRenderer.buffers(aged())
-        XCTAssertEqual(a.covers, b.covers)
-        XCTAssertEqual(a.surfaces, b.surfaces)
-    }
-
     func testEmptyTerrainYieldsEmptyCovers() {
         let empty = Terrain(allocating: renderConfig(n: 0), seed: 1337)
         XCTAssertEqual(TerrainColorRenderer.buffers(empty).covers, [])

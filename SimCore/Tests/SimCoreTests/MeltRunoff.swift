@@ -500,17 +500,7 @@ final class MeltRunoff: XCTestCase {
                                  "der Deckel muss auch mit Einlagerung halten")
     }
 
-    // MARK: - Invarianten: Determinismus, dt, Kosten
-
-    func testMeltRunoffIsDeterministic() {
-        let a = Terrain(config: cfg(n: 96, arm: .renorm), seed: 4242)
-        let b = Terrain(config: cfg(n: 96, arm: .renorm), seed: 4242)
-        for _ in 0..<3 { a.step(dtYears: 1000); b.step(dtYears: 1000) }
-        XCTAssertEqual(a.h, b.h, "Schmelz-Gewichtung muss deterministisch bleiben")
-        XCTAssertEqual(a.runoffWeight, b.runoffWeight)
-        XCTAssertEqual(a.area, b.area)
-        XCTAssertEqual(a.areaMFD, b.areaMFD)
-    }
+    // MARK: - Invarianten: dt, Kosten
 
     /// Das Gewichtsfeld ist eine reine Ableitung ohne eigenen Zustand: bei
     /// gleichem `h`/`rain`/`snow` hängt es NICHT an `dt`. Geprüft am direkten

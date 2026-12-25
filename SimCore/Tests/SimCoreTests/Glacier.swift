@@ -19,7 +19,7 @@ import XCTest
 ///    die Gegenrichtung — unter der Schwelle rührt das EIS nichts an —
 ///    `testThinIceNeitherFlowsNorGrinds`
 /// 5. dt-invariant, deterministisch → `testIceIsFramerateIndependent`,
-///    `testThickIceTransportIsStableForLargeSteps`, `testIceIsDeterministic`
+///    `testThickIceTransportIsStableForLargeSteps`, `SimCoreTests.testDeterminism`
 /// 6. abgeschaltet bit-identisch → `testDisabledIceIsBitIdentical`,
 ///    `testIcelessWorldIsBitIdentical`
 final class Glacier: XCTestCase {
@@ -922,20 +922,6 @@ final class Glacier: XCTestCase {
         let before = t.ice
         t.updateIce(dt: 0)
         XCTAssertEqual(before, t.ice, "ein zeitloser Aufruf hat das Eisfeld verändert")
-    }
-
-    /// Gleicher Seed → bit-gleiches Eisfeld (die getestete Invariante des
-    /// Projekts, hier für den parallelen Zwei-Phasen-Pass).
-    func testIceIsDeterministic() {
-        let a = Terrain(config: cfg(n: 256), seed: 1337)
-        let b = Terrain(config: cfg(n: 256), seed: 1337)
-        run(a, to: 20_000)
-        // Andere Schritt-STÜCKELUNG darf nicht bit-gleich sein — das prüft
-        // `testIceIsFramerateIndependent` mit Schranken. Hier dieselbe Taktung.
-        run(b, to: 20_000)
-        XCTAssertEqual(a.ice, b.ice, "Eisfeld nicht reproduzierbar")
-        XCTAssertEqual(a.h, b.h, "Gelände nicht reproduzierbar")
-        XCTAssertEqual(a.underIce, b.underIce, "Eismaske nicht reproduzierbar")
     }
 
     // MARK: - Abnahme 6: abgeschaltet bit-identisch

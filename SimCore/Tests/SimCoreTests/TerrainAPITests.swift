@@ -19,28 +19,6 @@ final class TerrainAPITests: XCTestCase {
 
     // MARK: - generate(seed:)
 
-    /// Gleicher Seed → BIT-gleiche Welt (AGENTS.md: „Determinismus ist eine
-    /// getestete Invariante"), anderer Seed → andere Welt. Geprüft auf dem
-    /// Höhenfeld und den Feldern, die `generate` selbst einschwingen lässt
-    /// (Entwässerung, Klima, Vegetation, Stream-Map).
-    func testGenerateIsDeterministicPerSeed() {
-        let c = cfg()
-        let a = Terrain(config: c, seed: 1337)
-        let b = Terrain(config: c, seed: 1337)
-        let other = Terrain(config: c, seed: 7)
-
-        for (name, x, y) in [("h", a.h, b.h), ("hf", a.hf, b.hf), ("area", a.area, b.area),
-                             ("veg", a.veg, b.veg), ("snow", a.snow, b.snow),
-                             ("streamMap", a.streamMap, b.streamMap)] {
-            XCTAssertEqual(x.count, y.count, "\(name): Feldlänge")
-            for k in x.indices where x[k].bitPattern != y[k].bitPattern {
-                XCTFail("\(name)[\(k)]: gleicher Seed, \(y[k]) statt \(x[k])")
-                break
-            }
-        }
-        XCTAssertNotEqual(a.h, other.h, "verschiedene Seeds → gleiche Insel")
-    }
-
     /// `generate` auf einem BESTEHENDEN, gealterten Terrain (im Spiel: neuer
     /// Seed in derselben Sitzung) liefert dieselbe Welt wie ein frisches
     /// Terrain mit diesem Seed. Das ist die Zusicherung, an der

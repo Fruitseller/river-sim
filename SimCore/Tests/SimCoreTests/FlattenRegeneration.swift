@@ -494,16 +494,6 @@ final class FlattenRegeneration: XCTestCase {
             "Regeneration hängt an der Schrittweite (max. Abweichung \(maxDiff))")
     }
 
-    /// Determinismus: zwei identische Läufe über den Regenerations-Pfad sind
-    /// bit-identisch (Wächter der Projekt-Invariante).
-    func testRegenerationIsDeterministic() {
-        let a = flattenedTerrain()
-        let b = flattenedTerrain()
-        while a.years < 2000 { a.step(dtYears: 500); b.step(dtYears: 500) }
-        XCTAssertEqual(a.h, b.h, "Regenerierter Lauf ist nicht deterministisch")
-        XCTAssertEqual(a.veg, b.veg, "Vegetation des regenerierten Laufs ist nicht deterministisch")
-    }
-
     /// Die Störung ist ZEITLICH begrenzt: nach dem Abklingfenster ist das Feld
     /// wieder exakt 0 und die Fläche läuft unter normaler Physik weiter.
     func testDisturbanceExpires() {

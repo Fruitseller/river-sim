@@ -69,17 +69,40 @@ final class SimCoreTests: XCTestCase {
 
     // MARK: - Determinismus
 
-    /// Gleicher Seed → bit-identische Höhenfelder, auch nach Simulation.
+    /// Gleicher Seed → bit-identischer Zustand, nach der Generierung, nach
+    /// Schritten und nach einem Pinselstrich, dessen Störung sich regeneriert.
+    /// Verglichen wird der Fingerabdruck über das ganze Zustands-Inventar
+    /// (Issue #78). Die zweite Welt trägt Schnee, Schmelze und Gletscher, die auf
+    /// der ersten fehlen; der Mäandergürtel hat seine eigene
+    /// (`BeltCouplingTests.testBeltIsDeterministic`).
     func testDeterminism() {
-        let a = Terrain(config: makeConfig(), seed: 4242)
-        let b = Terrain(config: makeConfig(), seed: 4242)
-        // Voller Zustands-Fingerabdruck (Issue #78) statt einzelner Felder:
-        // deckt das komplette TerrainState-Inventar ab, nicht nur h/receiver.
-        XCTAssertEqual(a.fingerprint(), b.fingerprint(),
-                       "Generierung muss deterministisch sein")
-        for _ in 0..<10 { a.step(dtYears: 1000); b.step(dtYears: 1000) }
-        XCTAssertEqual(a.fingerprint(), b.fingerprint(),
-                       "Simulation muss deterministisch sein")
+        var icy = makeConfig(n: 192)
+        icy.rangeLandform = calibrationRangeLandform
+        icy.iceFirnTemp = calibrationIceFirnTemp
+        for (name, config, seed) in [("Defaults", makeConfig(), UInt32(4242)), ("Eis", icy, 1337)] {
+            let a = Terrain(config: config, seed: seed), b = Terrain(config: config, seed: seed)
+            XCTAssertEqual(a.fingerprint(), b.fingerprint(),
+                           "\(name): Generierung muss deterministisch sein")
+            for t in [a, b] { for _ in 0..<10 { t.step(dtYears: 1000) } }
+            XCTAssertEqual(a.fingerprint(), b.fingerprint(),
+                           "\(name): Simulation muss deterministisch sein")
+            if name == "Eis" {
+                XCTAssertTrue(a.underIce.contains(true), "Testaufbau: kein Gletscher")
+                XCTAssertFalse(a.runoffWeight.isEmpty, "Testaufbau: keine Schmelze")
+            }
+            for t in [a, b] {
+                let center = Double(config.n / 2)
+                for _ in 0..<20 {
+                    t.flatten(gx: center, gz: center, radiusWorld: 14, targetHeight: config.sea + 0.25)
+                }
+                t.recomputeFlowAfterEdit()
+                t.step(dtYears: 500)
+            }
+            XCTAssertTrue(a.state.disturbActive, "Testaufbau: der Strich hinterlässt keine Störung")
+            for t in [a, b] { for _ in 0..<3 { t.step(dtYears: 500) } }
+            XCTAssertEqual(a.fingerprint(), b.fingerprint(),
+                           "\(name): Regeneration nach dem Strich muss deterministisch sein")
+        }
     }
 
     /// Verschiedene Seeds → verschiedene Terrains.

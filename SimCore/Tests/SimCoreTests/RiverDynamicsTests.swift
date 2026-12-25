@@ -2,9 +2,9 @@ import XCTest
 @testable import SimCore
 
 /// Wächter für die Fluss-Dynamik (Multi-Flow-Drainage → Braiding-Fundament).
-/// Misst objektiv, dass `areaMFD` (a) deterministisch ist, (b) jede Zelle
-/// mindestens sich selbst trägt und (c) die Kanalkarte STABILER macht als das
-/// D8-Netz (= weniger „Springen"). Kalibriert bei n≤200 für Tempo.
+/// Misst objektiv, dass in `areaMFD` jede Zelle mindestens sich selbst trägt und
+/// dass es die Kanalkarte STABILER macht als das D8-Netz (= weniger „Springen").
+/// Kalibriert bei n≤200 für Tempo.
 final class RiverDynamicsTests: XCTestCase {
 
     private func cfg(n: Int) -> SimConfig {
@@ -29,14 +29,6 @@ final class RiverDynamicsTests: XCTestCase {
         if a.isEmpty && b.isEmpty { return 1 }
         let u = a.union(b).count
         return u == 0 ? 1 : Double(a.intersection(b).count) / Double(u)
-    }
-
-    /// Gleicher Seed → bit-identisches MFD-Feld, auch nach Simulation.
-    func testMFDDeterminism() {
-        let a = Terrain(config: cfg(n: 96), seed: 4242)
-        let b = Terrain(config: cfg(n: 96), seed: 4242)
-        for _ in 0..<5 { a.step(dtYears: 1000); b.step(dtYears: 1000) }
-        XCTAssertEqual(a.areaMFD, b.areaMFD, "areaMFD muss deterministisch sein")
     }
 
     /// Jede Landzelle trägt mindestens ihren eigenen Startwert (untere Schranke).
