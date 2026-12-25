@@ -4,6 +4,7 @@
 //! Seine Felder rechnet er vorher in Scheiben (`Renderer::advance`). Was das erste Bild
 //! danach trotzdem länger braucht, wird hier gemessen.
 
+use std::cell::Cell;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
@@ -87,6 +88,8 @@ pub struct Worker {
     /// Schalter der nächsten Bauten.
     pub switches: Switches,
     thread: std::thread::JoinHandle<()>,
+    /// Er endete, und [`Worker::try_recv`] hat es gemeldet.
+    lost: Cell<bool>,
 }
 
 impl Worker {
@@ -149,13 +152,14 @@ impl Worker {
                 }
             })
             .expect("Feld-Faden");
-        Worker { jobs, done, freed, switches: ours, thread }
+        Worker { jobs, done, freed, switches: ours, thread, lost: Cell::new(false) }
     }
 
     pub fn build(&self, stamp: Stamp, scene: scene::Scene, size: [u32; 2], carry: Option<Carry>) {
         let (scene, carry, switches) = (Box::new(scene), carry.map(Box::new), self.switches.clone());
         let job = Job::Build { stamp, scene, size, switches, carry, since: Instant::now() };
-        self.jobs.send(job).expect("Feld-Faden läuft");
+        // Läuft der Faden nicht mehr, sagt es [`Worker::try_recv`].
+        let _ = self.jobs.send(job);
     }
 
     pub fn retire(&self, old: Renderer) {
@@ -167,16 +171,19 @@ impl Worker {
         self.freed.swap(false, Ordering::Relaxed)
     }
 
-    /// Läuft der Faden noch?
+    /// Baut er noch etwas?
     pub fn alive(&self) -> bool {
-        !self.thread.is_finished()
+        !self.lost.get()
     }
 
     pub fn try_recv(&self) -> Option<anyhow::Result<Built>> {
         match self.done.try_recv() {
             Ok(built) => Some(built),
-            Err(TryRecvError::Empty) => None,
-            Err(TryRecvError::Disconnected) => Some(Err(anyhow::anyhow!("Feld-Faden abgestürzt"))),
+            // Einmal reicht: Das Spiel fragt in jedem Bild.
+            Err(TryRecvError::Disconnected) if !self.lost.replace(true) => {
+                Some(Err(anyhow::anyhow!("Feld-Faden abgestürzt")))
+            }
+            Err(_) => None,
         }
     }
 }
@@ -184,12 +191,21 @@ impl Worker {
 /// Ein Test gibt die GPU erst frei, wenn der Worker nicht mehr auf ihr rechnet. Das Spiel wartet beim
 /// Schließen nicht auf ihn.
 #[cfg(test)]
+#[cfg(test)]
+impl Worker {
+    /// Einer, dessen Faden schon abstürzte.
+    pub fn crashed(switches: Switches) -> Worker {
+        let (thread, freed) = (std::thread::spawn(|| {}), Arc::default());
+        Worker { jobs: channel().0, done: channel().1, freed, switches, thread, lost: Cell::new(false) }
+    }
+}
+
 impl Drop for Worker {
     fn drop(&mut self) {
         // Ohne Auftraggeber und Abnehmer endet er nach dem Stand, an dem er gerade baut.
         (self.jobs, self.done) = (channel().0, channel().1);
         let end = Instant::now() + std::time::Duration::from_secs(60);
-        while self.alive() {
+        while !self.thread.is_finished() {
             if Instant::now() > end {
                 // Hängt er im Treiber, soll der Lauf rot werden und nicht mit ihm stehen.
                 assert!(std::thread::panicking(), "Feld-Faden endet nicht");

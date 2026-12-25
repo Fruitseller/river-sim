@@ -204,7 +204,7 @@ impl World {
                 if !whole {
                     jump = None;
                     let e = format!("Die Aufzeichnung endet im Jahr {:.0}", self.stamp.year);
-                    out.send(Packet::Error(Failed::Step, e)).ok()?;
+                    out.send(Packet::Error(Failed::Jump, e)).ok()?;
                 }
             } else if due {
                 tick = now;
@@ -401,7 +401,7 @@ mod tests {
                 other => panic!("{other:?}"),
             }
         };
-        assert_eq!((years, error.0), (vec![2000.0, 3000.0], Failed::Step), "{}", error.1);
+        assert_eq!((years, error.0), (vec![2000.0, 3000.0], Failed::Jump), "{}", error.1);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

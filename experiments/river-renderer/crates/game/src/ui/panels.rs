@@ -12,9 +12,10 @@ use sim::Tool;
 use super::format::{decimal, radius, worlds, years};
 use super::icons::{self, Icon};
 use super::{Menu, NOWHERE, Request, State, id};
-use crate::game::{Action, Choice, Hud, JUMPS, RADIUS, SPEEDS, STRENGTH, Yield};
+use crate::game::{Action, Hud, JUMPS, RADIUS, SPEEDS, STRENGTH};
 use crate::outlook;
 use crate::tools::TOOLS;
+use crate::worlds::{Choice, Yield};
 
 /// Abstand der Panels zum Fensterrand und voneinander.
 const EDGE: f32 = 14.0;
@@ -121,12 +122,23 @@ pub fn show(ctx: &Context, hud: &Hud, state: &mut State, hidden: bool, out: &mut
     }
     messages(ctx, hud, state, hidden, out);
     let (now, choice) = (ctx.input(|i| i.time), hud.choice.as_ref().filter(|_| !state.leaving));
-    let since = choice.map(|_| state.chosen_from.unwrap_or(now));
+    // Eine andere Frage, oder dieselbe mit anderen Zeilen, wartet wieder, bis der Spieler sie gelesen haben kann.
+    let since = choice.map(|new| match state.chosen_from.take() {
+        Some((since, old)) if old == *new => (since, old),
+        _ => (now, new.clone()),
+    });
     state.chosen_from = since;
+    let before = out.len();
     if state.leaving {
         leave(ctx, hud, state, out);
-    } else if let (Some(choice), Some(since)) = (choice, since) {
+    } else if let (Some(choice), Some((since, _))) = (choice, &state.chosen_from) {
         choose(ctx, hud, choice, now - since >= CHOICE_REST, out);
+    } else {
+        return;
+    }
+    // Die nächste Frage beginnt von vorn, auch wenn sie gleich lautet.
+    if out.len() > before || !state.leaving && state.chosen_from.is_none() {
+        (state.chosen_from, state.clicked_away) = (None, Some(now));
     }
 }
 
@@ -426,7 +438,7 @@ fn free(hud: &Hud) -> bool {
     hud.jump.is_none() && open(hud)
 }
 
-/// Nimmt die Welt etwas an (`Tasks::closed`)?
+/// Nimmt die Welt etwas an (`Worlds::closed`)?
 fn open(hud: &Hud) -> bool {
     hud.change.is_none() && !hud.gone
 }
@@ -600,9 +612,12 @@ fn messages(ctx: &Context, hud: &Hud, state: &State, hidden: bool, out: &mut Vec
     }
     if let Some(e) = &hud.failed {
         banner(ctx, "ausfall", rise, &format!("Es entsteht kein neuer Stand mehr: {e}"), ALARM);
-    } else if let Some(n) = hud.notice.as_ref().filter(|n| n.error || !hidden) {
+        rise += 33.0 + GAP;
+    }
+    // Auch danach will er lesen, ob F5 gelang.
+    if let Some(n) = hud.notice.as_ref().filter(|n| n.error || !hidden) {
         banner(ctx, "meldung", rise, &n.text, if n.error { ALARM } else { TEXT });
-    } else if !state.used && !hidden && hud.change.is_none() && hud.jump.is_none() {
+    } else if !state.used && !hidden && hud.change.is_none() && hud.jump.is_none() && hud.failed.is_none() {
         let hint = "Links formen · rechts drehen · Leertaste Zeitraffer · H Hilfe";
         banner(ctx, "hinweis", rise, hint, DIM);
     }
@@ -623,13 +638,16 @@ fn loading(ctx: &Context, hud: &Hud) {
 fn leave(ctx: &Context, hud: &Hud, state: &mut State, out: &mut Vec<Request>) {
     let frame = glass().inner_margin(18.0);
     egui::Modal::new(id("beenden")).frame(frame).backdrop_color(Color32::from_black_alpha(90)).show(ctx, |ui| {
-        // Wer nicht speichert, verliert trotzdem nichts (`Game::finish`). Klänge es anders, ersetzte er mit einer Insel,
+        // Wer nicht speichert, verliert trotzdem nichts (`Worlds::exit`). Klänge es anders, ersetzte er mit einer Insel,
         // an der ihm nichts liegt, seinen Spielstand.
         let what = match (hud.change, hud.jump) {
             _ if hud.gone => "Die Simulation ist ausgefallen. Was seit der letzten Sicherung geschah, ist verloren.",
             (Some(_), _) => "Speichern geht erst wieder, wenn die andere Welt da ist.",
             (_, Some(_)) if hud.unguarded => {
                 "Speichern bricht den Zeitsprung ab. Ohne Speichern ist verloren, was seit dem letzten F5 geschah."
+            }
+            (_, Some(jump)) if jump.bare => {
+                "Beides bricht den Zeitsprung ab und sichert die Welt mitten daraus. Die Welt davor gibt es nicht mehr."
             }
             _ if hud.unguarded => "Ohne Speichern ist verloren, was seit dem letzten F5 geschah.",
             (_, Some(_)) => {
@@ -663,7 +681,7 @@ fn leave(ctx: &Context, hud: &Hud, state: &mut State, out: &mut Vec<Request>) {
             text(&p, place.center(), Align2::CENTER_CENTER, name, plain(13.0), ink);
             if r.clicked() {
                 state.leaving = false;
-                out.extend([Some(Request::Act(Action::Leave)), Some(Request::Quit), None][k]);
+                out.extend([Some(true), Some(false), None][k].map(|save| Request::Act(Action::Leave(save))));
             }
         }
     });
@@ -689,12 +707,12 @@ fn choose(ctx: &Context, hud: &Hud, choice: &Choice, ready: bool, out: &mut Vec<
         // Die Nummern gleicher Namen sind die im Menü, sonst gäbe er die falsche her.
         let names = worlds(&hud.rewind);
         for (k, line) in choice.rows.iter().enumerate() {
-            let on = hud.rewind.iter().position(|entry| Some(entry.way) == line.1);
+            let on = hud.rewind.iter().position(|entry| Yield::World(entry.way) == line.1);
             let name = on.map_or([line.0.clone(), String::new()], |on| names[on].clone());
             let place = Rect::from_min_size(rect.min + vec2(0.0, top + k as f32 * ROW), vec2(WORLDS_WIDTH, ROW - 2.0));
             p.rect_filled(place, 7, HOVER);
             if world_row(ui, place, line, &name, ready) {
-                out.push(Request::Act(Action::Yield(line.2)));
+                out.push(Request::Act(Action::Yield(line.1)));
             }
         }
         let place = Rect::from_min_max(rect.max - vec2(92.0, 32.0), rect.max);

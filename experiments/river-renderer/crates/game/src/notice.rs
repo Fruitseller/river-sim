@@ -58,8 +58,8 @@ impl Told {
     }
 }
 
-/// Wo der Weg zurück liegt, wenn es einen gibt, und ob er bald endet (`Tasks::ends`): Sonst wäre die Welt fort, die das
-/// Spiel eben noch versprach.
+/// Wo der Weg zurück liegt, wenn es einen gibt, und ob er bald endet ([`crate::worlds::Entry::ends`]): Sonst wäre die Welt
+/// fort, die das Spiel eben noch versprach.
 pub fn way_back(ends: Option<bool>) -> &'static str {
     match ends {
         Some(true) => ". Im Menü Zeitsprung geht es zurück, bis zum nächsten Sprung oder Wechsel",

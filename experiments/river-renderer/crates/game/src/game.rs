@@ -1,9 +1,9 @@
 //! Das Spiel ohne Fenster: gezeigter Stand, Kamera, Werkzeug, Zeitraffer. `frame`
 //! zeichnet ein Bild und wartet dabei nie auf Simulation oder Feldarbeit.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use glam::{Vec2, Vec3};
 use renderer::fields::lift::Stroke;
@@ -18,11 +18,12 @@ use crate::brush::{Brush, Preview};
 use crate::camera::{Drive, GameCamera, PRESETS};
 use crate::clock::Clock;
 use crate::journal::Journal;
-use crate::notice::{self, About, Notice, Now, Told, way_back};
+use crate::notice::{About, Notice, Now, Told};
 use crate::outlook::Cells;
+use crate::saves::Folder;
 use crate::takeover::{Built, Log, Worker};
-use crate::tasks::{Change, Entry, Exit, Jump, Saving, Tasks, Way, Wish, World, Worth};
 use crate::tools::{self, Setting, TOOLS};
+use crate::worlds::{Choice, Disk, Do, Entry, View, Way, Wish, Worlds, Yield};
 
 /// Jahre je Sekunde.
 pub const SPEEDS: [f64; 3] = [10.0, 30.0, 60.0];
@@ -58,11 +59,6 @@ fn light_frames(budget: f32) -> u32 {
 /// 1 s neu ein; ungekappt zöge ein Ruck damit den nächsten nach sich.
 const MAX_DT: f32 = 0.1;
 
-/// Womit eine Welt weichen darf, die das Spiel nicht sichern kann.
-const FIRST_SAVE: &str = ", erst anhalten und speichern (F5)";
-/// Hängt an der Meldung zum ersten F5 über einen Spielstand, den die Sitzung nicht kannte.
-const ASIDE: &str = ". Der Spielstand davor ist aufgehoben, im Menü Zeitsprung";
-
 /// Ein Strich, der noch nicht im Bild ist: Beginn, Ende, Stand der Welt danach.
 struct Pending {
     begun: Instant,
@@ -95,13 +91,12 @@ pub enum Action {
     NewIsland,
     Save,
     Load,
-    /// Speichern und beenden, s. [`Game::leave`].
-    Leave,
+    /// Beenden, und mit `true` vorher speichern, s. [`Game::leave`].
+    Leave(bool),
     /// Ansicht F1–F3 (0–2).
     View(usize),
     Fly,
-    /// In die Welt, aus der man zuletzt kam: vor dem Zeitsprung, dem Laden, der neuen Insel. Noch einmal führt wieder
-    /// hierher.
+    /// In eine Welt, aus der man kam. Von dort führt ein Weg wieder hierher.
     Rewind(Way),
     /// Antwort auf [`Hud::choice`].
     Yield(Yield),
@@ -115,26 +110,8 @@ pub struct Leap {
     pub share: f32,
     /// Abgebrochen; das laufende Stück rechnet noch zu Ende.
     pub ending: bool,
-}
-
-/// Eine Frage, ohne deren Antwort eine Welt verloren ginge.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Choice {
-    pub title: &'static str,
-    pub text: String,
-    /// Je Zeile, was sie sagt, und was sie bedeutet. Führt ein Weg in diese Welt, steht da dasselbe wie im Menü.
-    pub rows: Vec<(String, Option<Way>, Yield)>,
-}
-
-/// Die Antwort.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Yield {
-    /// Die Welt auf diesem Platz darf weichen.
-    World(usize),
-    /// Die im Bild geht ohne Sicherung.
-    Shown,
-    /// Alles bleibt, wie es ist.
-    Nothing,
+    /// Vor ihn führt kein Weg.
+    pub bare: bool,
 }
 
 /// Was die Oberfläche zeigt.
@@ -170,7 +147,7 @@ pub struct Hud {
     pub notice: Option<Notice>,
     /// Der Sim-Thread ist tot, es lässt sich auch nicht mehr speichern.
     pub gone: bool,
-    /// Geht ohne F5 verloren, was seitdem geschah? Weil dieses Spiel nichts sichert oder es zuletzt nicht gelang.
+    /// Geht ohne F5 verloren, was seitdem geschah? s. [`Worlds::unguarded`].
     pub unguarded: bool,
     /// Damit endet das Spiel: keine Welt, kein neuer Stand mehr.
     pub failed: Option<String>,
@@ -350,22 +327,9 @@ pub struct Game {
     strength: f32,
     speed: usize,
     running: bool,
-    tasks: Tasks,
-    /// Seed der Sitzung; daraus folgt die nächste Insel. Laden ändert ihn nicht.
-    seed: u32,
-    /// Ist die gezeigte Welt ein Spielstand?
-    from_file: bool,
-    saves: PathBuf,
-    /// Hält den Ordner für dieses Spiel, s. [`crate::saves::open`]. `Err`: Von selbst sichert es nichts.
-    folder: Result<Option<std::fs::File>, String>,
+    worlds: Worlds<Folder>,
     /// Beim ersten Bild zu sagen.
     greeting: Option<String>,
-    /// Das wartet auf eine Antwort ([`Hud::choice`]), und weshalb sich gar nichts sichern lässt.
-    asked: Option<(Wish, Option<String>)>,
-    /// Dieser Rang der Sicherungen steht in ihrer Dateizeit.
-    ranked: Option<Vec<(usize, bool)>>,
-    /// Ein Ablauf spielt (`--demo`, `--lapse`): Seine Welt braucht niemand wieder.
-    scripted: bool,
     /// Niemand sieht das Bild: Die Simulation wartet, s. `hide`.
     hidden: bool,
     /// Wann und in welchem gezeigten Jahr angehalten wurde, bis das Bild ruht.
@@ -376,12 +340,6 @@ pub struct Game {
     sim_rate: f64,
     /// So oft ist sie angehalten und hat es noch nicht bestätigt: Ihr letzter Schritt kann noch kommen.
     halting: usize,
-    /// Weshalb es vor den laufenden Zeitsprung nicht zurückgeht. Steht in der Meldung an seinem Ende: Für sich
-    /// überschriebe die sie nach einem kurzen Sprung sofort.
-    unsaved: Option<String>,
-    /// Die Welt vor dem laufenden Zeitsprung steht im Spielstand. Das sagt die Meldung an seinem Ende, wenn keine Sicherung
-    /// davor führt.
-    from_save: Option<&'static str>,
     /// Schalterwert der Strömungssimulation bei stehender Welt.
     water_sim: f32,
 }
@@ -450,22 +408,13 @@ impl Game {
             strength: 1.0,
             speed: 1,
             running: false,
-            tasks: Tasks::default(),
-            seed: 0,
-            from_file: false,
-            saves: crate::saves::file(),
-            folder: Err(String::new()),
+            worlds: Worlds::new(Folder::closed(crate::saves::file())),
             greeting: None,
-            asked: None,
-            ranked: None,
-            scripted: false,
             hidden: false,
             paused: None,
             view: (glam::Mat4::ZERO, 0.0),
             sim_rate: 0.0,
             halting: 0,
-            unsaved: None,
-            from_save: None,
             water_sim: 0.0,
         }
     }
@@ -480,31 +429,18 @@ impl Game {
         }
     }
 
-    /// Womit die Sitzung beginnt: Seed der ersten Insel, `file` = stattdessen eine Welt daraus. Dazu die Sicherung
-    /// der letzten, wenn eine daliegt.
+    /// Womit die Sitzung beginnt: Seed der ersten Insel, `file` = stattdessen eine Welt daraus. Dazu, was frühere an
+    /// Sicherungen ließen.
     pub fn begin_with(&mut self, seed: u32, file: Option<&Path>, scripted: bool) {
-        (self.seed, self.from_file, self.scripted) = (seed, file.is_some(), scripted);
+        let save = self.worlds.disk.file.clone();
         let real = |file: &Path| file.canonicalize().ok();
-        if file.and_then(real).is_some_and(|file| real(&self.saves) == Some(file)) {
-            self.tasks.open_save();
-        }
-        let found = crate::saves::open(&self.saves, scripted);
-        self.tasks.adopt(&found.left, found.former);
-        for &(slot, _) in &found.left {
-            if let Some((island, year, at)) = crate::saves::describe(&self.saves, slot) {
-                self.tasks.describe(slot, World { island: island.into(), year, from_file: true, filed: false, at });
-            }
-        }
-        let alone = found.folder.as_ref().err().filter(|_| !scripted);
+        let file = file.map(|file| real(file).is_some_and(|file| real(&save) == Some(file)));
+        let (folder, found) = crate::saves::open(&save, scripted);
+        let alone = folder.owned().err().filter(|_| !scripted);
         self.greeting =
             alone.map(|why| format!("{why}. Dieses Spiel sichert nichts von selbst. Vor dem Beenden speichern (F5)"));
-        self.folder = found.folder;
-    }
-
-    /// Darf diese Sitzung Sicherungen schreiben, und steht der Ordner noch? Neben einem zweiten Spiel nie: Auf den Plätzen
-    /// liegen dessen Welten.
-    fn guarded(&self) -> Result<(), String> {
-        self.folder.as_ref().map_err(String::clone).and_then(|_| crate::saves::prepare(&self.saves))
+        self.worlds.disk = folder;
+        self.worlds.begin(seed, file, scripted, &found);
     }
 
     pub fn gpu(&self) -> &Gpu {
@@ -538,11 +474,11 @@ impl Game {
     pub fn hud(&self) -> Hud {
         let spec = &TOOLS[self.effective()];
         let real = spec.radius(self.radius, self.cell());
-        let progress = |j: Jump| {
+        let progress = |j: crate::worlds::Jump| {
             let done = (self.latest.map_or(j.from, |l| l.year) - j.from) / j.years;
-            Leap { years: j.years, share: done.clamp(0.0, 1.0) as f32, ending: j.cancelled }
+            Leap { years: j.years, share: done.clamp(0.0, 1.0) as f32, ending: j.cancelled, bare: j.bare }
         };
-        let (resting, goal) = (!self.running && self.tasks.jump().is_none(), self.until());
+        let (resting, goal) = (!self.running && self.worlds.jump().is_none(), self.until());
         Hud {
             ready: self.shown.is_some(),
             year: self.shown_year(),
@@ -557,20 +493,18 @@ impl Game {
             strength: self.strength,
             stroking: self.stroke.is_some(),
             flying: self.camera.flying(),
-            jump: self.tasks.jump().map(progress),
-            change: self.tasks.change().map(|c| match c {
-                Change::Island(_) => "Neue Insel entsteht",
-                Change::Load { .. } => "Spielstand lädt",
-                Change::Rewind { .. } => "Die andere Welt lädt",
+            jump: self.worlds.jump().map(progress),
+            change: self.worlds.change().map(|wish| match wish {
+                Wish::Island(_) => "Neue Insel entsteht",
+                Wish::Load => "Spielstand lädt",
+                _ => "Die andere Welt lädt",
             }),
-            // Das Bild läuft nach einem Sprung noch nach, es zählt das Jahr der Simulation.
-            rewind: self.ways(),
-            choice: self.choice(),
-            seed: (!self.from_file).then_some(self.island() as u32),
+            rewind: self.worlds.ways(),
+            choice: self.worlds.choice(),
+            seed: (!self.worlds.from_file()).then_some(self.island() as u32),
             notice: self.standing().map(|t| t.notice.clone()),
-            gone: self.tasks.gone(),
-            unguarded: !self.scripted
-                && (self.folder.is_err() || self.tasks.failing() || self.tasks.homeless(self.worth())),
+            gone: self.worlds.gone(),
+            unguarded: self.worlds.unguarded(),
             failed: self.failed.clone(),
         }
     }
@@ -581,7 +515,7 @@ impl Game {
             Action::Radius(r) => self.set_radius(r),
             Action::Strength(s) => self.strength = s.clamp(*STRENGTH.start(), *STRENGTH.end()),
             // Ob eine andere Welt läuft, steht mit ihr fest: Laden hält an.
-            Action::Run(on) => match self.tasks.closed() {
+            Action::Run(on) => match self.worlds.closed() {
                 Some(what) => self.tell(what, false),
                 None => self.set_running(on),
             },
@@ -589,17 +523,18 @@ impl Game {
                 self.speed = k.min(SPEEDS.len() - 1);
                 self.feed();
             }
-            Action::Jump(years) => self.jump(years),
-            Action::CancelJump => self.cancel_jump(),
-            Action::Leave => {
+            // Noch steht keine Welt im Bild, die sich speichern oder verlassen ließe.
+            Action::Jump(_) | Action::NewIsland | Action::Save | Action::Load | Action::Rewind(_)
+                if self.shown.is_none() => {}
+            Action::Jump(years) => self.go(Wish::Jump(years)),
+            Action::CancelJump => self.worlds.cancel_jump(),
+            Action::Leave(save) => {
                 self.end_stroke();
-                self.asked = None;
-                self.tasks.leave();
-                self.cancel_jump();
+                self.worlds.leave(save);
             }
-            Action::NewIsland => self.new_island(),
-            Action::Save => drop(self.save()),
-            Action::Load => self.load(),
+            Action::NewIsland => self.go(Wish::Island(sim::next_seed(self.worlds.seed()))),
+            Action::Save => self.worlds.save(&self.facts()),
+            Action::Load => self.go(Wish::Load),
             Action::View(k) => {
                 // Die Kamera fährt von selbst: Ein gehaltener Strich zöge quer über die Insel mit.
                 self.end_stroke();
@@ -609,18 +544,41 @@ impl Game {
                 self.end_stroke();
                 self.toggle_fly();
             }
-            Action::Rewind(way) => self.rewind(way),
-            Action::Yield(what) => self.answer(what),
+            Action::Rewind(way) => self.go(Wish::Rewind(way)),
+            Action::Yield(what) => self.worlds.answer(what, &self.facts()),
+        }
+        self.carry_out();
+    }
+
+    /// In eine andere Zeit oder Welt.
+    fn go(&mut self, wish: Wish) {
+        self.end_stroke();
+        self.worlds.go(wish, &self.facts());
+    }
+
+    fn facts(&self) -> View {
+        View { island: self.island(), seen: self.shown_year(), running: self.running, now: Instant::now() }
+    }
+
+    /// Tut, was [`Worlds`] verlangt. Nach jedem Aufruf, der dort etwas ändert.
+    fn carry_out(&mut self) {
+        for what in std::mem::take(&mut self.worlds.todo) {
+            let path = |spot| self.worlds.disk.path(spot);
+            match what {
+                Do::Jump(years) => self.source.send(Command::Jump(years)),
+                Do::CancelJump => self.source.send(Command::CancelJump),
+                Do::Generate(seed) => self.source.send(Command::Generate { seed }),
+                Do::Load(spot) => self.source.send(Command::Load(path(spot))),
+                Do::Save(spot) => self.source.send(Command::Save(path(spot))),
+                Do::Run(on) => self.set_running(on),
+                Do::Tell(text, error, about) => self.note(text, error, about),
+                Do::Event(what) => self.journal.event(what),
+            }
         }
     }
 
     fn tell(&mut self, text: impl Into<String>, error: bool) {
         self.note(text.into(), error, About::Event);
-    }
-
-    /// Eine Meldung, die nur gilt, solange `about` stimmt.
-    fn tell_while(&mut self, about: About, text: impl Into<String>) {
-        self.note(text.into(), false, about);
     }
 
     fn note(&mut self, text: String, error: bool, about: About) {
@@ -634,236 +592,15 @@ impl Game {
     }
 
     fn now(&self) -> Now {
-        Now { running: self.running, busy: self.tasks.jump().is_some() || self.tasks.change().is_some() }
+        Now { running: self.running, busy: !self.worlds.free() }
     }
 
-    /// Steht dem etwas im Weg ([`Tasks::obstacle`], [`Tasks::fixed`])? Dann sagt es das Spiel.
-    fn hindered(&mut self, by: Option<&'static str>) -> bool {
-        let Some(what) = by else { return self.shown.is_none() };
-        self.tell(what, false);
-        true
-    }
-
-    fn jump(&mut self, years: f64) {
-        let (false, Some(l)) = (self.hindered(self.tasks.fixed()), self.latest) else { return };
-        self.end_stroke();
-        let (guarded, wish) = (self.guarded(), Wish::Jump(years));
-        let crowded = guarded.is_ok() && self.tasks.crowded(self.worth(), wish);
-        let built = self.worth() == Worth::Built;
-        let bare = crowded || guarded.is_err() && built && !self.tasks.answered();
-        let returns = if guarded.is_ok() { self.returns(wish) } else { self.reloads() };
-        if bare && !returns && self.ask(wish, &guarded) {
-            return;
-        }
-        if self.returns(wish) {
-            self.tasks.doubt_save();
-        }
-        // Wo das Spiel nichts sichern kann, weicht die Welt nach dem Sprung auch F9 nicht ([`Game::change`]).
-        let way = if guarded.is_ok() { ". F9 führt davor zurück" } else { ". Die Welt davor steht im Spielstand" };
-        self.from_save = self.reloads().then_some(way);
-        // Erst sichern, dann springen: Die Simulation arbeitet der Reihe nach.
-        let keep = !crowded && self.tasks.worth_keeping(self.worth(), true);
-        self.unsaved = match guarded {
-            Ok(()) if keep => {
-                self.back_up();
-                None
-            }
-            // Um eine Insel ohne Striche ist es nicht schade.
-            Ok(()) => built.then(|| "Alle Plätze für Sicherungen sind belegt".into()),
-            Err(e) => Some(e),
-        };
-        self.unsaved.take_if(|_| self.scripted || self.from_save.is_some());
-        self.tasks.begin_jump(l.year, years);
-        self.source.send(Command::Jump(years));
-    }
-
-    /// Fragt den Spieler, bevor `wish` geschieht. `false`: Es gibt keinen.
-    fn ask(&mut self, wish: Wish, guarded: &Result<(), String>) -> bool {
-        if !self.scripted {
-            self.asked = Some((wish, guarded.clone().err()));
-        }
-        !self.scripted
-    }
-
-    /// Die Frage dazu.
-    fn choice(&self) -> Option<Choice> {
-        let (wish, unguarded) = self.asked.as_ref()?;
-        if let Some(why) = unguarded {
-            return Some(Choice {
-                title: "Ohne Weg zurück springen?",
-                text: format!("{why}. Die Welt davor bleibt nur, wenn sie vorher gespeichert ist (F5)."),
-                rows: vec![("Springen".into(), None, Yield::Shown)],
-            });
-        }
-        let year = self.latest.map_or(0.0, |l| l.year);
-        let rivals = self.tasks.rivals(*wish, self.island(), year).into_iter();
-        let (why, shown) = match wish {
-            Wish::Jump(_) => ("Für den Weg zurück vor den Sprung fehlt einer", "Keine, ohne Weg zurück springen"),
-            Wish::Change(_) => ("Für diesen Wechsel fehlt einer", "Die im Bild"),
-            Wish::Keep => ("Für die Welt im Bild fehlt einer", "Keine, die im Bild hält nur F5 fest"),
-        };
-        let slots = crate::saves::SLOTS;
-        Some(Choice {
-            title: "Welche Welt darf weichen?",
-            text: format!("Alle {slots} Plätze für Sicherungen sind belegt. {why}. Was hier weicht, ist fort."),
-            rows: rivals
-                .map(|(slot, entry)| (entry.name, Some(entry.way), Yield::World(slot)))
-                .chain([(shown.into(), None, Yield::Shown)])
-                .collect(),
-        })
-    }
-
-    fn answer(&mut self, what: Yield) {
-        let Some((wish, _)) = self.asked.take() else { return };
-        match (what, wish) {
-            (Yield::World(slot), _) => {
-                self.tell(format!("„{}“ weicht", self.named(slot)), false);
-                if wish == Wish::Keep && !self.latest.is_some_and(|here| self.tasks.unsaved(here)) {
-                    return self.tasks.clear(slot);
-                }
-                self.tasks.give(Some(slot));
-            }
-            (_, Wish::Keep) => {
-                self.tell("Diese Welt bekommt keinen Platz, auch beim Beenden nicht. Fest hält sie nur F5", false);
-                return self.tasks.decline();
-            }
-            (Yield::Shown, _) => self.tasks.give(None),
-            (Yield::Nothing, _) => return,
-        }
-        match wish {
-            Wish::Jump(years) => {
-                // Danach nicht gleich die nächste Frage, für die Welt nach dem Sprung.
-                self.tasks.skip_autosave(Instant::now());
-                self.jump(years);
-            }
-            Wish::Change(change) => self.change(change),
-            Wish::Keep => self.write_autosave(),
-        }
-        // Es kam nicht dazu, etwa weil der Ordner inzwischen fehlt: Für das nächste Mal gilt die Antwort nicht.
-        if self.tasks.free() {
-            self.tasks.drop_change();
-        }
-    }
-
-    /// So steht die Welt auf diesem Platz im Menü.
-    fn named(&self, slot: usize) -> String {
-        let ways = self.ways();
-        let on = |entry: &Entry| self.tasks.left(entry.way).is_some_and(|left| left.slot == slot);
-        let Some(k) = ways.iter().position(on) else { return "Eine Welt".into() };
-        let [name, age] = &crate::ui::format::worlds(&ways)[k];
-        if age.is_empty() { name.clone() } else { format!("{name} ({age})") }
-    }
-
-    /// Steht die Welt im Bild genau so im Spielstand?
-    fn filed(&self) -> bool {
-        self.latest.is_some_and(|here| self.tasks.filed(here)) && !self.striking()
-    }
-
-    /// s. [`Tasks::reloads`].
-    fn reloads(&self) -> bool {
-        self.latest.is_some_and(|here| self.tasks.reloads(here)) && !self.striking()
-    }
-
-    /// s. [`Tasks::returns`].
-    fn returns(&self, wish: Wish) -> bool {
-        self.latest.is_some_and(|here| self.tasks.returns(here, wish)) && !self.striking()
-    }
-
-    /// Was an der Welt im Bild hängt.
-    fn worth(&self) -> Worth {
-        self.latest.map_or(Worth::Built, |here| self.tasks.worth(here))
-    }
-
-    /// Fehlt der letzte Strich noch im jüngsten Stand der Simulation?
-    fn striking(&self) -> bool {
-        self.last_stroke.is_some_and(|l| l.state.is_none())
-    }
-
-    fn ways(&self) -> Vec<Entry> {
-        self.tasks.ways(self.island(), self.latest.map_or(0.0, |l| l.year))
-    }
-
-    /// Sichert die Welt, bevor sie springt oder einer anderen weicht. `false`: Es ist kein Platz frei.
-    fn back_up(&mut self) -> bool {
-        let Some(slot) = self.tasks.begin_backup(self.worth()) else { return false };
-        // Die Datei von vorhin bleibt, bis die neue ganz dasteht: Vielleicht ist es die letzte automatische Sicherung.
-        self.source.send(Command::Save(crate::saves::back(&self.saves, slot)));
-        true
-    }
-
-    /// Sichert eine veränderte Welt von selbst, sobald es niemanden stört. Davon erfährt nur, wer nach einem Absturz neu
-    /// startet ([`Game::begin_with`]).
-    fn autosave(&mut self) {
-        let now = Instant::now();
-        let Some(here) = self.latest.filter(|_| self.shown.is_some() && self.asked.is_none()) else { return };
-        let calm = self.last_stroke.is_none_or(|l| now.duration_since(l.ended) >= AUTOSAVE_PAUSE);
-        if !calm || self.stroke.is_some() {
-            return;
-        }
-        // Nicht erst nach fünf Minuten: Bis dahin hängt mehr an ihr.
-        if self.folder.is_ok() && self.tasks.asks_room(here, now) {
-            self.ask(Wish::Keep, &Ok(()));
-        } else if self.tasks.autosave_due(here, now) {
-            self.write_autosave();
-        }
-    }
-
-    fn write_autosave(&mut self) {
-        if self.scripted {
-            return;
-        }
-        if self.folder.is_err() {
-            return self.tasks.skip_autosave(Instant::now());
-        }
-        if let Err(e) = self.guarded() {
-            return self.autosave_failed(e);
-        }
-        let Some(slot) = self.tasks.begin_autosave(self.worth()) else {
-            return self.tasks.skip_autosave(Instant::now());
-        };
-        let file = crate::saves::back(&self.saves, slot);
-        self.journal.event("Automatische Sicherung");
-        self.source.send(Command::Save(file));
-    }
-
-    /// Nach jeder Änderung an den Wegen zurück und jeder neuen Sicherung, sobald keine mehr schreibt. Ein F5 hält das
-    /// nicht auf: Ersetzt es eine Welt, muss deren Sicherung vorher ihren Rang haben.
-    fn rank_backups(&mut self) {
-        if self.folder.is_err() || self.tasks.saving_backup() {
-            return;
-        }
-        let order = self.tasks.order();
-        if self.ranked.as_ref() != Some(&order) {
-            crate::saves::rank(&self.saves, &order);
-            self.ranked = Some(order);
-        }
-    }
-
-    fn autosave_failed(&mut self, e: String) {
-        if self.tasks.autosave_failed(Instant::now()) {
-            self.tell(format!("Automatische Sicherung gescheitert: {e}"), true);
-        }
-    }
-
-    fn cancel_jump(&mut self) {
-        if self.tasks.cancel_jump() {
-            self.source.send(Command::CancelJump);
-        }
-    }
-
-    /// Nach [`Action::Leave`] in jedem Bild zu fragen: Ist gespeichert, darf das Fenster zu?
-    /// Scheitert das Speichern, bleibt das Spiel offen.
+    /// Nach [`Action::Leave`] in jedem Bild zu fragen: Ist gesichert, darf das Fenster zu? Scheitert es, bleibt das Spiel
+    /// offen.
     pub fn leave(&mut self) -> bool {
-        let exit = self.tasks.exit();
-        if exit == Exit::Save && !self.save() {
-            self.tasks.stay();
-        }
-        exit == Exit::Quit
-    }
-
-    /// Beenden ohne Speichern gilt auch nach „Speichern und beenden“, solange das noch wartet.
-    pub fn forgo_save(&mut self) {
-        self.tasks.stay();
+        let done = self.worlds.exit(&self.facts());
+        self.carry_out();
+        done
     }
 
     /// Bis zu diesem Jahr läuft das Bild nach, was die Simulation bisher schickte. Kommt kein Weltstand
@@ -871,114 +608,6 @@ impl Game {
     fn until(&self) -> Option<f64> {
         let shown = self.shown.as_ref()?;
         shown.clock.until().filter(|_| self.failed.is_none() || shown.clock.rolling(false))
-    }
-
-    fn new_island(&mut self) {
-        if self.hindered(self.tasks.fixed()) {
-            return;
-        }
-        self.change(Change::Island(sim::next_seed(self.seed)));
-    }
-
-    /// Eine andere Welt soll her. Erst sichern, sonst bleibt diese.
-    fn change(&mut self, change: Change) {
-        self.end_stroke();
-        let guarded = self.guarded();
-        if let (Err(e), false) = (&guarded, self.scripted) {
-            // Eine geformte Welt geht nur, wenn F5 genau diesen Stand hat.
-            if self.worth() == Worth::Built && !self.filed() {
-                // Vor dem Laden nicht: Das F5 ersetzte den Spielstand, den der Spieler gerade holen will.
-                let first = if matches!(change, Change::Load { .. }) { "" } else { FIRST_SAVE };
-                return self.tell(format!("{e}. Diese Welt bleibt{first}"), true);
-            }
-        }
-        let wish = Wish::Change(change);
-        let crowded = guarded.is_ok() && self.tasks.crowded(self.worth(), wish);
-        if crowded && !self.returns(wish) && self.ask(wish, &guarded) {
-            return;
-        }
-        if !matches!(change, Change::Load { .. }) && self.returns(wish) {
-            self.tasks.doubt_save();
-        }
-        self.tasks.begin_change(change);
-        // Eine neue Insel läuft im Tempo der alten weiter, eine geladene Welt steht. Scheitert das Laden, läuft die alte.
-        if !matches!(change, Change::Island(_)) {
-            self.set_running(false);
-        }
-        let keep = guarded.is_ok() && !crowded && self.tasks.worth_keeping(self.worth(), false);
-        if !keep || !self.back_up() {
-            self.exchange();
-        }
-    }
-
-    /// Schickt den Tausch ab, sobald alles Speichern davor beantwortet ist.
-    fn exchange(&mut self) {
-        match self.tasks.change_due() {
-            Some(Change::Island(seed)) => self.source.send(Command::Generate { seed }),
-            Some(Change::Load { .. }) => self.source.send(Command::Load(self.saves.clone())),
-            Some(Change::Rewind { way, .. }) => {
-                let file = match way {
-                    Way::Former => Some(crate::saves::former(&self.saves)),
-                    Way::Last | Way::Other | Way::Waiting(_) => {
-                        self.tasks.left(way).map(|left| crate::saves::back(&self.saves, left.slot))
-                    }
-                };
-                if let Some(file) = file {
-                    return self.source.send(Command::Load(file));
-                }
-                // Eine andere als die angebotene lädt es nie.
-                if let Some(on) = self.tasks.drop_change() {
-                    self.set_running(on);
-                }
-                self.tell("Zu dieser Welt führt kein Weg mehr. Die im Bild bleibt", true);
-            }
-            None => {}
-        }
-    }
-
-    /// `false`: Es kam nicht in Gang, der Grund steht in der Meldung.
-    fn save(&mut self) -> bool {
-        !self.hindered(self.tasks.obstacle()) && self.store()
-    }
-
-    /// Schickt F5 ab, auch mitten in einem Zeitsprung: Dort holt [`WorldSource::quit`] es nach.
-    fn store(&mut self) -> bool {
-        // Der Spielstand einer früheren Sitzung bleibt im Spiel erreichbar.
-        let strange = self.tasks.strange_save();
-        let aside = |()| if strange { crate::saves::set_aside(&self.saves) } else { Ok(()) };
-        if let Err(e) = crate::saves::prepare(&self.saves).and_then(aside) {
-            self.tell(e, true);
-            return false;
-        }
-        self.tasks.begin_save(self.shown_year());
-        // Was dabei aus dem Spielstand verschwindet, zählt schon jetzt wieder auf seinem Platz.
-        self.rank_backups();
-        self.source.send(Command::Save(self.saves.clone()));
-        true
-    }
-
-    fn load(&mut self) {
-        if self.hindered(self.tasks.fixed()) {
-            return;
-        }
-        // Das erste F5 schreibt vielleicht noch.
-        if !self.tasks.saving_game() && !self.saves.is_file() {
-            self.tasks.lose_save();
-            self.tell("Noch kein Spielstand. Erst speichern (F5)", false);
-            return;
-        }
-        self.change(Change::Load { running: self.running });
-    }
-
-    /// In eine Welt, aus der man kam. Der Spielstand bleibt, wie er ist.
-    fn rewind(&mut self, way: Way) {
-        if self.hindered(self.tasks.fixed()) {
-            return;
-        }
-        if !self.ways().iter().any(|entry| entry.way == way) {
-            return self.tell("Es gibt noch keine Welt, in die es zurückgeht", false);
-        }
-        self.change(Change::Rewind { way, running: self.running });
     }
 
     /// Sim-Zelle in Welteinheiten.
@@ -1015,7 +644,7 @@ impl Game {
 
     /// Zeigt das Bild den neuesten Stand, und rechnet niemand mehr?
     pub fn settled(&self) -> bool {
-        let calm = self.stroke.is_none() && self.tasks.free();
+        let calm = self.stroke.is_none() && self.worlds.free();
         calm && self.shown.as_ref().is_some_and(|s| s.clock.settled()) && !self.behind()
     }
 
@@ -1063,7 +692,8 @@ impl Game {
         let ahead = self.shown.as_mut().map_or(rate, |s| s.clock.sim_rate(rate));
         let rate = if self.running && !self.hidden { ahead } else { 0.0 };
         if std::mem::replace(&mut self.sim_rate, rate) != rate {
-            self.halting += usize::from(rate == 0.0);
+            // Eine ausgefallene Simulation bestätigt keinen Halt mehr.
+            self.halting += usize::from(rate == 0.0 && !self.worlds.gone());
             self.source.send(Command::Rate(rate));
         }
     }
@@ -1214,7 +844,7 @@ impl Game {
     /// Nimmt das Gelände Hiebe an? Sonst verfallen sie: auf eine Welt, die gerade getauscht wird, und
     /// nach „Speichern und beenden“.
     fn takes_strokes(&self) -> bool {
-        self.tasks.closed().is_none() && !self.tasks.leaving()
+        self.worlds.closed().is_none() && !self.worlds.leaving()
     }
 
     pub fn begin_stroke(&mut self) {
@@ -1258,8 +888,8 @@ impl Game {
         let seen = |at: Vec2| sight.zip(ground).is_none_or(|((eye, _), g)| g.sees(eye, at));
         let dabs = stroke.dabs(set, Vec2::new(p.x, p.z), cell, dt, seen);
         for command in stroke.commands(dabs) {
+            self.worlds.touch();
             if command == Command::StrokeBegin {
-                self.tasks.touch();
                 let begun = Instant::now();
                 self.waiting.get_or_insert(Pending { begun, ended: None, height: false, state: None });
             }
@@ -1285,7 +915,7 @@ impl Game {
 
     /// Vergeht gerade Zeit, im Zeitraffer oder im Zeitsprung?
     pub fn passing(&self) -> bool {
-        self.running || self.tasks.jump().is_some()
+        self.running || self.worlds.jump().is_some()
     }
 
     /// Hält ein Strich den nächsten Weltstand zurück? In der Pause ja, dort hat ihn der Strich
@@ -1343,7 +973,7 @@ impl Game {
     /// Bewegt sich gerade etwas, das jemand sehen will: Zeitraffer, Strich, Zeitsprung oder eine neue
     /// Welt?
     pub fn active(&self) -> bool {
-        self.rolling() || self.stroke.is_some() || !self.tasks.free() || !self.settled()
+        self.rolling() || self.stroke.is_some() || !self.worlds.free() || !self.settled()
     }
 
     /// Erst der Hieb, dann die Pakete: Gezielt ist er auf den Boden des letzten Bilds. Das Paket des
@@ -1495,7 +1125,7 @@ impl Game {
             match packet {
                 Packet::Fast { stamp, trigger, heights, filled, fields } => {
                     self.latest = Some(stamp);
-                    self.tasks.meet(stamp, self.from_file, Instant::now());
+                    self.worlds.meet(stamp, Instant::now());
                     if let Some(l) = self.last_stroke.as_mut().filter(|_| trigger == Trigger::Settled) {
                         l.state.get_or_insert(stamp.state);
                     }
@@ -1519,7 +1149,7 @@ impl Game {
                         }
                         let shape = heights.clone();
                         s.clock.push(stamp.year, heights);
-                        if self.tasks.jump().is_some() && stamp.year > s.clock.now() {
+                        if self.worlds.jump().is_some() && stamp.year > s.clock.now() {
                             s.clock.leap();
                         }
                         // Solange die Anzeigezeit läuft, liegt das Wasser der Simulation in der Zukunft des
@@ -1535,16 +1165,7 @@ impl Game {
                         self.early = Some((stamp, heights));
                     }
                     if trigger == Trigger::JumpEnd {
-                        self.tasks.unmoved(stamp);
-                        if self.tasks.jump().is_some_and(|jump| jump.from == stamp.year) {
-                            // Abgebrochen, bevor er begann: Es gibt kein Davor.
-                            (self.from_save, self.unsaved) = (None, None);
-                        }
-                        let kept = self.tasks.end_jump(stamp.year);
-                        let back = if kept { way_back(Some(true)) } else { self.from_save.unwrap_or_default() };
-                        self.unsaved.take_if(|_| kept);
-                        let (text, error) = notice::jump_ended(stamp.year, back, self.unsaved.take());
-                        self.note(text, error, About::Before);
+                        self.worlds.jump_ended(&self.facts());
                     }
                     if let Some(w) = self.waiting.as_mut().filter(|w| !w.height && trigger != Trigger::Timelapse) {
                         w.height = true;
@@ -1557,7 +1178,7 @@ impl Game {
                 }
                 Packet::Full { stamp, mut scene, .. } => {
                     self.latest = Some(stamp);
-                    self.tasks.meet(stamp, self.from_file, Instant::now());
+                    self.worlds.meet(stamp, Instant::now());
                     (self.requested, self.parted) = (false, true);
                     if self.shown.as_ref().is_some_and(|s| s.stamp.world != stamp.world) {
                         // Ein Strich endet mit seiner Welt.
@@ -1576,81 +1197,34 @@ impl Game {
                 Packet::Halted => self.halting = self.halting.saturating_sub(1),
                 Packet::Saved { path, bytes } => {
                     self.journal.say(format!("gespeichert: {}", path.display()));
-                    let year = self.latest.map_or(0.0, |l| l.year);
-                    self.ranked = None;
-                    let filed = self.latest.is_some_and(|here| self.tasks.filed(here));
-                    let saved = self.tasks.end_save(true);
-                    if let Some(here) = self.latest {
-                        self.tasks.secured(here, Instant::now());
-                    }
-                    if let Some(Saving::Backup(slot, worth)) = saved {
-                        let world = World {
-                            island: self.island(),
-                            year,
-                            from_file: self.from_file,
-                            filed,
-                            at: Some(SystemTime::now()),
-                        };
-                        self.tasks.backed_up(slot, worth, world);
-                    }
-                    let aside = matches!(saved, Some(Saving::Game(_))) && crate::saves::settle(&self.saves, true);
-                    self.tasks.set_aside(aside);
-                    self.exchange();
-                    let seen = match saved {
-                        Some(Saving::Backup(..) | Saving::Auto(..)) => continue,
-                        Some(Saving::Game(seen)) => seen,
-                        None => year,
-                    };
-                    // Das Bild hängt der Simulation nach. Ohne ein Wort davon läse sich ihr Jahr wie ein Fehler.
-                    let [year, seen] = [year, seen].map(crate::ui::format::years);
-                    let late = if seen == year { String::new() } else { format!(". Das Bild zeigte noch Jahr {seen}") };
-                    let aside = if aside { ASIDE } else { "" };
-                    self.tell(format!("Gespeichert: Jahr {year}, {} MB{late}{aside}", bytes.div_ceil(1 << 20)), false);
+                    self.worlds.saved(bytes, &self.facts());
                 }
-                // Die Welt läuft weiter; nur ohne jedes Bild ist es das Ende.
-                Packet::Error(what, e) if self.shown.is_some() => {
-                    self.journal.say(format!("Fehler: {e}"));
-                    if what == Failed::Save && self.tasks.backing_up() {
-                        // Der Sprung läuft trotzdem, der Spielstand ist nicht betroffen.
-                        self.tasks.end_save(false);
-                        self.unsaved = self.from_save.is_none().then_some(e);
-                        continue;
-                    }
-                    if what == Failed::Save && self.tasks.autosaving() {
-                        self.tasks.end_save(false);
-                        self.autosave_failed(e);
-                        // Vielleicht wartete ein Tausch darauf, für dessen Welt sich keine eigene Sicherung lohnt.
-                        self.exchange();
-                        continue;
-                    }
-                    let waited = what == Failed::Save && self.tasks.change().is_some();
-                    if let Some(on) = self.tasks.lost(what) {
-                        self.set_running(on);
-                    }
-                    if what == Failed::Save && !self.tasks.saving_game() {
-                        crate::saves::settle(&self.saves, false);
-                    }
-                    let kept = waited && self.tasks.change().is_none();
-                    let e = if kept { format!("{}. Diese Welt bleibt", e.trim_end_matches('.')) } else { e };
-                    let mut over = what == Failed::Thread;
-                    if over {
-                        // Auch kein Schritt mehr.
-                        self.halting = 0;
-                    }
-                    if what == Failed::Full {
-                        // Wie ein gescheiterter Bau: Der nächste wird gleich bestellt.
-                        self.requested = false;
-                        over = self.missed();
-                    }
-                    // Kommt nie wieder ein Stand, bleibt das im Bild stehen.
-                    if over {
+                Packet::Error(what, e) => {
+                    let ends = match what {
+                        Failed::Thread => {
+                            // Auch kein Schritt mehr.
+                            self.halting = 0;
+                            self.worlds.failed(what, String::new(), &self.facts());
+                            true
+                        }
+                        Failed::Full => {
+                            // Wie ein gescheiterter Bau: Der nächste wird gleich bestellt.
+                            self.requested = false;
+                            self.missed() || self.shown.is_none()
+                        }
+                        // Ohne jede Welt geht nichts weiter.
+                        _ => self.latest.is_none(),
+                    };
+                    if ends {
+                        // Kommt nie wieder ein Stand, bleibt das im Bild stehen.
                         self.fail(e);
                     } else {
-                        self.tell(e, true);
+                        self.journal.say(format!("Fehler: {e}"));
+                        self.worlds.failed(what, e, &self.facts());
                     }
                 }
-                Packet::Error(_, e) => self.fail(e),
             }
+            self.carry_out();
         }
         while let Some(built) = self.worker.try_recv() {
             self.building = self.building.saturating_sub(1);
@@ -1671,7 +1245,7 @@ impl Game {
                     let e = format!("{e:#}");
                     if self.missed() || self.shown.is_none() || !self.worker.alive() {
                         self.fail(e);
-                        return;
+                        continue;
                     }
                     // Der gezeigte Stand trägt die Welt weiter, der nächste wird gleich bestellt.
                     self.journal.say(format!("Fehler: {e}"));
@@ -1698,8 +1272,10 @@ impl Game {
             }
             self.source.send(Command::RequestFull);
         }
-        self.rank_backups();
-        self.autosave();
+        let rests = self.last_stroke.is_none_or(|l| l.ended.elapsed() >= AUTOSAVE_PAUSE);
+        let calm = self.shown.is_some() && self.stroke.is_none() && rests;
+        self.worlds.tick(calm, &self.facts());
+        self.carry_out();
     }
 
     /// Nach dem Bild: eine Scheibe des nächsten Stands, und ist er fertig, der Tausch.
@@ -1828,23 +1404,9 @@ impl Game {
             w.show(&mut shown.renderer, self.time, &self.journal);
         }
         self.shown = Some(shown);
-        if other && let Some(arrived) = self.tasks.end_change(self.island()) {
-            let year = crate::ui::format::years(self.shown_year());
-            let back = way_back(arrived.back.map(|way| self.tasks.ends(way)));
-            match arrived.change {
-                Change::Island(seed) => {
-                    (self.seed, self.from_file) = (seed, false);
-                    self.tell_while(About::Before, format!("Neue Insel {seed}{back}"));
-                }
-                Change::Rewind { .. } => {
-                    self.from_file = arrived.from.and_then(|l| l.world).is_none_or(|w| w.from_file);
-                    self.tell_while(About::Halt, format!("Wieder im Jahr {year}, angehalten{back}"));
-                }
-                Change::Load { .. } => {
-                    self.from_file = true;
-                    self.tell_while(About::Halt, format!("Geladen: Jahr {year}, angehalten{back}"));
-                }
-            }
+        if other {
+            self.worlds.arrived(&self.facts());
+            self.carry_out();
         }
         if first {
             self.water_sim = self.shown.as_ref().map_or(0.0, |s| s.renderer.switches.get("water_sim"));
@@ -1864,37 +1426,15 @@ impl Game {
 
     /// Zusammenfassung der Sitzung nach stderr und ins Protokoll.
     pub fn finish(&mut self) {
-        // Das Dock und das Abmelden fragen nicht, und „Beenden“ ohne Speichern heißt nur, dass der Spielstand
-        // bleibt, wie er ist. Was der Spieler zuletzt baute, kommt trotzdem auf die Platte.
         self.end_stroke();
-        let striking = self.striking();
-        if self.tasks.owes_save() {
-            self.store();
-        }
-        // Im Zeitsprung zählt die Sicherung davor. Scheiterte sie, oder fiel danach noch ein Strich, kommt der Stand mitten
-        // daraus auf die Platte.
-        let bare = self.tasks.jump().is_some_and(|jump| self.unsaved.is_some() || jump.struck);
-        if self.latest.is_some_and(|here| self.tasks.unsaved(here) || striking && self.tasks.free() || bare) {
-            self.tasks.close();
-            self.write_autosave();
-        }
+        self.worlds.finish(&self.facts());
+        self.carry_out();
         let failed = self.source.quit();
-        if self.tasks.saving_game() {
-            crate::saves::settle(&self.saves, false);
-        }
         for e in &failed {
             self.journal.say(format!("Fehler: {e}"));
             self.journal.write(&format!("FEHLER {e}"));
         }
-        // Je rund 100 MB. Scheiterte ein Speichern oder fiel die Simulation aus, liegt dort vielleicht die einzige Fassung.
-        let written = failed.is_empty() && self.failed.is_none() && self.folder.is_ok();
-        if written {
-            let order = self.tasks.order();
-            crate::saves::rank(&self.saves, &order);
-            for slot in (0..crate::saves::PLACES).filter(|slot| order.iter().all(|(kept, _)| kept != slot)) {
-                let _ = std::fs::remove_file(crate::saves::back(&self.saves, slot));
-            }
-        }
+        self.worlds.ended(failed.is_empty() && self.failed.is_none());
         let report = renderer::memory::report(&self.gpu.device);
         self.journal.write(&report);
         self.log.summary();
@@ -1914,7 +1454,6 @@ impl Game {
         self.journal.say(format!("Fehler: {e}"));
         self.journal.write(&format!("FEHLER {e}"));
         self.failed.get_or_insert(e);
-        self.tasks.end_change(self.island());
     }
 }
 
@@ -1948,7 +1487,12 @@ fn attach_cut(scene: &mut scene::Scene, cut: &[f32]) {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+    #[cfg(feature = "bridge")]
+    use std::time::SystemTime;
+
     use super::*;
+    use crate::saves::tests::{Dir, world};
 
     /// Ein mit G gewählter Wind bleibt, wenn L das Licht wechselt. Ohne Wahl weht der Wind der Stimmung.
     #[test]
@@ -2141,6 +1685,134 @@ mod tests {
         }
     }
 
+    /// Ein Spiel, das seine Welt schon zeigt, und sein eigener Ordner. Die Simulation spielt der Test.
+    struct Stage {
+        game: Game,
+        packets: std::sync::mpsc::Sender<Packet>,
+        sent: Arc<std::sync::Mutex<Vec<Command>>>,
+        stamp: Stamp,
+        heights: Arc<[f32]>,
+        name: &'static str,
+        dir: Dir,
+        log: PathBuf,
+    }
+
+    impl Drop for Stage {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.log);
+        }
+    }
+
+    impl Stage {
+        fn new(name: &'static str) -> Stage {
+            Stage::with(name, Dir::new(), None, false)
+        }
+
+        fn with(name: &'static str, dir: Dir, file: Option<&Path>, scripted: bool) -> Stage {
+            let mut stage = Stage::loading(name, dir, file, scripted);
+            show(&mut stage.game);
+            stage
+        }
+
+        /// Dasselbe noch im Ladebild. Das erste volle Paket ist unterwegs.
+        fn loading(name: &'static str, dir: Dir, file: Option<&Path>, scripted: bool) -> Stage {
+            let (packets, from) = std::sync::mpsc::channel();
+            let sent = Arc::new(std::sync::Mutex::new(Vec::new()));
+            let (mut game, log) = showing(Box::new(Noted(Fed(from), sent.clone())), name);
+            game.worlds = Worlds::new(Folder::closed(dir.file()));
+            game.begin_with(1337, file, scripted);
+            let (scene, stamp) = (island(name), Stamp { world: 1, state: 0, year: 0.0 });
+            let heights = scene.buffer("heights").unwrap().f32s().unwrap().into();
+            packets.send(Packet::Full { stamp, trigger: Trigger::Settled, scene }).unwrap();
+            Stage { game, packets, sent, stamp, heights, name, dir, log }
+        }
+
+        /// Befehle seit dem letzten Mal, ohne Tempo und bestellte Weltstände.
+        fn took(&self) -> Vec<Command> {
+            let all = std::mem::take(&mut *self.sent.lock().unwrap());
+            all.into_iter().filter(|c| !matches!(c, Command::Rate(_) | Command::RequestFull)).collect()
+        }
+
+        fn reply(&mut self, packet: Packet) {
+            self.packets.send(packet).unwrap();
+            self.game.receive();
+        }
+
+        /// Der nächste Stand, `years` später.
+        fn fast(&mut self, trigger: Trigger, years: f64) {
+            self.stamp = Stamp { state: self.stamp.state + 1, year: self.stamp.year + years, ..self.stamp };
+            let (stamp, heights) = (self.stamp, self.heights.clone());
+            self.reply(Packet::Fast { stamp, trigger, heights, filled: None, fields: Vec::new() });
+        }
+
+        /// Schreibt die Welt in diese Datei, neu und dann umbenannt wie die Simulation, und meldet es.
+        fn saved(&mut self, path: &Path) {
+            let new = self.dir.0.join("neu");
+            let number = 100 * self.stamp.world + self.stamp.state as u32;
+            std::fs::write(&new, world(number, self.game.island() as u32, self.stamp.year)).unwrap();
+            std::fs::rename(new, path).unwrap();
+            self.reply(Packet::Saved { path: path.into(), bytes: 5 << 20 });
+        }
+
+        fn fails(&mut self, what: Failed) {
+            self.reply(Packet::Error(what, "Platte voll".into()));
+        }
+
+        /// Eine andere Welt kommt an, und das Bild zeigt sie.
+        fn arrives(&mut self, seed: i64, year: f64) {
+            let mut scene = island(self.name);
+            (scene.manifest.world.year, scene.manifest.world.seed) = (year, seed);
+            self.stamp = Stamp { world: self.stamp.world + 1, state: self.stamp.state + 1, year };
+            self.reply(Packet::Full { stamp: self.stamp, trigger: Trigger::Settled, scene });
+            let end = Instant::now() + Duration::from_secs(60);
+            while !self.game.worlds.free() {
+                assert!(Instant::now() < end, "die andere Welt kommt nicht");
+                self.game.receive();
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+
+        /// Ein Klick aufs Land, den die Simulation gleich beantwortet. Nur seine Zeit ist noch nicht verstrichen.
+        fn shape(&mut self) {
+            self.game.cursor = Some(Vec2::new(32.0, 18.0));
+            self.game.begin_stroke();
+            self.game.end_stroke();
+            assert!(matches!(self.took()[..], [Command::StrokeBegin, Command::Dab(_), Command::StrokeEnd]));
+            self.fast(Trigger::Settled, 0.0);
+        }
+
+        /// Dasselbe mitten in einem Zeitsprung: Dort antwortet sie erst danach.
+        fn shape_in_jump(&mut self) {
+            self.game.cursor = Some(Vec2::new(32.0, 18.0));
+            self.game.begin_stroke();
+            self.game.end_stroke();
+        }
+
+        fn place(&self, slot: usize) -> PathBuf {
+            crate::saves::back(&self.dir.file(), slot)
+        }
+
+        fn says(&self) -> String {
+            self.game.hud().notice.map_or(String::new(), |n| n.text)
+        }
+
+        fn ways(&self) -> Vec<String> {
+            self.game.hud().rewind.into_iter().map(|entry| entry.name).collect()
+        }
+    }
+
+    /// Ein Ordner mit geformten Welten auf so vielen Plätzen. Platz 0 hält die jüngste.
+    fn built(places: usize) -> Dir {
+        let dir = Dir::new();
+        std::fs::create_dir_all(&dir.0).unwrap();
+        for slot in 0..places {
+            std::fs::write(crate::saves::back(&dir.file(), slot), world(slot as u32, 100, slot as f64)).unwrap();
+        }
+        let order: Vec<_> = (0..places).map(|slot| (slot, true)).collect();
+        Folder::closed(dir.file()).rank(&order, &[true; crate::saves::PLACES]);
+        dir
+    }
+
     /// Sonst rechnete der Worker neben dem nächsten Test weiter, auf einem zweiten Gerät.
     #[test]
     fn a_test_leaves_no_worker_on_the_gpu() {
@@ -2182,88 +1854,57 @@ mod tests {
 
     /// Pause, sofort F5, sofort F9, vor dem allerersten Spielstand: Zeitkarte, Meldung und geladene Welt
     /// nennen dasselbe Jahr, und geladen wird erst, was geschrieben ist. Scheitert das Speichern, bleibt
-    /// die Welt, auch wenn ein älterer Spielstand daliegt.
+    /// die Welt.
     #[test]
     fn a_pause_saves_and_loads_one_moment() {
         let Some(_turn) = crate::gpu_turn() else { return };
-        let scene = island("moment");
-        let heights: Arc<[f32]> = scene.buffer("heights").unwrap().f32s().unwrap().into();
-        let mut later = island("moment-geladen");
-        later.manifest.world.year = 340.0;
-        let (mut game, _, log) = playing(scene, "moment");
-        let (packets, from) = std::sync::mpsc::channel();
-        let sent = Arc::new(std::sync::Mutex::new(Vec::new()));
-        game.source = Box::new(Noted(Fed(from), sent.clone()));
-        let folder = std::env::temp_dir().join(format!("riversim-moment-{}", std::process::id()));
-        game.saves = folder.join("welt.rsworld");
-        game.folder = crate::saves::claim(&game.saves);
-        let notice = |game: &Game| game.hud().notice.map_or(String::new(), |n| n.text);
-        let loads = || sent.lock().unwrap().iter().filter(|c| matches!(c, Command::Load(_))).count();
-
-        let goal = |game: &Game| (game.hud().settling, game.hud().until);
-        let fast = |state: u64, year: f64| Packet::Fast {
-            stamp: Stamp { world: 1, state, year },
-            trigger: Trigger::Timelapse,
-            heights: heights.clone(),
-            filled: None,
-            fields: Vec::new(),
-        };
+        let mut s = Stage::new("moment");
+        let file = s.dir.file();
+        let goal = |s: &Stage| (s.game.hud().settling, s.game.hud().until);
 
         // Im Lauf gedrückt, und das Speichern scheitert.
-        game.set_running(true);
-        packets.send(fast(1, 325.0)).unwrap();
-        game.receive();
-        assert_eq!(goal(&game), (false, None), "im Zeitraffer");
-        game.act(Action::Save);
-        game.act(Action::Load);
-        assert!(game.hud().change.is_some() && loads() == 0, "lädt vor dem Speichern: {}", notice(&game));
-        packets.send(Packet::Halted).unwrap();
-        packets.send(Packet::Error(Failed::Save, "Platte voll.".into())).unwrap();
-        game.receive();
-        assert_eq!((loads(), game.hud().change, game.running), (0, None, true), "die Welt bleibt und läuft weiter");
-        assert_eq!(notice(&game), "Platte voll. Diese Welt bleibt");
-        // Die Sicherung passte noch, geladen wird trotzdem nicht.
-        packets.send(Packet::Saved { path: crate::saves::back(&game.saves, 0), bytes: 1 }).unwrap();
-        game.receive();
-        assert_eq!((loads(), game.hud().rewind), (0, vec![]));
+        s.game.set_running(true);
+        s.fast(Trigger::Timelapse, 325.0);
+        assert_eq!(goal(&s), (false, None), "im Zeitraffer");
+        s.game.act(Action::Save);
+        s.game.act(Action::Load);
+        assert_eq!(
+            (s.took(), s.game.hud().change.is_some()),
+            (vec![Command::Save(file.clone())], true),
+            "{}",
+            s.says()
+        );
+        s.fails(Failed::Save);
+        assert_eq!(
+            (s.took(), s.game.hud().change, s.game.running),
+            (vec![], None, true),
+            "die Welt bleibt und läuft weiter"
+        );
+        assert_eq!(s.says(), "Platte voll. Diese Welt bleibt");
 
         // Pause, F5 und F9, während ein letzter Schritt noch rechnet: Bis zum bestätigten Halt steht kein
         // Jahr da, danach das gesicherte.
-        game.act(Action::Run(false));
-        assert_eq!((game.hud().year, goal(&game)), (0.0, (true, None)), "das Jahr steht noch nicht fest");
-        game.act(Action::Save);
-        game.act(Action::Load);
-        let backup = crate::saves::back(&game.saves, 0);
-        packets.send(fast(2, 340.0)).unwrap();
-        game.receive();
-        assert_eq!(goal(&game), (true, None), "der Halt ist noch nicht bestätigt");
+        s.game.act(Action::Run(false));
+        assert_eq!((s.game.hud().year, goal(&s)), (0.0, (true, None)), "das Jahr steht noch nicht fest");
+        s.game.act(Action::Save);
+        s.game.act(Action::Load);
+        s.fast(Trigger::Timelapse, 15.0);
+        assert_eq!(goal(&s), (true, None), "der Halt ist noch nicht bestätigt");
         // Bis zur Antwort rollt das Bild weiter. Die Meldung nennt das Jahr, das beim Druck zu sehen war.
-        game.shown.as_mut().unwrap().clock.step(1.0, false, 60.0);
-        assert!(game.hud().year > 1.0);
-        packets.send(Packet::Halted).unwrap();
-        game.receive();
-        assert_eq!((goal(&game), loads()), ((true, Some(340.0)), 0));
-        packets.send(Packet::Saved { path: game.saves.clone(), bytes: 5 << 20 }).unwrap();
-        game.receive();
-        assert_eq!(loads(), 0, "lädt vor der Sicherung");
-        assert_eq!(notice(&game), "Gespeichert: Jahr 340, 5 MB. Das Bild zeigte noch Jahr 0");
-        packets.send(Packet::Saved { path: backup, bytes: 5 << 20 }).unwrap();
-        game.receive();
-        assert_eq!(loads(), 1);
-
-        let stamp = Stamp { world: 2, state: 3, year: 340.0 };
-        packets.send(Packet::Full { stamp, trigger: Trigger::Settled, scene: later }).unwrap();
-        let end = Instant::now() + Duration::from_secs(60);
-        while game.hud().change.is_some() {
-            assert!(Instant::now() < end, "die geladene Welt kommt nicht");
-            game.receive();
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert_eq!((game.hud().year, goal(&game), game.running), (340.0, (false, None), false));
-        let says =
-            "Geladen: Jahr 340, angehalten. Im Menü Zeitsprung geht es zurück, bis zum nächsten Sprung oder Wechsel";
-        assert_eq!(notice(&game), says);
-        let _ = (std::fs::remove_file(log), std::fs::remove_dir_all(folder));
+        s.game.shown.as_mut().unwrap().clock.step(1.0, false, 60.0);
+        assert!(s.game.hud().year > 1.0);
+        s.reply(Packet::Halted);
+        assert_eq!(
+            (goal(&s), s.took()),
+            ((true, Some(340.0)), vec![Command::Save(file.clone())]),
+            "lädt vor dem Speichern"
+        );
+        s.saved(&file);
+        assert_eq!(s.took(), [Command::Load(file)]);
+        assert_eq!(s.says(), "Gespeichert: Jahr 340, 5 MB. Das Bild zeigte noch Jahr 0");
+        s.arrives(0, 340.0);
+        assert_eq!((s.game.hud().year, goal(&s), s.game.running), (340.0, (false, None), false));
+        assert_eq!(s.says(), "Geladen: Jahr 340, angehalten");
     }
 
     /// Wer eingreift, sieht auch bei ruhender Maus, was der nächste Klick träfe. Wer zuschaut, hat
@@ -2396,102 +2037,64 @@ mod tests {
     #[test]
     fn nothing_is_shaped_while_leaving() {
         let Some(_turn) = crate::gpu_turn() else { return };
-        let (mut game, _, log) = playing(island("beenden"), "beenden");
-        let (packets, from) = std::sync::mpsc::channel();
-        let sent = Arc::new(std::sync::Mutex::new(Vec::new()));
-        game.source = Box::new(Noted(Fed(from), sent.clone()));
-        let folder = std::env::temp_dir().join(format!("riversim-beenden-{}", std::process::id()));
-        game.saves = folder.join("welt.rsworld");
-        game.folder = crate::saves::claim(&game.saves);
-        game.cursor = Some(Vec2::new(32.0, 18.0));
-        game.act(Action::Jump(1000.0));
+        let mut s = Stage::new("beenden");
+        s.game.cursor = Some(Vec2::new(32.0, 18.0));
+        s.game.act(Action::Jump(1000.0));
         // Die Sicherung vor dem Sprung ist geschrieben, bevor er rechnet.
-        packets.send(Packet::Saved { path: crate::saves::back(&game.saves, 0), bytes: 1 }).unwrap();
-        game.receive();
-        game.begin_stroke();
-        assert!(game.stroking() && game.aiming(), "neben dem Zeitsprung lässt sich malen");
+        s.saved(&s.place(0));
+        s.game.begin_stroke();
+        assert!(s.game.stroking() && s.game.aiming(), "neben dem Zeitsprung lässt sich malen");
+        s.took();
 
-        game.act(Action::Leave);
-        assert!(!game.stroking(), "der laufende Strich geht weiter");
-        let press = |game: &mut Game, when: &str| {
-            game.begin_stroke();
-            assert!(!game.stroking() && !game.aiming(), "{when}: das Gelände nimmt noch etwas an");
+        s.game.act(Action::Leave(true));
+        assert!(!s.game.stroking(), "der laufende Strich geht weiter");
+        let press = |s: &mut Stage, when: &str| {
+            s.game.begin_stroke();
+            assert!(!s.game.stroking() && !s.game.aiming(), "{when}: das Gelände nimmt noch etwas an");
+            assert!(!s.game.leave());
         };
-        press(&mut game, "im letzten Stück des Sprungs");
-        assert!(!game.leave());
-        packets.send(Packet::Error(Failed::Jump, "Sprung zu Ende".into())).unwrap();
-        game.receive();
-        press(&mut game, "vor dem Speichern");
-        assert!(!game.leave());
-        press(&mut game, "beim Speichern");
-        packets.send(Packet::Error(Failed::Save, "Platte voll".into())).unwrap();
-        game.receive();
-        assert!(!game.leave());
+        press(&mut s, "im letzten Stück des Sprungs");
+        s.fails(Failed::Jump);
+        press(&mut s, "vor dem Speichern");
+        press(&mut s, "beim Speichern");
+        assert_eq!(s.took(), [Command::StrokeEnd, Command::CancelJump, Command::Save(s.dir.file())]);
+        s.fails(Failed::Save);
+        assert!(!s.game.leave());
 
         // Die Taste ist seit dem letzten Druck unten. Auch das nächste Bild macht daraus keinen Strich.
-        let view = renderer::Offscreen::new(&game.gpu.device, [64, 36]);
-        game.frame(Instant::now(), Duration::ZERO, &view.view, &|_, _| false);
-        assert!(!game.stroking() && game.aiming(), "bleibt gesperrt oder holt den Druck nach");
-        let mut after: Vec<Command> = sent.lock().unwrap().clone();
-        after.drain(..after.iter().position(|c| *c == Command::StrokeEnd).expect("der Strich endet nicht"));
-        after.retain(|c| !matches!(c, Command::Rate(_) | Command::RequestFull));
-        assert_eq!(after, [Command::StrokeEnd, Command::CancelJump, Command::Save(game.saves.clone())]);
-        game.begin_stroke();
-        assert!(game.stroking(), "der nächste Druck wirkt nicht");
-        let _ = (std::fs::remove_file(log), std::fs::remove_dir_all(folder));
+        let view = renderer::Offscreen::new(&s.game.gpu.device, [64, 36]);
+        s.game.frame(Instant::now(), Duration::ZERO, &view.view, &|_, _| false);
+        assert!(!s.game.stroking() && s.game.aiming(), "bleibt gesperrt oder holt den Druck nach");
+        assert_eq!(s.took(), []);
+        s.game.begin_stroke();
+        assert!(s.game.stroking(), "der nächste Druck wirkt nicht");
     }
 
-    /// Endet das Programm von außen, während „Speichern und beenden“ noch auf den Sprung wartet, geht sein
-    /// Speichern trotzdem hinaus. Wer danach doch ohne Speichern beendet, behält den alten Spielstand.
+    /// „Speichern und beenden“ und „Beenden“ gehen erst, wenn die Datei steht. Endet das Programm von außen, während sie noch
+    /// auf den Sprung warten, geht ihr Speichern trotzdem hinaus, und zurück bleiben nur Welten, die zählen.
     #[test]
     fn an_end_from_outside_still_saves() {
         let Some(_turn) = crate::gpu_turn() else { return };
-        for forgone in [false, true] {
-            let (mut game, _, log) = playing(island("abmelden"), "abmelden");
-            let sent = Arc::new(std::sync::Mutex::new(Vec::new()));
-            game.source = Box::new(Noted(Fed(std::sync::mpsc::channel().1), sent.clone()));
-            let folder = std::env::temp_dir().join(format!("riversim-abmelden-{}", std::process::id()));
-            game.saves = folder.join("welt.rsworld");
-            game.act(Action::Jump(1000.0));
-            game.act(Action::Leave);
-            assert!(!game.leave());
-            if forgone {
-                game.forgo_save();
-            }
-            game.finish();
-            let own = Command::Save(game.saves.clone());
-            let saves = sent.lock().unwrap().iter().filter(|c| **c == own).count();
-            assert_eq!(saves, usize::from(!forgone), "verzichtet: {forgone}");
-            let _ = (std::fs::remove_file(log), std::fs::remove_dir_all(folder));
-        }
-    }
+        let mut s = Stage::new("beenden-gleich");
+        s.shape();
+        s.game.act(Action::Leave(false));
+        assert!(!s.game.leave() && s.took() == [Command::Save(s.place(0))], "geht ohne Sicherung");
+        s.saved(&s.place(0));
+        assert!(s.game.leave());
 
-    /// Die Sicherung vor dem Zeitsprung scheiterte, oder danach fiel noch ein Strich, und mitten im Sprung schließt das
-    /// Fenster: Dann steht die Welt so in keiner Datei, und das Beenden schreibt sie. Sonst genügt die Sicherung.
-    #[test]
-    fn quitting_in_a_jump_writes_what_the_backup_missed() {
-        let Some(_turn) = crate::gpu_turn() else { return };
-        for (fails, strikes) in [(false, false), (true, false), (false, true)] {
-            let (mut game, _, log) = playing(island("mitten"), "mitten");
-            let (packets, from) = std::sync::mpsc::channel();
-            let sent = Arc::new(std::sync::Mutex::new(Vec::new()));
-            game.source = Box::new(Noted(Fed(from), sent.clone()));
-            let folder = std::env::temp_dir().join(format!("riversim-mitten-{}", std::process::id()));
-            game.saves = folder.join("welt.rsworld");
-            game.folder = crate::saves::claim(&game.saves);
-            let file = crate::saves::back(&game.saves, 0);
-            game.act(Action::Jump(1000.0));
-            let done = Packet::Saved { path: file.clone(), bytes: 1 };
-            packets.send(if fails { Packet::Error(Failed::Save, "Platte voll".into()) } else { done }).unwrap();
-            game.receive();
-            sent.lock().unwrap().clear();
-            if strikes {
-                game.tasks.touch();
-            }
-            game.finish();
-            let saved = sent.lock().unwrap().contains(&Command::Save(file));
-            assert_eq!(saved, fails || strikes);
-            let _ = (std::fs::remove_file(log), std::fs::remove_dir_all(folder));
+        for save in [true, false] {
+            let mut s = Stage::new("abmelden");
+            s.game.act(Action::Jump(1000.0));
+            s.saved(&s.place(0));
+            s.shape_in_jump();
+            s.took();
+            s.game.act(Action::Leave(save));
+            assert!(!s.game.leave());
+            assert_eq!(s.took(), [Command::CancelJump]);
+            s.game.finish();
+            // Sonst dorthin, wo ihre Fassung vor dem Sprung liegt.
+            let to = if save { s.dir.file() } else { s.place(0) };
+            assert_eq!(s.took(), [Command::Save(to)], "mit Speichern: {save}");
         }
     }
 
@@ -2500,455 +2103,104 @@ mod tests {
     #[test]
     fn no_message_outlives_what_it_says() {
         let Some(_turn) = crate::gpu_turn() else { return };
-        let (mut game, _, log) = playing(island("meldung"), "meldung");
-        let says = |game: &Game| game.hud().notice.map_or(String::new(), |n| n.text);
-        game.set_running(false);
-        game.tell_while(About::Halt, "Geladen, angehalten");
-        assert!(!says(&game).is_empty());
-        game.act(Action::Run(true));
-        assert_eq!(says(&game), "");
-        game.tell_while(About::Before, "Zeitsprung zu Ende");
-        assert!(!says(&game).is_empty());
-        let folder = std::env::temp_dir().join(format!("riversim-meldung-{}", std::process::id()));
-        game.saves = folder.join("welt.rsworld");
-        game.act(Action::Jump(100.0));
-        assert_eq!(says(&game), "");
-        let _ = (std::fs::remove_file(log), std::fs::remove_dir_all(folder));
+        let mut s = Stage::new("meldung");
+        s.game.set_running(false);
+        s.game.note("Geladen, angehalten".into(), false, About::Halt);
+        assert!(!s.says().is_empty());
+        s.game.act(Action::Run(true));
+        assert_eq!(s.says(), "");
+        s.game.note("Zeitsprung zu Ende".into(), false, About::Before);
+        assert!(!s.says().is_empty());
+        s.game.act(Action::Jump(100.0));
+        assert_eq!(s.says(), "");
     }
 
-    /// Vor jedem Weg aus der Welt sichert das Spiel sie ohne ein Wort, und „Zurück“ führt hin und wieder her. Der
-    /// Spielstand bleibt unberührt. Ohne Sicherung läuft ein Sprung trotzdem, und das Spiel sagt es; ein Tausch
-    /// unterbleibt. Fehlt die Datei beim Laden, bleibt die Welt ebenso.
+    /// Sprung, zurück, neue Insel, F5 und F9: Jeder Befehl trifft die richtige Datei, und Menü, Jahr, Saat und Meldung sagen,
+    /// wo der Spieler ist. Die Regeln dahinter prüft `worlds/tests.rs`.
     #[test]
     fn a_jump_can_be_taken_back() {
         let Some(_turn) = crate::gpu_turn() else { return };
-        let scene = island("zurueck");
-        let heights: Arc<[f32]> = scene.buffer("heights").unwrap().f32s().unwrap().into();
-        let (mut game, _, log) = playing(scene, "zurueck");
-        let (packets, from) = std::sync::mpsc::channel();
-        let sent = Arc::new(std::sync::Mutex::new(Vec::new()));
-        game.source = Box::new(Noted(Fed(from), sent.clone()));
-        let folder = std::env::temp_dir().join(format!("riversim-zurueck-{}", std::process::id()));
-        game.saves = folder.join("welt.rsworld");
-        game.folder = crate::saves::claim(&game.saves);
-        crate::saves::prepare(&game.saves).unwrap();
-        std::fs::write(&game.saves, "Spielstand").unwrap();
-        let [a, b] = [0, 1].map(|slot| crate::saves::back(&game.saves, slot));
-        let notice = |game: &Game| game.hud().notice.map_or(String::new(), |n| n.text);
-        let end = |state: u64, year: f64| Packet::Fast {
-            stamp: Stamp { world: 1, state, year },
-            trigger: Trigger::JumpEnd,
-            heights: heights.clone(),
-            filled: None,
-            fields: Vec::new(),
-        };
-        let took = || -> Vec<Command> {
-            let all = std::mem::take(&mut *sent.lock().unwrap());
-            all.into_iter().filter(|c| !matches!(c, Command::Rate(_) | Command::RequestFull)).collect()
-        };
-        let reply = |game: &mut Game, packet: Packet| {
-            packets.send(packet).unwrap();
-            game.receive();
-        };
-        let saved = |file: &PathBuf| Packet::Saved { path: file.clone(), bytes: 9 };
-        let ways = |game: &Game| game.hud().rewind.into_iter().map(|entry| entry.name).collect::<Vec<_>>();
-        let full = || Packet::Error(Failed::Save, "Platte voll".into());
+        let mut s = Stage::new("zurueck");
+        let [a, b, c] = [0, 1, 2].map(|slot| s.place(slot));
+        let is = |s: &Stage| (s.game.hud().year, s.game.hud().seed, s.game.running);
+        s.shape();
+        s.game.set_running(true);
+        s.game.act(Action::Jump(1000.0));
+        s.game.act(Action::Jump(1000.0));
+        assert_eq!((s.took(), s.says()), (vec![Command::Save(a.clone())], "Der Zeitsprung läuft noch".into()));
+        s.saved(&a);
+        assert_eq!((s.took(), s.ways()), (vec![Command::Jump(1000.0)], vec![]), "noch ist er nicht gesprungen");
+        s.fast(Trigger::JumpEnd, 1000.0);
+        let ends = "Im Menü Zeitsprung geht es zurück, bis zum nächsten Sprung oder Wechsel";
+        assert_eq!(
+            (s.says(), s.ways()),
+            (format!("Zeitsprung zu Ende: Jahr 1.000. {ends}"), vec!["Zurück ins Jahr 0".into()])
+        );
 
-        game.act(Action::Rewind(Way::Last));
-        assert_eq!((notice(&game).as_str(), took()), ("Es gibt noch keine Welt, in die es zurückgeht", vec![]));
-        // Auch wenn der Weg erst danach verschwindet, lädt es nicht den aufgehobenen Spielstand.
-        game.tasks.begin_change(Change::Rewind { way: Way::Last, running: false });
-        game.exchange();
-        let says = "Zu dieser Welt führt kein Weg mehr. Die im Bild bleibt";
-        assert_eq!((notice(&game).as_str(), took(), game.hud().change), (says, vec![], None));
-        game.act(Action::Jump(1000.0));
-        assert_eq!(took(), [Command::Save(a.clone()), Command::Jump(1000.0)]);
-        reply(&mut game, full());
-        reply(&mut game, end(1, 1000.0));
-        let says = "Zeitsprung zu Ende: Jahr 1.000. Davor geht es nicht zurück: Platte voll";
-        assert_eq!((notice(&game).as_str(), ways(&game)), (says, vec![]));
+        let back = |s: &Stage| Action::Rewind(s.game.hud().rewind[0].way);
+        s.game.act(back(&s));
+        assert_eq!((s.took(), s.game.running), (vec![Command::Save(b.clone())], false), "die Zeit läuft weiter");
+        assert_eq!(s.game.hud().change, Some("Die andere Welt lädt"));
+        s.saved(&b);
+        assert_eq!(s.took(), [Command::Load(a.clone())]);
+        s.arrives(0, 0.0);
+        assert_eq!(
+            (s.says(), s.ways()),
+            (format!("Wieder im Jahr 0, angehalten. {ends}"), vec!["Vor ins Jahr 1.000".into()])
+        );
+        assert_eq!(is(&s), (0.0, Some(0), false));
 
-        game.act(Action::Jump(100.0));
-        reply(&mut game, saved(&a));
-        let back = vec!["Zurück ins Jahr 1.000".to_string()];
-        assert_eq!((notice(&game).as_str(), ways(&game)), ("", vec![]), "still, und noch ist er nicht gesprungen");
-        reply(&mut game, end(2, 1100.0));
-        let says =
-            "Zeitsprung zu Ende: Jahr 1.100. Im Menü Zeitsprung geht es zurück, bis zum nächsten Sprung oder Wechsel";
-        assert_eq!((notice(&game).as_str(), ways(&game)), (says, back.clone()));
-        took();
+        let new = sim::next_seed(1337);
+        s.shape();
+        s.game.act(Action::NewIsland);
+        assert_eq!((s.took(), s.game.hud().change), (vec![Command::Save(a.clone())], Some("Neue Insel entsteht")));
+        s.saved(&a);
+        assert_eq!(s.took(), [Command::Generate { seed: new }]);
+        s.arrives(new.into(), 0.0);
+        assert_eq!((is(&s), s.ways()), ((0.0, Some(new), false), vec!["Insel 0, Jahr 0".into()]));
 
-        // Ohne Sicherung kein Tausch, gleich welcher. Der zweite Druck verfällt.
-        for action in [Action::Rewind(Way::Last), Action::Load, Action::NewIsland] {
-            game.act(action);
-            game.act(action);
-            assert_eq!((took(), game.hud().change.is_some()), (vec![Command::Save(b.clone())], true), "{action:?}");
-            reply(&mut game, full());
-            assert_eq!((took(), game.hud().change, ways(&game)), (vec![], None, back.clone()), "{action:?}");
-            assert_eq!(notice(&game), "Platte voll. Diese Welt bleibt");
-        }
-        // Die Datei ist beschädigt oder fort.
-        game.act(Action::Rewind(Way::Last));
-        reply(&mut game, saved(&b));
-        assert_eq!(took(), [Command::Save(b.clone()), Command::Load(a.clone())]);
-        reply(&mut game, Packet::Error(Failed::World, "Prüfsumme stimmt nicht".into()));
-        assert_eq!((game.hud().change, ways(&game)), (None, back));
+        s.game.act(Action::Save);
+        s.saved(&s.dir.file());
+        assert_eq!(s.took(), [Command::Save(s.dir.file())]);
+        s.shape();
+        s.game.act(Action::Load);
+        assert_eq!((s.took(), s.game.hud().change), (vec![Command::Save(b.clone())], Some("Spielstand lädt")));
+        s.saved(&b);
+        assert_eq!(s.took(), [Command::Load(s.dir.file())]);
+        s.arrives(new.into(), 0.0);
+        assert_eq!(is(&s), (0.0, None, false), "der Spielstand heißt nicht nach seiner Saat");
 
-        // Hin, wieder her, und von einer neuen Insel zurück: Immer in die Datei, die gerade nicht gebraucht wird.
-        let (home, new) = (game.island(), sim::next_seed(0));
-        let steps = [
-            (Action::Rewind(Way::Last), 1000.0, home, "Wieder im Jahr 1.000, angehalten", "Vor ins Jahr 1.100".into()),
-            (
-                Action::Rewind(Way::Last),
-                1100.0,
-                home,
-                "Wieder im Jahr 1.100, angehalten",
-                "Zurück ins Jahr 1.000".into(),
-            ),
-            (
-                Action::NewIsland,
-                0.0,
-                new.into(),
-                "Im Menü Zeitsprung geht es zurück",
-                format!("Insel {home}, Jahr 1.100"),
-            ),
-            (
-                Action::Rewind(Way::Other),
-                1100.0,
-                home,
-                "Wieder im Jahr 1.100, angehalten",
-                format!("Insel {new}, Jahr 0"),
-            ),
-        ];
-        for (k, (action, year, seed, says, back)) in steps.into_iter().enumerate() {
-            let (to, other) = if k % 2 == 0 { (&b, &a) } else { (&a, &b) };
-            if action == Action::NewIsland {
-                // Nur eine geformte Insel bekommt den Weg, der bleibt.
-                game.tasks.touch();
-            }
-            game.act(action);
-            assert_eq!(took(), [Command::Save(to.clone())], "{k}");
-            reply(&mut game, saved(to));
-            let next = match action {
-                Action::NewIsland => Command::Generate { seed: new },
-                _ => Command::Load(other.clone()),
-            };
-            assert_eq!(took(), [next], "{k}");
-            let mut scene = island("sprung-danach");
-            (scene.manifest.world.year, scene.manifest.world.seed) = (year, seed);
-            let stamp = Stamp { world: 2 + k as u32, state: 3 + k as u64, year };
-            reply(&mut game, Packet::Full { stamp, trigger: Trigger::Settled, scene });
-            let until = Instant::now() + Duration::from_secs(60);
-            while game.hud().change.is_some() {
-                assert!(Instant::now() < until, "die andere Welt kommt nicht");
-                game.receive();
-                std::thread::sleep(Duration::from_millis(5));
-            }
-            assert!(notice(&game).contains(says), "{k}: {}", notice(&game));
-            let hud = game.hud();
-            assert_eq!((hud.year, hud.seed, ways(&game)), (year, u32::try_from(seed).ok(), vec![back]), "{k}");
-            assert!(!game.running, "{k}");
-        }
-        assert_eq!(std::fs::read(&game.saves).unwrap(), b"Spielstand", "der Spielstand ist angefasst");
-
-        // Am Ende bleibt die Welt im Bild, auch mitten im Tausch. Die neue Insel, auf der nichts geschah, braucht niemand.
-        let lie = || [&a, &b].iter().for_each(|file| std::fs::write(file, "Welt").unwrap());
-        lie();
-        game.finish();
-        assert!(!a.is_file() && b.is_file(), "es liegt die falsche");
-        lie();
-        game.act(Action::Rewind(Way::Last));
-        game.finish();
-        assert!(!a.is_file() && b.is_file(), "beim Beenden mitten im Tausch ging eine Welt verloren");
-        // Die nächste Sitzung bietet beide an und überschreibt keine.
-        lie();
-        took();
-        let later = std::time::SystemTime::now() + Duration::from_secs(60);
-        std::fs::File::options().append(true).open(&b).unwrap().set_modified(later).unwrap();
-        (game.tasks, game.folder) = (Tasks::default(), Err(String::new()));
-        game.begin_with(0, None, false);
-        assert_eq!(ways(&game), ["Zur Sicherung vom letzten Mal", "Zur Sicherung davor"]);
-        game.tasks.touch();
-        game.act(Action::Rewind(Way::Other));
-        let c = crate::saves::back(&game.saves, 2);
-        assert_eq!(took(), [Command::Save(c.clone())]);
-        reply(&mut game, saved(&c));
-        assert_eq!(took(), [Command::Load(b.clone())]);
-        let _ = (std::fs::remove_file(log), std::fs::remove_dir_all(folder));
+        // Auf dem Weg zurück ist die Datei nicht zu lesen: Die Welt bleibt, und der Weg auch.
+        let ways = s.ways();
+        s.game.act(back(&s));
+        s.took();
+        s.fails(Failed::World);
+        assert_eq!((s.says(), s.ways(), s.game.hud().change), ("Platte voll. Diese Welt bleibt".into(), ways, None));
+        s.game.finish();
+        assert!(a.is_file() && !c.is_file());
     }
 
-    /// Auf allen Plätzen liegen geformte Inseln: Vor jedem Weg, der einen braucht, fragt das Spiel, welche weicht. Abbrechen
-    /// ändert nichts, und scheitert das Schreiben, liegt jede noch da. Auch die im Bild sichert es erst nach einer Antwort.
-    /// Springt es ohne Sicherung, sagt es das nur, wenn damit etwas verloren ist.
+    /// Auf allen Plätzen liegt eine geformte Insel: Die Frage steht im Bild, vorher schreibt und wechselt nichts. Die Antwort
+    /// nimmt den Platz, den der Spieler hergab, und bis das Neue dort liegt, bleibt die alte.
     #[test]
     fn full_places_ask_which_world_goes() {
         let Some(_turn) = crate::gpu_turn() else { return };
-        let scene = island("voll");
-        let heights: Arc<[f32]> = scene.buffer("heights").unwrap().f32s().unwrap().into();
-        let (mut game, _, log) = playing(scene, "voll");
-        let (packets, from) = std::sync::mpsc::channel();
-        let sent = Arc::new(std::sync::Mutex::new(Vec::new()));
-        game.source = Box::new(Noted(Fed(from), sent.clone()));
-        let folder = std::env::temp_dir().join(format!("riversim-voll-{}", std::process::id()));
-        game.saves = folder.join("welt.rsworld");
-        game.folder = crate::saves::claim(&game.saves);
-        let took = || -> Vec<Command> {
-            let all = std::mem::take(&mut *sent.lock().unwrap());
-            all.into_iter().filter(|c| !matches!(c, Command::Rate(_) | Command::RequestFull)).collect()
-        };
-        let reply = |game: &mut Game, packet: Packet| {
-            packets.send(packet).unwrap();
-            game.receive();
-        };
-        let notice = |game: &Game| game.hud().notice.map_or(String::new(), |n| n.text);
-        let slots = |game: &Game| {
-            let mut all: Vec<_> = game.ways().iter().filter_map(|e| game.tasks.left(e.way)).map(|l| l.slot).collect();
-            all.sort();
-            all
-        };
-        let asks = |game: &Game| game.hud().choice.map_or(0, |choice| choice.rows.len());
-        let give = |game: &mut Game, row: usize| {
-            let answer = game.hud().choice.expect("fragt nicht").rows[row].2;
-            game.act(Action::Yield(answer));
-            if let Yield::World(slot) = answer { Some(slot) } else { None }
-        };
-        let back = |slot: usize| crate::saves::back(&folder.join("welt.rsworld"), slot);
-        let (saves, new) = (crate::saves::SLOTS, sim::next_seed(0));
-        let every: Vec<_> = (0..saves).collect();
-        game.tasks.adopt(&every.iter().map(|&slot| (slot, true)).collect::<Vec<_>>(), false);
-        game.tasks.touch();
-
-        // Der Weg auf eine von ihnen macht deren Platz frei, also steht sie nicht zur Wahl.
-        for (action, rows) in [
-            (Action::NewIsland, saves),
-            (Action::Jump(100.0), saves),
-            (Action::Rewind(Way::Other), saves - 1),
-            (Action::Rewind(Way::Waiting(4)), saves - 1),
-        ] {
-            game.act(action);
-            assert_eq!((asks(&game), took(), game.tasks.free()), (rows + 1, vec![], true), "{action:?}");
-            game.act(Action::Yield(Yield::Nothing));
-            assert_eq!((asks(&game), took(), slots(&game)), (0, vec![], every.clone()), "{action:?}");
+        let mut s = Stage::with("voll", built(crate::saves::SLOTS), None, false);
+        s.shape();
+        for action in [Action::NewIsland, Action::Jump(100.0), Action::Rewind(s.game.hud().rewind[2].way)] {
+            s.game.act(action);
+            assert!(s.game.hud().choice.is_some() && s.took().is_empty(), "{action:?}");
+            s.game.act(Action::Yield(Yield::Nothing));
+            assert!(s.game.hud().choice.is_none() && s.took().is_empty(), "{action:?}");
         }
-        // Hergegeben, doch die Platte ist voll.
-        game.act(Action::NewIsland);
-        let slot = give(&mut game, 1).unwrap();
-        assert_eq!(took(), [Command::Save(back(slot))]);
-        assert!(notice(&game).starts_with('„') && notice(&game).ends_with("“ weicht"), "{}", notice(&game));
-        reply(&mut game, Packet::Error(Failed::Save, "Platte voll".into()));
-        assert_eq!((took(), slots(&game), game.hud().change), (vec![], every.clone(), None));
-        assert_eq!(notice(&game), "Platte voll. Diese Welt bleibt");
-        // Geschrieben, doch die neue Insel kommt nicht. Der nächste Versuch fragt für sie.
-        game.act(Action::NewIsland);
-        assert_eq!((give(&mut game, 1), took()), (Some(slot), vec![Command::Save(back(slot))]));
-        reply(&mut game, Packet::Saved { path: back(slot), bytes: 1 });
-        assert_eq!(took(), [Command::Generate { seed: new }]);
-        reply(&mut game, Packet::Error(Failed::World, "Keine neue Insel".into()));
-        let rest: Vec<_> = every.iter().copied().filter(|s| *s != slot).collect();
-        assert_eq!((slots(&game), game.hud().change), (rest.clone(), None));
-        game.act(Action::NewIsland);
-        assert_eq!(asks(&game), saves);
-        game.act(Action::Yield(Yield::Nothing));
-
-        // Bei der Antwort ist der Ordner fort, und die Welt bleibt. Das nächste Mal gilt die Antwort nicht mehr.
-        game.tasks.adopt(&every.iter().map(|&slot| (slot, true)).collect::<Vec<_>>(), false);
-        game.act(Action::NewIsland);
-        let mine = std::mem::replace(&mut game.folder, Err("Kein Ordner".into()));
-        game.act(Action::Yield(Yield::Shown));
-        assert!(notice(&game).starts_with("Kein Ordner. Diese Welt bleibt"), "{}", notice(&game));
-        game.folder = mine;
-        game.act(Action::NewIsland);
-        assert_eq!((asks(&game), took()), (saves + 1, vec![]), "die geformte Welt ist fort");
-        game.act(Action::Yield(Yield::Nothing));
-
-        // Ein Strich auf der ersten Insel, und alle Plätze sind voll: Das Spiel fragt einmal, sobald er ruht. Endet es, bevor der
-        // Spieler antwortet, liegt die Welt auf dem Platz dafür. Wer keine hergeben will, hat auf sie verzichtet.
-        for (answer, writes) in [(0, true), (saves, false), (saves + 1, false)] {
-            game.tasks = Tasks::default();
-            game.tasks.adopt(&every.iter().map(|&slot| (slot, true)).collect::<Vec<_>>(), false);
-            game.tasks.meet(Stamp { world: 1, state: 0, year: 0.0 }, false, Instant::now());
-            game.tasks.touch();
-            let stroke = |state: u64| {
-                let (stamp, trigger) = (Stamp { world: 1, state, year: 0.0 }, Trigger::Stroke);
-                Packet::Fast { stamp, trigger, heights: heights.clone(), filled: None, fields: Vec::new() }
-            };
-            reply(&mut game, stroke(1));
-            assert_eq!((asks(&game), took()), (saves + 1, vec![]));
-            if answer == saves + 1 {
-                game.finish();
-                assert_eq!(took(), [Command::Save(back(crate::saves::RESERVE))], "die Welt im Bild ist fort");
-                assert_eq!(slots(&game), every);
-                game.act(Action::Yield(Yield::Nothing));
-                break;
-            }
-            let slot = give(&mut game, answer);
-            assert_eq!((slot.is_some(), took()), (writes, slot.map(|s| Command::Save(back(s))).into_iter().collect()));
-            if let Some(slot) = slot {
-                // Scheitert sie, fragt es erst beim nächsten Versuch wieder.
-                reply(&mut game, Packet::Error(Failed::Save, "Platte voll".into()));
-                assert_eq!((asks(&game), took(), slots(&game)), (0, vec![], every.clone()));
-                let failed = "Automatische Sicherung gescheitert: Platte voll";
-                for fails in [true, false] {
-                    game.told = None;
-                    game.tasks.skip_autosave(Instant::now().checked_sub(Duration::from_secs(600)).unwrap());
-                    game.receive();
-                    assert_eq!((give(&mut game, answer), took()), (Some(slot), vec![Command::Save(back(slot))]));
-                    if fails {
-                        reply(&mut game, Packet::Error(Failed::Save, "Platte voll".into()));
-                        assert_eq!(notice(&game), failed, "was er hergab, liegt noch da, und er erfährt es nicht");
-                    }
-                }
-                assert_eq!(slots(&game), every, "erst die geschriebene ersetzt sie");
-                reply(&mut game, Packet::Saved { path: back(slot), bytes: 1 });
-                assert!(!slots(&game).contains(&slot));
-            }
-            assert_eq!(notice(&game).ends_with("Fest hält sie nur F5"), !writes, "{}", notice(&game));
-            reply(&mut game, stroke(2));
-            assert_eq!((asks(&game), took()), (0, vec![]), "{answer}: fragt noch einmal");
-            if !writes {
-                game.finish();
-                assert_eq!(took(), [], "er hat verzichtet");
-            }
-        }
-
-        // Ein Sprung, für den eine weicht: Danach fragt es nicht gleich wieder, sondern beim nächsten Strich, oder wenn eine
-        // Sicherung fällig ist.
-        for shapes in [true, false] {
-            let (here, now) = (Stamp { world: 1, state: 1, year: 0.0 }, Instant::now());
-            game.tasks = Tasks::default();
-            game.tasks.adopt(&every.iter().map(|&slot| (slot, true)).collect::<Vec<_>>(), false);
-            game.tasks.meet(Stamp { state: 0, ..here }, false, now);
-            game.tasks.touch();
-            game.latest = Some(here);
-            game.act(Action::Jump(100.0));
-            let slot = give(&mut game, 0).unwrap();
-            assert_eq!(took(), [Command::Save(back(slot)), Command::Jump(100.0)]);
-            reply(&mut game, Packet::Saved { path: back(slot), bytes: 1 });
-            let (stamp, trigger) = (Stamp { world: 1, state: 2, year: 100.0 }, Trigger::JumpEnd);
-            let fast = |stamp, trigger| Packet::Fast {
-                stamp,
-                trigger,
-                heights: heights.clone(),
-                filled: None,
-                fields: Vec::new(),
-            };
-            reply(&mut game, fast(stamp, trigger));
-            assert!(notice(&game).contains("Im Menü Zeitsprung geht es zurück"), "{}", notice(&game));
-            assert_eq!((asks(&game), took(), slots(&game)), (0, vec![], every.clone()), "fragt gleich noch einmal");
-            if shapes {
-                game.tasks.touch();
-                reply(&mut game, fast(Stamp { state: 3, ..stamp }, Trigger::Stroke));
-            } else {
-                game.tasks.skip_autosave(now.checked_sub(Duration::from_secs(600)).unwrap());
-                game.receive();
-            }
-            assert_eq!((asks(&game), took()), (saves + 1, vec![]), "neuer Strich: {shapes}");
-            game.act(Action::Yield(Yield::Nothing));
-        }
-
-        // Auch der Platz fürs Beenden ist belegt: Das Spiel fragt, bevor etwas entsteht, und schreibt dafür nichts.
-        for answer in [0, saves + 1] {
-            let all: Vec<_> = (0..crate::saves::PLACES).collect();
-            game.tasks = Tasks::default();
-            game.tasks.adopt(&all.iter().map(|&slot| (slot, true)).collect::<Vec<_>>(), false);
-            game.tasks.meet(Stamp { world: 1, state: 0, year: 0.0 }, false, Instant::now());
-            game.latest = Some(Stamp { world: 1, state: 0, year: 0.0 });
-            game.receive();
-            assert_eq!((asks(&game), took()), (all.len() + 1, vec![]));
-            let slot = give(&mut game, answer);
-            game.receive();
-            assert_eq!((asks(&game), took()), (0, vec![]), "fragt noch einmal");
-            assert_eq!(slots(&game).len(), all.len() - usize::from(slot.is_some()));
-            game.tasks.touch();
-            game.latest = Some(Stamp { world: 1, state: 1, year: 0.0 });
-            game.finish();
-            assert_eq!(took(), slot.map(|slot| Command::Save(back(slot))).into_iter().collect::<Vec<_>>());
-        }
-
-        // Ein Sprung ohne Sicherung: Verloren ist nur die geformte Welt, die auch F9 nicht bringt.
-        let why = ". Davor geht es nicht zurück: Alle Plätze für Sicherungen sind belegt";
-        for (what, year, says) in [
-            ("unberührt", 100.0, ""),
-            ("im Spielstand", 100.0, ". F9 führt davor zurück"),
-            ("darauf verzichtet", 100.0, why),
-            ("darauf verzichtet, doch nichts verging", 0.0, ""),
-        ] {
-            let lost = says == why;
-            let (mut here, now) = (Stamp { world: 1, state: 0, year: 0.0 }, Instant::now());
-            game.tasks = Tasks::default();
-            game.tasks.adopt(&every.iter().map(|&slot| (slot, true)).collect::<Vec<_>>(), false);
-            game.tasks.meet(here, false, now);
-            if what != "unberührt" {
-                game.tasks.touch();
-                here.state = 1;
-            }
-            game.latest = Some(here);
-            if what == "im Spielstand" {
-                game.tasks.begin_save(0.0);
-                game.tasks.end_save(true);
-                game.tasks.secured(here, now);
-            }
-            game.act(Action::Jump(100.0));
-            assert_eq!(asks(&game) > 0, what.starts_with("darauf"), "{what}");
-            game.act(Action::Yield(Yield::Shown));
-            assert_eq!(took(), [Command::Jump(100.0)], "{what}");
-            let (stamp, trigger) = (Stamp { world: 1, state: 2, year }, Trigger::JumpEnd);
-            let fields = Vec::new();
-            reply(&mut game, Packet::Fast { stamp, trigger, heights: heights.clone(), filled: None, fields });
-            let says = format!("Zeitsprung zu Ende: Jahr {year}{says}");
-            assert_eq!((notice(&game), game.hud().notice.unwrap().error), (says, lost), "{what}");
-        }
-        let _ = (std::fs::remove_file(log), std::fs::remove_dir_all(folder));
-    }
-
-    /// F5, dann ein Zeitsprung, und alle Plätze sind belegt oder die Sicherung davor scheitert: F9 führt davor zurück, das
-    /// sagt die Meldung. Das nächste F5 hebt diesen Stand auf, statt ihn zu ersetzen. Liegt schon einer aufgehoben, fragt das
-    /// Spiel vor dem Sprung.
-    #[test]
-    fn a_save_before_a_jump_is_the_way_back() {
-        let Some(_turn) = crate::gpu_turn() else { return };
-        for full in [true, false] {
-            let scene = island("davor");
-            let heights: Arc<[f32]> = scene.buffer("heights").unwrap().f32s().unwrap().into();
-            let (mut game, _, log) = playing(scene, "davor");
-            let (packets, from) = std::sync::mpsc::channel();
-            let sent = Arc::new(std::sync::Mutex::new(Vec::new()));
-            game.source = Box::new(Noted(Fed(from), sent.clone()));
-            let folder = std::env::temp_dir().join(format!("riversim-davor-{}", std::process::id()));
-            game.saves = folder.join("welt.rsworld");
-            game.folder = crate::saves::claim(&game.saves);
-            let slots = if full { crate::saves::SLOTS } else { 0 };
-            game.tasks.adopt(&(0..slots).map(|slot| (slot, true)).collect::<Vec<_>>(), false);
-            let mut says = Vec::new();
-            for year in [100.0, 200.0] {
-                // Ein Strich, und das Spiel fragt noch nicht nach dem Platz dafür.
-                game.tasks.touch();
-                game.latest = Some(Stamp { world: 1, state: year as u64 - 1, year: year - 100.0 });
-                game.act(Action::Save);
-                // So schreibt es die Simulation: neue Datei, dann umbenennen.
-                std::fs::write(folder.join("neu"), format!("vor {year}")).unwrap();
-                std::fs::rename(folder.join("neu"), &game.saves).unwrap();
-                packets.send(Packet::Saved { path: game.saves.clone(), bytes: 1 }).unwrap();
-                game.receive();
-                sent.lock().unwrap().clear();
-                game.act(Action::Jump(100.0));
-                assert_eq!(game.hud().choice.is_some(), full && year > 100.0, "{year}");
-                game.act(Action::Yield(Yield::Shown));
-                assert_eq!(sent.lock().unwrap().iter().filter(|c| **c == Command::Jump(100.0)).count(), 1, "{year}");
-                if !full {
-                    packets.send(Packet::Error(Failed::Save, "Platte voll".into())).unwrap();
-                }
-                let (stamp, trigger) = (Stamp { world: 1, state: year as u64, year }, Trigger::JumpEnd);
-                let heights = heights.clone();
-                packets.send(Packet::Fast { stamp, trigger, heights, filled: None, fields: Vec::new() }).unwrap();
-                game.receive();
-                says.push(game.hud().notice.unwrap().text);
-                game.act(Action::Yield(Yield::Nothing));
-            }
-            assert_eq!(std::fs::read_to_string(crate::saves::former(&game.saves)).unwrap(), "vor 100", "fort");
-            assert_eq!(says, [100, 200].map(|year| format!("Zeitsprung zu Ende: Jahr {year}. F9 führt davor zurück")));
-            let _ = (std::fs::remove_file(log), std::fs::remove_dir_all(folder));
-        }
+        s.game.act(Action::NewIsland);
+        let given =
+            s.game.hud().choice.unwrap().rows.into_iter().find(|(name, _)| name == "Insel 100, Jahr 3").unwrap().1;
+        s.game.act(Action::Yield(given));
+        assert_eq!((s.took(), s.ways().len()), (vec![Command::Save(s.place(3))], crate::saves::SLOTS));
+        s.fails(Failed::Save);
+        assert_eq!((s.took(), s.ways().len()), (vec![], crate::saves::SLOTS), "die alte ist fort, die neue nicht da");
+        assert_eq!(s.says(), "Platte voll. Diese Welt bleibt");
     }
 
     /// Beginnt das Spiel mit dem eigenen Spielstand, gleich wie der Weg dorthin geschrieben ist, kennt es ihn: F5 ersetzt ihn,
@@ -2957,52 +2209,43 @@ mod tests {
     #[test]
     fn a_session_that_opens_its_save_knows_it() {
         let Some(_turn) = crate::gpu_turn() else { return };
-        let folder = std::env::temp_dir().join(format!("riversim-eigener-{}", std::process::id()));
-        std::fs::create_dir_all(folder.join("daneben")).unwrap();
-        let files = || std::fs::read_dir(&folder).unwrap().count();
         for (start, own) in [("daneben/../welt.rsworld", true), ("andere.rsworld", false)] {
-            for name in ["welt.rsworld", "andere.rsworld"] {
-                std::fs::write(folder.join(name), "Welt").unwrap();
-            }
-            let begin = || {
-                let (mut game, _, log) = loading(island("eigener"), "eigener");
-                game.saves = folder.join("welt.rsworld");
-                game.begin_with(0, Some(&folder.join(start)), false);
-                show(&mut game);
-                (game, log)
+            let begin = |places: usize| {
+                let dir = built(places);
+                std::fs::create_dir(dir.0.join("daneben")).unwrap();
+                for name in ["welt.rsworld", "andere.rsworld"] {
+                    std::fs::write(dir.0.join(name), world(50, 7, 0.0)).unwrap();
+                }
+                let file = dir.0.join(start);
+                Stage::with("eigener", dir, Some(&file), false)
             };
-            let (mut game, log) = begin();
-            let sent = Arc::new(std::sync::Mutex::new(Vec::new()));
-            game.source = Box::new(Noted(Fed(std::sync::mpsc::channel().1), sent.clone()));
-            game.tasks.adopt(&(0..crate::saves::SLOTS).map(|slot| (slot, true)).collect::<Vec<_>>(), false);
-            game.act(Action::NewIsland);
-            assert_eq!(game.hud().choice.is_none(), own, "{start}");
-            assert_eq!(sent.lock().unwrap().contains(&Command::Generate { seed: sim::next_seed(0) }), own, "{start}");
-            drop(game);
-            let (mut game, _) = begin();
-            let before = files();
-            game.act(Action::Save);
-            assert_eq!(files() - before, usize::from(!own), "{start}: aufgehoben oder nicht");
-            let _ = std::fs::remove_file(log);
+            let mut s = begin(crate::saves::SLOTS);
+            s.game.act(Action::NewIsland);
+            let goes = s.took() == [Command::Generate { seed: sim::next_seed(1337) }];
+            assert_eq!((goes, s.game.hud().choice.is_none()), (own, own), "{start}");
+            let mut s = begin(0);
+            s.game.act(Action::Save);
+            s.saved(&s.dir.file());
+            assert_eq!(s.ways().len(), usize::from(!own), "{start}: aufgehoben oder nicht");
         }
-        let _ = std::fs::remove_dir_all(folder);
     }
 
     /// So viele Sitzungen auf derselben Startinsel, wie es Plätze gibt, jede formt sie anders und endet ohne F5: Beim nächsten
-    /// Start führt das Menü zu jeder, mit bitgleichen Höhen. Formt der Spieler noch eine und sagt die Frage danach ab, liegen
-    /// die anderen alle noch da. Mit der echten Simulation auf kleinem Gitter.
+    /// Start führt das Menü zu jeder, mit bitgleichen Höhen. Formt der Spieler noch eine und gibt keine her, liegen alle da,
+    /// auch die neue. Mit der echten Simulation auf kleinem Gitter.
     #[cfg(feature = "bridge")]
     #[test]
     fn islands_of_one_seed_come_back_from_every_place() {
         let Some(_turn) = crate::gpu_turn() else { return };
-        let folder = std::env::temp_dir().join(format!("riversim-jede-{}", std::process::id()));
-        let file = folder.join("welt.rsworld");
+        let (dir, logs) = (Dir::new(), std::cell::RefCell::new(PathBuf::new()));
+        let file = dir.file();
         let start = || {
             let (mut game, log) = showing(Box::new(sim::LiveWorld::with_grid(1337, 128, Some(400.0))), "jede");
-            game.saves = file.clone();
+            game.worlds = Worlds::new(Folder::closed(file.clone()));
             game.begin_with(1337, None, false);
             show(&mut game);
-            (game, log)
+            *logs.borrow_mut() = log;
+            game
         };
         let until = |game: &mut Game, done: &dyn Fn(&Game) -> bool| {
             let end = Instant::now() + Duration::from_secs(60);
@@ -3022,49 +2265,54 @@ mod tests {
             game.begin_stroke();
             (0..5).for_each(|_| game.dab(0.1));
             game.end_stroke();
-            until(game, &|game| !game.striking());
+            until(game, &|game| game.last_stroke.is_some_and(|l| l.state.is_some()));
         };
         const SLOTS: usize = crate::saves::SLOTS;
+        let lie = || -> Vec<Vec<f32>> {
+            let files = (0..crate::saves::PLACES).map(|slot| crate::saves::back(&file, slot));
+            files.filter(|file| file.is_file()).map(|file| heights(&file)).collect()
+        };
         let mut built: Vec<Vec<f32>> = Vec::new();
         for k in 0..SLOTS {
-            let (mut game, _) = start();
-            assert_eq!(game.ways().len(), k);
+            let mut game = start();
+            assert_eq!(game.hud().rewind.len(), k);
             shape(&mut game, k);
             game.finish();
-            let order = game.tasks.order();
-            assert_eq!(order.len(), k + 1);
-            let new = heights(&crate::saves::back(&file, order[0].0));
-            assert!(built.iter().all(|old| *old != new), "Sitzung {k} formt nichts Neues");
-            built.push(new);
+            let mut new = lie();
+            new.retain(|world| !built.contains(world));
+            assert_eq!(new.len(), 1, "Sitzung {k} formt nichts Neues");
+            built.append(&mut new);
         }
         let all_there = || {
-            let lie: Vec<_> = (0..SLOTS).map(|slot| heights(&crate::saves::back(&file, slot))).collect();
+            let lie = lie();
             assert!(built.iter().all(|world| lie.contains(world)), "eine fehlt");
         };
-        let (began, (mut game, log)) = (SystemTime::now(), start());
+        let shown = |game: &Game| {
+            let scene = game.shown.as_ref().unwrap().renderer.scene();
+            scene.buffer("heights").unwrap().f32s().unwrap().to_vec()
+        };
+        let (began, mut game) = (SystemTime::now(), start());
         let mut seen = Vec::new();
         for _ in 0..SLOTS {
             // Wer geht, bekommt eine neue Datei: Was von vorhin ist, war noch nicht im Bild.
-            let ways = game.ways();
+            let ways = game.hud().rewind;
             let old = ways.iter().find(|entry| entry.at.is_some_and(|at| at < began));
             let old = old.unwrap_or_else(|| panic!("zu einer führt kein Weg: {ways:?}, {seen:?}"));
             assert!(old.name.starts_with("Insel 1337, Jahr "), "{}", old.name);
             game.act(Action::Rewind(old.way));
-            assert!(game.tasks.change().is_some(), "{:?}", game.hud().notice);
-            until(&mut game, &|game| game.tasks.free());
-            let scene = game.shown.as_ref().unwrap().renderer.scene();
-            let shown = scene.buffer("heights").unwrap().f32s().unwrap();
-            let which = built.iter().position(|b| b[..] == shown[..]).expect("die Höhen sind andere");
+            assert!(!game.worlds.free(), "{:?}", game.hud().notice);
+            until(&mut game, &|game| game.worlds.free());
+            let which = built.iter().position(|b| *b == shown(&game)).expect("die Höhen sind andere");
             assert!(!seen.contains(&which), "zweimal dieselbe");
             seen.push(which);
         }
         game.finish();
         drop(game);
         all_there();
-        // Sagt er ab, ist nur seine neue fort. Endet das Spiel vor der Antwort, liegt auch die da, und das Menü führt hin.
+        // Gleich ob er die Frage noch beantwortet: Gibt er keine her, liegt auch seine neue da, und das Menü führt hin.
         for answered in [true, false] {
-            let (mut game, _) = start();
-            assert_eq!(game.ways().len(), SLOTS);
+            let mut game = start();
+            assert_eq!(game.hud().rewind.len(), SLOTS);
             shape(&mut game, SLOTS);
             game.last_stroke = None;
             until(&mut game, &|game| game.hud().choice.is_some());
@@ -3076,239 +2324,133 @@ mod tests {
             game.finish();
             drop(game);
             all_there();
+            let last = crate::saves::back(&file, crate::saves::RESERVE);
+            let new = heights(&last);
+            assert!(!built.contains(&new));
+            if answered {
+                std::fs::remove_file(last).unwrap();
+                continue;
+            }
+            let mut game = start();
+            assert_eq!(game.hud().rewind.len(), SLOTS + 1);
+            game.act(Action::Rewind(game.hud().rewind[0].way));
+            until(&mut game, &|game| game.worlds.free());
+            assert!(shown(&game) == new, "die zuletzt geformte ist fort");
         }
-        let new = heights(&crate::saves::back(&file, crate::saves::RESERVE));
-        assert!(!built.contains(&new));
-        let (mut game, _) = start();
-        assert_eq!(game.ways().len(), SLOTS + 1);
-        game.act(Action::Rewind(game.ways()[0].way));
-        until(&mut game, &|game| game.tasks.free());
-        let scene = game.shown.as_ref().unwrap().renderer.scene();
-        assert!(scene.buffer("heights").unwrap().f32s().unwrap()[..] == new[..], "die zuletzt geformte ist fort");
-        drop(game);
-        let _ = (std::fs::remove_file(log), std::fs::remove_dir_all(folder));
+        let _ = std::fs::remove_file(logs.into_inner());
     }
 
-    /// Neben einem zweiten Spiel schreibt dieses auf keinen Platz, dort liegen dessen Welten, und sagt es beim ersten Bild.
-    /// Es springt ohne Sicherung, und eine geformte Welt weicht erst nach F5. Ein Ablauf schreibt auch nichts und schweigt.
+    /// Neben einem zweiten Spiel sagt dieses beim ersten Bild, dass es nichts von selbst sichert, und schreibt auf keinen
+    /// Platz. Ein Ablauf schreibt auch nichts und schweigt.
     #[test]
     fn a_second_game_writes_over_nobody() {
         let Some(_turn) = crate::gpu_turn() else { return };
-        let folder = std::env::temp_dir().join(format!("riversim-zweites-{}", std::process::id()));
-        let file = folder.join("welt.rsworld");
-        let first = crate::saves::claim(&file);
         for scripted in [false, true] {
-            let scene = island("zweites");
-            let heights: Arc<[f32]> = scene.buffer("heights").unwrap().f32s().unwrap().into();
-            let (mut game, _packets, log) = loading(scene, "zweites");
-            game.saves = file.clone();
-            game.begin_with(0, None, scripted);
-            show(&mut game);
-            let notice = |game: &Game| game.hud().notice.map_or(String::new(), |n| n.text);
-            assert_eq!(notice(&game).starts_with("Ein anderes RiverSim läuft schon"), !scripted, "{}", notice(&game));
-            assert_eq!(game.hud().unguarded, !scripted);
-
-            let (packets, from) = std::sync::mpsc::channel();
-            let sent = Arc::new(std::sync::Mutex::new(Vec::new()));
-            game.source = Box::new(Noted(Fed(from), sent.clone()));
-            let took = || -> Vec<Command> {
-                let all = std::mem::take(&mut *sent.lock().unwrap());
-                all.into_iter().filter(|c| !matches!(c, Command::Rate(_) | Command::RequestFull)).collect()
-            };
-            game.act(Action::Jump(1000.0));
-            assert_eq!(took(), [Command::Jump(1000.0)], "schreibt auf den Platz des anderen");
-            let stamp = Stamp { world: 1, state: 1, year: 1000.0 };
-            let (trigger, fields) = (Trigger::JumpEnd, Vec::new());
-            packets.send(Packet::Fast { stamp, trigger, heights: heights.clone(), filled: None, fields }).unwrap();
-            game.receive();
-            assert_eq!(notice(&game).contains("Davor geht es nicht zurück"), !scripted, "{}", notice(&game));
-
-            game.tasks.touch();
-            if !scripted {
-                std::fs::write(&file, "Spielstand").unwrap();
-                game.act(Action::Load);
-                assert_eq!((took(), game.hud().change), (vec![], None), "die geformte Welt ist fort");
-                assert!(notice(&game).ends_with("Diese Welt bleibt"), "{}", notice(&game));
-                std::fs::remove_file(&file).unwrap();
-                game.act(Action::NewIsland);
-                assert_eq!((took(), game.hud().change), (vec![], None), "die geformte Welt ist fort");
-                assert!(notice(&game).ends_with("speichern (F5)"), "{}", notice(&game));
-                game.act(Action::Save);
-                assert_eq!(took(), [Command::Save(file.clone())]);
-                packets.send(Packet::Saved { path: file.clone(), bytes: 1 }).unwrap();
-                game.receive();
-                // Danach führt F9 nicht vor einen Sprung, dabei wiche die neue Welt. Die davor hebt das nächste F5 auf.
-                game.act(Action::Jump(1000.0));
-                assert_eq!(took(), [Command::Jump(1000.0)]);
-                let stamp = Stamp { world: 1, state: 2, year: 2000.0 };
-                let (trigger, fields) = (Trigger::JumpEnd, Vec::new());
-                packets.send(Packet::Fast { stamp, trigger, heights, filled: None, fields }).unwrap();
-                game.receive();
-                assert!(notice(&game).ends_with(". Die Welt davor steht im Spielstand"), "{}", notice(&game));
-                std::fs::write(&file, "davor").unwrap();
-                game.act(Action::Load);
-                assert_eq!((took(), game.hud().change), (vec![], None), "die neue Welt ist fort");
-                game.act(Action::Save);
-                assert_eq!(took(), [Command::Save(file.clone())]);
-                std::fs::remove_file(&file).unwrap();
-                packets.send(Packet::Saved { path: file.clone(), bytes: 1 }).unwrap();
-                game.receive();
-                assert_eq!(std::fs::read(crate::saves::former(&file)).unwrap(), b"davor", "die Welt davor ist fort");
-                std::fs::remove_file(crate::saves::former(&file)).unwrap();
-                // Der Strich danach steht nicht im Spielstand, auch wenn die Simulation ihn noch nicht meldete.
-                game.last_stroke = Some(LastStroke { ended: Instant::now(), state: None });
-                game.act(Action::NewIsland);
-                assert_eq!((took(), game.hud().change), (vec![], None), "der letzte Strich ist fort");
-                game.last_stroke = None;
-            }
-            game.act(Action::NewIsland);
-            assert!(matches!(took()[..], [Command::Generate { .. }]), "Ablauf: {scripted}");
-            game.finish();
-            assert_eq!(took(), [], "beim Beenden");
-            let _ = std::fs::remove_file(log);
+            let dir = built(1);
+            let _first = crate::saves::open(&dir.file(), false);
+            let before = std::fs::read(crate::saves::back(&dir.file(), 0)).unwrap();
+            let mut s = Stage::with("zweites", dir, None, scripted);
+            assert_eq!(s.says().starts_with("Ein anderes RiverSim läuft schon"), !scripted, "{}", s.says());
+            assert_eq!((s.game.hud().unguarded, s.ways().len()), (!scripted, usize::from(!scripted)));
+            s.game.act(Action::Jump(1000.0));
+            assert_eq!(s.took(), [Command::Jump(1000.0)], "schreibt auf den Platz des anderen");
+            s.fast(Trigger::JumpEnd, 1000.0);
+            s.game.finish();
+            assert_eq!(s.took(), [], "beim Beenden");
+            assert_eq!(std::fs::read(s.place(0)).unwrap(), before);
         }
-        assert!(first.is_ok() && folder.read_dir().unwrap().count() == 0);
-        let _ = std::fs::remove_dir_all(folder);
     }
 
-    /// Die Sitzung beginnt mit einer Insel, und das erste F5 trifft einen Spielstand, den sie nicht kennt: Er bleibt
-    /// liegen, und das Spiel sagt, wo. Danach ersetzt F5 nur noch den eigenen. Scheitert es, bleibt auch der davor.
-    #[test]
-    fn the_first_save_keeps_a_strange_one() {
-        let Some(_turn) = crate::gpu_turn() else { return };
-        let (mut game, _, log) = playing(island("fremd"), "fremd");
-        let (packets, from) = std::sync::mpsc::channel();
-        game.source = Box::new(Fed(from));
-        let folder = std::env::temp_dir().join(format!("riversim-fremd-{}", std::process::id()));
-        game.saves = folder.join("welt.rsworld");
-        crate::saves::prepare(&game.saves).unwrap();
-        std::fs::write(&game.saves, "fremd").unwrap();
-        std::fs::write(crate::saves::former(&game.saves), "davor").unwrap();
-        game.act(Action::Save);
-        assert_eq!(folder.read_dir().unwrap().count(), 3, "er ist nicht aufgehoben");
-        packets.send(Packet::Error(Failed::Save, "Platte voll".into())).unwrap();
-        game.receive();
-        assert_eq!(folder.read_dir().unwrap().count(), 2, "es bleibt etwas liegen");
-        assert_eq!(std::fs::read(crate::saves::former(&game.saves)).unwrap(), b"davor");
-        for (lies, first) in [("fremd", true), ("eigen", false)] {
-            std::fs::write(folder.join("neu"), lies).unwrap();
-            std::fs::rename(folder.join("neu"), &game.saves).unwrap();
-            game.act(Action::Save);
-            packets.send(Packet::Saved { path: game.saves.clone(), bytes: 1 }).unwrap();
-            game.receive();
-            assert_eq!(std::fs::read(crate::saves::former(&game.saves)).unwrap(), b"fremd");
-            let says = game.hud().notice.unwrap().text;
-            assert_eq!(says.ends_with(ASIDE), first, "{says}");
-            assert!(game.ways().iter().any(|entry| entry.way == Way::Former));
-        }
-        let _ = (std::fs::remove_file(log), std::fs::remove_dir_all(folder));
-    }
-
-    /// Eine Welt steht im Spielstand und auf einem Platz, der deshalb nichts zählt. Ein F5 auf der nächsten Insel ersetzt den
-    /// Spielstand: Schon bevor es schreibt, fände der nächste Start sie auf ihrem Platz.
-    #[test]
-    fn a_save_counts_what_it_replaces() {
-        let Some(_turn) = crate::gpu_turn() else { return };
-        let (mut game, _packets, log) = playing(island("zaehlt"), "zaehlt");
-        let folder = std::env::temp_dir().join(format!("riversim-zaehlt-{}", std::process::id()));
-        game.saves = folder.join("welt.rsworld");
-        game.folder = crate::saves::claim(&game.saves);
-        game.tasks.begin_change(Change::Island(3));
-        let slot = game.tasks.begin_backup(Worth::Built).unwrap();
-        std::fs::write(crate::saves::back(&game.saves, slot), "Welt").unwrap();
-        game.tasks.end_save(true);
-        let world = World { island: 7, year: 0.0, from_file: false, filed: true, at: None };
-        game.tasks.backed_up(slot, Worth::Built, world);
-        game.tasks.end_change(3);
-        game.rank_backups();
-        assert_eq!(crate::saves::left(&game.saves), []);
-        game.act(Action::Save);
-        assert_eq!(crate::saves::left(&game.saves), [(slot, true)]);
-        let _ = (std::fs::remove_file(log), std::fs::remove_dir_all(folder));
-    }
-
-    /// Eine veränderte Welt sichert sich von selbst, ohne ein Wort und nie auf den Rückweg. Ein Strich schiebt es auf.
-    /// Scheitert es, sagt das Spiel es einmal. Beim Beenden bleibt die Datei liegen.
+    /// Die Zeit für die nächste Sicherung ist um: Sie wartet, bis der Pinsel ruht, und trifft den Platz neben dem Rückweg.
     #[test]
     fn a_changed_world_saves_itself() {
         let Some(_turn) = crate::gpu_turn() else { return };
-        let scene = island("selbst");
-        let heights: Arc<[f32]> = scene.buffer("heights").unwrap().f32s().unwrap().into();
-        let (mut game, _, log) = playing(scene, "selbst");
-        let (packets, from) = std::sync::mpsc::channel();
-        let sent = Arc::new(std::sync::Mutex::new(Vec::new()));
-        game.source = Box::new(Noted(Fed(from), sent.clone()));
-        let folder = std::env::temp_dir().join(format!("riversim-selbst-{}", std::process::id()));
-        game.saves = folder.join("welt.rsworld");
-        game.folder = crate::saves::claim(&game.saves);
-        let [a, b] = [0, 1].map(|slot| crate::saves::back(&game.saves, slot));
-        game.tasks.adopt(&[(0, true)], false);
-        let took = || -> Vec<Command> {
-            let all = std::mem::take(&mut *sent.lock().unwrap());
-            all.into_iter().filter(|c| matches!(c, Command::Save(_))).collect()
-        };
-        let reply = |game: &mut Game, packet: Packet| {
-            packets.send(packet).unwrap();
-            game.receive();
-        };
-        let stamp = |state: u64| Stamp { world: 1, state, year: state as f64 };
-        // Stand `state` kommt, der davor ist seit zehn Minuten die letzte Datei.
-        let build = |game: &mut Game, state: u64| {
-            let long_ago = Instant::now().checked_sub(Duration::from_secs(600)).unwrap();
-            game.tasks.secured(stamp(state - 1), long_ago);
-            let (trigger, heights) = (Trigger::Timelapse, heights.clone());
-            reply(game, Packet::Fast { stamp: stamp(state), trigger, heights, filled: None, fields: Vec::new() });
-        };
-        let notice = |game: &Game| game.hud().notice.map(|n| n.text);
+        let mut s = Stage::with("selbst", built(1), None, false);
+        s.game.set_running(true);
+        s.fast(Trigger::Timelapse, 5.0);
+        assert_eq!(s.took(), [], "zu früh");
+        s.game.worlds.pass(crate::worlds::AUTOSAVE);
+        s.game.stroke = Some(tools::Stroke::new());
+        s.game.receive();
+        assert_eq!(s.took(), [], "mitten im Strich");
+        (s.game.stroke, s.game.last_stroke) = (None, Some(LastStroke { ended: Instant::now(), state: None }));
+        s.game.receive();
+        assert_eq!(s.took(), [], "gleich nach dem Strich");
+        s.game.last_stroke = None;
+        s.game.receive();
+        assert_eq!(s.took(), [Command::Save(s.place(1))]);
+        s.game.receive();
+        s.saved(&s.place(1));
+        assert_eq!((s.took(), s.says(), s.ways().len()), (vec![], String::new(), 1), "einmal und still");
+    }
 
-        build(&mut game, 1);
-        game.receive();
-        assert_eq!(took(), [Command::Save(b.clone())], "einmal, neben den Rückweg");
-        reply(&mut game, Packet::Saved { path: b.clone(), bytes: 1 });
-        assert_eq!((took(), notice(&game)), (vec![], None));
-        let ways: Vec<_> = game.hud().rewind.into_iter().map(|entry| (entry.way, entry.name)).collect();
-        assert_eq!(ways, [(Way::Other, "Zur Sicherung vom letzten Mal".to_string())]);
-
-        game.stroke = Some(tools::Stroke::new());
-        build(&mut game, 2);
-        assert_eq!(took(), [], "mitten im Strich");
-        (game.stroke, game.last_stroke) = (None, Some(LastStroke { ended: Instant::now(), state: None }));
-        game.receive();
-        assert_eq!(took(), [], "gleich nach dem Strich");
-        game.last_stroke = None;
-        for (state, says) in [(2, Some("Automatische Sicherung gescheitert: Platte voll".to_string())), (3, None)] {
-            game.told = None;
-            build(&mut game, state);
-            assert_eq!(took(), [Command::Save(b.clone())]);
-            reply(&mut game, Packet::Error(Failed::Save, "Platte voll".into()));
-            assert_eq!((notice(&game), took()), (says, vec![]), "{state}");
+    /// Bevor die erste Welt im Bild steht, tun F5, F9, Sprung und neue Insel nichts. Was die Simulation bis dahin nicht
+    /// schafft, meldet das Spiel und wartet weiter. Nur wenn gar keine Welt entsteht, gibt es auf.
+    #[test]
+    fn nothing_leaves_before_the_first_picture() {
+        let Some(_turn) = crate::gpu_turn() else { return };
+        let dir = built(1);
+        std::fs::write(dir.file(), world(50, 7, 0.0)).unwrap();
+        let mut s = Stage::loading("davor", dir, None, false);
+        for met in [false, true] {
+            if met {
+                s.game.receive();
+                assert!(s.game.latest.is_some());
+            }
+            let way = s.game.hud().rewind[0].way;
+            for action in [Action::Save, Action::Load, Action::NewIsland, Action::Jump(100.0), Action::Rewind(way)] {
+                s.game.act(action);
+                assert_eq!(
+                    (s.took(), s.game.worlds.free(), s.says()),
+                    (vec![], true, String::new()),
+                    "{action:?}, {met}"
+                );
+            }
         }
+        s.fails(Failed::Step);
+        assert_eq!((s.game.failure(), s.says()), (None, "Platte voll".into()));
+        show(&mut s.game);
 
-        // Ein Tausch, der nur auf sie wartet, geht auch weiter, wenn sie scheitert. Eine Insel, auf der nur Zeit verging,
-        // bekommt neben einer geformten keine eigene Sicherung.
-        game.tasks.adopt(&[(0, true), (2, true)], false);
-        for fails in [true, false] {
-            build(&mut game, 4);
-            assert_eq!(took(), [Command::Save(b.clone())]);
-            game.act(Action::NewIsland);
-            assert!(sent.lock().unwrap().is_empty(), "wartet nicht auf das Speichern: {fails}");
-            assert_eq!(game.hud().change, Some("Neue Insel entsteht"));
-            let full = Packet::Error(Failed::Save, "Platte voll".into());
-            reply(&mut game, if fails { full } else { Packet::Saved { path: b.clone(), bytes: 1 } });
-            let went = |c: &Command| matches!(c, Command::Generate { .. });
-            assert_eq!(sent.lock().unwrap().iter().filter(|c| went(c)).count(), 1, "{fails}: Der Tausch bleibt hängen");
-            reply(&mut game, Packet::Error(Failed::World, "Keine neue Insel".into()));
-            assert_eq!((game.hud().change, took()), (None, vec![]));
+        let mut s = Stage::loading("davor", Dir::new(), None, false);
+        s.packets = {
+            // Statt der Welt kommt nur ein Fehler.
+            let (packets, from) = std::sync::mpsc::channel();
+            s.game.source = Box::new(Fed(from));
+            packets
+        };
+        s.fails(Failed::World);
+        assert_eq!(s.game.failure(), Some("Platte voll"));
+    }
+
+    /// Fällt der Faden der Simulation oder der Weltstände aus, sagt das Spiel es einmal und zeigt die Welt weiter. Rechnet
+    /// die Simulation noch, sichert sie auch noch. Ist sie fort, wartet nichts mehr auf sie.
+    #[test]
+    fn a_dead_thread_is_told_once() {
+        let Some(_turn) = crate::gpu_turn() else { return };
+        let mut s = Stage::new("faden");
+        s.game.worker = Worker::crashed(renderer::default_switches());
+        s.fast(Trigger::Timelapse, 5.0);
+        assert_eq!(s.game.failure(), Some("Feld-Faden abgestürzt"));
+        let told = s.game.failed_builds;
+        s.game.worlds.pass(crate::worlds::AUTOSAVE);
+        (0..5).for_each(|_| s.game.receive());
+        assert_eq!((s.game.failed_builds, s.took()), (told, vec![Command::Save(s.place(0))]), "sichert nicht mehr");
+        s.saved(&s.place(0));
+
+        // Mitten im Anhalten, und F5 schreibt gerade. Das Bild läuft noch bis zum letzten Stand, den es hat.
+        s.game.set_running(true);
+        s.game.set_running(false);
+        s.game.act(Action::Save);
+        assert_eq!((s.game.halting, s.game.hud().gone), (1, false));
+        s.fails(Failed::Thread);
+        assert_eq!((s.game.halting, s.game.hud().gone), (0, true));
+        s.took();
+        for action in [Action::Save, Action::Run(true), Action::Jump(100.0)] {
+            s.game.act(action);
+            assert_eq!((s.took(), s.game.running), (vec![], false), "{action:?}");
         }
-        build(&mut game, 5);
-        assert_eq!(took(), [Command::Save(b.clone())]);
-        reply(&mut game, Packet::Error(Failed::Save, "Platte voll".into()));
-
-        [&a, &b].iter().for_each(|file| std::fs::write(file, "Welt").unwrap());
-        game.finish();
-        assert_eq!(took(), [Command::Save(b.clone())], "das Fenster schließt, und die letzte Welt ist fort");
-        assert!(a.is_file() && b.is_file(), "das Beenden löscht die jüngste Fassung");
-        let _ = (std::fs::remove_file(log), std::fs::remove_dir_all(folder));
+        s.game.act(Action::Leave(false));
+        assert!(s.game.leave(), "das Fenster geht nicht mehr zu");
     }
 
     /// Springt mitten im Werkzeugzug die Zeit, die Welt oder der Blick, endet der Zug davor. Die Taste bleibt unten und
@@ -3316,76 +2458,47 @@ mod tests {
     #[test]
     fn a_drag_ends_at_every_leap() {
         let Some(_turn) = crate::gpu_turn() else { return };
-        let scene = island("zug");
-        let heights: Arc<[f32]> = scene.buffer("heights").unwrap().f32s().unwrap().into();
-        let (mut game, _, log) = playing(scene, "zug");
-        let (packets, from) = std::sync::mpsc::channel();
-        let sent = Arc::new(std::sync::Mutex::new(Vec::new()));
-        game.source = Box::new(Noted(Fed(from), sent.clone()));
-        let folder = std::env::temp_dir().join(format!("riversim-zug-{}", std::process::id()));
-        game.saves = folder.join("welt.rsworld");
-        game.folder = crate::saves::claim(&game.saves);
-        let [first, second] = [0, 1].map(|slot| crate::saves::back(&game.saves, slot));
-        crate::saves::prepare(&game.saves).unwrap();
-        std::fs::write(&game.saves, "Spielstand").unwrap();
-        let took = || -> Vec<Command> {
-            let all = std::mem::take(&mut *sent.lock().unwrap());
-            all.into_iter().filter(|c| !matches!(c, Command::Rate(_) | Command::RequestFull)).collect()
-        };
-        let view = renderer::Offscreen::new(&game.gpu.device, [64, 36]);
-        let drag = |game: &mut Game| {
+        let mut s = Stage::new("zug");
+        let view = renderer::Offscreen::new(&s.game.gpu.device, [64, 36]);
+        let drag = |s: &mut Stage| {
             for x in [20.0, 32.0, 44.0] {
-                game.cursor = Some(Vec2::new(x, 18.0));
-                game.frame(Instant::now(), Duration::ZERO, &view.view, &|_, _| false);
+                s.game.cursor = Some(Vec2::new(x, 18.0));
+                s.game.frame(Instant::now(), Duration::ZERO, &view.view, &|_, _| false);
             }
         };
-        let (saves, mut world) = (game.saves.clone(), 1);
-        for (action, then) in [
-            (Action::Jump(1000.0), vec![Command::Save(first.clone()), Command::Jump(1000.0)]),
-            (Action::Rewind(Way::Last), vec![Command::Save(second.clone())]),
-            (Action::Load, vec![Command::Save(first.clone())]),
-        ] {
-            game.cursor = Some(Vec2::new(32.0, 18.0));
-            game.begin_stroke();
-            drag(&mut game);
-            let before = took();
-            assert!(matches!(before[..], [Command::StrokeBegin, Command::Dab(_), ..]), "{action:?}: {before:?}");
-            game.act(action);
-            assert!(!game.stroking(), "{action:?}: der Zug geht weiter");
-            assert_eq!(took(), [vec![Command::StrokeEnd], then].concat(), "{action:?}");
-            drag(&mut game);
-            if game.tasks.change().is_some() {
-                game.begin_stroke();
-                assert!(!game.stroking() && !game.aiming(), "{action:?}: ein Klick formt unterwegs");
+        std::fs::write(s.dir.file(), world(50, 7, 0.0)).unwrap();
+        for what in ["Sprung", "zurück", "F9"] {
+            let action = match what {
+                "Sprung" => Action::Jump(1000.0),
+                "zurück" => Action::Rewind(s.game.hud().rewind[0].way),
+                _ => Action::Load,
+            };
+            s.game.cursor = Some(Vec2::new(32.0, 18.0));
+            s.game.begin_stroke();
+            drag(&mut s);
+            let before = s.took();
+            assert!(matches!(before[..], [Command::StrokeBegin, Command::Dab(_), ..]), "{what}: {before:?}");
+            s.game.act(action);
+            assert!(!s.game.stroking(), "{what}: der Zug geht weiter");
+            let all = s.took();
+            let [Command::StrokeEnd, Command::Save(file)] = &all[..] else { panic!("{what}: {all:?}") };
+            drag(&mut s);
+            if s.game.worlds.change().is_some() {
+                s.game.begin_stroke();
+                assert!(!s.game.stroking() && !s.game.aiming(), "{what}: ein Klick formt unterwegs");
             }
-
-            // Ankommen: der Sprung ist gerechnet, die andere Welt da, die Kamera am Ziel.
-            if game.tasks.jump().is_some() {
-                packets.send(Packet::Saved { path: first.clone(), bytes: 1 }).unwrap();
-                let stamp = Stamp { world, state: 1, year: 1000.0 };
-                let (trigger, heights) = (Trigger::JumpEnd, heights.clone());
-                packets.send(Packet::Fast { stamp, trigger, heights, filled: None, fields: Vec::new() }).unwrap();
+            s.saved(file);
+            assert!(matches!(s.took()[..], [Command::Jump(_) | Command::Load(_)]), "{what}");
+            drag(&mut s);
+            if what == "Sprung" {
+                s.fast(Trigger::JumpEnd, 1000.0)
+            } else {
+                s.arrives(0, 0.0)
             }
-            if game.tasks.change().is_some() {
-                packets.send(Packet::Saved { path: first.clone(), bytes: 1 }).unwrap();
-                game.receive();
-                let file = if action == Action::Load { &saves } else { &first };
-                assert_eq!(took(), [Command::Load(file.clone())], "{action:?}");
-                world += 1;
-                let stamp = Stamp { world, state: 0, year: 0.0 };
-                let trigger = Trigger::Settled;
-                packets.send(Packet::Full { stamp, trigger, scene: island("zug-danach") }).unwrap();
-            }
-            let end = Instant::now() + Duration::from_secs(60);
-            while !game.tasks.free() {
-                assert!(Instant::now() < end, "{action:?} kommt nicht an");
-                drag(&mut game);
-            }
-            drag(&mut game);
-            game.end_stroke();
-            assert_eq!(took(), [], "{action:?}: ein Hieb, den niemand wollte");
+            drag(&mut s);
+            s.game.end_stroke();
+            assert_eq!(s.took(), [], "{what}: ein Hieb, den niemand wollte");
         }
-        let _ = (std::fs::remove_file(log), std::fs::remove_dir_all(folder));
     }
 
     /// Ein gehaltener Strich trifft in jedem Bild den Boden, den der Spieler sieht, auch wo der gerade

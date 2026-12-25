@@ -289,10 +289,14 @@ zuerst lief, dauerte er 47 und 60 s (Läufe 51671378795 und 51672705243), `rest`
 kürzer als `sim`.
 
 Seit PR #412 (2026-12-25) brauchen die Tests von `game` 11,3 s statt 1,1 s (Lauf 51720644697,
-159 Tests). Fast alles davon ist `every_way_out_has_a_way_back` in `tasks.rs`: Er spielt alle
-Folgen von drei Schritten der Sicherungen durch. `rest` dauerte in diesem Lauf 4 min 22 s, in PR
-#406 ohne die Sicherungen 3 min 29 s (je ein Lauf), das Budget sind 15 min. Lokal (Linux-VM, 4
-Kerne) braucht der Test allein 12 bis 17 s.
+159 Tests). Fast alles davon war `every_way_out_has_a_way_back`, der alle Folgen von drei Schritten
+der Sicherungen durchspielte. `rest` dauerte in diesem Lauf 4 min 22 s, in PR #406 ohne die
+Sicherungen 3 min 29 s (je ein Lauf), das Budget sind 15 min.
+
+Seit PR #416 steht der Test in `worlds/tests.rs` und spielt 112.000 zufällige Folgen von 3 bis 40
+Schritten, von acht Anfängen aus und immer dieselben. Lokal (Linux-VM, 4 Kerne) brauchen alle 165
+Tests von `game` ohne Brücke jetzt 5,4 s. `RR_WALKS=60` spielt 60-mal so viele, das dauert dort
+knapp eine Minute und gehört nicht in die CI.
 
 PR #406 (2026-12-25) bringt `save_after_dab.rs` nach `sim`: F5 direkt nach dem letzten Hieb und
 sofort F9, 48 Fälle. Mit einer festen Pause von 700 ms je Zeitraffer-Fall brauchte er 22,0 s,

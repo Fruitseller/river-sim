@@ -22,10 +22,10 @@ mod saves;
 mod script;
 mod still;
 mod takeover;
-mod tasks;
 mod tick;
 mod tools;
 mod ui;
+mod worlds;
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -92,7 +92,8 @@ Bedienung (im Spiel: H)
   R                 Shader neu laden                  M          Speicher-Aufstellung
   L                 nächste Lichtstimmung             G          Wind: normal, Sturm, still, leicht
   B                 Pinselring zeigen/verbergen
-Spielstand: ein Platz im Datenordner des Systems (RR_SAVES = anderer Ordner)
+Spielstand: ein Platz im Datenordner des Systems (RR_SAVES = anderer Ordner), daneben
+            bis zu sieben Sicherungen, die das Spiel selbst schreibt (Menü Zeitsprung)
 Protokoll der Bildzeiten: ~/Library/Logs/RiverSim/frames.log (RR_LOG)";
 
 /// Ein Prüfablauf gibt auf, wenn ihn so lange niemand sehen kann: Was macOS dann misst, ist
@@ -721,6 +722,8 @@ impl State {
                     // Auch wer blind klickt, sieht danach, wo.
                     g.moved = Instant::now();
                     match state {
+                        // Er galt dem Fenster, nicht der Frage, die der Spieler vielleicht noch gar nicht sah.
+                        ElementState::Pressed if fetched && self.ui.asking() => self.ui.swallow(),
                         ElementState::Pressed if !self.ui.press(g.cursor.unwrap_or_default()) => {
                             if !fetched {
                                 g.press()
@@ -808,10 +811,7 @@ impl State {
     fn request(&mut self, what: Request) {
         match what {
             Request::Act(action) => self.game.act(action),
-            Request::Quit => {
-                self.game.forgo_save();
-                self.quit = true;
-            }
+            Request::Quit => self.quit = true,
         }
     }
 

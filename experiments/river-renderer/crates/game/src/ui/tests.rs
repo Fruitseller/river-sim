@@ -2,10 +2,10 @@
 
 use super::panels::CHOICE_REST;
 use super::*;
-use crate::game::{Choice, Leap};
+use crate::game::Leap;
 use crate::notice::Notice;
-use crate::tasks::{Entry, Way};
 use crate::tools::TOOLS;
+use crate::worlds::{Entry, Way};
 
 /// Fenster in logischen Pixeln (das kleinste, ein Notebook, ein großer Schirm) und Skalierung.
 const WINDOWS: [([f32; 2], f32); 5] = [
@@ -51,7 +51,7 @@ fn hud() -> Hud {
 }
 
 fn leap(share: f32, years: f64) -> Leap {
-    Leap { years, share, ending: false }
+    Leap { years, share, ending: false, bare: false }
 }
 
 impl Bench {
@@ -65,9 +65,9 @@ impl Bench {
         Bench::new([1280.0, 720.0], 1.0)
     }
 
-    /// So viele Sekunden vergehen.
+    /// So viele Sekunden vergehen, wegen der Rundung etwas mehr. Sonst steht die Uhr der Oberfläche.
     fn wait(&mut self, seconds: f64) {
-        self.ui.started -= std::time::Duration::from_secs_f64(seconds);
+        self.ui.clock += seconds + 1e-6;
         self.settle();
     }
 
@@ -353,9 +353,8 @@ fn menus_open_act_and_close() {
         ("Welt", "Laden", Action::Load),
         ("Welt", "Neue Insel", Action::NewIsland),
         ("Kamera", "Tal", Action::View(1)),
-        ("Zeitsprung", "Zurück ins Jahr 1.200", Action::Rewind(Way::Last)),
-        ("Zeitsprung", "Insel 42, Jahr 500", Action::Rewind(Way::Other)),
-        ("Zeitsprung", "Zum aufgehobenen Spielstand", Action::Rewind(Way::Former)),
+        ("Zeitsprung", "Zurück ins Jahr 1.200", Action::Rewind(Way(3))),
+        ("Zeitsprung", "Insel 42, Jahr 500", Action::Rewind(Way(1))),
     ];
     let way = |name: &str, action| if let Action::Rewind(way) = action { Some(entry(way, name)) } else { None };
     let ways: Vec<_> = cases.iter().filter_map(|&(_, name, action)| way(name, action)).collect();
@@ -379,16 +378,17 @@ fn menus_open_act_and_close() {
 /// Zwei Welten heißen gleich, im Menü wie in der Frage: Jeder Klick führt in die, auf die er zeigt.
 #[test]
 fn rows_of_one_name_lead_to_their_own_worlds() {
-    let now = std::time::SystemTime::now();
-    for at in [[Some(now), Some(now - std::time::Duration::from_secs(20))], [None, None]] {
+    // Gleich viele Stunden alt, und bis zur nächsten Minute ist es weit.
+    let ago =
+        |minutes: f64| std::time::SystemTime::now().checked_sub(std::time::Duration::from_secs_f64(60.0 * minutes));
+    for at in [[ago(125.5), ago(140.5)], [None, None]] {
         let mut b = Bench::usual();
-        let ways = [Way::Last, Way::Other, Way::Waiting(3), Way::Waiting(4)];
+        let ways = [1, 2, 3, 4].map(Way);
         let name = "Insel 1337, Jahr 0";
         b.hud.rewind = ways.iter().zip(at.iter().cycle()).map(|(&way, &at)| Entry { at, ..entry(way, name) }).collect();
         // Die Frage lässt eine aus und nennt die übrigen wie das Menü.
-        let choices =
-            [(Way::Other, Yield::World(1)), (Way::Waiting(3), Yield::World(3)), (Way::Waiting(4), Yield::World(4))];
-        let rows: Vec<_> = choices.iter().map(|&(way, to)| (name.into(), Some(way), to)).collect();
+        let choices = [2, 3, 4].map(|way| Yield::World(Way(way)));
+        let rows: Vec<_> = choices.iter().map(|&to| (name.into(), to)).collect();
         let choice = Choice { title: "Welche?", text: "Eine davon.".into(), rows };
         // Nach den Orten auf dem Schirm, nicht nach der Kennung: Die Zeilen stehen in ihrer Reihenfolge.
         let rows = |b: &mut Bench| -> Vec<Pos2> {
@@ -408,7 +408,7 @@ fn rows_of_one_name_lead_to_their_own_worlds() {
             assert_eq!(b.click_at(at), Some(act(Action::Rewind(way))), "Zeile {k}");
             b.settle();
         }
-        for (k, &(_, answer)) in choices.iter().enumerate() {
+        for (k, &answer) in choices.iter().enumerate() {
             b.hud.choice = Some(Choice { rows: choice.rows.clone(), text: choice.text.clone(), ..choice });
             b.settle();
             let (at, asks) = (rows(&mut b)[k], says(&mut b));
@@ -425,7 +425,7 @@ fn rows_of_one_name_lead_to_their_own_worlds() {
 /// nicht ab. Auch nicht, wenn „Beenden?“ sie eine Weile verdeckte.
 #[test]
 fn a_click_meant_for_the_land_answers_no_question() {
-    let rows = vec![("Insel 1337, Jahr 0".into(), None, Yield::World(3)), ("Keine".into(), None, Yield::Shown)];
+    let rows = vec![("Insel 1337, Jahr 0".into(), Yield::World(Way(3))), ("Keine".into(), Yield::Shown)];
     let choice = Choice { title: "Welche?", text: "Eine davon.".into(), rows };
     let ids = [panels::key(&choice.rows[0]), panels::key(&choice.rows[1]), "Abbrechen".into()];
     for (k, id) in ids.iter().enumerate() {
@@ -444,9 +444,55 @@ fn a_click_meant_for_the_land_answers_no_question() {
             b.settle();
         }
         b.wait(CHOICE_REST);
-        let answer = [Yield::World(3), Yield::Shown, Yield::Nothing][k];
+        let answer = [Yield::World(Way(3)), Yield::Shown, Yield::Nothing][k];
         assert_eq!(b.click(id), act(Action::Yield(answer)), "{id}");
     }
+}
+
+/// Doppelt gedrückt gilt eine Antwort einmal, mit Esc wie mit der Maus: Der zweite Druck beantwortet nicht die nächste Frage
+/// und formt kein Land. Und wer mit einem Klick das Fenster holt, hat noch nichts gelesen.
+#[test]
+fn one_answer_is_for_one_question() {
+    let ask = |name: &str| {
+        let rows = vec![(name.into(), Yield::World(Way(3))), ("Keine".into(), Yield::Shown)];
+        Some(Choice { title: "Welche?", text: "Eine davon.".into(), rows })
+    };
+    for next in [ask("Insel 1337, Jahr 0"), ask("Insel 4, Jahr 9"), None] {
+        let mut b = Bench::usual();
+        b.hud.choice = ask("Insel 1337, Jahr 0");
+        b.settle();
+        b.wait(CHOICE_REST);
+        assert_eq!(b.ui.escape(&b.hud), act(Action::Yield(Yield::Nothing)).pop());
+        b.hud.choice = next.clone();
+        if next.is_some() {
+            assert_eq!(b.ui.escape(&b.hud), None, "Esc noch vor dem nächsten Bild");
+            b.settle();
+            assert_eq!(b.ui.escape(&b.hud), None, "{next:?}");
+            b.wait(CHOICE_REST);
+            assert!(b.ui.escape(&b.hud).is_some());
+        }
+
+        let mut b = Bench::usual();
+        b.hud.choice = ask("Insel 1337, Jahr 0");
+        b.settle();
+        b.wait(CHOICE_REST);
+        let at = b.place(&panels::key(&b.hud.choice.as_ref().unwrap().rows[1])).center();
+        assert_eq!(b.click_at(at), Some(act(Action::Yield(Yield::Shown))));
+        b.hud.choice = next.clone();
+        b.settle();
+        assert_eq!(b.click_at(at), Some(vec![]), "{next:?}");
+        b.wait(CHOICE_REST);
+        assert_eq!(b.click_at(at), next.map(|_| act(Action::Yield(Yield::Shown))));
+    }
+
+    let mut b = Bench::usual();
+    b.hud.choice = ask("Insel 1337, Jahr 0");
+    b.settle();
+    b.wait(CHOICE_REST);
+    b.ui.swallow();
+    assert!(b.ui.release(Some(b.pixel(b.middle()))));
+    assert_eq!(b.frame(), []);
+    assert_eq!(b.click("Abbrechen"), act(Action::Yield(Yield::Nothing)));
 }
 
 /// Nach einem langen Bild kommen beide Klicks, bevor das Menü steht. Der zweite trifft seinen
@@ -560,7 +606,7 @@ fn no_click_falls_through_a_panel() {
 
         // Doppelklick auf einen Knopf, der „Beenden?" schließt: Das Bild, das den ersten verarbeitet,
         // zeigt die Frage noch.
-        for (name, wanted) in [("Zurück", vec![]), ("Speichern und beenden", act(Action::Leave))] {
+        for (name, wanted) in [("Zurück", vec![]), ("Speichern und beenden", act(Action::Leave(true)))] {
             let mut b = Bench::new(size, scale);
             b.ui.escape(&b.hud);
             b.settle();
@@ -570,6 +616,7 @@ fn no_click_falls_through_a_panel() {
             assert!(!b.ui.asking());
             assert_eq!(b.tap(button), (vec![], false), "der zweite Klick auf {name} geht durch die Frage");
             assert_eq!((0..4).flat_map(|_| b.frame()).collect::<Vec<_>>(), [], "{name} wirkt nur einmal");
+            b.wait(CHOICE_REST);
             assert_eq!(b.tap(button), (vec![], true), "das Bild zeigt Gelände");
         }
 
@@ -638,7 +685,7 @@ fn closing_the_window_asks_first() {
     assert_eq!(b.ui.close(&b.hud), None);
     assert!(b.ui.asking());
     b.settle();
-    assert_eq!(b.click("Speichern und beenden"), [Request::Act(Action::Leave)]);
+    assert_eq!(b.click("Speichern und beenden"), act(Action::Leave(true)));
     // Ohne Welt gibt es nichts zu verlieren.
     b.hud.ready = false;
     assert_eq!(b.ui.close(&b.hud), Some(Request::Quit));
@@ -680,10 +727,10 @@ fn escape_leads_back_step_by_step() {
     }
     assert_eq!(b.click("Zurück"), []);
     assert!(!b.ui.asking());
-    for (name, wanted) in [("Beenden", Request::Quit), ("Speichern und beenden", Request::Act(Action::Leave))] {
+    for (name, saves) in [("Beenden", false), ("Speichern und beenden", true)] {
         b.ui.escape(&b.hud);
         b.settle();
-        assert_eq!(b.click(name), [wanted]);
+        assert_eq!(b.click(name), act(Action::Leave(saves)));
     }
     // Während die Welt getauscht wird, lässt sie sich nicht speichern.
     b.hud.change = Some("Neue Insel entsteht");
@@ -691,13 +738,13 @@ fn escape_leads_back_step_by_step() {
     b.settle();
     assert_eq!(b.click("Speichern und beenden"), []);
     assert!(b.ui.asking());
-    assert_eq!(b.click("Beenden"), [Request::Quit]);
+    assert_eq!(b.click("Beenden"), act(Action::Leave(false)));
     b.hud.change = None;
     b.hud.gone = true;
     b.ui.escape(&b.hud);
     b.settle();
     assert_eq!(b.click("Speichern und beenden"), []);
-    assert_eq!(b.click("Beenden"), [Request::Quit]);
+    assert_eq!(b.click("Beenden"), act(Action::Leave(false)));
     b.hud.gone = false;
     // Ohne Welt gibt es nichts zu verlieren.
     b.hud.ready = false;
@@ -758,7 +805,7 @@ fn panels_fit_side_by_side() {
         for (open, changing) in menus.into_iter().flat_map(|m| [(m, false), (m, true)]) {
             let mut b = Bench::new(size, scale);
             b.hud.year = 1_234_567.0;
-            // Beides zugleich gibt es nicht (`Tasks::obstacle`).
+            // Beides zugleich gibt es nicht (`Worlds::go`).
             if changing {
                 b.hud.change = Some("Neue Insel entsteht");
             } else {
@@ -858,15 +905,14 @@ fn the_landscape_keeps_most_of_the_window() {
 }
 
 fn entry(way: Way, name: &str) -> Entry {
-    Entry { way, name: name.into(), at: None, ends: way == Way::Last }
+    Entry { way, name: name.into(), at: None, ends: way == Way(1) }
 }
 
 /// So lang wird das Menü Zeitsprung höchstens.
 fn longest_ways() -> Vec<Entry> {
     let at = std::time::SystemTime::now().checked_sub(std::time::Duration::from_secs(1234 * 86_400));
     let long = |way| Entry { at, ..entry(way, "Insel 4294967295, Jahr 1.000.000") };
-    let ways = [Way::Last, Way::Other].into_iter().chain((2..crate::saves::PLACES).map(Way::Waiting));
-    ways.map(long).chain([entry(Way::Former, "Zum aufgehobenen Spielstand")]).collect()
+    (0..crate::saves::PLACES as u32).map(|way| long(Way(way))).collect()
 }
 
 /// Die längsten Meldungen aus `Game::tell`, dazu ein Fehler mit langem Pfad.
@@ -899,11 +945,10 @@ fn the_longest_question_can_be_read() {
     for (size, scale) in WINDOWS {
         let mut b = Bench::new(size, scale);
         b.hud.rewind = longest_ways();
-        let ways = b.hud.rewind.iter().filter(|entry| entry.way != Way::Former).enumerate();
-        let worlds = ways.map(|(k, entry)| (entry.name.clone(), Some(entry.way), Yield::World(k)));
-        let rows = worlds.chain([("Keine, die im Bild hält nur F5 fest".into(), None, Yield::Shown)]).collect();
-        let text = "Alle 6 Plätze für Sicherungen sind belegt. Für den Weg zurück vor den Sprung fehlt einer. Was hier weicht, \
-                    ist fort.";
+        let worlds = b.hud.rewind.iter().map(|entry| (entry.name.clone(), Yield::World(entry.way)));
+        let rows = worlds.chain([("Keine, der Spielstand davor ist dann fort".into(), Yield::Shown)]).collect();
+        let text = "Die 6 Plätze für Sicherungen reichen nicht, für davor und danach braucht es je einen. Für den Weg zurück \
+                    vor den Sprung fehlt einer. Was hier weicht, ist fort.";
         let title = "Welche Welt darf weichen?";
         b.hud.choice = Some(Choice { title, text: text.into(), rows });
         b.settle();

@@ -418,9 +418,14 @@ impl<B: Backend> Engine<B> {
 
     fn step(&mut self, years: f64, trigger: Trigger) -> Sent {
         let done = self.backend.step(years);
-        if self.check(Failed::Step, done)?.is_none() {
+        let lapses = trigger == Trigger::Timelapse;
+        if self.check(if lapses { Failed::Step } else { Failed::Jump }, done)?.is_none() {
             // Sonst scheiterte er in jeder Runde neu.
-            (self.rate, self.jump) = (0.0, 0.0);
+            if lapses {
+                self.rate = 0.0
+            } else {
+                self.jump = 0.0
+            }
             return Ok(());
         }
         // Der Schritt rechnet seinen Abfluss selbst.

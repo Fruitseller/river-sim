@@ -17,7 +17,8 @@ use egui::{Context, Event, Id, Modifiers, PointerButton, Pos2, RawInput, Rect, T
 use glam::Vec2;
 use renderer::Gpu;
 
-use crate::game::{Action, Hud, Yield};
+use crate::game::{Action, Hud};
+use crate::worlds::{Choice, Yield};
 
 pub use paint::Paint;
 #[cfg(any(test, target_os = "macos"))]
@@ -59,8 +60,10 @@ struct State {
     leaving: bool,
     /// Eine andere Frage ist offen ([`Hud::choice`]).
     choosing: bool,
-    /// Seit wann (s) sie im Bild steht.
-    chosen_from: Option<f64>,
+    /// Seit wann (s) genau diese im Bild steht.
+    chosen_from: Option<(f64, Choice)>,
+    /// Wann (s) der letzte Klick eine Frage schloss. Er war vielleicht der erste eines Doppelklicks.
+    clicked_away: Option<f64>,
     /// Der Regler für den Radius ist gefasst.
     sizing: bool,
     /// Hat der Mensch schon etwas getan? Bis dahin steht unten ein Hinweis.
@@ -91,6 +94,9 @@ pub struct Ui {
     panels: Panels,
     pictured: Vec<Rect>,
     started: Instant,
+    /// Statt ihrer in den Tests.
+    #[cfg(test)]
+    clock: f64,
     /// Logische Pixel.
     cursor: Option<Pos2>,
     held: Held,
@@ -119,6 +125,8 @@ impl Ui {
             panels: Panels::default(),
             pictured: Vec::new(),
             started: Instant::now(),
+            #[cfg(test)]
+            clock: 0.0,
             cursor: None,
             held: Held::Nobody,
             shift: false,
@@ -142,7 +150,7 @@ impl Ui {
         let screen = egui::vec2(size[0] as f32, size[1] as f32) / scale;
         let mut input = RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, screen)),
-            time: Some(self.started.elapsed().as_secs_f64()),
+            time: Some(self.time()),
             events,
             ..Default::default()
         };
@@ -263,15 +271,33 @@ impl Ui {
             self.pointer(Some(at));
             self.button(self.logical(at), true);
             self.held = Held::Panel;
-        } else if self.state.menu.take().is_some() || self.on(&self.pictured, at) {
+        } else if self.state.menu.take().is_some() || self.on(&self.pictured, at) || self.doubles() {
             // Der Klick neben ein Menü schließt es und formt nichts. Und wer auf ein Panel zielt, das
-            // nur noch im Bild steht, meint nicht das Gelände darunter.
+            // nur noch im Bild steht oder eben noch stand, meint nicht das Gelände darunter.
             self.held = Held::Nothing;
         } else {
             self.state.used = true;
             return false;
         }
         true
+    }
+
+    /// Folgt dieser Druck so schnell auf einen, der eine Frage schloss, dass er zu ihm gehört?
+    fn doubles(&self) -> bool {
+        self.state.clicked_away.is_some_and(|at| self.time() - at < panels::CHOICE_REST)
+    }
+
+    /// Dieser Druck holte nur das Fenster nach vorn: Er beantwortet keine Frage.
+    pub fn swallow(&mut self) {
+        self.held = Held::Nothing;
+    }
+
+    /// Sekunden seit dem Start.
+    fn time(&self) -> f64 {
+        #[cfg(test)]
+        return self.clock;
+        #[cfg(not(test))]
+        self.started.elapsed().as_secs_f64()
     }
 
     /// Losgelassen. `true`: Der Klick gehörte der Oberfläche.
@@ -300,7 +326,7 @@ impl Ui {
     /// Esc schließt, was offen ist, und sagt ab, wonach gefragt ist, dann bricht es den Zeitsprung ab, erst dann fragt es, ob
     /// das Spiel enden soll. Ohne Welt endet es sofort.
     pub fn escape(&mut self, hud: &Hud) -> Option<Request> {
-        let s = &mut self.state;
+        let (now, s) = (self.time(), &mut self.state);
         if !hud.ready {
             return Some(Request::Quit);
         }
@@ -308,9 +334,8 @@ impl Ui {
             (s.leaving, s.help, s.menu) = (false, false, None);
         } else if hud.choice.is_some() {
             // Wie ein Klick: Vielleicht galt es noch dem Zeitsprung, der eben endete.
-            let rested =
-                s.chosen_from.is_some_and(|at| self.started.elapsed().as_secs_f64() - at >= panels::CHOICE_REST);
-            return rested.then_some(Request::Act(Action::Yield(Yield::Nothing)));
+            let rested = s.chosen_from.take_if(|(since, _)| now - *since >= panels::CHOICE_REST);
+            return rested.map(|_| Request::Act(Action::Yield(Yield::Nothing)));
         } else if hud.jump.is_some() {
             return Some(Request::Act(Action::CancelJump));
         } else {

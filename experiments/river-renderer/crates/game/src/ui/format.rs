@@ -2,7 +2,7 @@
 
 use std::time::SystemTime;
 
-use crate::tasks::Entry;
+use crate::worlds::Entry;
 
 /// Ganze Jahre mit Tausenderpunkten, abgerundet.
 pub fn years(year: f64) -> String {
@@ -61,7 +61,7 @@ pub fn radius(value: f32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tasks::Way;
+    use crate::worlds::Way;
 
     #[test]
     fn an_age_reads_german() {
@@ -81,7 +81,7 @@ mod tests {
         let before = |s| SystemTime::now().checked_sub(std::time::Duration::from_secs(s));
         let zero = "Insel 1337, Jahr 0";
         let entries = |all: &[(&str, Option<SystemTime>)]| -> Vec<Entry> {
-            all.iter().map(|&(name, at)| Entry { way: Way::Last, name: name.into(), at, ends: false }).collect()
+            all.iter().map(|&(name, at)| Entry { way: Way(1), name: name.into(), at, ends: false }).collect()
         };
         let all = [(zero, before(10)), (zero, before(25)), (zero, before(130)), ("Insel 3, Jahr 0", before(25))];
         let says = ["vor 10 Sek.", "vor 25 Sek.", "vor 2 Min.", "eben"];

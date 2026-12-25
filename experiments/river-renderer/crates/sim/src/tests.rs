@@ -572,8 +572,8 @@ fn bad_values_are_errors_and_the_world_goes_on() {
     assert_eq!(short(&next(&mut worker)), "fast Stroke 0");
 }
 
-/// Wer einen Sprung zeigt, muss wissen, ob ein Fehler ihn beendet hat: Ein Hieb tut es nicht, ein
-/// Schritt schon.
+/// Wer einen Sprung zeigt, muss wissen, ob ein Fehler ihn beendet hat: Ein Hieb und ein Schritt des Zeitraffers davor tun
+/// es nicht, einer im Sprung schon.
 #[test]
 fn an_error_says_what_it_ended() {
     let log = Log::default();
@@ -586,7 +586,12 @@ fn an_error_says_what_it_ended() {
     }
     let seen: Vec<String> =
         take(&mut worker, 5).iter().map(|s| s.split(' ').take(2).collect::<Vec<_>>().join(" ")).collect();
-    assert_eq!(seen, ["error Part", "fast Settled", "fast JumpChunk", "fast JumpChunk", "error Step"]);
+    assert_eq!(seen, ["error Part", "fast Settled", "fast JumpChunk", "fast JumpChunk", "error Jump"]);
+    quiet(&mut worker);
+    // Zeitraffer und Sprung scheitern je für sich.
+    worker.send(Command::Rate(1e6));
+    let end = std::iter::repeat_with(|| take(&mut worker, 1).remove(0)).find(|s| !s.starts_with("fast Timelapse"));
+    assert!(end.unwrap().starts_with("error Step"));
     quiet(&mut worker);
 }
 
