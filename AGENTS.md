@@ -183,6 +183,21 @@ den Pfadfilter nicht, meldet GitHub den Check nie, und der PR bliebe für immer 
   Speicher überall (Teil 1 allein braucht in der Spitze 2,2 GB). Wann sie lokal voll läuft, steht
   in § Sim-Kern testen.
 
+### Review vor dem PR
+
+- **Vor jedem neuen PR prüfen mindestens zehn unabhängige Opus-5.6-Subagenten den Diff**, auch bei
+  kleinen PRs. Sind Ressourcen frei und weitere Prüfperspektiven sinnvoll, werden es mehr. Sie starten am
+  ersten prüfbaren lokalen Diff, vor dem teuren Volllauf, parallel oder in Wellen.
+- **Jeder bekommt ein anderes Risiko**, liest nur und baut nichts. Es zählen abgeschlossene Reviews, auch
+  passende vorhandene, keine Selbstreviews.
+- **Je PR koordiniert genau ein Verantwortlicher:** alle Ergebnisse abwarten, Befunde bündeln, vor dem Push
+  beheben, betroffene Änderungen gegenprüfen lassen. Wer nur zuarbeitet, gibt ihm die Ergebnisse, statt
+  eine eigene Runde zu starten.
+- **Die Übergabe nennt** Commit, Zahl der abgeschlossenen Reviews, Schwerpunkte, Befunde und Erledigung.
+- **Reichen die Ressourcen nicht, melden** und warten, statt mit weniger Reviewern weiterzugehen.
+- Danach gelten weiter grüne CI, die Fachnachweise und ein sauberes Review von Hermes (GitHub-Bot) auf
+  genau dem aktuellen Head. Nur die Mac-Integration merged.
+
 ## Architektur
 
 ```
