@@ -46,6 +46,9 @@ const JITTER: usize = 8;
 const RILL: f32 = 0.008;
 /// Kürzer gedeckt versiegt ein Lauf durchgehend, sonst zerfiele er in Stücke.
 const TOUCH: usize = 16;
+/// Nach so vielen Jahren (Zeitsprung) sagen die Höhen des vorigen Stands nichts mehr über eine Wand: Dann liegt
+/// jeder Hang neben einem wandernden Lauf tiefer als vorher.
+const AGES: f64 = 2000.0;
 /// Weniger Stützpunkte zeichnen keinen Lauf.
 const MIN_RUN: usize = 3;
 /// So weit (Stützpunkte) zieht der Spiegel des Nachbarn einen angrenzenden Lauf mit.
@@ -215,10 +218,11 @@ impl Memory {
         self.year.filter(|&y| y <= year).map(|_| self.shown.iter().map(|r| &r.stations[..]))
     }
 
-    /// Höhen des vorigen Stands, leer ohne vergangene Zeit; behalten werden nun die von `input`. Vor `step`.
+    /// Höhen des vorigen Stands, leer ohne vergangene Zeit und nach `AGES`; behalten werden nun die von `input`. Vor
+    /// `step`.
     pub(super) fn trade_ground(&mut self, input: &Input, year: f64) -> Vec<f32> {
         let was = std::mem::replace(&mut self.ground, input.h.clone());
-        if self.year.is_some_and(|y| y < year) { was } else { Vec::new() }
+        if self.year.is_some_and(|y| y < year && year < y + AGES) { was } else { Vec::new() }
     }
 
     /// Größe: Läufe, davon versiegend, Stützpunkte aller Läufe, belegte Bytes.
@@ -759,6 +763,29 @@ mod tests {
         Memory::default().step(&input(), 20_000.0, &[], &mut rivers);
         assert_eq!(rivers.len(), 1);
         assert!(rivers[0].iter().zip(run(60.0, 0.3)).all(|(a, b)| size(a) == size(&b)));
+    }
+
+    /// Die Höhen kommen genau einen Stand später zurück, und nur, wenn dazwischen Jahre vergingen, aber nicht zu viele.
+    /// In der Pause löst der neue Boden den alten trotzdem ab: Ein Strich darin zählt nicht noch einmal.
+    #[test]
+    fn the_ground_comes_back_one_state_later() {
+        let mut memory = Memory::default();
+        let mut trade = |year: f64, h: f32| {
+            let was = memory.trade_ground(&Input { h: vec![h; 4], ..input() }, year);
+            memory.year = Some(year);
+            was
+        };
+        let none = [0.0f32; 0];
+        assert_eq!(trade(100.0, 1.0), none);
+        assert_eq!(trade(320.0, 2.0), [1.0; 4]);
+        assert_eq!(trade(320.0, 3.0), none);
+        assert_eq!(trade(540.0, 4.0), [3.0; 4]);
+        assert_eq!(trade(100.0, 5.0), none, "eine andere Welt");
+        assert_eq!(trade(100.0 + AGES, 6.0), none, "nach einem Zeitsprung");
+        assert_eq!(trade(300.0 + AGES, 7.0), [6.0; 4]);
+        let bytes = memory.size()[3];
+        memory.ground = Vec::new();
+        assert_eq!(bytes - memory.size()[3], 16);
     }
 
     fn near<'a>(input: &Input, runs: &'a [Vec<Station>]) -> Near<'a> {

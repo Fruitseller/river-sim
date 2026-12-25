@@ -8,9 +8,15 @@
 use super::{Input, drift, lerp};
 use crate::floodplain::par_map;
 
-/// So viel (Welt-Y) verliert ein Ort, der zur Wand gehört, und so viel höher lag er als das Land, das zu ihm rückt. So
-/// tief liegt die Kante unter ihm, wenn er abbricht.
+/// So viel (Welt-Y) verliert ein Ort, der zur Wand gehört, mehr als seine Gegend, und so viel höher lag er als das Land,
+/// das zu ihm rückt.
 const FALLS: f32 = 0.25;
+/// Was die Gegend sinkt, hinter der Kante wie davor, ist keine Wand: das Wenigste an diesen Orten (Wege des Laufs).
+const AROUND: [f32; 4] = [-2.0, -1.0, 1.0, 2.0];
+/// So steil lag er im Mittel über den Weg, sonst zählte das Ufer eines Betts in ebenem Land. Ein Hang, in den der Fluss
+/// eben erst eine Wand schneidet, ist kaum steiler.
+const STEEP: f32 = 0.25;
+/// So tief liegt das wandernde Land unter ihm, wenn er abbricht.
 const EDGE: f32 = 0.12;
 /// So oft wird der Weg der Kante geprüft.
 const STEPS: usize = 16;
@@ -45,23 +51,26 @@ pub(super) fn field(input: &Input, was: &[f32], drift: &[[f32; 5]]) -> Vec<[f32;
 /// Wann (Anteil des Wegs) die Kante die Zelle `k` erreicht, falls sie zu einer Wand gehört.
 fn breaks(input: &Input, was: &[f32], drift: &[[f32; 5]], k: usize) -> Option<f32> {
     let [x, z, ..] = drift[k];
-    if was[k] - input.h[k] <= FALLS || x.hypot(z) <= drift::LEAST {
+    let (lost, far) = (was[k] - input.h[k], x.hypot(z));
+    if lost <= FALLS || far <= drift::LEAST {
         return None;
     }
+    // Höhen entlang des Wegs, `t` Wege vor der Zelle.
     let [x, z] = [x, z].map(|v| v / input.cell);
-    let (i, j) = ((k % input.n) as f32, (k / input.n) as f32);
-    // Sinkt eine Ebene nur, untergräbt sie niemand.
-    if was[k] - input.sample(was, i - x, j - z) <= FALLS {
+    let along = |h: &[f32], t: f32| input.sample(h, (k % input.n) as f32 + t * x, (k / input.n) as f32 + t * z);
+    let sinks = |t: f32| along(was, t) - along(&input.h, t);
+    let sinks = AROUND.map(sinks).into_iter().fold(f32::INFINITY, f32::min).max(0.0);
+    if lost - sinks <= FALLS || was[k] - along(was, -1.0) <= FALLS.max(STEEP * far) {
         return None;
     }
     let mut last = 0.0;
     for step in 1..=STEPS {
         let t = step as f32 / STEPS as f32;
         // So tief liegt das mitwandernde Profil nun unter dem alten Land.
-        let now = input.sample(&input.h, i + (1.0 - t) * x, j + (1.0 - t) * z);
-        let below = was[k] - lerp(input.sample(was, i - t * x, j - t * z), now, t);
+        let below = was[k] - lerp(along(was, -t), along(&input.h, 1.0 - t), t) - t * sinks;
         if below > EDGE {
-            let part = if last < EDGE { (EDGE - last) / (below - last) } else { 0.0 };
+            // `last` lag noch darüber, sonst wäre hier schon Schluss gewesen.
+            let part = (EDGE - last) / (below - last);
             return Some(t - (1.0 - part) / STEPS as f32);
         }
         last = below;

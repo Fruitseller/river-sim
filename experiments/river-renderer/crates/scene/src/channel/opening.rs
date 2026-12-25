@@ -941,17 +941,21 @@ mod tests {
     #[test]
     fn an_undercut_wall_retreats_as_a_whole() {
         // Der Fluss rückt um zehn Zellen von z = 40 nach z = 50, sein Hang von 44 nach 54.
-        let (input, was) = (Input { h: slope(54.0, 2.0), ..input() }, slope(44.0, 2.0));
+        let input = Input { h: slope(54.0, 2.0), ..input() };
         let old = run(0.0);
         let now = [old.iter().map(|s| Station { pos: [s.pos[0], s.pos[1] + 1.6], ..*s }).collect::<Vec<_>>()];
         let moves = [vec![([0.0, 1.6], 1.0); 200]];
-        let field = field_from(&input, &was, &old, &now, &moves);
-        for z in (92..=110).map(|z| 0.5 * z as f32) {
-            let ([start, takes], [_, drift, arrives, _]) = near(&field, 75.0, z);
-            assert!(start < 0.01 && takes > 0.99, "eigene Uhr bei z = {z}: {start} {takes}");
-            assert!(drift > 1.3, "z = {z} rückt nur um {drift}");
-            let edge = (z - 45.0) / 10.0;
-            assert!((arrives - edge).abs() < 0.12, "z = {z}: Kante bei {arrives} statt {edge}");
+        // Auch wenn das ganze Land dabei sinkt.
+        for sunk in [0.0, 0.5] {
+            let was: Vec<f32> = slope(44.0, 2.0).iter().map(|h| h + sunk).collect();
+            let field = field_from(&input, &was, &old, &now, &moves);
+            for z in (92..=110).map(|z| 0.5 * z as f32) {
+                let ([start, takes], [_, drift, arrives, _]) = near(&field, 75.0, z);
+                assert!(start < 0.01 && takes > 0.99, "eigene Uhr bei z = {z}: {start} {takes}");
+                assert!(drift > 1.3, "z = {z} rückt nur um {drift}");
+                let edge = (z - 45.0) / 10.0;
+                assert!((arrives - edge).abs() < 0.12, "z = {z}, {sunk} tiefer: Kante bei {arrives} statt {edge}");
+            }
         }
         // Ohne die Höhen des vorigen Stands zählt das Ufer: Zuletzt käme es hier nie an.
         let blind = field_from(&input, &[], &old, &now, &moves);
@@ -974,17 +978,29 @@ mod tests {
         }
     }
 
-    /// Lag das Land auf dem Weg des Flusses nicht höher als neben ihm, ändert der vorige Stand nichts, auch wenn die ganze
-    /// Aue seither gesunken ist.
+    /// In einer Aue ändert der vorige Stand nichts, auch wenn sie seither sank und geneigt ist oder das Bett in ihr steht.
     #[test]
     fn a_floodplain_has_no_wall() {
-        let input = input();
-        let (old, now) = (run(0.0), [run(6.0)]);
-        let moves = drift::moves(&Before::new(&input, [&old[..]].into_iter()), &now);
-        let without = field(&input, &old, &now, &moves);
-        for sunk in [0.0, 0.2, 0.6] {
-            let with = field_from(&input, &vec![sunk; 128 * 128], &old, &now, &moves);
-            assert!(with.beds == without.beds && with.drift == without.drift, "um {sunk} gesunken");
+        let old = run(0.0);
+        let now = [old.iter().map(|s| Station { pos: [s.pos[0], s.pos[1] + 1.6], ..*s }).collect::<Vec<_>>()];
+        let moves = [vec![([0.0, 1.6], 1.0); 200]];
+        // Das Land steigt mit `rise` in die Richtung, in die der Fluss rückt; sein Bett liegt `deep` darin.
+        let land = |run: &[Station], rise: f32, deep: f32, above: f32| -> Vec<f32> {
+            let mut beside = vec![9.0f32; 128 * 128];
+            for (k, d) in run.iter().flat_map(|s| every(128, 1, s.pos.map(|v| v / 0.16), 4.0)) {
+                beside[k] = beside[k].min(d - 2.0);
+            }
+            let bed = beside.iter().map(|d| deep * (1.0 - smoothstep(-0.5, 0.5, *d)));
+            bed.enumerate().map(|(k, bed)| above + rise * 0.16 * (k / 128) as f32 - bed).collect()
+        };
+        for (rise, deep) in [(0.0, 0.0), (0.4, 0.0), (0.0, 0.35)] {
+            let input = Input { h: land(&now[0], rise, deep, 0.0), ..input() };
+            let without = field(&input, &old, &now, &moves);
+            for sunk in [0.0, 0.2, 0.6] {
+                let with = field_from(&input, &land(&old, rise, deep, sunk), &old, &now, &moves);
+                let same = with.beds == without.beds && with.drift == without.drift;
+                assert!(same, "um {sunk} gesunken, Hang {rise}, Bett {deep}");
+            }
         }
     }
 
