@@ -728,8 +728,9 @@ fn scene_ray(heights: texture_2d<f32>, bounds: texture_2d<f32>, origin: vec3<f32
 // Was raues Wasser spiegelt, gemittelt über alle Steigungen `dir.y` ± `spread`: EIN Kegel, der am Gelände
 // hochklettert. Er beginnt an der flachsten Steigung und hebt sich an jedem Hang, den er trifft, bis er über dem
 // Grat frei ist oder die steilste erreicht. Was er dabei überstreicht, ist der Anteil des Lands, darüber steht
-// Himmel. Die Höhen liest er so grob, wie der Kegel dort breit ist, das verwischt auch senkrechte Umrisse. Ort
-// und Richtung ändern alles stetig: keine Kante, kein Rauschen, kein Raster.
+// Himmel. Die Höhen liest er so grob, wie der Kegel dort breit ist, das verwischt auch senkrechte Umrisse. Der
+// Anteil folgt Ort und Richtung ohne Kante und Rauschen, nur die Schrittfolge trifft einen Kamm mal etwas höher,
+// mal tiefer (1 bis 3 %).
 fn scene_cone(heights: texture_2d<f32>, bounds: texture_2d<f32>, origin: vec3<f32>, dir: vec3<f32>, spread: f32) -> vec3<f32> {
     // Steigung und Strecke `r` waagerecht gemessen.
     let flat_len = max(length(dir.xz), 1e-4);
@@ -766,8 +767,9 @@ fn scene_cone(heights: texture_2d<f32>, bounds: texture_2d<f32>, origin: vec3<f3
             over += max(seen - max(slope, middle), 0.0) * vec2<f32>(1.0, r);
             slope = seen;
         }
-        // Hoch über dem Boden weit voraus, am Hang um die Breite des Kegels.
-        r += min(max(gap, max(1.4 * wide, texel)), 0.6 * r + 2.0 * texel);
+        // Hoch über dem Boden weit voraus, am Hang um die Breite des Kegels. Nicht den ganzen Abstand: Ein Fünftel
+        // des Lands und mehr steigt steiler als 45 Grad, dort übersprang er Grate.
+        r += min(max(0.7 * gap, max(1.4 * wide, texel)), 0.6 * r + 2.0 * texel);
     }
     var light = vec3<f32>(0.0);
     if (slope < high) {
@@ -775,22 +777,26 @@ fn scene_cone(heights: texture_2d<f32>, bounds: texture_2d<f32>, origin: vec3<f3
         let open = normalize(vec3<f32>(dir.x, dir.y + 0.5 * (slope - low) * flat_len, dir.z));
         light = (high - slope) * cloud_mirror(origin, open, spread, shower_sky(origin, open, sky_radiance(open), spread));
     }
-    let blur = spread * stretch * f32(textureDimensions(field_rad).x) / frame.field_rect.w;
-    if (under.x > 0.0) {
-        light += under.x * cone_land(origin, go, under.y / under.x, low + 0.5 * under.x, blur);
-    }
-    if (over.x > 0.0) {
-        light += over.x * cone_land(origin, go, over.y / over.x, middle + 0.5 * over.x, blur);
+    if (slope > low) {
+        let blur = spread * stretch * f32(textureDimensions(field_rad).x) / frame.field_rect.w;
+        let before = air_between(origin);
+        if (under.x > 0.0) {
+            light += under.x * cone_land(origin, before, go, under.y / under.x, low + 0.5 * under.x, blur);
+        }
+        if (over.x > 0.0) {
+            light += over.x * cone_land(origin, before, go, over.y / over.x, middle + 0.5 * over.x, blur);
+        }
     }
     return light / (high - low);
 }
 
-// Land, das `scene_cone` in der Entfernung `r` unter `slope` sieht. `blur`: Breite des Kegels je Entfernung (Texel).
-fn cone_land(origin: vec3<f32>, go: vec2<f32>, r: f32, slope: f32, blur: f32) -> vec3<f32> {
+// Land, das `scene_cone` in der Entfernung `r` unter `slope` sieht. `before`: Luft bis `origin`, `blur`: Breite des
+// Kegels je Entfernung (Texel).
+fn cone_land(origin: vec3<f32>, before: Air, go: vec2<f32>, r: f32, slope: f32, blur: f32) -> vec3<f32> {
     let hit = origin + r * vec3<f32>(go.x, slope, go.y);
     let color = rad_at(sim_uv(hit.xz), log2(max(r * blur, 1.0))).rgb * shower_ground(hit);
     // Ohne die Luft dazwischen stünde der Kamm im Spiegel dunkler und schärfer als der echte darüber.
-    return apply_air_mirrored(color, origin, hit);
+    return apply_air_mirrored(color, before, hit);
 }
 
 // Strecke bis zum Gelände, −1 = verfehlt. Ein Strahl der Öffnung `spread` (rad) prüft das
