@@ -335,15 +335,8 @@ fn inconsistent_files_do_not_kill_the_process() {
         ("snow", 100f64.to_le_bytes().to_vec()),
         ("area", 1e12f64.to_le_bytes().to_vec()),
     ] {
-        if name == "ice" && !good.windows(3).any(|w| w == b"ice") {
-            continue;
-        }
         let file = dir.join(format!("{name}-{value:?}.rsworld"));
-        let bytes = match std::panic::catch_unwind(|| patch(&good, name, &value)) {
-            Ok(bytes) => bytes,
-            Err(_) => continue, // konstant kodiert
-        };
-        std::fs::write(&file, bytes).unwrap();
+        std::fs::write(&file, patch(&good, name, &value)).unwrap();
         let out = run_child(file.to_str().unwrap());
         println!("{name} = {value:?}: {:?}", out.status);
         if !out.status.success() {
