@@ -137,8 +137,9 @@ impl Stroke {
     }
 
     /// Hiebe eines Bilds von `dt` Sekunden mit dem Zeiger bei `at`; `cell` = Sim-Zelle in
-    /// Welteinheiten.
-    pub fn dabs(&mut self, set: Setting, at: Vec2, cell: f32, dt: f32) -> Vec<Dab> {
+    /// Welteinheiten. `seen`: Ist diese Stelle im Bild zu sehen? Führt der Weg der Hand über einen Grat zum
+    /// Hang dahinter, liegt ein Tal dazwischen, das niemand sieht: Dort schlägt die Spitzhacke nicht.
+    pub fn dabs(&mut self, set: Setting, at: Vec2, cell: f32, dt: f32, seen: impl Fn(Vec2) -> bool) -> Vec<Dab> {
         let spec = &TOOLS[set.tool];
         let dab = |p: Vec2, strength: f32| Dab {
             tool: spec.tool,
@@ -158,10 +159,18 @@ impl Stroke {
             self.last = Some(at);
             return vec![dab(at, set.strength)];
         };
-        let mut out = Vec::new();
+        let (mut out, mut hidden) = (Vec::new(), false);
         while p.distance(at) >= spacing {
             p += (at - p).normalize() * spacing;
-            out.push(dab(p, set.strength));
+            hidden = !seen(p);
+            if !hidden {
+                out.push(dab(p, set.strength));
+            }
+        }
+        if hidden {
+            // Gleich hinter dem Grat: Wie nach dem Abheben beginnt die Kerbe unter dem Zeiger neu.
+            p = at;
+            out.push(dab(at, set.strength));
         }
         self.last = Some(p);
         out
@@ -183,6 +192,8 @@ mod tests {
     use super::*;
 
     const CELL: f32 = 0.15;
+    /// Alles ist zu sehen.
+    const ALL: fn(Vec2) -> bool = |_| true;
 
     fn set(tool: usize) -> Setting {
         Setting { tool, radius: 10.0, strength: 2.0 }
@@ -211,11 +222,13 @@ mod tests {
     fn a_held_brush_works_by_time_not_by_frames() {
         for fps in [30, 60, 144] {
             let mut s = Stroke::new();
-            let sum: f32 =
-                (0..fps).flat_map(|_| s.dabs(set(RAISE), Vec2::ONE, CELL, 1.0 / fps as f32)).map(|d| d.strength).sum();
+            let sum: f32 = (0..fps)
+                .flat_map(|_| s.dabs(set(RAISE), Vec2::ONE, CELL, 1.0 / fps as f32, ALL))
+                .map(|d| d.strength)
+                .sum();
             assert!((sum - 120.0).abs() < 1e-2, "{fps}: {sum}");
         }
-        let long = Stroke::new().dabs(set(RAISE), Vec2::ONE, CELL, 2.0);
+        let long = Stroke::new().dabs(set(RAISE), Vec2::ONE, CELL, 2.0, ALL);
         assert_eq!((long.len(), long[0].strength), (1, 6.0));
     }
 
@@ -224,21 +237,22 @@ mod tests {
     #[test]
     fn the_pickaxe_strikes_along_the_way() {
         let mut s = Stroke::new();
-        let first = s.dabs(set(5), Vec2::ZERO, CELL, 0.016);
+        let first = s.dabs(set(5), Vec2::ZERO, CELL, 0.016, ALL);
         assert_eq!((first.len(), first[0].strength, first[0].tool), (1, 3.0, Tool::Pickaxe));
-        assert!((0..100).all(|_| s.dabs(set(5), Vec2::ZERO, CELL, 0.016).is_empty()));
-        let way = s.dabs(set(5), Vec2::new(3.0, 0.0), CELL, 0.016);
+        assert!((0..100).all(|_| s.dabs(set(5), Vec2::ZERO, CELL, 0.016, ALL).is_empty()));
+        let way = s.dabs(set(5), Vec2::new(3.0, 0.0), CELL, 0.016, ALL);
         assert_eq!(way.len(), 13);
         for (k, d) in way.iter().enumerate() {
             assert!((d.x - (k + 1) as f32 * 1.5 * CELL).abs() < 1e-4 && d.z == 0.0);
         }
         // Kleine Bewegungen sammeln sich, statt zu verfallen.
         let mut s = Stroke::new();
-        let hits: usize = (0..=300).map(|k| s.dabs(set(5), Vec2::new(k as f32 * 0.01, 0.0), CELL, 0.016).len()).sum();
+        let hits: usize =
+            (0..=300).map(|k| s.dabs(set(5), Vec2::new(k as f32 * 0.01, 0.0), CELL, 0.016, ALL).len()).sum();
         assert_eq!(hits, 14);
         // Nach dem Abheben beginnt eine neue Kerbe, ohne Linie dorthin.
         s.lift();
-        assert_eq!(s.dabs(set(5), Vec2::new(9.0, 0.0), CELL, 0.016).len(), 1);
+        assert_eq!(s.dabs(set(5), Vec2::new(9.0, 0.0), CELL, 0.016, ALL).len(), 1);
         assert!((TOOLS[5].radius(10.0, CELL) - 0.45).abs() < 1e-6 && TOOLS[0].radius(10.0, CELL) == 10.0);
     }
 
@@ -252,7 +266,7 @@ mod tests {
         let mut stroke = Stroke::new();
         let mut sent: Vec<Command> = stroke.commands(Vec::new()).collect();
         for _ in 0..2 {
-            let dabs = stroke.dabs(set(RAISE), Vec2::ZERO, CELL, 1.0 / 60.0);
+            let dabs = stroke.dabs(set(RAISE), Vec2::ZERO, CELL, 1.0 / 60.0, ALL);
             assert_eq!(dabs.len(), 1);
             sent.extend(stroke.commands(dabs));
         }
@@ -263,19 +277,49 @@ mod tests {
         );
     }
 
+    /// Was auf dem Weg verdeckt ist, bleibt stehen, davor und dahinter schlägt sie wie sonst. Endet der Weg
+    /// gleich hinter dem Verdeckten, trifft sie unter dem Zeiger und geht von dort lückenlos weiter.
+    #[test]
+    fn the_pickaxe_spares_what_nobody_sees() {
+        let spacing = 1.5 * CELL;
+        let strike = |s: &mut Stroke, x: f32, seen: fn(Vec2) -> bool| -> Vec<f32> {
+            s.dabs(set(5), Vec2::new(x, 0.0), CELL, 0.016, seen).iter().map(|d| d.x).collect()
+        };
+        const VALLEY: std::ops::Range<f32> = 1.0..2.05;
+        let seen: fn(Vec2) -> bool = |p| !VALLEY.contains(&p.x);
+        let (mut open, mut s) = (Stroke::new(), Stroke::new());
+        let all = [0.0, 3.0].map(|x| strike(&mut open, x, ALL)).concat();
+        let some = [0.0, 3.0].map(|x| strike(&mut s, x, seen)).concat();
+        let want: Vec<f32> = all.iter().copied().filter(|x| !VALLEY.contains(x)).collect();
+        assert!((all.len(), want.len()) == (14, 9) && some == want, "{some:?}");
+        let mut s = Stroke::new();
+        strike(&mut s, 0.0, seen);
+        let end = strike(&mut s, 2.1, seen);
+        assert_eq!((end.len(), end.last()), (5, Some(&2.1)), "{end:?}");
+        assert!((strike(&mut s, 2.1 + 1.1 * spacing, seen)[0] - 2.1 - spacing).abs() < 1e-5);
+        // Nur sie füllt auf. Die anderen wirken unter dem Zeiger, und der ist immer zu sehen.
+        for (tool, spec) in TOOLS.iter().enumerate().take(5) {
+            let mut s = Stroke::new();
+            for x in [0.0, 1.5, 3.0] {
+                let d = s.dabs(set(tool), Vec2::new(x, 0.0), CELL, 0.016, |_| false);
+                assert!(d.len() == 1 && d[0].x == x, "{}", spec.name);
+            }
+        }
+    }
+
     /// Der Boden springt unter dem ruhenden Zeiger fort und zurück: Das ist kein Weg. Von dort geht
     /// der Strich lückenlos weiter, sobald die Hand sich regt.
     #[test]
     fn wandering_ground_is_no_way_for_the_pickaxe() {
         let (near, far) = (Vec2::new(-11.2, 14.9), Vec2::new(35.2, 54.0));
         let mut s = Stroke::new();
-        assert_eq!(s.dabs(set(5), near, CELL, 0.016).len(), 1);
+        assert_eq!(s.dabs(set(5), near, CELL, 0.016, ALL).len(), 1);
         for at in [far, near, near, far] {
             s.drift(at);
-            assert!(s.dabs(set(5), at, CELL, 0.016).is_empty(), "Graben nach {at}");
+            assert!(s.dabs(set(5), at, CELL, 0.016, ALL).is_empty(), "Graben nach {at}");
         }
         let way: Vec<f32> = (1..=20)
-            .flat_map(|k| s.dabs(set(5), far + Vec2::new(0.1 * k as f32, 0.0), CELL, 0.016))
+            .flat_map(|k| s.dabs(set(5), far + Vec2::new(0.1 * k as f32, 0.0), CELL, 0.016, ALL))
             .map(|d| d.x - far.x)
             .collect();
         assert!(way.len() == 8 && way.iter().enumerate().all(|(k, x)| (x - 0.225 * (k + 1) as f32).abs() < 1e-3));
@@ -286,7 +330,7 @@ mod tests {
         let mut s = Stroke::new();
         s.touched = Some((0.42, 10.0));
         for x in 0..5 {
-            assert_eq!(s.dabs(set(3), Vec2::splat(x as f32), CELL, 0.016)[0].target, 0.42);
+            assert_eq!(s.dabs(set(3), Vec2::splat(x as f32), CELL, 0.016, ALL)[0].target, 0.42);
         }
     }
 
@@ -315,7 +359,7 @@ mod tests {
             let mut stroke = Stroke::new();
             stroke.touched = Some((before[k], 0.0));
             for _ in 0..(60.0 * HOLD) as usize {
-                for d in stroke.dabs(set, at, cell, 1.0 / 60.0) {
+                for d in stroke.dabs(set, at, cell, 1.0 / 60.0, ALL) {
                     let how = match d.tool {
                         Tool::Flatten => simbridge::Tool::Flatten { target: d.target.into() },
                         _ => simbridge::Tool::Pickaxe,
@@ -356,7 +400,7 @@ mod tests {
         let (cells, spec) = (Cells { origin, cell: w.cell, still: &still }, &TOOLS[5]);
         let strike = Strike::new(&ground, &cells, (at, spec.radius(10.0, w.cell)), spec, (0.8, w.height_scale));
         let set = Setting { tool: 5, radius: 10.0, strength: 0.8 };
-        for d in Stroke::new().dabs(set, at, w.cell, 0.016) {
+        for d in Stroke::new().dabs(set, at, w.cell, 0.016, ALL) {
             world.brush(simbridge::Tool::Pickaxe, d.x.into(), d.z.into(), d.radius.into(), d.strength.into()).unwrap();
         }
         world.prepare_frame().unwrap();

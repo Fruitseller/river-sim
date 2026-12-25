@@ -161,6 +161,15 @@ impl Ground {
         None
     }
 
+    /// Sieht man von `eye` den Boden bei `at`? Gefragt wird eine halbe Einheit darüber: Ein Buckel davor
+    /// verdeckt ihn noch nicht, und was zu sehen ist, gilt immer als gesehen.
+    pub fn sees(&self, eye: Vec3, at: Vec2) -> bool {
+        const AIR: f32 = 0.5;
+        let way = Vec3::new(at.x, self.at(at) + AIR, at.y) - eye;
+        let far = way.length();
+        self.trace(eye, way / far, far).is_none_or(|t| t > far - AIR)
+    }
+
     /// Abstand entlang eines Strahls bis zum Boden, höchstens `max`.
     pub fn hit(&self, eye: Vec3, dir: Vec3, max: f32) -> f32 {
         let steps = 256;
@@ -177,6 +186,19 @@ impl Ground {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Hinter einem Grat ist das Tal verdeckt, der Gegenhang nicht. Von oben ist alles zu sehen.
+    #[test]
+    fn a_ridge_hides_the_valley_behind_it() {
+        let profile = [0.0, 0.0, 6.0, 0.0, 0.0, 4.0, 8.0, 8.0];
+        let y = (0..64).map(|k| profile[k % 8]).collect();
+        let g = Ground { y, n: 8, origin: Vec2::ZERO, cell: 4.0, sea: -1.0, local: None };
+        let sees = |eye: Vec3, x: f32| g.sees(eye, Vec2::new(x, 14.0));
+        let low = Vec3::new(0.0, 7.0, 14.0);
+        assert!([4.0, 8.0, 23.0].iter().all(|x| sees(low, *x)), "Vorland, Grat, Gegenhang");
+        assert!([11.0, 14.0].iter().all(|x| !sees(low, *x)), "Tal hinter dem Grat");
+        assert!((0..28).all(|x| sees(Vec3::new(14.0, 200.0, 14.0), x as f32)));
+    }
 
     /// Erwartung aus einer unabhängigen Umsetzung (Welt 1337, Kamera „Nah“).
     #[test]

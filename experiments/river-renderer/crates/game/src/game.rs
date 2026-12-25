@@ -1085,7 +1085,9 @@ impl Game {
             stroke.drift(Vec2::new(u.x, u.z));
         }
         stroke.sight = sight;
-        let dabs = stroke.dabs(set, Vec2::new(p.x, p.z), cell, dt);
+        let ground = self.shown.as_ref().map(|s| &s.ground);
+        let seen = |at: Vec2| sight.zip(ground).is_none_or(|((eye, _), g)| g.sees(eye, at));
+        let dabs = stroke.dabs(set, Vec2::new(p.x, p.z), cell, dt, seen);
         for command in stroke.commands(dabs) {
             if command == Command::StrokeBegin {
                 self.tasks.touch();
@@ -2784,6 +2786,61 @@ mod tests {
             let same = done.len() == hits.len() && done.iter().zip(hits).all(|(a, b)| a.distance(*b) < 1e-3);
             assert!(same, "Werkzeug {tool}: {done:?} statt {hits:?}");
         }
+        let _ = std::fs::remove_file(log);
+    }
+
+    /// In einem Bild über einen Grat gezogen: Im Tal dahinter, das niemand sieht, schlägt die Spitzhacke nicht,
+    /// aber unter dem Zeiger am Hang gegenüber, auch wenn die Kamera dabei fährt. Auf freiem Hang bleibt ihre
+    /// Kerbe ohne Lücke.
+    #[test]
+    fn the_pickaxe_digs_only_what_the_screen_shows() {
+        let Some(_turn) = crate::gpu_turn() else { return };
+        let (mut game, _, log) = playing(island("grat"), "grat");
+        let (_packets, from) = std::sync::mpsc::channel();
+        let sent = Arc::new(std::sync::Mutex::new(Vec::new()));
+        game.source = Box::new(Noted(Fed(from), sent.clone()));
+        // Von vorn (+z) nach hinten: Vorland, Grat bei z = 12, Tal, Hang ab z = -12.
+        let profile = |z: f32| 2.0 + (9.0 - 2.0 * (z - 12.0).abs()).max(0.0) + (-12.0 - z).max(0.0) * 0.6;
+        let s = game.shown.as_mut().unwrap();
+        let w = &s.renderer.scene().manifest.world;
+        let (n, cell, z0) = (w.n, w.cell, w.grid_origin[1]);
+        let heights: Vec<f32> = (0..n * n).map(|k| profile(z0 + (k / n) as f32 * cell)).collect();
+        s.ground.set_heights(&heights, 1.0);
+        game.camera.orbit =
+            renderer::orbit::Orbit { target: Vec3::new(0.0, 8.0, 12.0), dist: 26.0, yaw: 0.0, pitch: 0.2 };
+        game.act(Action::Tool(5));
+        // Zeigt auf den Boden bei (x, z).
+        let aim = |game: &mut Game, x: f32, z: f32| {
+            let g = &game.shown.as_ref().unwrap().ground;
+            let camera = game.camera.camera(g);
+            let (px, py, _) = camera.project(Vec3::new(x, g.at(Vec2::new(x, z)), z), game.size).unwrap();
+            game.cursor = Some(Vec2::new(px, py));
+            let p = game.pointer().unwrap();
+            assert!(Vec2::new(p.x - x, p.z - z).length() < 0.5, "Zeiger bei {p} statt {x}, {z}");
+        };
+        // `slide`: So weit fährt die Kamera zwischen den beiden Bildern zur Seite.
+        let mut stroke = |from: (f32, f32), to: (f32, f32), slide: f32| -> Vec<Vec2> {
+            game.camera.orbit.target.x = 0.0;
+            aim(&mut game, from.0, from.1);
+            game.begin_stroke();
+            game.camera.orbit.target.x = slide;
+            aim(&mut game, to.0, to.1);
+            game.strike_then_receive(Duration::from_millis(16));
+            game.end_stroke();
+            let dab = |c| if let Command::Dab(d) = c { Some(Vec2::new(d.x, d.z)) } else { None };
+            sent.lock().unwrap().drain(..).filter_map(dab).collect()
+        };
+        let spacing = 1.5 * cell;
+        for slide in [0.0, 4.0, -4.0] {
+            let over = stroke((0.0, 13.0), (0.0, -30.0), slide);
+            let valley: Vec<_> = over.iter().filter(|p| (-12.0..8.0).contains(&p.y)).collect();
+            assert!(valley.is_empty(), "Kamera {slide:+}: Hiebe im verdeckten Tal: {valley:?}");
+            let end = over.last().unwrap().distance(Vec2::new(0.0, -30.0));
+            assert!(over.len() > 1 && end < spacing + 0.5, "Kamera {slide:+}: kein Hieb am Hang: {over:?}");
+        }
+        let free = stroke((-12.0, -22.0), (12.0, -36.0), 0.0);
+        assert_eq!(free.len(), 1 + (Vec2::new(24.0, 14.0).length() / spacing) as usize, "{free:?}");
+        assert!(free.windows(2).all(|p| (p[0].distance(p[1]) - spacing).abs() < 1e-2), "Lücke am freien Hang");
         let _ = std::fs::remove_file(log);
     }
 
