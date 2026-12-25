@@ -41,7 +41,7 @@ fn cloud_normal(p: vec3<f32>, e: f32) -> vec3<f32> {
     return -normalize(g + vec3<f32>(1e-5));
 }
 
-fn cumulus(origin: vec3<f32>, dir: vec3<f32>, limit: f32, offset: f32) -> Layer {
+fn cumulus(origin: vec3<f32>, dir: vec3<f32>, limit: f32) -> Layer {
     var out = Layer(vec3<f32>(0.0), 1.0, 0.0);
     let base = cloud_base();
     let top = base + CLOUD_THICK;
@@ -125,7 +125,6 @@ fn cumulus(origin: vec3<f32>, dir: vec3<f32>, limit: f32, offset: f32) -> Layer 
                 step *= 2.2;
             }
             let depth = near * sigma + cloud_sun_depth(q + s * (reach + 0.5));
-            let h = clamp((q.y - base) / CLOUD_THICK, 0.0, 1.0);
             // Himmel und Boden nach der Normale der Kuppe, in Kerben weniger. Über der
             // Insel ersetzt ihr Schein von unten das Meer.
             let open = mix(0.4, 1.0, exp(-0.7 * max(-dq, 0.0)));
@@ -474,7 +473,7 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     var c = Layer(vec3<f32>(0.0), 1.0, 0.0);
     if (sw_on(SW_CLOUDS)) {
-        c = cumulus(origin, ray, limit, offset);
+        c = cumulus(origin, ray, limit);
     }
     // Hinter deckenden Kumuli oder Hangwolken sieht man sie nicht.
     if (sw_on(SW_CLOUDS) && sw_on(SW_CLOUD_TOWERS) && b.transmit > 0.04 && c.transmit > 0.04) {
@@ -506,7 +505,6 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
         light = c.light + c.transmit * b.light;
     }
     textureStore(cloud_out, id.xy, vec4<f32>(light, b.transmit * c.transmit));
-    let far = select(CLOUD_FAR, limit, depth > 0.0);
-    let dist = select(select(far, b.dist, b.dist > 0.0), c.dist, c.dist > 0.0 && 1.0 - c.transmit > 0.3);
-    textureStore(dist_out, id.xy, vec4<f32>(min(far, CLOUD_FAR), min(dist, CLOUD_FAR), 0.0, 0.0));
+    let dist = select(select(limit, b.dist, b.dist > 0.0), c.dist, c.dist > 0.0 && 1.0 - c.transmit > 0.3);
+    textureStore(dist_out, id.xy, vec4<f32>(min(limit, CLOUD_FAR), min(dist, CLOUD_FAR), 0.0, 0.0));
 }

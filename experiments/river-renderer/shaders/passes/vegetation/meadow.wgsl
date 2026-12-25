@@ -97,7 +97,7 @@ fn community(xz: vec2<f32>, s: vec4<f32>, moist: f32, shade: f32, water: f32, v:
 
 // Aue: Krautbänder nach Wall und Senke. Die Halmhöhe verstärkt das Relief: hohe dunkle
 // Seggen unten, kurzer trockener Rasen mit Blüten oben, Hochstauden auf junger Bank.
-fn floodplain_community(xz: vec2<f32>, f: Floodplain, other: vec2<f32>, shade: f32, v: vec4<f32>) -> vec2<f32> {
+fn floodplain_community(f: Floodplain, other: vec2<f32>, shade: f32, v: vec4<f32>) -> vec2<f32> {
     let wet = max(clamp(-f.wall * 1.3 - 0.5 * f.lift, 0.0, 1.0), max(f.bed, f.rim * (1.0 - f.steep)));
     if (v.x < wet * 0.92) {
         return vec2<f32>(f32(select(GK_SEDGE, GK_TALLHERB, v.y > 0.94)), 1.25);
@@ -164,7 +164,7 @@ fn cs_scatter(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgro
     let q = hash4(c, salt + 1u);
     var kind = community(xz, s, g.a, shade, min(w.r, w.g) + (1.0 - smoothstep(0.1, 0.3, w.a)), q);
     let aue = floodplain_at(xz, 0.0);
-    if (aue.on > 0.5) { kind = floodplain_community(xz, aue, kind, shade, q); }
+    if (aue.on > 0.5) { kind = floodplain_community(aue, kind, shade, q); }
     let size = 0.52 * sw(SW_VEG_SIZE) * RING_SIZE[level] * kind.y * (0.75 + 0.5 * r.w) * fade;
     if (size <= 0.0) {
         return;
