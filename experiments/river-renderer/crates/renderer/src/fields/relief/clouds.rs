@@ -4,6 +4,7 @@
 //! mehr als alle Scans zusammen. Die Mips filtern nebenbei.
 
 use crate::fields::halve;
+use crate::frame::texture_2d;
 use crate::memory::Tracked;
 use std::sync::OnceLock;
 
@@ -68,15 +69,13 @@ pub fn texture(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::TextureView 
         .texture_shared(
             queue,
             &wgpu::TextureDescriptor {
-                label: Some("terrain clouds"),
-                size: wgpu::Extent3d { width: SIZE as u32, height: SIZE as u32, depth_or_array_layers: 1 },
                 mip_level_count: SIZE.ilog2() + 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::Rg8Unorm,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING,
-                view_formats: &[],
-                texture_binding_view_dimension: None,
+                ..texture_2d(
+                    "terrain clouds",
+                    [SIZE as u32; 2],
+                    wgpu::TextureFormat::Rg8Unorm,
+                    wgpu::TextureUsages::TEXTURE_BINDING,
+                )
             },
             pixels(),
         )

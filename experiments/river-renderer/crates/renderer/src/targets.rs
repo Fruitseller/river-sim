@@ -5,7 +5,7 @@
 use crate::memory::Tracked;
 use std::fmt::Write;
 
-use crate::frame::{Layouts, view_group};
+use crate::frame::{Layouts, texture_2d, view_group};
 
 pub const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 /// Reverse-Z: nah 1, fern 0.
@@ -81,17 +81,7 @@ impl Targets {
         use wgpu::TextureUsages as U;
         let target = |label, format, extra: U| {
             device
-                .texture(&wgpu::TextureDescriptor {
-                    label: Some(label),
-                    size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: wgpu::TextureDimension::D2,
-                    format,
-                    usage: U::TEXTURE_BINDING | extra,
-                    view_formats: &[],
-                    texture_binding_view_dimension: None,
-                })
+                .texture(&texture_2d(label, size, format, U::TEXTURE_BINDING | extra))
                 .create_view(&wgpu::TextureViewDescriptor::default())
         };
         let albedo = target("gb_albedo", ALBEDO_FORMAT, U::RENDER_ATTACHMENT);

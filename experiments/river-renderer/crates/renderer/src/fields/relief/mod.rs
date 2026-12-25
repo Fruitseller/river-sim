@@ -24,7 +24,7 @@ use std::cell::{Cell, RefCell};
 use wgpu::TextureFormat as F;
 
 use crate::fields::{Dirty, Field, world_rect};
-use crate::frame::{self, FLOAT, FrameCtx, PassInit, array_entry, sampler_entry, storage_entry, tex_entry};
+use crate::frame::{self, FLOAT, FrameCtx, PassInit, array_entry, sampler_entry, storage_entry, tex_entry, texture_2d};
 use crate::switches::Switch;
 pub(crate) use clip::{Rect, gather};
 
@@ -1052,23 +1052,12 @@ impl Top {
     fn new(init: &PassInit, disp: &wgpu::TextureView, n: u32) -> anyhow::Result<Top> {
         let device = init.device;
         let size = init.fields.get("height")?.texture.width();
-        let mips = size.ilog2() + 1;
-        let extent = wgpu::Extent3d { width: size, height: size, depth_or_array_layers: 1 };
-        let target = |label, format, mips, extra| {
-            device.texture_own(&wgpu::TextureDescriptor {
-                label: Some(label),
-                size: extent,
-                mip_level_count: mips,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | extra,
-                view_formats: &[],
-                texture_binding_view_dimension: None,
-            })
-        };
         use wgpu::TextureUsages as U;
-        let top = target("surface_top", TOP_FORMAT, mips, U::TEXTURE_BINDING | U::STORAGE_BINDING | U::COPY_SRC);
+        let usage = U::RENDER_ATTACHMENT | U::TEXTURE_BINDING | U::STORAGE_BINDING | U::COPY_SRC;
+        let top = device.texture_own(&wgpu::TextureDescriptor {
+            mip_level_count: size.ilog2() + 1,
+            ..texture_2d("surface_top", [size; 2], TOP_FORMAT, usage)
+        });
 
         let layout = device.group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("surface_top"),
@@ -1120,18 +1109,12 @@ impl Top {
 
     fn draw(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx) {
         // Nur für diesen einen Durchgang, sonst lägen dauerhaft 68 MB dafür brach.
-        let size = self.target.texture().size();
-        let depth = self.device.texture_own(&wgpu::TextureDescriptor {
-            label: Some("surface_top depth"),
-            size,
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: crate::targets::DEPTH_FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            view_formats: &[],
-            texture_binding_view_dimension: None,
-        });
+        let depth = self.device.texture_own(&texture_2d(
+            "surface_top depth",
+            [self.target.texture().width(); 2],
+            crate::targets::DEPTH_FORMAT,
+            wgpu::TextureUsages::RENDER_ATTACHMENT,
+        ));
         let depth = depth.create_view(&Default::default());
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("surface_top"),

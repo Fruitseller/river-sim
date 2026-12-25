@@ -7,7 +7,7 @@
 //! und bleiben dunkel, Himmel und Lichter rührt nichts an. So darf die Kurve
 //! kräftig sein, ohne dass Schattenhänge absaufen.
 
-use crate::frame::{self, FLOAT, FrameCtx, ImageCompute, PassInit, post_texture, storage_entry, tex_entry};
+use crate::frame::{self, FLOAT, FrameCtx, ImageCompute, PassInit, post_texture, storage_entry, tex_entry, texture_2d};
 use crate::memory::Tracked;
 use crate::passes::compose::Inputs;
 use crate::programs::Reused;
@@ -62,17 +62,12 @@ impl Base {
         let size = targets.output.map(|v| v.div_ceil(BASE_SCALE));
         let views = [0, 1].map(|_| {
             device
-                .texture(&wgpu::TextureDescriptor {
-                    label: Some("local exposure"),
-                    size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: wgpu::TextureDimension::D2,
-                    format: BASE_FORMAT,
-                    usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING,
-                    view_formats: &[],
-                    texture_binding_view_dimension: None,
-                })
+                .texture(&texture_2d(
+                    "local exposure",
+                    size,
+                    BASE_FORMAT,
+                    wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING,
+                ))
                 .create_view(&Default::default())
         });
         Base { size, views }

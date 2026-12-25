@@ -14,7 +14,7 @@ use std::cell::Cell;
 
 use crate::fields::synth::{Prepared, Synth};
 use crate::fields::{Field, world_rect};
-use crate::frame::{self, FLOAT, FrameCtx, PassInit, storage_entry};
+use crate::frame::{self, FLOAT, FrameCtx, PassInit, storage_entry, texture_2d};
 use crate::switches::Switch;
 
 pub const PASS: &str = "fields/height";
@@ -81,19 +81,13 @@ impl HeightField {
         let res = (init.switches.get("height_res").clamp(256.0, 8192.0) as u32).next_power_of_two();
         let texture = |label, size: u32, format| {
             // Nie geteilt, s. `Renderer::advance`.
+            let usage = wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::STORAGE_BINDING
+                | wgpu::TextureUsages::COPY_SRC
+                | wgpu::TextureUsages::RENDER_ATTACHMENT; // zum Nullen, s. synth.rs
             device.texture_own(&wgpu::TextureDescriptor {
-                label: Some(label),
-                size: wgpu::Extent3d { width: size, height: size, depth_or_array_layers: 1 },
                 mip_level_count: size.ilog2() + 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING
-                    | wgpu::TextureUsages::STORAGE_BINDING
-                    | wgpu::TextureUsages::COPY_SRC
-                    | wgpu::TextureUsages::RENDER_ATTACHMENT, // zum Nullen, s. synth.rs
-                view_formats: &[],
-                texture_binding_view_dimension: None,
+                ..texture_2d(label, [size; 2], format, usage)
             })
         };
         let rect = world_rect(&init.scene.manifest.world);

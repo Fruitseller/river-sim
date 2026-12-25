@@ -26,7 +26,7 @@ use glam::{Vec2, Vec3};
 use scene::channel::{SIM_TILE, SimTile};
 
 use crate::fields::Field;
-use crate::frame::{self, FLOAT, FrameCtx, PassInit, buffer_entry, storage_entry, tex_entry};
+use crate::frame::{self, FLOAT, FrameCtx, PassInit, buffer_entry, storage_entry, tex_entry, texture_2d};
 use crate::fresh::Fresh;
 use crate::targets::HDR_FORMAT;
 
@@ -161,24 +161,15 @@ impl Sim {
         let res = level.texture.width();
         let atlas = |label: &str| {
             // Nur Kacheln mit Wasser werden beschrieben, außerhalb muss null stehen.
-            let texture = device.texture_own(&wgpu::TextureDescriptor {
-                label: Some(label),
-                size: wgpu::Extent3d {
-                    width: ATLAS_COLUMNS * ATLAS_EDGE,
-                    height: count.div_ceil(ATLAS_COLUMNS) * ATLAS_EDGE,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: HDR_FORMAT,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING
+            let texture = device.texture_own(&texture_2d(
+                label,
+                [ATLAS_COLUMNS, count.div_ceil(ATLAS_COLUMNS)].map(|tiles| tiles * ATLAS_EDGE),
+                HDR_FORMAT,
+                wgpu::TextureUsages::TEXTURE_BINDING
                     | wgpu::TextureUsages::STORAGE_BINDING
                     | wgpu::TextureUsages::COPY_SRC
                     | wgpu::TextureUsages::RENDER_ATTACHMENT, // zum Nullen, s. fresh.rs
-                view_formats: &[],
-                texture_binding_view_dimension: None,
-            });
+            ));
             Field::new(texture, level.rect)
         };
         let flow = atlas("sim_flow");
@@ -528,34 +519,20 @@ pub fn index(init: &PassInit, tiles: &[SimTile], n: u32) -> wgpu::TextureView {
     for (k, t) in tiles.iter().enumerate() {
         cells[(t.z * n + t.x) as usize] = u16::try_from(k + 1).expect("höchstens 65.535 Kacheln");
     }
-    let descriptor = wgpu::TextureDescriptor {
-        label: Some("sim index"),
-        size: wgpu::Extent3d { width: n, height: n, depth_or_array_layers: 1 },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::R16Uint,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING,
-        view_formats: &[],
-        texture_binding_view_dimension: None,
-    };
+    let descriptor =
+        texture_2d("sim index", [n; 2], wgpu::TextureFormat::R16Uint, wgpu::TextureUsages::TEXTURE_BINDING);
     let texture = init.device.texture_with(init.queue, &descriptor, bytemuck::cast_slice(&cells));
     texture.create_view(&Default::default())
 }
 
 impl Shares {
     fn new(device: &wgpu::Device, tiles: &[SimTile], n: u32) -> Shares {
-        let texture = device.texture_own(&wgpu::TextureDescriptor {
-            label: Some("sim share"),
-            size: wgpu::Extent3d { width: n, height: n, depth_or_array_layers: 1 },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::R8Unorm,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-            texture_binding_view_dimension: None,
-        });
+        let texture = device.texture_own(&texture_2d(
+            "sim share",
+            [n; 2],
+            wgpu::TextureFormat::R8Unorm,
+            wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        ));
         let n = n as usize;
         let mut taken = vec![false; n * n];
         tiles.iter().for_each(|t| taken[t.z as usize * n + t.x as usize] = true);

@@ -14,7 +14,7 @@ use std::cell::Cell;
 use glam::{Mat4, Vec2, Vec3, Vec4};
 
 use crate::fields::Dirty;
-use crate::frame::{FrameCtx, PassInit};
+use crate::frame::{FrameCtx, PassInit, texture_2d};
 use crate::passes::vegetation::{self, VegetationPass};
 use crate::targets::DEPTH_FORMAT;
 
@@ -72,17 +72,12 @@ struct Drawn {
 impl TreeShadow {
     pub fn new(init: &PassInit, rect: [f32; 4]) -> anyhow::Result<TreeShadow> {
         let res = init.switches.get("tree_shadow_res").clamp(512.0, 8192.0) as u32;
-        let map = init.device.texture(&wgpu::TextureDescriptor {
-            label: Some("tree_shadow"),
-            size: wgpu::Extent3d { width: res, height: res, depth_or_array_layers: 1 },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: DEPTH_FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
-            texture_binding_view_dimension: None,
-        });
+        let map = init.device.texture(&texture_2d(
+            "tree_shadow",
+            [res; 2],
+            DEPTH_FORMAT,
+            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        ));
         let w = &init.scene.manifest.world;
         let heights = init.scene.buffer("heights")?.f32s()?.iter().map(|h| h * w.height_scale).collect();
         Ok(TreeShadow {

@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use egui::epaint::{ClippedPrimitive, ImageData, Primitive, Vertex};
 use egui::{TextureId, TexturesDelta};
 use renderer::Gpu;
+use renderer::frame::texture_2d;
 use renderer::memory::Tracked;
 use renderer::timer::GpuTimer;
 
@@ -83,7 +84,7 @@ impl Paint {
             let [width, height] = image.resolution().map(|v| v as u32);
             let size = wgpu::Extent3d { width, height, depth_or_array_layers: 1 };
             if part.pos.is_none() {
-                let texture = self.texture(gpu, size);
+                let texture = self.texture(gpu, [width, height]);
                 self.textures.insert(id, texture);
             }
             let Some((texture, _)) = self.textures.get(&id) else { continue };
@@ -100,18 +101,13 @@ impl Paint {
         }
     }
 
-    fn texture(&self, gpu: &Gpu, size: wgpu::Extent3d) -> (wgpu::Texture, wgpu::BindGroup) {
-        let texture = gpu.device.texture_own(&wgpu::TextureDescriptor {
-            label: Some("ui"),
+    fn texture(&self, gpu: &Gpu, size: [u32; 2]) -> (wgpu::Texture, wgpu::BindGroup) {
+        let texture = gpu.device.texture_own(&texture_2d(
+            "ui",
             size,
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-            texture_binding_view_dimension: None,
-        });
+            wgpu::TextureFormat::Rgba8Unorm,
+            wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        ));
         let view = texture.create_view(&Default::default());
         let group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("ui"),

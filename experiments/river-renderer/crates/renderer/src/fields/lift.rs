@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use super::relief::{Rect, gather};
 use super::{Field, FieldStore, world_rect};
-use crate::frame::PassInit;
+use crate::frame::{PassInit, texture_2d};
 use crate::memory::Tracked;
 use crate::switches::Switch;
 
@@ -143,19 +143,10 @@ pub fn register(init: &PassInit) {
     }
     let w = &init.scene.manifest.world;
     let n = w.n as u32;
+    // COPY_SRC: Tests lesen zurück.
+    let usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::COPY_SRC;
     let field = |name: &str, format| {
-        let texture = init.device.texture_own(&wgpu::TextureDescriptor {
-            label: Some(name),
-            size: wgpu::Extent3d { width: n, height: n, depth_or_array_layers: 1 },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format,
-            // COPY_SRC: Tests lesen zurück.
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-            texture_binding_view_dimension: None,
-        });
+        let texture = init.device.texture_own(&texture_2d(name, [n; 2], format, usage));
         init.fields.register(name, Field::new(texture, world_rect(w)));
     };
     field("lift", wgpu::TextureFormat::Rgba32Float);

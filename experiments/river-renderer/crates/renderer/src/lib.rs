@@ -50,7 +50,7 @@ pub use screen::Screen;
 pub use switches::Switches;
 
 use fields::FieldStore;
-use frame::{FrameBindings, FrameCtx, FrameInput, FrameUniforms, Layouts, PassInit};
+use frame::{FrameBindings, FrameCtx, FrameInput, FrameUniforms, Layouts, PassInit, texture_2d};
 use targets::Targets;
 
 /// Alle Schalter mit Vorgaben.
@@ -421,18 +421,12 @@ impl Renderer {
         pixels_per_unit: f32,
         aggregate: f32,
     ) -> Vec<f32> {
-        let extent = wgpu::Extent3d { width: size, height: size, depth_or_array_layers: 1 };
-        let map = gpu.device.texture(&wgpu::TextureDescriptor {
-            label: Some("vegetation depth"),
-            size: extent,
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: targets::DEPTH_FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-            texture_binding_view_dimension: None,
-        });
+        let map = gpu.device.texture(&texture_2d(
+            "vegetation depth",
+            [size; 2],
+            targets::DEPTH_FORMAT,
+            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        ));
         let view = map.create_view(&Default::default());
         let ctx = FrameCtx {
             frame: &self.frame.bind_group,
@@ -481,7 +475,7 @@ impl Renderer {
                 buffer: &buffer,
                 layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: None },
             },
-            extent,
+            map.size(),
         );
         gpu.queue.submit([encoder.finish()]);
         buffer.map_async(wgpu::MapMode::Read, .., |r| r.expect("Rücklesen"));
@@ -723,17 +717,12 @@ impl Renderer {
     /// sehen ist. Am Stück sind das rund 0,4 s GPU; ungerufen stünde so lange das erste Bild.
     pub fn first_frame(&mut self, gpu: &Gpu, camera: &Camera) {
         let [width, height] = self.targets.view;
-        let unseen = gpu.device.texture_own(&wgpu::TextureDescriptor {
-            label: Some("erstes Bild"),
-            size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: self.output_format,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            view_formats: &[],
-            texture_binding_view_dimension: None,
-        });
+        let unseen = gpu.device.texture_own(&texture_2d(
+            "erstes Bild",
+            [width, height],
+            self.output_format,
+            wgpu::TextureUsages::RENDER_ATTACHMENT,
+        ));
         let submission_index = self.render(gpu, camera, 0.0, 0.0, &unseen.create_view(&Default::default()));
         let _ = gpu.device.poll(wgpu::PollType::Wait { submission_index, timeout: None });
     }
@@ -973,17 +962,12 @@ impl Offscreen {
     pub const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 
     pub fn new(device: &wgpu::Device, size: [u32; 2]) -> Offscreen {
-        let texture = device.texture(&wgpu::TextureDescriptor {
-            label: Some("offscreen"),
-            size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: Self::FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-            texture_binding_view_dimension: None,
-        });
+        let texture = device.texture(&texture_2d(
+            "offscreen",
+            size,
+            Self::FORMAT,
+            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        ));
         let padded_row =
             (size[0] * 4).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
         let readback = device.buffer(&wgpu::BufferDescriptor {

@@ -18,7 +18,7 @@ use std::cell::RefCell;
 use std::sync::{Arc, Weak};
 
 use super::{Field, world_rect};
-use crate::frame::{self, FLOAT, FrameCtx, PassInit, storage_entry};
+use crate::frame::{self, FLOAT, FrameCtx, PassInit, storage_entry, texture_2d};
 use crate::memory::Tracked;
 use crate::programs::Reused;
 
@@ -82,17 +82,12 @@ pub fn register(init: &PassInit) -> anyhow::Result<()> {
     let height = (init.switches.get("height_res").clamp(256.0, 8192.0) as u32).next_power_of_two();
     let size = if init.carry.is_some_and(|c| c.ground.is_some()) { (height / 2).min(2048) } else { 1 };
     // Nie geteilt: Der Vorgänger gleitet vielleicht noch, während hier schon gerechnet wird.
-    let texture = init.device.texture_own(&wgpu::TextureDescriptor {
-        label: Some("rest"),
-        size: wgpu::Extent3d { width: size, height: size, depth_or_array_layers: 1 },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: FORMAT,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING,
-        view_formats: &[],
-        texture_binding_view_dimension: None,
-    });
+    let texture = init.device.texture_own(&texture_2d(
+        "rest",
+        [size; 2],
+        FORMAT,
+        wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING,
+    ));
     init.fields.register("rest", Field::new(texture, rect));
     Ok(())
 }

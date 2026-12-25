@@ -705,18 +705,37 @@ impl ImageCompute {
     }
 }
 
+/// 2D-Textur mit einer Mip-Stufe und einer Schicht, mehr davon über `..texture_2d(…)`.
+/// Ob sie geteilt sein darf, sagt der Aufrufer: `Tracked::texture` oder `texture_own`.
+pub fn texture_2d(
+    label: &str,
+    [width, height]: [u32; 2],
+    format: wgpu::TextureFormat,
+    usage: wgpu::TextureUsages,
+) -> wgpu::TextureDescriptor<'_> {
+    wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    }
+}
+
 /// HDR-Textur eines `post`-Moduls: lesbar und per Compute beschreibbar.
 pub fn post_texture(device: &wgpu::Device, label: &str, size: [u32; 2], mips: u32) -> wgpu::Texture {
     device.texture(&wgpu::TextureDescriptor {
-        label: Some(label),
-        size: wgpu::Extent3d { width: size[0].max(1), height: size[1].max(1), depth_or_array_layers: 1 },
         mip_level_count: mips,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: HDR_FORMAT,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING,
-        view_formats: &[],
-        texture_binding_view_dimension: None,
+        ..texture_2d(
+            label,
+            size.map(|s| s.max(1)),
+            HDR_FORMAT,
+            wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING,
+        )
     })
 }
 

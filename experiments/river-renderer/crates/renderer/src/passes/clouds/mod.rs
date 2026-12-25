@@ -9,7 +9,7 @@ use std::cell::{Cell, RefCell};
 
 use wgpu::TextureFormat as F;
 
-use crate::frame::{self, FLOAT, FrameCtx, PassInit, storage_entry, tex_entry, view_group};
+use crate::frame::{self, FLOAT, FrameCtx, PassInit, storage_entry, tex_entry, texture_2d, view_group};
 use crate::switches::Switch;
 use crate::targets::{HDR_FORMAT, Targets};
 
@@ -78,17 +78,12 @@ impl Sized {
         let size = full.map(|s| s.div_ceil(scale));
         let texture = |label, [width, height]: [u32; 2], format| {
             device
-                .texture(&wgpu::TextureDescriptor {
-                    label: Some(label),
-                    size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: wgpu::TextureDimension::D2,
+                .texture(&texture_2d(
+                    label,
+                    [width, height],
                     format,
-                    usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING,
-                    view_formats: &[],
-                    texture_binding_view_dimension: None,
-                })
+                    wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING,
+                ))
                 .create_view(&Default::default())
         };
         let color = texture("clouds", size, HDR_FORMAT);

@@ -7,7 +7,7 @@ mod lod;
 use std::cell::RefCell;
 
 use crate::fields::relief::{Drawn, Relief};
-use crate::frame::{self, FLOAT, FrameCtx, GeometryPipeline, PassInit};
+use crate::frame::{self, FLOAT, FrameCtx, GeometryPipeline, PassInit, texture_2d};
 use crate::memory::Tracked;
 use crate::programs::Reused;
 use crate::switches::Switch;
@@ -106,17 +106,12 @@ fn step_texels(n: usize, cell: f32, step: &[f32]) -> Vec<[f32; 4]> {
 fn step_texture(device: &wgpu::Device, queue: &wgpu::Queue, n: usize, cell: f32, step: &[f32]) -> wgpu::TextureView {
     let texture = device.texture_with(
         queue,
-        &wgpu::TextureDescriptor {
-            label: Some("terrain step"),
-            size: wgpu::Extent3d { width: n as u32, height: n as u32, depth_or_array_layers: 1 },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba32Float,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-            texture_binding_view_dimension: None,
-        },
+        &texture_2d(
+            "terrain step",
+            [n as u32; 2],
+            wgpu::TextureFormat::Rgba32Float,
+            wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        ),
         bytemuck::cast_slice(&step_texels(n, cell, step)),
     );
     texture.create_view(&Default::default())

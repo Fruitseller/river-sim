@@ -10,7 +10,7 @@ mod spray;
 use std::cell::RefCell;
 
 use crate::fields::{Dirty, Field, halve};
-use crate::frame::{self, FLOAT, FrameCtx, PassInit, array_entry, sampler_entry, tex_entry};
+use crate::frame::{self, FLOAT, FrameCtx, PassInit, array_entry, sampler_entry, tex_entry, texture_2d};
 use crate::fresh::Fresh;
 use crate::memory::Tracked;
 use crate::programs::Reused;
@@ -498,17 +498,7 @@ impl Bed {
 }
 
 fn texture(device: &wgpu::Device, label: &str, size: [u32; 2], usage: wgpu::TextureUsages) -> wgpu::Texture {
-    device.texture(&wgpu::TextureDescriptor {
-        label: Some(label),
-        size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: HDR_FORMAT,
-        usage,
-        view_formats: &[],
-        texture_binding_view_dimension: None,
-    })
+    device.texture(&texture_2d(label, size, HDR_FORMAT, usage))
 }
 
 fn storage_buffer_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
@@ -692,15 +682,13 @@ fn tile_texture(init: &PassInit, label: &str, bytes: &[u8]) -> wgpu::Texture {
     init.device.texture_with(
         init.queue,
         &wgpu::TextureDescriptor {
-            label: Some(label),
-            size: wgpu::Extent3d { width: NOISE, height: NOISE, depth_or_array_layers: 1 },
             mip_level_count: NOISE.ilog2() + 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-            texture_binding_view_dimension: None,
+            ..texture_2d(
+                label,
+                [NOISE; 2],
+                wgpu::TextureFormat::Rgba8Unorm,
+                wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            )
         },
         bytes,
     )

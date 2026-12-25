@@ -39,7 +39,7 @@ use glam::{Vec2, Vec3, Vec4};
 use crate::fields::fade::Fade;
 use crate::fields::rest::GroundCarry;
 use crate::fields::{Dirty, Field, world_rect};
-use crate::frame::{self, ALL, FLOAT, FrameCtx, FrameUniforms, PassInit, buffer_entry, storage_entry};
+use crate::frame::{self, ALL, FLOAT, FrameCtx, FrameUniforms, PassInit, buffer_entry, storage_entry, texture_2d};
 use crate::switches::{Switch, Switches};
 use indirect::{Indirect, Job};
 
@@ -690,17 +690,15 @@ impl LightField {
         let rect = world_rect(&init.scene.manifest.world);
         let tex = |label, size: [u32; 2], mips, format| {
             device.texture(&wgpu::TextureDescriptor {
-                label: Some(label),
-                size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
                 mip_level_count: mips,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING
-                    | wgpu::TextureUsages::STORAGE_BINDING
-                    | wgpu::TextureUsages::COPY_SRC,
-                view_formats: &[],
-                texture_binding_view_dimension: None,
+                ..texture_2d(
+                    label,
+                    size,
+                    format,
+                    wgpu::TextureUsages::TEXTURE_BINDING
+                        | wgpu::TextureUsages::STORAGE_BINDING
+                        | wgpu::TextureUsages::COPY_SRC,
+                )
             })
         };
         let sun_res = (init.switches.get("sun_res").clamp(1024.0, 8192.0) as u32).next_power_of_two();
@@ -710,17 +708,15 @@ impl LightField {
         // Nie geteilt: Der Vorgänger zeigt sein Bild noch, während diese schon entsteht, und
         // geht danach aus seiner in diese über.
         let sun_h = device.texture_own(&wgpu::TextureDescriptor {
-            label: Some("sun_h"),
-            size: wgpu::Extent3d { width: sun_res, height: sun_res, depth_or_array_layers: 1 },
             mip_level_count: SUN_MIPS,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba16Unorm,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING
-                | wgpu::TextureUsages::STORAGE_BINDING
-                | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-            texture_binding_view_dimension: None,
+            ..texture_2d(
+                "sun_h",
+                [sun_res; 2],
+                wgpu::TextureFormat::Rgba16Unorm,
+                wgpu::TextureUsages::TEXTURE_BINDING
+                    | wgpu::TextureUsages::STORAGE_BINDING
+                    | wgpu::TextureUsages::COPY_SRC,
+            )
         });
         // Je Stand: drei Farbkanäle Himmel, drei Abpraller, Abstrahlung.
         let sets: [Vec<wgpu::Texture>; SETS] = std::array::from_fn(|_| {

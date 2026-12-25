@@ -32,7 +32,7 @@ use anyhow::{Context, bail, ensure};
 use scene::DType;
 use wgpu::TextureFormat as F;
 
-use crate::frame::{FrameCtx, PassInit, tex_entry};
+use crate::frame::{FrameCtx, PassInit, tex_entry, texture_2d};
 use crate::switches::Switch;
 
 /// Schalter aller Feld-Erzeuger.
@@ -283,17 +283,15 @@ impl FieldStore {
     pub fn create(&self, name: &str, size: [usize; 2], mips: u32, format: F, bytes: &[u8], rect: [f32; 4]) {
         let texture = self.texture(
             &wgpu::TextureDescriptor {
-                label: Some(name),
-                size: wgpu::Extent3d { width: size[0] as u32, height: size[1] as u32, depth_or_array_layers: 1 },
                 mip_level_count: mips,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING
-                    | wgpu::TextureUsages::COPY_DST
-                    | wgpu::TextureUsages::COPY_SRC,
-                view_formats: &[],
-                texture_binding_view_dimension: None,
+                ..texture_2d(
+                    name,
+                    [size[0] as u32, size[1] as u32],
+                    format,
+                    wgpu::TextureUsages::TEXTURE_BINDING
+                        | wgpu::TextureUsages::COPY_DST
+                        | wgpu::TextureUsages::COPY_SRC,
+                )
             },
             bytes,
         );
@@ -338,17 +336,12 @@ impl FieldStore {
         let comps = b.shape.get(2).copied().unwrap_or(1);
         let format = format_of(b.dtype, comps, &b.source)?;
         let texture = self.texture(
-            &wgpu::TextureDescriptor {
-                label: Some(name),
-                size: wgpu::Extent3d { width: b.shape[1] as u32, height: b.shape[0] as u32, depth_or_array_layers: 1 },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
+            &texture_2d(
+                name,
+                [b.shape[1] as u32, b.shape[0] as u32],
                 format,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-                view_formats: &[],
-                texture_binding_view_dimension: None,
-            },
+                wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            ),
             &b.bytes,
         );
         Ok(Field::new(texture, world_rect(&self.scene.manifest.world)))

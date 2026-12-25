@@ -7,7 +7,7 @@
 
 use std::cell::Cell;
 
-use crate::frame::{self, FLOAT, FrameCtx, PassInit, storage_entry, tex_entry};
+use crate::frame::{self, FLOAT, FrameCtx, PassInit, storage_entry, tex_entry, texture_2d};
 use crate::memory::Tracked;
 use crate::programs::Reused;
 
@@ -39,17 +39,7 @@ impl Fade {
         use wgpu::TextureUsages as U;
         let device = init.device;
         let like = |label: &str, usage| {
-            device.texture(&wgpu::TextureDescriptor {
-                label: Some(label),
-                size: shown.size(),
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: shown.format(),
-                usage,
-                view_formats: &[],
-                texture_binding_view_dimension: None,
-            })
+            device.texture(&texture_2d(label, [shown.width(), shown.height()], shown.format(), usage))
         };
         let prev = like(&format!("{name} (voriger)"), U::TEXTURE_BINDING | U::COPY_DST);
         let next = next.unwrap_or_else(|| like(&format!("{name} (nächster)"), U::TEXTURE_BINDING | U::STORAGE_BINDING));

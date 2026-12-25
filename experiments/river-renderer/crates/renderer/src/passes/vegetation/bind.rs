@@ -1,7 +1,7 @@
 //! Kurzschrift für gemischte Bind-Groups (Gruppe 3) aus Texturen und Puffern.
 
 use crate::fields::Field;
-use crate::frame::{ALL, buffer_entry, storage_buffer_entry, storage_entry};
+use crate::frame::{ALL, buffer_entry, storage_buffer_entry, storage_entry, texture_2d};
 use crate::memory::Tracked;
 use crate::programs::Reused;
 
@@ -75,14 +75,7 @@ pub fn world_texture(
 ) -> wgpu::Texture {
     // Eigen: Der Nachfolger füllt seine, während der gezeigte Renderer noch aus ihnen zeichnet.
     device.texture_own(&wgpu::TextureDescriptor {
-        label: Some(label),
-        size: wgpu::Extent3d { width: size, height: size, depth_or_array_layers: 1 },
         mip_level_count: mips,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format,
-        usage: usage | wgpu::TextureUsages::TEXTURE_BINDING,
-        view_formats: &[],
-        texture_binding_view_dimension: None,
+        ..texture_2d(label, [size; 2], format, usage | wgpu::TextureUsages::TEXTURE_BINDING)
     })
 }

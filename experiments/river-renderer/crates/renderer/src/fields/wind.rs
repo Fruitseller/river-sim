@@ -25,7 +25,7 @@ use wgpu::TextureFormat as F;
 
 use super::fade::Fade;
 use super::{Dirty, Field, world_rect};
-use crate::frame::{self, FLOAT, FrameCtx, PassInit, storage_entry, tex_entry};
+use crate::frame::{self, FLOAT, FrameCtx, PassInit, storage_entry, tex_entry, texture_2d};
 use crate::switches::Switch;
 
 pub const SWITCHES: &[Switch] = &[
@@ -217,17 +217,7 @@ fn shelter_texture(device: &wgpu::Device, label: &str, usage: wgpu::TextureUsage
 }
 
 fn texture(device: &wgpu::Device, label: &str, n: u32, format: F, usage: wgpu::TextureUsages) -> wgpu::Texture {
-    device.texture(&wgpu::TextureDescriptor {
-        label: Some(label),
-        size: wgpu::Extent3d { width: n, height: n, depth_or_array_layers: 1 },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format,
-        usage,
-        view_formats: &[],
-        texture_binding_view_dimension: None,
-    })
+    device.texture(&texture_2d(label, [n; 2], format, usage))
 }
 
 /// Bindungen 8 und 9 der Gruppe 1.

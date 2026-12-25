@@ -11,7 +11,7 @@ use scene::Scene;
 use wgpu::TextureFormat as F;
 
 use crate::fields::{Field, world_rect};
-use crate::frame::{self, FLOAT, PassInit, buffer_entry, storage_entry, tex_entry};
+use crate::frame::{self, FLOAT, PassInit, buffer_entry, storage_entry, tex_entry, texture_2d};
 use crate::memory::Tracked;
 use crate::programs::Reused;
 use crate::switches::Switch;
@@ -556,22 +556,13 @@ impl Synth {
 /// Nie geteilt: der gezeigte Renderer zeichnet noch, während der nächste vorausrechnet
 /// (`Renderer::advance`), und ein Vorrat hielte die Zwischenstufen für immer.
 fn texture(device: &wgpu::Device, label: &str, size: u32, format: F) -> wgpu::Texture {
-    device.texture_own(&wgpu::TextureDescriptor {
-        label: Some(label),
-        size: wgpu::Extent3d { width: size, height: size, depth_or_array_layers: 1 },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING
-            | wgpu::TextureUsages::STORAGE_BINDING
-            | wgpu::TextureUsages::COPY_SRC
-            // wgpu nullt jede neue Textur vor dem ersten Schreiben: ein Bildziel im
-            // Render-Pass, alles andere über Kopien aus einem kleinen Puffer.
-            | wgpu::TextureUsages::RENDER_ATTACHMENT,
-        view_formats: &[],
-        texture_binding_view_dimension: None,
-    })
+    let usage = wgpu::TextureUsages::TEXTURE_BINDING
+        | wgpu::TextureUsages::STORAGE_BINDING
+        | wgpu::TextureUsages::COPY_SRC
+        // wgpu nullt jede neue Textur vor dem ersten Schreiben: ein Bildziel im
+        // Render-Pass, alles andere über Kopien aus einem kleinen Puffer.
+        | wgpu::TextureUsages::RENDER_ATTACHMENT;
+    device.texture_own(&texture_2d(label, [size; 2], format, usage))
 }
 
 fn upload(init: &PassInit, label: &str, format: F, data: &[u8]) -> wgpu::TextureView {
@@ -579,17 +570,7 @@ fn upload(init: &PassInit, label: &str, format: F, data: &[u8]) -> wgpu::Texture
     init.device
         .texture_with(
             init.queue,
-            &wgpu::TextureDescriptor {
-                label: Some(label),
-                size: wgpu::Extent3d { width: n, height: n, depth_or_array_layers: 1 },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-                view_formats: &[],
-                texture_binding_view_dimension: None,
-            },
+            &texture_2d(label, [n; 2], format, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST),
             data,
         )
         .create_view(&Default::default())

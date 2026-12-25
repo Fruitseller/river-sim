@@ -13,7 +13,7 @@
 use crate::memory::Tracked;
 use std::cell::{Cell, RefCell};
 
-use crate::frame::{FLOAT, FrameCtx, ImageCompute, PassInit, post_texture, storage_entry, tex_entry};
+use crate::frame::{FLOAT, FrameCtx, ImageCompute, PassInit, post_texture, storage_entry, tex_entry, texture_2d};
 use crate::switches::{Switch, Switches};
 use crate::targets::{DEPTH_FORMAT, HDR_FORMAT, Targets};
 
@@ -53,19 +53,10 @@ struct Sized {
     prev_depth: RefCell<wgpu::TextureView>,
 }
 
-fn depth_copy(device: &wgpu::Device, size: wgpu::Extent3d) -> wgpu::TextureView {
-    let texture = device.texture(&wgpu::TextureDescriptor {
-        label: Some("taa prev depth"),
-        size,
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: DEPTH_FORMAT,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-        view_formats: &[],
-        texture_binding_view_dimension: None,
-    });
-    texture.create_view(&Default::default())
+fn depth_copy(device: &wgpu::Device, depth: &wgpu::Texture) -> wgpu::TextureView {
+    let usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST;
+    let size = [depth.width(), depth.height()];
+    device.texture(&texture_2d("taa prev depth", size, DEPTH_FORMAT, usage)).create_view(&Default::default())
 }
 
 impl Sized {
@@ -73,7 +64,7 @@ impl Sized {
         Sized {
             history: ["taa history 0", "taa history 1"]
                 .map(|l| post_texture(device, l, targets.output, 1).create_view(&Default::default())),
-            prev_depth: RefCell::new(depth_copy(device, targets.depth.texture().size())),
+            prev_depth: RefCell::new(depth_copy(device, targets.depth.texture())),
         }
     }
 }
@@ -129,7 +120,7 @@ impl TaaPass {
         self.resolve.run(encoder, ctx, &t.read_hdr, &views, t.output);
         let depth = t.depth.texture();
         if before.texture().size() != depth.size() {
-            prev_depth.replace(depth_copy(&self.device, depth.size()));
+            prev_depth.replace(depth_copy(&self.device, depth));
         }
         encoder.copy_texture_to_texture(
             depth.as_image_copy(),

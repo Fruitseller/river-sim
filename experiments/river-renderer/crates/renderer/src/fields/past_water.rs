@@ -9,7 +9,7 @@
 use std::cell::RefCell;
 
 use super::{Field, world_rect};
-use crate::frame::{self, FLOAT, FrameCtx, PassInit, storage_entry};
+use crate::frame::{self, FLOAT, FrameCtx, PassInit, storage_entry, texture_2d};
 use crate::memory::Tracked;
 use crate::programs::Reused;
 
@@ -36,19 +36,12 @@ pub fn register(init: &PassInit) -> anyhow::Result<()> {
     } else {
         1
     };
-    let texture = init.device.texture_own(&wgpu::TextureDescriptor {
-        label: Some("past_water"),
-        size: wgpu::Extent3d { width: size, height: size, depth_or_array_layers: 1 },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: FORMAT,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING
-            | wgpu::TextureUsages::STORAGE_BINDING
-            | wgpu::TextureUsages::COPY_SRC,
-        view_formats: &[],
-        texture_binding_view_dimension: None,
-    });
+    let texture = init.device.texture_own(&texture_2d(
+        "past_water",
+        [size; 2],
+        FORMAT,
+        wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC,
+    ));
     init.fields.register("past_water", Field::new(texture, world_rect(&init.scene.manifest.world)));
     Ok(())
 }
