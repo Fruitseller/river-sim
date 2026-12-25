@@ -652,6 +652,14 @@ mod tests {
     }
 
     #[test]
+    fn no_heap_is_bare_or_crowded() {
+        for (kind, v) in AggregateKind::ALL.into_iter().flat_map(|k| (0..6).map(move |v| (k, v))) {
+            let bodies = wishes(kind, 9, &mut Rng::new(5, &[v])).len();
+            assert!((5..=40).contains(&bodies), "{kind:?}: {bodies} Körper");
+        }
+    }
+
+    #[test]
     fn scree_is_coarse_downhill() {
         let w = list(AggregateKind::Talus);
         let low = mean(w.iter().filter(|w| w.x > 0.2).map(|w| w.size));

@@ -157,6 +157,7 @@ mod tests {
     #[test]
     fn only_the_intact_file_with_the_right_key_loads() {
         let dir = std::env::temp_dir().join(format!("bake-store-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
         let path = dir.join("a.bin");
         let body: Vec<u8> = (0..1003u32).map(|i| (i * i) as u8).collect();
         assert!(load(&path, 7).is_none());
@@ -190,6 +191,7 @@ mod tests {
     #[test]
     fn cached_makes_once_and_heals() {
         let dir = std::env::temp_dir().join(format!("bake-cached-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
         let path = dir.join("a.bin");
         let mesh =
             |k: u16| PackedMesh { center: [1.0; 3], extent: [2.0; 3], vertices: vec![7u32], indices: vec![k; 3] };

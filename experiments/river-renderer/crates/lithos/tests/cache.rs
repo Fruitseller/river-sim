@@ -16,8 +16,13 @@ fn cache_is_transparent_and_keyed_by_selection() {
     let cold = load();
     assert!(cold.rocks == library(&rows, 1).iter().map(|r| packed(&r.lods)).collect::<Vec<_>>());
     assert!(cold.aggregates == aggregate_library(&heaps, 1).iter().map(|a| packed(&a.lods)).collect::<Vec<_>>());
-    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+    let written = || -> Vec<_> {
+        std::fs::read_dir(&dir).unwrap().map(|f| f.unwrap().metadata().unwrap().modified().unwrap()).collect()
+    };
+    let first = written();
+    assert_eq!(first.len(), 1);
     assert!(load() == cold);
+    assert_eq!(written(), first, "Datei nicht gelesen, sondern ersetzt");
 
     // Andere Auswahl, gleicher Seed: nicht die alte Datei.
     let other = library_cached(&rows[..1], &[], 1, &dir);

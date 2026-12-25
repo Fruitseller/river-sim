@@ -118,21 +118,21 @@ fn read(r: &mut Reader) -> Option<Library> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::generate;
 
-    /// Was in der Datei steht, kommt heil zurück. Den Rest prüft `bake::store`.
+    /// Kalt steht jede Art an ihrem Platz, warm kommt alles heil aus der Datei. Den Rest prüft `bake::store`.
     #[test]
     fn library_survives_the_file() {
-        let trees = [(Species::Willow, 0.35), (Species::Snag, 1.0)].map(|(s, age)| generate(s, age, 5).map(pack));
-        let Tree { crown, bounds, albedo, ref lods, .. } = trees[1];
-        let stand = Stand { kind: StandKind::Shrub, variant: 3, seed: 5, lods: lods.clone(), crown, bounds, albedo };
-        let ground = on_all_cores(&ground_library(5), |g| g.map(pack));
-        let made = Library { trees: trees.into(), ground, stands: vec![stand] };
+        let dir = std::env::temp_dir().join(format!("flora-cache-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cold = library_cached(5, &dir);
+        let trees = library(5);
+        assert!(cold.trees == trees.iter().map(|t| t.map(pack)).collect::<Vec<_>>());
+        assert!(cold.ground == ground_library(5).iter().map(|g| g.map(pack)).collect::<Vec<_>>());
+        assert!(cold.stands == stands_from(&trees, 5).iter().map(|s| s.map(pack)).collect::<Vec<_>>());
 
-        let path = std::env::temp_dir().join(format!("flora-cache-{}.bin", std::process::id()));
-        store::cached(&path, 1, read, write, || made.clone());
-        let warm = store::cached(&path, 1, read, write, || panic!("Datei nicht gelesen"));
-        std::fs::remove_file(&path).unwrap();
-        assert!(warm == made);
+        let (path, key) = (dir.join("flora-0000000000000005.bin"), store::key(env!("SOURCE_HASH"), 5));
+        let warm = store::cached(&path, key, read, write, || panic!("Datei nicht gelesen"));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(warm == cold);
     }
 }

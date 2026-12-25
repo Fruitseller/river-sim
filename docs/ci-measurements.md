@@ -195,8 +195,9 @@ seither mal kürzer als `sim`, mal gleich lang. Am Ende übersetzt es auch `test
 `rc`, ohne sie auszuführen: Die GPU-Tests laufen nur lokal.
 
 Seit dem 25.12. laufen in `rest` auch die Tests von `rr` (`viewer`, unter 1 s) und auf einem eigenen Runner
-(`formen`) die von `flora` und `lithos`. Auf einer Linux-VM mit 4 Kernen brauchen sie 60 und 114 s, davon
-83 s allein `lithos/tests/cache.rs`. In `rest` hätten sie jeden PR um diese Zeit verlängert.
+(`formen`) die von `flora` und `lithos`. Auf einer Linux-VM mit 4 Kernen brauchten sie 60 und 114 s, davon
+83 s allein `lithos/tests/cache.rs`. In `rest` hätten sie jeden PR um diese Zeit verlängert. Seit die beiden
+sich `bake` teilen, backt dieser Test nur noch eine kleine Auswahl (3 s auf 8 Kernen), und `bake` läuft mit.
 
 Seit PR #412 (2026-12-25) brauchen die Tests von `game` 11,3 s statt 1,1 s (Lauf 51720644697,
 159 Tests). Fast alles davon war `every_way_out_has_a_way_back`, der alle Folgen von drei Schritten
