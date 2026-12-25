@@ -669,6 +669,7 @@ impl State {
     /// `scripted`: Ein Ablauf spielt, der Mensch darf nur schließen.
     fn input(&mut self, event: WindowEvent, scripted: bool) {
         let g = &mut self.game;
+        let free = g.cursor.is_none_or(|c| !self.ui.over(c));
         match event {
             WindowEvent::Resized(size) => {
                 self.screen.resize(g.gpu(), size.into());
@@ -707,9 +708,8 @@ impl State {
                 self.hover();
             }
             WindowEvent::MouseInput { state, button, .. }
-                if self.control_click.turns(button, state, self.modifiers.control_key()) =>
+                if self.control_click.turns(button, state, self.modifiers.control_key(), free) =>
             {
-                let free = g.cursor.is_none_or(|c| !self.ui.over(c));
                 self.turning = state == ElementState::Pressed && free;
                 self.hover();
             }
@@ -923,10 +923,11 @@ impl State {
 struct ControlClick(bool);
 
 impl ControlClick {
-    /// Gilt das der rechten Taste? Was mit Strg beginnt, dreht bis zum Loslassen, auch wenn Strg vorher hochgeht.
-    fn turns(&mut self, button: MouseButton, state: ElementState, control: bool) -> bool {
+    /// Gilt das der rechten Taste? Was mit Strg beginnt, dreht bis zum Loslassen, auch wenn Strg vorher hochgeht. Über der
+    /// Oberfläche, also nicht `free`, bleibt es ein Klick.
+    fn turns(&mut self, button: MouseButton, state: ElementState, control: bool, free: bool) -> bool {
         if (button, state) == (MouseButton::Left, ElementState::Pressed) {
-            self.0 = control;
+            self.0 = control && free;
         }
         button == MouseButton::Right || button == MouseButton::Left && self.0
     }
@@ -999,21 +1000,26 @@ mod tests {
     }
 
     /// Wer mit Strg klickt, dreht vom Druck bis zum Loslassen, egal wann Strg hochgeht. Drücken und Loslassen
-    /// gehören immer derselben Taste, sonst hinge ein Strich oder die Drehung.
+    /// gehören immer derselben Taste, sonst hinge ein Strich oder die Drehung. Knöpfe und Regler gehen auch mit Strg.
     #[test]
     fn a_control_click_turns_the_view_and_spares_the_ground() {
         use ElementState::{Pressed, Released};
-        for (down, up) in [(false, false), (false, true), (true, false), (true, true)] {
+        for (down, up, free) in (0..8).map(|k| (k & 1 > 0, k & 2 > 0, k & 4 > 0)) {
             let mut c = ControlClick::default();
             for _ in 0..2 {
-                assert_eq!(c.turns(MouseButton::Left, Pressed, down), down);
-                // Die rechte Taste dazwischen bleibt sie selbst.
-                assert!(c.turns(MouseButton::Right, Pressed, up) && c.turns(MouseButton::Right, Released, up));
-                assert!(!c.turns(MouseButton::Middle, Pressed, up));
-                assert_eq!(c.turns(MouseButton::Left, Released, up), down, "gedrückt {down}, los {up}");
+                let turns = down && free;
+                assert_eq!(c.turns(MouseButton::Left, Pressed, down, free), turns, "Strg {down}, frei {free}");
+                // Der Zeiger ist inzwischen woanders, und die rechte Taste dazwischen bleibt sie selbst.
+                for state in [Pressed, Released] {
+                    assert!(
+                        c.turns(MouseButton::Right, state, up, !free)
+                            && !c.turns(MouseButton::Middle, state, up, !free)
+                    );
+                }
+                assert_eq!(c.turns(MouseButton::Left, Released, up, !free), turns, "Strg {down}/{up}, frei {free}");
             }
         }
         let mut c = ControlClick::default();
-        assert!(c.turns(MouseButton::Left, Pressed, true) && !c.turns(MouseButton::Left, Pressed, false));
+        assert!(c.turns(MouseButton::Left, Pressed, true, true) && !c.turns(MouseButton::Left, Pressed, false, true));
     }
 }
