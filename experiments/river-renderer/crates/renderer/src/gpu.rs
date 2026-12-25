@@ -50,10 +50,7 @@ impl Gpu {
         }))
         .context("kein passender GPU-Adapter")?;
         // Zeitstempel nur, wenn vorhanden; sonst misst `rr bench` CPU-Zeit.
-        let optional = wgpu::Features::TIMESTAMP_QUERY
-            | wgpu::Features::SHADER_F16
-            | wgpu::Features::SUBGROUP
-            | wgpu::Features::INDIRECT_FIRST_INSTANCE;
+        let optional = wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::INDIRECT_FIRST_INSTANCE;
         // R32Float-Höhe wird linear gelesen (`surface_height`).
         let required_features = (adapter.features() & optional) | wgpu::Features::FLOAT32_FILTERABLE
             // Schattenhöhen `sun_h` in 16 Bit (fields/light).

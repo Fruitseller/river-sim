@@ -57,8 +57,7 @@ impl Net {
 pub struct Live {
     texture: wgpu::Texture,
     world: scene::World,
-    /// `None` bei Szenen ohne Abflussnetz: dort zeigt sich nichts.
-    net: Option<Net>,
+    net: Net,
     changes: Option<Changes>,
     fresh: bool,
 }
@@ -88,13 +87,8 @@ impl Live {
     /// `before`: was beim Vorgänger lief. Die Wasserfelder dieses Stands zeigen schon sein Ziel.
     pub fn new(fields: &super::FieldStore, scene: &scene::Scene, before: Option<&Changes>) -> anyhow::Result<Live> {
         let world = scene.manifest.world.clone();
-        let buffers: Vec<_> = ["sim_receiver", "sim_area"].iter().filter_map(|b| scene.buffers.get(*b)).collect();
-        let net = match scene.buffers.get("filled") {
-            Some(filled) if buffers.len() == 2 => {
-                Some(Net::new(&world, &scene.buffer("heights")?.f32s()?, &filled.f32s()?, &buffers)?)
-            }
-            _ => None,
-        };
+        let [heights, filled] = [scene.buffer("heights")?.f32s()?, scene.buffer("filled")?.f32s()?];
+        let net = Net::new(&world, &heights, &filled, &[scene.buffer("sim_receiver")?, scene.buffer("sim_area")?])?;
         let changes = before.map(|c| Changes {
             cells: c.cells.iter().map(|&[from, to, start, weight]| [from, to, start, -weight.abs()]).collect(),
             until: c.until,
@@ -113,10 +107,9 @@ impl Live {
         fields: &[scene::Buffer],
         runs: bool,
     ) -> anyhow::Result<Vec<front::Bed>> {
-        let Some(before) = &self.net else { return Ok(Vec::new()) };
         let after = Net::new(&self.world, heights, filled, &fields.iter().collect::<Vec<_>>())?;
-        let found = front::changes(self.world.n, self.world.cell, &before.state(), &after.state());
-        self.net = Some(after);
+        let found = front::changes(self.world.n, self.world.cell, &self.net.state(), &after.state());
+        self.net = after;
         let Some((mut found, beds)) = found else { return Ok(Vec::new()) };
         if !runs {
             found.iter_mut().for_each(|c| c.start = 0.0);

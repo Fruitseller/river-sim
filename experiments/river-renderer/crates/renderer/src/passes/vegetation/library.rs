@@ -145,7 +145,6 @@ pub fn wgsl() -> String {
         ("GROUND_VARIANTS", GROUND_VARIANTS),
         ("MESH_CLUMP", TREES + GROUND),
         ("CLUMP_VARIANTS", clumps::VARIANTS),
-        ("MESH_COUNT", count()),
         ("LODS", LODS),
         ("STEPS", STEPS),
         ("PER_LOD", PER_LOD),

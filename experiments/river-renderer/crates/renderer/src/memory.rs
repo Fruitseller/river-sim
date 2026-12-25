@@ -204,11 +204,6 @@ pub fn driver_bytes(device: &wgpu::Device) -> Option<u64> {
     live::allocated(device)
 }
 
-/// Fußabdruck des Prozesses, wie ihn die Aktivitätsanzeige nennt (nur macOS).
-pub fn footprint() -> Option<u64> {
-    live::process().map(|p| p.footprint)
-}
-
 /// Gibt Seiten zurück, die der Allokator nach einem Bau leer behält. macOS hält sie sonst
 /// auf Vorrat, bei den vielen kurzlebigen Stücken des Gerinnes rund 2 GB.
 pub fn release_free_pages() {

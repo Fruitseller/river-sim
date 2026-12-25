@@ -225,7 +225,6 @@ impl Plants {
         for (name, f) in [("veg_shore", shore), ("veg_site", site), ("veg_ground", ground)] {
             init.fields.register(name, f);
         }
-        let world = &init.scene.manifest.world;
         let legacy = init.carry.and_then(|c| Some((c.years(world), c.flora.clone()?)));
         let legacy = legacy.map(|(years, from)| {
             let memory = memory(Memory { years, on: 1.0, salt: world.year as u32, left: 0.0 });

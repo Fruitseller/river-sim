@@ -98,7 +98,6 @@ pub const SWITCHES: &[Switch] = &[
 ];
 
 pub struct VegetationPass {
-    queue: wgpu::Queue,
     library: Library,
     plants: plants::Plants,
     /// Schalter, von denen der Bestand abhängt.
@@ -152,7 +151,6 @@ impl VegetationPass {
             cache: None,
         });
         Ok(VegetationPass {
-            queue: init.queue.clone(),
             library,
             plants,
             // `vegetation`: ohne Pflanzen ist auch das Kronenfeld leer.
@@ -228,7 +226,7 @@ impl VegetationPass {
         pixels_per_unit: f32,
         aggregate: f32,
     ) {
-        self.depth_view.set(&self.queue, view_proj, pixels_per_unit, aggregate);
+        self.depth_view.set(ctx.queue, view_proj, pixels_per_unit, aggregate);
         self.depth_view.cull(encoder, ctx, &self.plants, "vegetation/cull_depth");
     }
 
@@ -262,10 +260,7 @@ impl VegetationPass {
         }
         s
     }
-}
 
-impl VegetationPass {
-    /// Fuß (xyz) und Skala aller Pflanzen, für Tests.
     /// Bäume und Büsche samt Mesh (liest zurück, nur für Tests).
     pub fn read_trees(&self, gpu: &crate::Gpu) -> Vec<Tree> {
         let n = read_u32(gpu, &self.plants.counter)[0] as usize;
@@ -294,6 +289,7 @@ impl VegetationPass {
         raw.as_chunks::<12>().0.iter().take(n as usize).map(|p| [p[0], p[1], p[2], p[3]].map(f32::from_bits)).collect()
     }
 
+    /// Fuß (xyz) und Skala aller Pflanzen, für Tests.
     pub fn read_plants(&self, gpu: &crate::Gpu) -> Vec<[f32; 4]> {
         let n = read_u32(gpu, &self.plants.counter)[0] as usize;
         let raw = read_u32(gpu, &self.plants.buffer);

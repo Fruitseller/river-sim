@@ -715,11 +715,10 @@ impl LightField {
                 texture_binding_view_dimension: None,
             })
         };
-        let half = HALF;
         let sun_res = (init.switches.get("sun_res").clamp(1024.0, 8192.0) as u32).next_power_of_two();
-        let transmittance = tex("lut transmittance", [256, 64], 1, half);
-        let multi = tex("lut multi", [32, 32], 1, half);
-        let sky = tex("lut sky", [256, 256], 1, half);
+        let transmittance = tex("lut transmittance", [256, 64], 1, HALF);
+        let multi = tex("lut multi", [32, 32], 1, HALF);
+        let sky = tex("lut sky", [256, 256], 1, HALF);
         // Nie geteilt: Der Vorgänger zeigt sein Bild noch, während diese schon entsteht, und
         // geht danach aus seiner in diese über.
         let sun_h = device.texture_own(&wgpu::TextureDescriptor {
@@ -737,9 +736,9 @@ impl LightField {
         });
         // Je Stand: drei Farbkanäle Himmel, drei Abpraller, Abstrahlung.
         let sets: [Vec<wgpu::Texture>; SETS] = std::array::from_fn(|_| {
-            let mut set: Vec<_> = (0..3).map(|_| tex("irr_sky", [SKY_RES; 2], 1, half)).collect();
-            set.extend((0..3).map(|_| tex("irr_gi", [GI_RES; 2], 1, half)));
-            set.push(tex("rad", [RAD_RES; 2], RAD_RES.ilog2() + 1, half));
+            let mut set: Vec<_> = (0..3).map(|_| tex("irr_sky", [SKY_RES; 2], 1, HALF)).collect();
+            set.extend((0..3).map(|_| tex("irr_gi", [GI_RES; 2], 1, HALF)));
+            set.push(tex("rad", [RAD_RES; 2], RAD_RES.ilog2() + 1, HALF));
             set
         });
         let horizon = tex("horizon", [SKY_RES; 2], 1, wgpu::TextureFormat::Rgba32Uint);
@@ -755,9 +754,9 @@ impl LightField {
         ];
         let tower_od = ["tower_od (in Arbeit)", "tower_od"].map(|l| volume(device, l, TOWER_OD, single));
         let cloud_od = ["cloud_od (in Arbeit)", "cloud_od"].map(|l| volume(device, l, CLOUD_OD, single));
-        let shower = tex("shower_map", SHOWER, SHOWER_MIPS, half);
-        let fog_pool = tex("fog_pool", [BANK_RES; 2], 1, half);
-        let cloud_bank = tex("cloud_bank", [BANK_RES; 2], 1, half);
+        let shower = tex("shower_map", SHOWER, SHOWER_MIPS, HALF);
+        let fog_pool = tex("fog_pool", [BANK_RES; 2], 1, HALF);
+        let cloud_bank = tex("cloud_bank", [BANK_RES; 2], 1, HALF);
         let ground = init.carry.and_then(|c| c.ground.as_ref());
         let wrap = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("wrap"),
@@ -780,7 +779,7 @@ impl LightField {
         use wgpu::BufferUsages as U;
         let globals_size = 5 * 16;
         let whole = |t: &wgpu::Texture| t.create_view(&Default::default());
-        let empty = whole(&tex("leer", [1, 1], 1, half));
+        let empty = whole(&tex("leer", [1, 1], 1, HALF));
         // Ohne Vorgänger liest sie niemand (`shower_axes.z`).
         let of_then = |view: fn(&GroundCarry) -> &wgpu::TextureView| ground.map_or(&empty, view).clone();
         let bank = Bank {
@@ -824,7 +823,7 @@ impl LightField {
                 whole(&tower_shape),
                 whole(&tower_od[1]),
             ],
-            dummy: [empty.clone(), whole(&volume(device, "leer 3D", [1, 1, 1], half))],
+            dummy: [empty.clone(), whole(&volume(device, "leer 3D", [1, 1, 1], HALF))],
         };
         let table = buffer("sky table", 16 * 65 * 3 * 16, U::STORAGE);
 
@@ -863,7 +862,7 @@ impl LightField {
                             format: *format,
                             view_dimension: wgpu::TextureViewDimension::D3,
                         },
-                        ..storage_entry(*b, half)
+                        ..storage_entry(*b, HALF)
                     },
                     Read(b, _, t) => frame::tex_entry(*b, *t),
                     Chunk(b, ..) => wgpu::BindGroupLayoutEntry {
@@ -1042,13 +1041,13 @@ impl LightField {
         step(&mut steps, SHOWER_PASS, &shower_mod, "cs_main", own, &[Slot::Shower], groups, 0);
         for m in 1..SHOWER_MIPS {
             let src = level(&shower, m - 1);
-            let own = vec![Write(0, level(&shower, m), half), Read(1, &src, float)];
+            let own = vec![Write(0, level(&shower, m), HALF), Read(1, &src, float)];
             let groups = [(SHOWER[0] >> m).div_ceil(8), (SHOWER[1] >> m).div_ceil(8), 1];
             step(&mut steps, SHOWER_PASS, &shower_mod, "cs_mip", own, &[Slot::Shower], groups, 0);
         }
 
         let air_mod = init.shaders.module(device, "fields/light/air.wgsl")?;
-        let own = vec![Volume(0, air[0].clone(), half), Volume(1, air[1].clone(), half)];
+        let own = vec![Volume(0, air[0].clone(), HALF), Volume(1, air[1].clone(), HALF)];
         step(&mut steps, AIR_PASS, &air_mod, "cs_main", own, &[], air_groups(init.targets.size), 0);
         let air = steps.pop().expect("gerade angelegt");
 
@@ -1074,7 +1073,7 @@ impl LightField {
             for k in 0..STRIPS {
                 let mut own =
                     vec![Read(1, &horizon_view, wgpu::TextureSampleType::Uint), Buf(2, &table, true), row(0, k)];
-                own.extend((0..3).map(|c| Write(3 + c as u32, level(&t[c], 0), half)));
+                own.extend((0..3).map(|c| Write(3 + c as u32, level(&t[c], 0), HALF)));
                 let (name, groups) = ("light/irr_sky", strip_groups(SKY_RES));
                 let from = steps.len();
                 step(&mut steps, name, &horizon_mod, "cs_sky_light", own, &sky_slots, groups, set);
@@ -1093,12 +1092,12 @@ impl LightField {
                 let from = steps.len();
                 for m in 1..rad.mip_level_count() {
                     let src = level(rad, m - 1);
-                    let own = vec![Write(0, level(rad, m), half), Read(1, &src, float)];
+                    let own = vec![Write(0, level(rad, m), HALF), Read(1, &src, float)];
                     step(&mut steps, "light/gi", &bounce, "cs_rad_mip", own, &[Slot::Rad], square(RAD_RES >> m), set);
                 }
                 job(0.4, b, false, &mut steps, from);
                 for k in 0..if b < MAX_BOUNCES { STRIPS } else { 0 } {
-                    let mut own: Vec<_> = (0..3).map(|c| Write(2 + c as u32, level(&t[3 + c], 0), half)).collect();
+                    let mut own: Vec<_> = (0..3).map(|c| Write(2 + c as u32, level(&t[3 + c], 0), HALF)).collect();
                     own.extend([row(1, k), Read(10, &hull.view, float)]);
                     let from = steps.len();
                     step(&mut steps, "light/gi", &bounce, "cs_gather", own, &gi_slots, strip_groups(GI_RES), set);
@@ -1305,8 +1304,7 @@ impl LightField {
                 self.gi_drift.set(drift);
             }
             Some(name) => {
-                let steps: Vec<_> = self.steps.iter().filter(|s| s.pass == *name).collect();
-                run(encoder, ctx, name, &steps);
+                self.run_stage(encoder, ctx, name);
                 self.later.set(self.later.get() + 1);
                 if self.later.get() == LATER.len() {
                     // Die Wolkentiefe liest die Hangwolken, der Abpraller danach die

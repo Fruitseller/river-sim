@@ -11,7 +11,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::fmt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use crate::programs;
 
@@ -41,10 +41,6 @@ impl std::error::Error for ShaderError {}
 impl ShaderLib {
     pub fn new(root: impl Into<PathBuf>) -> ShaderLib {
         ShaderLib { root: root.into(), virtual_files: BTreeMap::new() }
-    }
-
-    pub fn root(&self) -> &Path {
-        &self.root
     }
 
     /// Legt eine virtuelle Datei an (überschreibt eine gleichnamige).

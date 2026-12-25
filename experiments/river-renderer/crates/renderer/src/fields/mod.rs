@@ -189,11 +189,6 @@ impl Dirty {
         Dirty { names: names.to_vec(), seen: Default::default() }
     }
 
-    /// Alle Schalter, die das Modul deklariert.
-    pub fn of(switches: &[Switch]) -> Dirty {
-        Dirty { names: switches.iter().map(|s| s.name).collect(), seen: Default::default() }
-    }
-
     /// Neu rechnen? Ja bei neuem Weltstand, geändertem Schalter oder wenn ein
     /// gelesenes Feld eben neu gerechnet wurde (`upstream`).
     pub fn check(&self, ctx: &FrameCtx, upstream: bool) -> bool {
@@ -384,18 +379,10 @@ impl Field {
 fn format_of(dtype: DType, comps: usize, source: &str) -> anyhow::Result<F> {
     Ok(match (dtype, comps) {
         (DType::F32, 1) => F::R32Float,
-        (DType::F32, 2) => F::Rg32Float,
-        (DType::F32, 4) => F::Rgba32Float,
-        (DType::F16, 1) => F::R16Float,
-        (DType::F16, 2) => F::Rg16Float,
-        (DType::F16, 4) => F::Rgba16Float,
         (DType::U8, 1) if source == "sim" => F::R8Uint,
         (DType::U8, 1) => F::R8Unorm,
-        (DType::U8, 2) => F::Rg8Unorm,
         (DType::U8, 4) => F::Rgba8Unorm,
-        (DType::U16, 1) => F::R16Uint,
         (DType::I32, 1) => F::R32Sint,
-        (DType::U32, 1) => F::R32Uint,
         _ => bail!("kein Texturformat für {dtype:?} × {comps}"),
     })
 }
