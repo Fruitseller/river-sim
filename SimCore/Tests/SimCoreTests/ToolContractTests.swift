@@ -12,13 +12,21 @@ import XCTest
 /// (`crates/simbridge/tests/world.rs`) über die Brücke.
 final class ToolContractTests: XCTestCase {
 
-    /// Der Pinsel-Ausblick des Spiels (`falloff` in `crates/game/src/tools.rs`)
-    /// zeigt die Form der Wirkung: (1 − d²)^p mit p = 2 für alle Werkzeuge und
-    /// p = 4 für die Spitzhacke (`Terrain.pickaxe`: w²). Gemessen wird Δh je
-    /// Zelle geteilt durch Δh im Zentrum. Ändert jemand das Gewicht in
-    /// `Terrain.forEachBrushCell` oder die Spitze der Spitzhacke, muss der
-    /// Ausblick mit.
-    func testBrushProfileFollowsTheFalloff() {
+    /// Der Pinsel-Ausblick des Spiels zeigt die Form der Wirkung: (1 − d²)^p.
+    /// Die Exponenten kommen aus seiner Quelle, die Vorgabe aus `const fn spec`
+    /// und der Wert der Spitzhacke aus `TOOLS`. Gemessen wird Δh je Zelle
+    /// geteilt durch Δh im Zentrum (`Terrain.forEachBrushCell`,
+    /// `Terrain.pickaxe`). Ändert sich nur eine Seite, wird der Test rot.
+    func testBrushProfileFollowsTheFalloff() throws {
+        let tools = try RepoSource.probe("experiments/river-renderer/crates/game/src/tools.rs")
+        func falloff(_ pattern: String) throws -> Double {
+            try XCTUnwrap(tools.captures(pattern: pattern).first.flatMap(Double.init),
+                          "kein Exponent in tools.rs: \(pattern)")
+        }
+        let usual = try falloff(#"const fn spec\([^}]*falloff: (\d+)"#)
+        let pickaxe = try falloff(#"falloff: (\d+),[^{}]*\.\.spec\("Spitzhacke""#)
+        XCTAssertEqual(try tools.captures(pattern: #"falloff: (\d+)"#).count, 2,
+                       "ein weiteres Werkzeug weicht von der Vorgabe ab und ist hier ungeprüft")
         func assertProfile(_ tool: BrushTool, cells: Double, power: Double, sign: Double) {
             let t = makeTerrain()
             let before = t.h
@@ -34,8 +42,8 @@ final class ToolContractTests: XCTestCase {
                                "\(tool): Profil bei d = \(d) weicht von (1 − d²)^\(power) ab")
             }
         }
-        assertProfile(.raise, cells: 6, power: 2, sign: 1)
-        assertProfile(.pickaxe, cells: Terrain.pickaxeMaxCells, power: 4, sign: -1)
+        assertProfile(.raise, cells: 6, power: usual, sign: 1)
+        assertProfile(.pickaxe, cells: Terrain.pickaxeMaxCells, power: pickaxe, sign: -1)
     }
 
     // MARK: - Wirkung je Werkzeug (Issue #79)
