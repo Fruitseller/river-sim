@@ -1,33 +1,22 @@
 import Foundation
 import SimCore
 
-/// Material des Mäandergürtels (Issue #174, Paket C Teil 2): Sand- und
-/// Kiesbänke, Scroll-Bars und die Verlandung der Altarme, je Zelle.
+/// Material des Mäandergürtels je Zelle, zustandslos aus dem Sim-Zustand abgeleitet:
 ///
-/// Reine Render-Ableitung aus dem Sim-Zustand von Paket B, zustandslos, ändert
-/// das Terrain nie (Muster wie `ForestCanopyMask`):
-///  1. **Sand** nur auf der JUNGEN Gleithang-Bank direkt am Gerinne: jung
-///     nach `Terrain.barAge` (`WaterRender.barSandYearsLo/Hi`) UND nah am
-///     Gleithang-Ufer der aktuellen Zentrumslinie (`barSandReachLo/Hi`, in
-///     Kanalbreiten ab der Wasserlinie, s. `lineDistance`). Was der Lauf
-///     früher überstrichen hat, ist Aue, kein Sand.
-///  2. **Pionier-Grün** dahinter: die Sim setzt den Bewuchs beim Stempeln auf
-///     0 und lässt ihn über Jahrhunderte nachwachsen; die junge Bank liest
-///     deshalb über `barPioneer` grüner, statt als kahler Trockenrasen.
-///  3. **Scroll-Bars** als leise Rippen im Bewuchs über den Isolinien des
-///     Bankalters (jede Isolinie ist eine frühere Lage des Gleithangs). Die
-///     Höhe kann sie auf diesem Gitter nicht tragen; Senken sind grüner,
-///     Rücken magerer — nie heller Sand. Wo die Rippen enger als
-///     `barScrollMinSpacingLo` Zellen stünden, blenden sie aus (Aliasing).
-///  4. **Altarme** färben über ihr Alter (`MeanderState.oxbowAge`): Ried in
-///     der feuchten Senke, später ein Vegetationsbogen. Das Wasserband blendet
-///     darüber wie bisher über `WaterRender.oxbowVisibleYears` aus.
+/// 1. **Sand** nur auf der JUNGEN Gleithang-Bank direkt am Gerinne: jung nach
+///    `Terrain.barAge` UND nah am Gleithang-Ufer der aktuellen Zentrumslinie
+///    (`lineDistance`). Was der Lauf früher überstrichen hat, ist Aue.
+/// 2. **Pionier-Grün** dahinter (`barPioneer`): Die Sim setzt den Bewuchs beim Stempeln
+///    auf 0, die junge Bank läse sich sonst als kahler Trockenrasen.
+/// 3. **Scroll-Bars** als leise Rippen im Bewuchs über den Isolinien des Bankalters:
+///    Senken grüner, Rücken magerer, nie heller Sand. Die Höhe kann sie auf diesem
+///    Gitter nicht tragen. Unter `barScrollMinSpacingLo` Zellen Abstand blenden sie aus.
+/// 4. **Altarme** nach ihrem Alter (`MeanderState.oxbowAge`): Ried in der feuchten
+///    Senke, später ein Vegetationsbogen.
 ///
-/// Leser: `TerrainColorRenderer` (Materialgewichte, Sand im A-Kanal der
-/// Makrofarbe) und `WaterProtectMask` (kein Wald, kein Abtrag auf
-/// frischen Bänken). Den Cache hält `RenderState`. Kalibrierung:
-/// `SimCore.WaterRender` § Mäandergürtel im Render; Wächter:
-/// `SimCoreTests/BarMaterialTests.swift`.
+/// Leser: `TerrainColorRenderer` und `WaterProtectMask`; den Cache hält `RenderState`.
+/// Kalibrierung: `SimCore.WaterRender` § Mäandergürtel im Render; Wächter:
+/// `BarMaterialTests`.
 enum BarMaterial {
 
     struct Field: Equatable {
@@ -78,10 +67,9 @@ enum BarMaterial {
                                 age: a, gradientYearsPerCell: ageGradient(pa, i, j, n))
                             let s = WaterRender.barSand(age: a, lineDistanceWidths: Double(pn[k]))
                             ps[k] = Float(s)
-                            // Hinter dem Sand: Pionier-Grün auf der jungen Bank,
-                            // die Scroll-Rippen als leise Bewuchs-Bänder
-                            // (Senke +, Rücken −). Hier noch OHNE den Sand-
-                            // Abzug: er folgt nach dem Entsprenkeln (s. unten).
+                            // Hinter dem Sand: Pionier-Grün und Scroll-Rippen (Senke +,
+                            // Rücken −). Der Sand-Abzug folgt nach dem Entsprenkeln (s.
+                            // unten).
                             pv[k] = Float(WaterRender.barPioneer(age: a)
                                           + WaterRender.barScrollVegGain * ripple)
                         }
@@ -92,19 +80,18 @@ enum BarMaterial {
 
         if hasBars {
             sand = despeckle(sand, n: n)
-            // Auf Sand wirkt weder Pionier-Grün noch Rippe — auf dem Sand, der
-            // NACH dem Entsprenkeln bleibt. Mit dem rohen Sand gerechnet verlor
-            // eine entfernte Sandzelle ihren Sand UND ihr Grün (kahler Punkt).
+            // Auf dem Sand, der NACH dem Entsprenkeln bleibt, wirkt weder Pionier-Grün noch
+            // Rippe. Mit dem rohen Sand gerechnet bliebe von einer entfernten Sandzelle ein
+            // kahler Punkt.
             for k in 0..<cnt { vegShift[k] *= 1 - sand[k] }
         }
         stampOxbows(terrain, n: n, barAge: hasBars ? age : [], vegShift: &vegShift, reed: &reed)
         return Field(sand: sand, vegShift: vegShift, reed: reed)
     }
 
-    /// Einzelne Sandzellen ohne Bank daneben (feste Läufe stempeln je Schritt
-    /// einzelne Zellen frisch) sind keine Bank, sondern Sprenkel quer über die
-    /// Aue — auf der Draufsicht als Pünktchen sichtbar. Sand bleibt nur, wo
-    /// genug der 8 Nachbarn selbst Sand tragen (`barSandNeighbours*`).
+    /// Einzelne Sandzellen (feste Läufe stempeln je Schritt einzelne Zellen frisch) sind
+    /// Sprenkel in der Aue, keine Bank. Sand bleibt nur, wo genug der 8 Nachbarn selbst Sand
+    /// tragen (`barSandNeighbours*`).
     private static func despeckle(_ sand: [Float], n: Int) -> [Float] {
         var out = sand
         let lo = WaterRender.barSandNeighboursLo, hi = WaterRender.barSandNeighboursHi
@@ -128,23 +115,15 @@ enum BarMaterial {
         return out
     }
 
-    /// Wirksamer Abstand jeder BANK-Zelle (`barAge` ≥ 0) zum Gleithang-Ufer
-    /// der nächsten AKTUELLEN Zentrumslinie, in örtlichen Kanalbreiten (Breite
-    /// aus dem Abfluss, `MeanderState.beltWidthCells`, dieselbe Kurve wie Bett
-    /// und Band). Gremium 3, Befund 2a: bis hierher zählte der Abstand ab der
-    /// Zentrumslinie und auf BEIDEN Seiten; der Sand lag als 3,7-mal so breiter
-    /// heller Streifen symmetrisch um das Wasser („Fluss im Fluss“). Jetzt:
-    ///  - gemessen ab der Wasserlinie (`WaterRender.barSandWaterlineWidths`,
-    ///    dort endet das Wasser des Bands), ≤ 0 im Wasser;
-    ///  - geteilt durch den Innenbogen-Anteil der Seite
-    ///    (`WaterRender.barSandInnerShare`, Bogenstärke der Sim):
-    ///    am Gleithang voll, auf gerader Strecke halb,
-    ///    am Prallhang kein Sand.
-    /// Gemessen bis `reachWidths`, sonst `.infinity`. Punkt-Strecke-Abstand je
-    /// Knotenpaar, Breite und Bogenstärke gemittelt. Parallel über
-    /// Zeilenbereiche: jede Strecke liegt in den Zeilenbändern, die ihr Kasten
-    /// berührt, und jeder Bereich schreibt nur seine Zeilen (Minimum,
-    /// reihenfolgeunabhängig).
+    /// Wirksamer Abstand jeder BANK-Zelle (`barAge` ≥ 0) zum Gleithang-Ufer der nächsten
+    /// AKTUELLEN Zentrumslinie, in örtlichen Kanalbreiten (`MeanderState.beltWidthCells`).
+    /// Gemessen ab der Wasserlinie (`WaterRender.barSandWaterlineWidths`), ≤ 0 im Wasser, und
+    /// geteilt durch den Innenbogen-Anteil der Seite (`WaterRender.barSandInnerShare`): am
+    /// Gleithang voll, auf gerader Strecke halb, am Prallhang kein Sand. Ab der Mitte und
+    /// beidseitig gemessen läge der Sand als breiter heller Streifen um das Wasser.
+    ///
+    /// Bis `reachWidths`, sonst `.infinity`. Parallel über Zeilenbereiche: Jeder schreibt nur
+    /// seine Zeilen, das Minimum ist reihenfolgeunabhängig.
     static func lineDistance(_ terrain: Terrain, barAge: [Double], reachWidths: Double) -> [Float] {
         let n = terrain.cfg.n, cnt = n * n
         var dist = [Float](repeating: .infinity, count: cnt)
@@ -158,9 +137,7 @@ enum BarMaterial {
             let bend = MeanderState.bendStrength(ch, config: terrain.cfg,
                                                  heightAt: { bilinearGrid(h, $0.x, $0.z, n: n) })
             var wA = MeanderState.beltWidthCells(discharge: ch.discharge[0], config: terrain.cfg)
-            // Dieselben Knoten wie das Band: bis zum Anschluss
-            // (`renderNodeCount`) und ohne Haarnadeln (`hairpinFreeIndices`),
-            // an denen die Bogenstärke extrem ist (Review #248).
+            // Dieselben Knoten wie das Band; an Haarnadeln wäre die Bogenstärke extrem.
             let keep = hairpinFreeIndices(nodes, count: renderNodeCount(nodes))
             for k in 0..<(keep.count - 1) {
                 let s = keep[k], s1 = keep[k + 1]
@@ -248,11 +225,9 @@ enum BarMaterial {
         return (gx * gx + gz * gz).squareRoot()
     }
 
-    /// Ried und Vegetationsbogen der Altarme. Dieselben Schleifen wie das
-    /// Wasserband (`oxbowMinimumNodes`, Trimmung der Hals-Enden), gestempelt
-    /// über die Bandbreite (`oxbowHalfWidthCells`). Je Zelle zählt der JÜNGSTE
-    /// Altarm; eine jüngere Bank (`barAge` kleiner als das Altarm-Alter) hat
-    /// den Bogen überschüttet und gewinnt.
+    /// Ried und Vegetationsbogen der Altarme, über die Bandbreite gestempelt (Auswahl:
+    /// `oxbowNodeRange`). Je Zelle zählt der JÜNGSTE Altarm; eine jüngere Bank hat den Bogen
+    /// überschüttet und gewinnt.
     private static func stampOxbows(_ terrain: Terrain, n: Int, barAge: [Double],
                                     vegShift: inout [Float], reed: inout [Float]) {
         let oxbows = terrain.meander.oxbows, ages = terrain.meander.oxbowAge
@@ -269,9 +244,8 @@ enum BarMaterial {
                 let node = loop[nodeIndex]
                 guard node.x.isFinite, node.z.isFinite, abs(node.x) < 1e9, abs(node.z) < 1e9 else { continue }
                 let ci = Int(node.x.rounded()), cj = Int(node.z.rounded())
-                // Ein Knoten weiter als `reach` jenseits des Gitters stempelt
-                // nichts (Untergrenze über Obergrenze wäre ein Abbruch,
-                // wie bei `WaterFieldRenderer.stampCorridor`).
+                // Ein Knoten weit jenseits des Gitters stempelt nichts; Untergrenze über
+                // Obergrenze wäre ein Abbruch.
                 let jLo = max(0, cj - reach), jHi = min(n - 1, max(0, cj + reach))
                 let iLo = max(0, ci - reach), iHi = min(n - 1, max(0, ci + reach))
                 guard jLo <= jHi, iLo <= iHi else { continue }

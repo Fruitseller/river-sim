@@ -1,41 +1,30 @@
 import SimCore
 
-/// Waldmaske des Kronendachs (Issue #152): wie dicht Wald je Zelle steht, als
-/// R8-Puffer (n×n, 0 = kein Wald, 255 = geschlossener Bestand).
-///
-/// WO Wald steht, entscheidet allein diese Maske. Sie vereint:
-///  1. Vegetation aus den Materialgewichten (`TerrainColorRenderer`), mit
-///     Lichtungs-Rauschen verschoben, damit der Wald Gruppen bildet.
-///  2. Keine Bäume in Wänden (Weltsteigung), auf Schnee und Eis und im
-///     Ufersaum über dem Meer.
-///  3. Die Schutzmaske (`WaterProtectMask`, #154): kein Wald über Rasterwasser,
-///     Seen und Flussbändern samt Saum.
+/// Waldmaske des Kronendachs: wie dicht Wald je Zelle steht, als R8-Puffer (0 = keiner, 255 =
+/// geschlossener Bestand). WO Wald steht, entscheidet allein diese Maske: Vegetationsgewicht
+/// mit Lichtungs-Rauschen, keine Bäume in Wänden, auf Schnee und Eis und im Ufersaum über dem
+/// Meer, keine auf der Schutzmaske (`WaterProtectMask`).
 ///
 /// Zustandslos; den Cache hält `RenderState`. Kalibrierung: `SimCore.CanopyRender`.
 enum ForestCanopyMask {
 
-    /// Lichtungs-Rauschen je Zelle, um 0 (Lichtungen ziehen es weit ins
-    /// Negative, `CanopyRender.clearing*`). Hängt nur an Gittergröße
-    /// und Weltbreite, nicht am Zustand (und bewusst nicht am Welt-Seed: kein
-    /// Weltwechsel muss es neu rechnen); `RenderState` rechnet es einmal.
+    /// Lichtungs-Rauschen je Zelle, um 0 (`CanopyRender.clearing*`). Hängt nur an Gittergröße
+    /// und Weltbreite, bewusst nicht am Welt-Seed: `RenderState` rechnet es einmal.
     static func clumpField(n: Int, world: Double) -> [Float] {
         let scale = CanopyRender.clumpFrequency * world / Double(n)
         let clearScale = CanopyRender.clearingFrequency * world / Double(n)
         return noiseField(n: n) { x, y in
             let v = clumpNoise(x * scale, y * scale)
-            // Lichtungen in großer Skala (Look-Iteration 6): ein zweites,
-            // gröberes fBm schneidet auch in dichte Bestände Lücken, deren
-            // Größe mit den Oktaven streut (Einzellichtung bis Wiesental).
+            // Ein zweites, gröberes fBm schneidet auch in dichte Bestände Lücken, deren Größe
+            // mit den Oktaven streut (Einzellichtung bis Wiesental).
             let c = clumpNoise(x * clearScale + 41.3, y * clearScale + 7.9)
             let clearing = 1 - smoothstep(CanopyRender.clearingLo, CanopyRender.clearingHi, c)
             return v - CanopyRender.clumpMean - clearing * CanopyRender.clearingDepth
         }
     }
 
-    /// Auwald-Rauschen je Zelle (0 … 0,94, Mittel ≈ 0,47; Look-Iteration 12):
-    /// steuert Breite und Lücken des Galeriewalds
-    /// (`CanopyRender.riparian*`). Wie `clumpField` nur von Gittergröße und
-    /// Weltbreite abhängig; `RenderState` rechnet es einmal.
+    /// Auwald-Rauschen je Zelle (0 … 0,94, Mittel ≈ 0,47): steuert Breite und Lücken des
+    /// Galeriewalds (`CanopyRender.riparian*`). Wie `clumpField` nur einmal gerechnet.
     static func riparianField(n: Int, world: Double) -> [Float] {
         let scale = CanopyRender.riparianFrequency * world / Double(n)
         return noiseField(n: n) { x, y in clumpNoise(x * scale + 113.7, y * scale + 61.2) }
@@ -63,10 +52,8 @@ enum ForestCanopyMask {
         let distance: [UInt8]
         let noise: [Float]
         let colors: [UInt8]
-        /// Sperre für den GRUNDWALD (n×n, leer = keine; Look-Iteration 14):
-        /// die volle Schutzmaske. Der Galeriewald darf bis an den
-        /// Wasserkörper, der übrige Wald bleibt wie vor Iteration 12 hinter
-        /// dem Saum der Schutzmaske — sonst wuchs der Talboden zwischen eng
+        /// Sperre für den GRUNDWALD (n×n, leer = keine): die volle Schutzmaske. Nur der
+        /// Galeriewald darf bis an den Wasserkörper, sonst wüchse der Talboden zwischen eng
         /// liegenden Läufen zu.
         var baseBlock: [UInt8] = []
 
@@ -75,11 +62,9 @@ enum ForestCanopyMask {
         }
     }
 
-    /// Galeriewald-Anteil 0 … `riparianDensity` einer Zelle aus Abstand zum
-    /// Wasser (Zellen), Auwald-Rauschen, Fels und Sand. Bewusst OHNE
-    /// Vegetationsgewicht: die Sim rodet den Mäandergürtel beim Stempeln
-    /// (`veg = 0`), gemessen fiel so ein Drittel der ufernahen Zellen ohne
-    /// Wald auf kahlen Gürtelboden — genau der Korridor, um den es geht.
+    /// Galeriewald-Anteil 0 … `riparianDensity` aus Abstand zum Wasser (Zellen),
+    /// Auwald-Rauschen, Fels und Sand. Bewusst OHNE Vegetationsgewicht: Die Sim rodet den
+    /// Mäandergürtel beim Stempeln (`veg = 0`), der Korridor am Wasser bliebe sonst kahl.
     @inline(__always)
     static func riparianCover(distance: Double, noise: Double, rock: Double, sand: Double) -> Double {
         let t = smoothstep(CanopyRender.riparianGapLo, CanopyRender.riparianGapHi, noise)
@@ -94,11 +79,9 @@ enum ForestCanopyMask {
     }
 
     /// Zielmaske des Frames (vor dem Gedächtnis): Sperre und Abstandskarte
-    /// aus Bandkern, Rasterwasser, nasser Wiese und Bänken
-    /// (`WaterProtectMask.canopyGuard`), Galeriewald daran. Der EINE Weg,
-    /// den `RenderState` fährt; die Wächter rechnen damit nach. `protect`
-    /// (die Schutzmaske, leer = keine) sperrt den Grundwald wie vor
-    /// Look-Iteration 12 (`Riparian.baseBlock`).
+    /// (`WaterProtectMask.canopyGuard`), Galeriewald daran. Der EINE Weg, den `RenderState`
+    /// fährt; die Wächter rechnen damit nach. `protect` (Schutzmaske, leer = keine) sperrt
+    /// den Grundwald (`Riparian.baseBlock`).
     static func target(_ terrain: Terrain, surfaces: [UInt8], colors: [UInt8],
                        bandCore: [Double], waterBytes: [UInt8], wetMeadow: [Bool],
                        barSand: [Float], clump: [Float], riparianNoise: [Float],
@@ -148,12 +131,10 @@ enum ForestCanopyMask {
         return -1 + 2 * (q - q.rounded(.down))
     }
 
-    /// `surfaces` = RGBA8-Materialgewichte (R Vegetation, B Schnee/Eis),
-    /// `protect` = R8-Schutzmaske, `clump` = `clumpField`. Passt eine Eingabe
-    /// nicht zur Gittergröße oder fehlt die Schrittweite (`cellSize == 0`, etwa
-    /// bei `world <= 0` oder nicht-endlich), bleibt die Maske leer statt falsch.
-    /// `riparian` (Look-Iteration 12) setzt entlang des Wassers den
-    /// Galeriewald dazu; ohne (oder passt es nicht) gibt es keinen.
+    /// `surfaces` = RGBA8-Materialgewichte (R Vegetation, B Schnee/Eis), `protect` =
+    /// R8-Schutzmaske, `clump` = `clumpField`. Passt eine Eingabe nicht zur Gittergröße oder
+    /// fehlt die Schrittweite, bleibt die Maske leer statt falsch. `riparian` setzt entlang
+    /// des Wassers den Galeriewald dazu.
     static func bytes(_ terrain: Terrain, surfaces: [UInt8], protect: [UInt8],
                       clump: [Float], riparian: Riparian? = nil) -> [UInt8] {
         bytes(terrain, surfaces: surfaces, protect: protect, clump: clump,
@@ -195,10 +176,9 @@ enum ForestCanopyMask {
                         let v = ph[k]
                         let shore = smoothstep(sea + CanopyRender.shoreLo,
                                                sea + CanopyRender.shoreHi, v)
-                        // Der Galeriewald hat einen eigenen, flacheren
-                        // Ufersaum zum Meer: Mündungsebenen liegen kaum über
-                        // dem Meeresspiegel; den Strand sperrt dort das
-                        // Sandgewicht (`riparianSand*`).
+                        // Der Galeriewald hat einen eigenen, flacheren Ufersaum zum Meer:
+                        // Mündungsebenen liegen kaum über dem Meeresspiegel. Den Strand
+                        // sperrt dort das Sandgewicht (`riparianSand*`).
                         let ripShore = smoothstep(sea + CanopyRender.riparianShoreLo,
                                                   sea + CanopyRender.riparianShoreHi, v)
                         if shore <= 0 && ripShore <= 0 { continue }
@@ -232,24 +212,17 @@ enum ForestCanopyMask {
         return mask
     }
 
-    /// Gedächtnis der Waldmaske in Sim-Jahren (Issue #167): `memory` (0 … 1 je
-    /// Zelle) folgt `target` (frische Maske aus `bytes`) nach unten SOFORT und
-    /// nach oben über exponentielle Relaxation mit Zeitkonstante `tau`
-    /// (`Terrain.relaxFraction`, dt-invariant: ein Sprung über `dtYears`
-    /// ergibt dasselbe wie viele kleine Takte). Kommt Wasser, ist der Wald
-    /// sofort weg; zieht es sich zurück, wächst er nach. Liefert die Maske als
-    /// R8. Passt `memory` nicht zu `target`, beginnt das Gedächtnis beim Ziel.
-    /// Nicht-positive sowie nicht-endliche Zeitschritte (`dtYears <= 0`, `NaN`, `±inf`)
-    /// führen defensiv zu keinem Nachwachsen und vergiften das Gedächtnis nicht.
-    /// Nicht-positives oder ungültiges `tau` (`tau <= 0`, `NaN`) führt defensiv zu
-    /// sofortigem Nachwachsen auf das Ziel (`rise = 1`, instantane Relaxation).
+    /// Gedächtnis der Waldmaske in Sim-Jahren: `memory` (0 … 1 je Zelle) folgt `target` nach
+    /// unten SOFORT und nach oben über exponentielle Relaxation mit `tau`
+    /// (`Terrain.relaxFraction`, ein Sprung ergibt dasselbe wie viele kleine Takte). Liefert
+    /// die Maske als R8. Passt `memory` nicht zu `target`, beginnt das Gedächtnis beim Ziel.
     ///
-    /// `wet` (sichtbares Wasser JETZT, s. `WetNow`) und `retreatTau`: wo das
-    /// Ziel fällt und dort kein Wasser liegt, weicht der Wald über
-    /// `retreatTau` statt sofort (`CanopyRender.retreatYears`); ohne `wet`,
-    /// mit `retreatTau <= 0` oder ohne vergangene Sim-Zeit wie bisher sofort.
-    /// `fast` (n×n, leer = keine) markiert Zellen, die über `fastTau` statt
-    /// `tau` nachwachsen (Auwald, `CanopyRender.riparianRegrowYears`).
+    /// `wet` (sichtbares Wasser JETZT) und `retreatTau`: Fällt das Ziel ohne Wasser, weicht
+    /// der Wald über `retreatTau` statt sofort. `fast` (n×n, leer = keine) markiert Zellen,
+    /// die über `fastTau` statt `tau` nachwachsen (Auwald).
+    ///
+    /// Ungültige Zeitschritte (≤ 0, NaN, ±∞) lassen nichts nachwachsen, ein ungültiges `tau`
+    /// übernimmt das Ziel sofort.
     static func regrow(_ memory: inout [Float], toward target: [UInt8],
                        dtYears: Double, tau: Double,
                        wet: WetNow? = nil, retreatTau: Double = 0,
@@ -268,13 +241,12 @@ enum ForestCanopyMask {
         }
         let safeDt = (dtYears.isFinite && dtYears > 0) ? dtYears : 0.0
         let rise = Float(Terrain.relaxFraction(dt: safeDt, tau: tau))
-        // Auwald (Look-Iteration 12): in Wassernähe (`fast`) wächst der Wald
-        // über `fastTau` nach — Weichholzaue auf frisch verlassenem Gleithang.
+        // In Wassernähe wächst der Wald schneller nach: Weichholzaue auf frisch verlassenem
+        // Gleithang.
         let hasFast = fast.count == target.count && fastTau > 0 && fastTau.isFinite
         let riseFast = hasFast ? Float(Terrain.relaxFraction(dt: safeDt, tau: fastTau)) : rise
-        // Ohne vergangene Sim-Zeit kein Rückzug über Zeit: ändert sich das
-        // Ziel im selben Sim-Jahr (Band-Bau, Wasserfeld, Pinsel-Takt),
-        // folgt der Wald sofort.
+        // Ohne vergangene Sim-Zeit folgt der Wald sofort: Das Ziel kann sich im selben
+        // Sim-Jahr ändern (Band-Bau, Pinsel).
         let gradual = safeDt > 0 && retreatTau > 0 && retreatTau.isFinite && wet?.fits(target.count) == true
         let fall = gradual ? Float(Terrain.relaxFraction(dt: safeDt, tau: retreatTau)) : 1
         let probe = gradual ? wet! : WetNow(bandCoverage: [], waterBytes: [], bandThreshold: 1)
@@ -284,9 +256,9 @@ enum ForestCanopyMask {
         probe.bandCoverage.withUnsafeBufferPointer { cb in
         probe.waterBytes.withUnsafeBufferPointer { wb in
             let pm = mb.baseAddress!, po = ob.baseAddress!
-            // Leere Felder an der LÄNGE erkennen, nicht an `baseAddress`: die
-            // ist für ein leeres Array nur unter Darwin nil, unter Linux zeigt
-            // sie auf geteilten Leerspeicher (CI las dort über das Ende hinaus).
+            // Leere Felder an der LÄNGE erkennen, nicht an `baseAddress`: Die ist für ein
+            // leeres Array nur unter Darwin nil, unter Linux zeigt sie auf geteilten
+            // Leerspeicher.
             let pc = cb.isEmpty ? nil : cb.baseAddress, pw = wb.isEmpty ? nil : wb.baseAddress
             let band = probe.bandThreshold
             let river = probe.riverThreshold, lake = probe.lakeThreshold
@@ -313,11 +285,9 @@ enum ForestCanopyMask {
     }
 }
 
-/// Sichtbares Wasser JETZT für den Wald-Rückzug (`ForestCanopyMask.regrow`):
-/// Band ab `bandThreshold` Deckung oder Rasterwasser über den Schwellen der
-/// Schutzmaske, ohne Saum, Wiese und Bänke. Davor weicht der Wald sofort, im
-/// übrigen geschützten Bereich über `CanopyRender.retreatYears`. Leere Felder
-/// zählen nicht (vor dem ersten Band-Bau bzw. Wasserfeld).
+/// Sichtbares Wasser JETZT für den Wald-Rückzug (`ForestCanopyMask.regrow`): Band ab
+/// `bandThreshold` Deckung oder Rasterwasser über den Schwellen der Schutzmaske, ohne Saum,
+/// Wiese und Bänke. Leere Felder zählen nicht (vor dem ersten Bau).
 struct WetNow {
     let bandCoverage: [Double]
     let waterBytes: [UInt8]

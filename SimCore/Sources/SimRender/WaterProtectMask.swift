@@ -1,38 +1,21 @@
 import SimCore
 
-/// Schutzmaske für Wald und Gelände-Synthese (Issue #154).
+/// Schutzmaske: wo `ForestCanopyMask` keinen Wald setzt und die Synthese des Renderers
+/// (`crates/renderer/src/fields/synth.rs`, `masks`) nichts abträgt. Geschützt sind
 ///
-/// Beide dürfen Wasserflächen nicht anfassen: `ForestCanopyMask` würde Bäume
-/// mitten in Flüsse und Seen pflanzen, die Synthese des Renderers
-/// (`crates/renderer/src/fields/synth.rs`, `masks`) Ufer und Talböden
-/// abtragen.
+/// 1. sichtbares Rasterwasser (Flüsse und Seen),
+/// 2. die Deckung der Flussbänder, unter denen das Raster sein Wasser zurücknimmt,
+/// 3. die nasse Wiese: Auf ihrem hohen Vegetationsgewicht (`WetMeadow`) stünde sonst Wald,
+/// 4. ein Saum von `WaterRender.protectSeamCells` Zellen darum (Chebyshev-Abstand),
+/// 5. frische Gleithang-Bänke ab `WaterRender.barProtectSand` Sandgewicht, ohne Saum: Er
+///    risse den Auwald dahinter weg.
 ///
-/// Die Maske vereint:
-///  1. Sichtbares Rasterwasser (Flüsse und Seen aus dem Wasserfeld).
-///  2. Tatsächliche Abdeckung der Flussbänder (`RiverRibbonRenderer.bandCoverage`),
-///     weil der Raster-Deckel (`WaterFieldRenderer`) das Rasterwasser unter
-///     Bändern entfernt.
-///  3. Die nasse Wiese (Issue #174 C, `WaterFieldRenderer.wetMeadow`): kleine
-///     Tümpel, die das Raster nicht mehr als Wasser malt. Sie tragen ein hohes
-///     Vegetationsgewicht (`WetMeadow`), auf dem sonst Wald stünde.
-///  4. Einen Saum von `WaterRender.protectSeamCells` Zellen (je Zelle ein
-///     3×3-Pass, also Chebyshev-Abstand) um alle Wasser- und Bandflächen.
-///  5. Frische Gleithang-Bänke (Issue #174 C2, `BarMaterial`): ab
-///     `WaterRender.barProtectSand` Sandgewicht kein Wald und kein
-///     Abtrag — die Bank ist eben (bankfull) und kahl. Ohne Saum: die
-///     Bank liegt ohnehin am Lauf, ein Saum risse den Auwald dahinter weg.
-///
-/// Trockenes Land außerhalb von Wasser, Bändern, nasser Wiese, Bänken und Saum
-/// bleibt frei (0).
-/// Zustandslos: liest nur seine Eingaben, das Wasserfeld bleibt unverändert.
-/// Den Cache hält `RenderState` (wie bei `TerrainColorRenderer`).
+/// Zustandslos; den Cache hält `RenderState`.
 enum WaterProtectMask {
 
-    /// R8-Puffer (n×n, 0 = frei, 255 = geschützt). `waterBytes` ist das
-    /// RGBA8-Wasserfeld (R = Fluss, G = See); fehlt es oder passt die Größe
-    /// nicht, schützt die Maske nur die Bänder. `wetMeadow` (n×n) schützt
-    /// zusätzlich die nasse Wiese, `barSand` (n×n, `BarMaterial.Field.sand`)
-    /// frische Bänke; leer = keine.
+    /// R8-Puffer (n×n, 0 = frei, 255 = geschützt). `waterBytes` ist das RGBA8-Wasserfeld (R =
+    /// Fluss, G = See); fehlt es oder passt die Größe nicht, schützt die Maske nur die
+    /// Bänder. `wetMeadow` und `barSand` (n×n) leer = keine.
     static func bytes(n: Int, bandCoverage: [Double], waterBytes: [UInt8],
                       wetMeadow: [Bool] = [], barSand: [Float] = [],
                       seamCells: Int = WaterRender.protectSeamCells) -> [UInt8] {
@@ -45,8 +28,7 @@ enum WaterProtectMask {
         let hasWater = waterBytes.count == cnt * 4
         let hasMeadow = wetMeadow.count == cnt
 
-        // 1. Kern-Zellen: sichtbares Rasterwasser + gebaute Band-Abdeckung
-        //    + nasse Wiese.
+        // 1. Kern-Zellen: Rasterwasser, Band-Deckung, nasse Wiese.
         var mask = [UInt8](repeating: 0, count: cnt)
         mask.withUnsafeMutableBufferPointer { mb in
             let pm = mb.baseAddress!
@@ -80,19 +62,13 @@ enum WaterProtectMask {
         for k in mask.indices where barSand[k] >= limit { mask[k] = 255 }
     }
 
-    /// Sperre und Abstandskarte für das Kronendach (Look-Iteration 12,
-    /// Auwald): dieselben Kern-Zellen wie `bytes` (Rasterwasser, Bänder,
-    /// nasse Wiese), aber nur `CanopyRender.waterSeamCells` Zellen Saum statt
-    /// `WaterRender.protectSeamCells`. `distance` ist der Chebyshev-Abstand
-    /// zum Kern in Zellen (0 = Kern, 255 = weiter als
-    /// `CanopyRender.riparianReachCells`); `blocked` sperrt den Saum und frische
-    /// Bänke (`WaterRender.barProtectSand`) wie die Schutzmaske.
+    /// Sperre und Abstandskarte für das Kronendach. `distance` ist der Chebyshev-Abstand in
+    /// Zellen zu Bändern und Seen (0 = Kern, 255 = weiter als
+    /// `CanopyRender.riparianReachCells`), dort steht der Galeriewald. `blocked` sperrt um
+    /// sie nur `CanopyRender.waterSeamCells` Zellen Saum, dazu frische Bänke.
     ///
-    /// Look-Iteration 14: `distance` (der Galeriewald) zählt nur Bänder und
-    /// Seen, nicht die Raster-Zubringer und die nasse Wiese, und um diese
-    /// sperrt wieder der volle Saum der Schutzmaske — sonst wuchs jeder Bach
-    /// im Talboden zu (Bewerter Nr. 13: Lichtungen und Grasflächen der
-    /// Talmitte fehlten).
+    /// Raster-Zubringer und nasse Wiese zählen nicht zu `distance`, und um sie sperrt der
+    /// volle Saum der Schutzmaske: Sonst wüchse der Talboden an jedem Bach zu.
     static func canopyGuard(n: Int, bandCoverage: [Double], waterBytes: [UInt8],
                             wetMeadow: [Bool] = [], barSand: [Float] = [])
         -> (blocked: [UInt8], distance: [UInt8]) {
@@ -105,10 +81,8 @@ enum WaterProtectMask {
             for k in stride(from: 0, to: cnt * 4, by: 4) { lakeOnly[k] = 0 }
         }
         let open = bytes(n: n, bandCoverage: bandCoverage, waterBytes: lakeOnly, seamCells: 0)
-        // Raster-Zubringer und nasse Wiese: Kern ohne Bänder und Seen. Um sie
-        // bleibt die volle Schutzmasken-Sperre (`WaterRender.protectSeamCells`)
-        // wie vor Look-Iteration 12; mit nur `waterSeamCells` wuchs der
-        // Talboden zwischen den Bächen zu (Look-Iteration 14).
+        // Raster-Zubringer und nasse Wiese: Kern ohne Bänder und Seen, mit vollem Saum (s.
+        // o.).
         var raster = full
         for k in 0..<cnt where open[k] != 0 { raster[k] = 0 }
         let rasterDistance = chebyshev(raster, reach: WaterRender.protectSeamCells, n: n)

@@ -1,33 +1,23 @@
 import Foundation
 import SimCore
 
-/// Strand und Felsküste (Issue #174, Paket C): welche Landzellen an der Küste
-/// Sand tragen und welche Fels sind.
+/// Strand und Felsküste: welche Landzellen an der Küste Sand tragen und welche Fels sind.
+/// Zustandslos aus Höhe, Abfluss und Abstand zum Meer. Die Gewichte fließen im
+/// `TerrainColorRenderer` in die Materialpuffer. Kalibrierung: `WaterRender` § Strand und
+/// Felsküste; Wächter: `CoastMaterialTests`.
 ///
-/// Reine Render-Ableitung aus Höhe, Abfluss und Abstand zum Meer, zustandslos,
-/// ändert das Terrain nie. Kalibrierung und Begründung: `WaterRender` § Strand
-/// und Felsküste. Die Gewichte fließen im `TerrainColorRenderer` in die
-/// Materialpuffer (Sand im A-Kanal der Makrofarbe, Fels im G-Kanal der
-/// Materialgewichte); Wächter: `SimCoreTests/CoastMaterialTests.swift`.
+/// Höhe und Steigung einer Küstenzelle allein trennen nichts: `Terrain.wavePass` hält JEDE
+/// Küste am selben Wellen-Talus, der Strand wäre ein gleichbreiter Ring
+/// (`docs/river-coast-render-measurements.md` § E). `shore` liest deshalb je Küstenpunkt den
+/// größeren Zusammenhang:
 ///
-/// **Warum nicht mehr nur Höhe und Steigung.** `Terrain.wavePass` hält JEDE
-/// Küste am selben Wellen-Talus; Höhe und lokale Steigung einer Küstenzelle
-/// unterscheiden sich zwischen Bucht, Landzunge und Steilküste kaum (gemessen,
-/// `docs/river-coast-render-measurements.md` §E): alle Küstenzellen waren Strand,
-/// ein gleichbreiter Ring um die ganze Insel. Die Unterschiede liegen im
-/// größeren Zusammenhang, und den liest `shore` je Küstenpunkt:
-///  1. **Rückland-Relief**: wie hoch steigt das Land binnen
-///     `WaterRender.beachReliefRadiusCells`? Flache Küstenebene trägt Strand,
-///     ein Steilhang kommt mit Fels oder Bewuchs bis ans Wasser.
-///  2. **Offenheit**: Meeresanteil im Fenster um den Küstenpunkt. Geschützte,
-///     konkave Küste (Bucht) sammelt Sand, die offene, konvexe Landzunge
-///     wird abgetragen. Die Sim hat kein Wellenfeld (`wavePass` ist lokal, ohne
-///     Richtung oder Fetch); der Meeresanteil ist der Stellvertreter für
-///     Wellenenergie.
-///  3. **Sedimentzufuhr**: nahe der Mündung eines Flusses (Einzugsgebiet) liegt
-///     Sand, auch an steilerer Küste; dort öffnet das Tal das Rückland.
-///  4. **Rauschen** entlang der Küste bricht den Verlauf auf: die Breite
-///     schwankt, Strände enden und setzen neu an.
+/// 1. **Rückland-Relief** (`WaterRender.beachReliefRadiusCells`): Flache Küstenebene trägt
+///    Strand, ein Steilhang kommt mit Fels oder Bewuchs bis ans Wasser.
+/// 2. **Offenheit**, der Meeresanteil im Fenster: Die Bucht sammelt Sand, die Landzunge
+///    wird abgetragen. Stellvertreter für Wellenenergie, die Sim hat kein Wellenfeld.
+/// 3. **Sedimentzufuhr**: Nahe einer Flussmündung liegt Sand, auch an steilerer Küste.
+/// 4. **Rauschen** entlang der Küste: Strände schwanken in der Breite, enden und setzen
+///    neu an.
 enum CoastMaterial {
 
     /// Küstenfeld einer Welt, je Zelle.
@@ -150,10 +140,9 @@ enum CoastMaterial {
             }
             return top - h[j * n + i]
         }
-        // Zwei Fenster: das Rückland-Relief für die Strandbreite, die
-        // Kliffhöhe direkt hinter der Küste für den Fels. Über das Relief
-        // allein wurde eine flache Uferterrasse vor einem Berg zur Felsküste:
-        // dunkles Geröll auf ebenem Boden (Befund #174, Seed 42 Südküste).
+        // Zwei Fenster: das Rückland-Relief für die Strandbreite, die Kliffhöhe direkt hinter
+        // der Küste für den Fels. Das Relief allein machte aus einer flachen Uferterrasse vor
+        // einem Berg eine Felsküste.
         let reliefRadius = max(1, WaterRender.beachReliefRadiusCells)
         let cliffRadius = max(1, WaterRender.cliffRiseRadiusCells)
         let supply = mouthSupply(terrain, seeds: seeds)
@@ -167,10 +156,9 @@ enum CoastMaterial {
             let (w, c) = beach(relief: rise(i, j, within: reliefRadius),
                                rise: rise(i, j, within: cliffRadius), openness: openness(i, j),
                                supply: supply[index], noise: alongShoreNoise(i, j))
-            // Angeschlossene Delta-Ebene (flach, dicke frische Schüttung):
-            // schmaler Sandrand wie auf den Inseln, dahinter Bewuchs. Über
-            // die Mündungszufuhr allein endete die Regel 16 Zellen neben der
-            // Mündung, und die Ebene dahinter lag voll im Strand.
+            // Angeschlossene Delta-Ebene (flach, dicke frische Schüttung): schmaler Sandrand
+            // wie auf den Inseln, dahinter Bewuchs. Die Mündungszufuhr allein reicht nur 16
+            // Zellen neben die Mündung.
             let deltaFlat = h[k] <= sea + WaterRender.deltaIslandMaxHeight
                 && (supply[index] > 0.25 || (sediment.count == n * n && sediment[k] >= WaterRender.deltaIslandMinSediment))
             width[k] = Float(deltaFlat ? min(w, WaterRender.deltaIslandBeachCells) : w)
@@ -199,13 +187,10 @@ enum CoastMaterial {
         return Shore(beachWidth: inherited, beachReach: reach, cliffReach: surf, cliff: inheritedCliff)
     }
 
-    /// Rinne durch den Strand (Befund #174, „Flüsse erreichen das Meer nicht"):
-    /// der Strandsaum reichte über das Gerinne jeder Mündung (Sand-Byte 255
-    /// auf den letzten zwei bis vier Landzellen JEDER großen Mündung, Seed
-    /// 1337 Jahr 20.000). Wo das Band oder das Raster auslief, lag Sand quer
-    /// über dem Fluss. Je gemalter Mündung (`renderMinCells`) wird der Saum
-    /// entlang des D8-Hauptlaufs `mouthClearCells` Zellen stromauf in der
-    /// Band-Halbbreite gelöscht, mit einer Zelle weichem Rand.
+    /// Rinne durch den Strand: Der Strandsaum reicht über das Gerinne jeder Mündung, der Sand
+    /// läge quer über dem Fluss. Je gemalter Mündung (`renderMinCells`) wird er deshalb
+    /// entlang des D8-Hauptlaufs `mouthClearCells` Zellen stromauf in der Band-Halbbreite
+    /// gelöscht, mit einer Zelle weichem Rand.
     static func clearRiverBeds(_ terrain: Terrain, seeds: [Int], reach: inout [Float]) {
         let n = terrain.cfg.n, sea = terrain.cfg.sea
         let h = terrain.h, rec = terrain.receiver, area = terrain.area
@@ -242,10 +227,9 @@ enum CoastMaterial {
         }
     }
 
-    /// Kreisförmige Säume je Küstenpunkt statt Breitensuche mit 8 gleichen
-    /// Schrittlängen. Deren quadratische Ausbreitung plus wechselnde Breite
-    /// erzeugte die Rauten im Sand, obwohl das Gelände dort glatt war. Ein
-    /// breiterer Auslauf am Strand gibt den hinteren Zellen weniger Sand.
+    /// Kreisförmige Säume je Küstenpunkt: Eine Breitensuche mit 8 gleichen Schrittlängen
+    /// breitet sich quadratisch aus und ergibt Rauten im Sand. Der breitere Auslauf am Strand
+    /// gibt den hinteren Zellen weniger Sand.
     static func beachReach(_ terrain: Terrain, seeds: [Int], width: [Float],
                            fadeCells: Double = 1) -> [Float] {
         let n = terrain.cfg.n, h = terrain.h, sea = terrain.cfg.sea
@@ -269,11 +253,10 @@ enum CoastMaterial {
         return out
     }
 
-    /// Zellen der Delta-Inseln (Issue #174, Punkt 26): Komponenten flachen
-    /// Lands bis `WaterRender.deltaIslandMaxHeight` über dem Meer, die an kein
-    /// höheres Land grenzen (8er-Nachbarschaft) — Mündungsbarren aus
-    /// `Terrain.deltaDeposit`. Sie sind Sand, wo das Strandmodell sie als
-    /// offene Landzunge sonst kahl ließe.
+    /// Zellen der Delta-Inseln: Komponenten flachen Lands bis
+    /// `WaterRender.deltaIslandMaxHeight` über dem Meer, die an kein höheres Land grenzen
+    /// (8er-Nachbarschaft), also Mündungsbarren aus `Terrain.deltaDeposit`. Sie sind Sand, wo
+    /// das Strandmodell sie als offene Landzunge kahl ließe.
     static func deltaIslands(_ terrain: Terrain) -> [Int] {
         let n = terrain.cfg.n
         guard n > 2, terrain.h.count == n * n else { return [] }
@@ -404,11 +387,9 @@ enum CoastMaterial {
     @inline(__always)
     static func sand(reach: Float, slope: Double, height: Double) -> Double {
         guard height > 0, reach > 0 else { return 0 }
-        // Die Wasserlinie selbst (Küstenrampe des Wellen-Talus) ist steiler als
-        // das Steigungsfenster; ohne Ausnahme lag der Sand als abgesetzte
-        // Polster HINTER einem grünen Streifen am Wasser (Hill-Climber Nr. 8).
-        // Bis `beachWaterlineHeight` über dem Meer zählt die Steigung nicht:
-        // dort liegt der nasse Sand.
+        // Bis `beachWaterlineHeight` über dem Meer zählt die Steigung nicht: Die Wasserlinie
+        // (Wellen-Talus) ist steiler als das Steigungsfenster, der Sand läge sonst erst
+        // HINTER einem grünen Streifen am Wasser.
         let flat = max(1 - smoothstep(WaterRender.beachSlopeLo, WaterRender.beachSlopeHi, slope),
                        1 - smoothstep(WaterRender.beachWaterlineHeight,
                                       2 * WaterRender.beachWaterlineHeight, height))
