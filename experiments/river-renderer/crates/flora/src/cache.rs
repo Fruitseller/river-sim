@@ -1,22 +1,18 @@
-//! Alle drei Bibliotheken gepackt in EINER Datei, damit der Renderer sie nur beim
+//! Bäume und Bodenpflanzen gepackt in EINER Datei, damit der Renderer sie nur beim
 //! ersten Start rechnet.
 
-use crate::{
-    GroundKind, GroundPlant, PackedMesh, Species, Stand, StandKind, Tree, ground_library, library, pack, stands_from,
-};
+use crate::{GroundKind, GroundPlant, PackedMesh, Species, Tree, ground_library, library, pack};
 use bake::on_all_cores;
 use bake::store::{self, Reader, Writer};
 use std::path::Path;
 
-/// Alle drei Bibliotheken, gepackt wie in der Datei.
-/// Reihenfolge wie [`library`], [`ground_library`] und
-/// [`crate::stand_library`], also gelten [`crate::library_index`],
-/// [`crate::ground_index`] und [`crate::stand_index`].
+/// Beide Bibliotheken, gepackt wie in der Datei. Reihenfolge wie [`library`] und
+/// [`ground_library`], also gelten [`crate::library_index`] und
+/// [`crate::ground_index`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct Library {
     pub trees: Vec<Tree<PackedMesh>>,
     pub ground: Vec<GroundPlant<PackedMesh>>,
-    pub stands: Vec<Stand<PackedMesh>>,
 }
 
 /// Liest `cache_dir/flora-<seed>.bin` oder rechnet neu und legt die Datei an.
@@ -25,13 +21,9 @@ pub struct Library {
 pub fn library_cached(seed: u64, cache_dir: impl AsRef<Path>) -> Library {
     let path = cache_dir.as_ref().join(format!("flora-{seed:016x}.bin"));
     let key = store::key(env!("SOURCE_HASH"), seed);
-    store::cached(&path, key, read, write, || {
-        let trees = library(seed);
-        Library {
-            stands: on_all_cores(&stands_from(&trees, seed), |s| s.map(pack)),
-            trees: on_all_cores(&trees, |t| t.map(pack)),
-            ground: on_all_cores(&ground_library(seed), |g| g.map(pack)),
-        }
+    store::cached(&path, key, read, write, || Library {
+        trees: on_all_cores(&library(seed), |t| t.map(pack)),
+        ground: on_all_cores(&ground_library(seed), |g| g.map(pack)),
     })
 }
 
@@ -51,14 +43,6 @@ impl<M> GroundPlant<M> {
     }
 }
 
-impl<M> Stand<M> {
-    /// Derselbe Körper mit umgewandelten Meshes.
-    pub fn map<N>(&self, f: impl Fn(&M) -> N) -> Stand<N> {
-        let Stand { kind, variant, seed, ref lods, crown, bounds, albedo } = *self;
-        Stand { kind, variant, seed, lods: lods.iter().map(f).collect(), crown, bounds, albedo }
-    }
-}
-
 fn write(w: &mut Writer, library: &Library) {
     w.list(&library.trees, |w, t| {
         w.one(t.species as u8);
@@ -75,14 +59,6 @@ fn write(w: &mut Writer, library: &Library) {
         w.one(g.bounds);
         w.one(g.albedo);
         w.meshes(&g.lods);
-    });
-    w.list(&library.stands, |w, s| {
-        w.one(s.kind as u8);
-        w.one([s.variant as u64, s.seed]);
-        w.one(s.crown);
-        w.one(s.bounds);
-        w.one(s.albedo);
-        w.meshes(&s.lods);
     });
 }
 
@@ -106,13 +82,7 @@ fn read(r: &mut Reader) -> Option<Library> {
         let variant = variant as usize;
         Some(GroundPlant { kind, variant, seed, bounds: r.one()?, albedo: r.one()?, lods: r.meshes()? })
     })?;
-    let stands = r.list(|r| {
-        let kind = *StandKind::ALL.get(r.one::<u8>()? as usize)?;
-        let [variant, seed] = r.one::<[u64; 2]>()?;
-        let variant = variant as usize;
-        Some(Stand { kind, variant, seed, crown: r.one()?, bounds: r.one()?, albedo: r.one()?, lods: r.meshes()? })
-    })?;
-    Some(Library { trees, ground, stands })
+    Some(Library { trees, ground })
 }
 
 #[cfg(test)]
@@ -125,10 +95,8 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("flora-cache-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let cold = library_cached(5, &dir);
-        let trees = library(5);
-        assert!(cold.trees == trees.iter().map(|t| t.map(pack)).collect::<Vec<_>>());
+        assert!(cold.trees == library(5).iter().map(|t| t.map(pack)).collect::<Vec<_>>());
         assert!(cold.ground == ground_library(5).iter().map(|g| g.map(pack)).collect::<Vec<_>>());
-        assert!(cold.stands == stands_from(&trees, 5).iter().map(|s| s.map(pack)).collect::<Vec<_>>());
 
         let (path, key) = (dir.join("flora-0000000000000005.bin"), store::key(env!("SOURCE_HASH"), 5));
         let warm = store::cached(&path, key, read, write, || panic!("Datei nicht gelesen"));

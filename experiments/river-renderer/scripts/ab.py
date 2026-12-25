@@ -119,7 +119,7 @@ def heavy(mode, gib, *command):
 
 def sources(program):
     """Inhalt aller Quellen, auch der nicht committeten: {Pfad: Prüfsumme}. Lieber eine zu viel: Das kostet nur einen Bau."""
-    paths = ["Cargo.toml", "Cargo.lock", "crates", ":(exclude,glob)crates/*/preview/**"]  # nur Bilder für die README
+    paths = ["Cargo.toml", "Cargo.lock", "crates"]
     if program == "riversim":
         paths += ["simbridge", "../../SimCore/Sources", "../../SimCore/Package.swift"]
     listed = subprocess.run(["git", "ls-files", "-coz", "--exclude-standard", "--", *paths], cwd=ROOT, check=True, stdout=subprocess.PIPE, text=True)

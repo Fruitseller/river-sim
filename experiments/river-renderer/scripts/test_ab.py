@@ -809,13 +809,6 @@ class WorkTreeTest(Case):
                 self.assertIn("cargo", self.calls(*args), name)
                 self.assertNotIn("cargo", self.calls(*args), name)
 
-    def test_a_new_preview_is_no_source(self):
-        self.ab("shot", "nach", ".", "w1")
-        for crate in ("flora", "lithos"):
-            (self.tree / "crates" / crate / "preview").mkdir(parents=True)
-            (self.tree / "crates" / crate / "preview/wald.png").write_text("neu")
-        self.assertEqual(self.calls("shot", "nach", ".", "w1"), [])
-
     def test_an_edit_during_the_build_is_an_error(self):
         self.extra["FAKE_DURING"] = f"echo drei > {self.source}"
         done, _ = self.ab("shot", "nach", ".", "w1")

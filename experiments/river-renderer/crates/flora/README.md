@@ -4,9 +4,6 @@ Prozedurale Baum- und Strauch-Meshes für den River Renderer (Issue #344). Reine
 CPU-Bibliothek: keine GPU, keine Assets, kein fremder Code. Der Renderer erzeugt
 beim Start einen festen Satz Bäume und instanziert ihn auf der GPU.
 
-Die Bilder hier zeigen den Stand vom 22.12.2026 (`0098aeea`). Das Programm, das sie
-zeichnete, ist entfernt; heutige Bäume zeigt `rr shot`.
-
 ## API
 
 Einstieg ist `library_cached`; Signaturen: `cargo doc -p flora --open`.
@@ -19,16 +16,15 @@ Neue Arten hängen in `Species` hinten an, bestehende Plätze in `library` bleib
 gültig. Ein `match` über `Species` ohne `_` muss die neuen Arten aber nennen.
 
 `library` nimmt die Alter 0,05 / 0,35 / 0,72 / 1,0. Auf dem 4-Kern-Linux-Host
-braucht sie rund 2,5 s (release) und liefert 180 Bäume mit 125 MB, gepackt 49,5 MB.
-`ground_library` und `stands_from` brauchen dort je rund 0,4 s, die Bestände sind
-gepackt 4,8 MB groß.
+braucht sie rund 2,5 s (release) und liefert 180 Bäume mit 131 MB, gepackt 51,9 MB.
+`ground_library` braucht dort rund 0,4 s.
 
-**Schneller Start.** `library_cached` liest alle drei Bibliotheken fertig gepackt aus
-`cache_dir/flora-<seed>.bin` (57,0 MB). Fehlt die Datei, ist sie beschädigt oder stammt
-sie aus anderen Quellen, wird still neu gerechnet und atomar ersetzt. Gemessen auf dem
-4-Kern-Linux-Host (release): kalt rund 3,5 s, warm rund 100 ms (Datei im Cache des
-Betriebssystems). Der Schlüssel ist ein Hash über alle Quelltexte des Crates
-und von `bake`, Plattform und `seed`. `Tree`, `GroundPlant` und `Stand` sind dafür generisch über
+**Schneller Start.** `library_cached` liest beide Bibliotheken fertig gepackt aus
+`cache_dir/flora-<seed>.bin` (52,2 MB). Fehlt die Datei, ist sie beschädigt oder stammt
+sie aus anderen Quellen, wird still neu gerechnet und atomar ersetzt. Gemessen auf einem
+Linux-Host mit 8 Kernen (release, Median aus 5): kalt 1,5 s, warm rund 60 ms (Datei im Cache
+des Betriebssystems). Der Schlüssel ist ein Hash über alle Quelltexte des Crates
+und von `bake`, Plattform und `seed`. `Tree` und `GroundPlant` sind dafür generisch über
 das Mesh-Format; `Tree` allein bleibt `Tree<Mesh>`.
 
 Mesh, Zufall, Rasterizer, Packen und Cache-Datei teilt sich das Crate mit `lithos`; sie
@@ -111,45 +107,6 @@ let flutter = twig_give * leaf * sin(TAU * (twig_hz * t + in.phase));
 offset = in.wind * (nod + 0.3 * flutter) * gust;
 ```
 
-## Bestands-Körper
-
-`stand_library` liefert Stücke Kronendach für Entfernungen, in denen eine Krone nur
-noch wenige Pixel hat. Die Kronen sind die reifen Bäume aus `library` mit demselben
-`seed`, im Schluss schmaler gedrückt, von den Nachbarn beschattet (`ao`), mit Farbe
-und Phase je Krone.
-
-![Bestands-Körper neben Einzelbäumen](preview/bestand-1.png)
-![Mischwald, Auen und Gebüsch](preview/bestand-2.png)
-
-| `StandKind` | Arten | LOD0 | LOD1 | LOD2 | Dach |
-| --- | --- | ---: | ---: | ---: | ---: |
-| `Spruce` | Fichte, Tanne | 2040 | 732 | 92 | 1,20 |
-| `Larch` | Lärche, Fichte | 2033 | 728 | 92 | 1,10 |
-| `Pine` | Kiefer | 2665 | 961 | 170 | 1,10 |
-| `MountainPine` | Krummholz | 2609 | 949 | 112 | 0,29 |
-| `Beech` | Buche, Ahorn | 2561 | 959 | 180 | 1,07 |
-| `Mixed` | Fichte, Tanne, Buche, Ahorn | 2464 | 911 | 109 | 1,16 |
-| `Birch` | Birke, Kiefer | 2635 | 941 | 170 | 1,07 |
-| `Riparian` | Weide, Erle, einzelne Pappeln | 2638 | 970 | 134 | 1,09 |
-| `Hardwood` | Eiche, Esche, Ahorn | 2611 | 970 | 152 | 1,14 |
-| `Shrub` | Strauch | 2674 | 949 | 112 | 0,29 |
-
-- **Maßstab** wie überall: 1 ist ein reifer Waldbaum. Eine Kachel misst
-  `STAND_TILE` = 1,4 im Quadrat und trägt 9 bis 25 Kronen; sie steht auf y = 0.
-- **Kacheln.** Die Kronenfüße halten zum Rand im Mittel den halben Baumabstand. Kacheln im
-  Raster 1,4 schließen deshalb in jeder Vierteldrehung und Mischung ohne Naht an. Frei
-  gestreut: Abstand höchstens 1,2, dann decken sich die Ränder.
-- **Varianten** 0 und 1 sind geschlossen, 2 und 3 (`is_edge`) Waldränder: der Bestand
-  fällt nach +X über einen Mantel aus niedrigen Kronen zum Boden. Diese Seite
-  nach außen drehen. Rücken an Rücken passt −X an jede geschlossene Kachel.
-- **Stufen.** LOD0 für Kronen von etwa 20 bis 35 Pixeln, LOD1 ab 12, darunter LOD2.
-- **Farbe** ist echte Albedo. Zum Umfärben durch `albedo` teilen.
-- **Elemente.** Jede Krone ist EIN zusammenhängendes Element (entartete Dreiecke
-  verbinden die Teile), der dunkle Sockel dazwischen ein weiteres mit `leaf` = 0.
-  Geschlossene Kacheln haben an den Seiten nur diesen Sockel: nicht frei hinstellen.
-
-![Einzelbäume links, gekachelte Körper rechts](preview/bestand-flaeche.png)
-
 ## Bodenpflanzen
 
 `ground_library` liefert Flecken (Horst, Polster, Blütengruppe). Gras gehört nicht
@@ -196,7 +153,7 @@ Wer ihn weglässt, ändert die Vertices im Spiel.
 ## Befehle
 
 ```sh
-cargo test --release -p flora                         # etwa 14 s auf 8 Kernen
+cargo test --release -p flora                         # etwa 10 s auf 8 Kernen
 cargo clippy --release -p flora --all-targets
 ```
 
@@ -209,10 +166,6 @@ von den anderen Crates nur `bake`, kein wgpu.
   11 Pixel. Bei 600 Pixeln liest man gefaltete Rauten statt gerundeter Blätter.
 - LOD1 zeigt bei 120 Pixeln vergrößert einzelne spitze Dreiecke; ab 60 Pixeln
   verschwinden sie im Korn.
-- Bestands-Körper sind nur in ihrer Entfernung überzeugend. Größer gezeigt sind
-  Laubkronen Dreieckshaufen, und LOD2 sind glatte Zelte.
-- Im strengen Raster zeigt der Fichtenbestand senkrechte Streifen; Körper versetzen
-  oder drehen.
 - Die Krone der Esche gerät je nach Seed schirmförmig statt eiförmig.
 - Die Nadelquirle lesen sich bei 300 Pixeln als Bürsten, bei 600 als grobe Sterne.
 - Fichte und Tanne tragen weiter Vierecke als Zweige; bei 600 Pixeln wirken sie wie

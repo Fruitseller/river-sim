@@ -15,7 +15,6 @@ mod plan;
 mod shade;
 mod snag;
 mod species;
-mod stand;
 
 pub use cache::{Library, library_cached};
 pub use ground::{
@@ -23,9 +22,6 @@ pub use ground::{
 };
 pub use pack::{PackedMesh, PackedVertex, pack};
 pub use species::{Species, Swing, Wind};
-pub use stand::{
-    STAND_CLOSED, STAND_LODS, STAND_TILE, STAND_VARIANTS, Stand, StandKind, stand_index, stand_library, stands_from,
-};
 
 pub use bake::Sphere;
 use bake::{bounds, on_all_cores};
@@ -182,15 +178,10 @@ fn calibrate(build: impl Fn(f32) -> Mesh, target: &measure::Look, frame: &Sphere
 
 fn crown(lods: &[Mesh], plan: &plan::Plan) -> CrownHull {
     let bare = plan.shell == Shell::Bare;
+    // Halbe Laubfläche in der Hülle.
     let cover: f32 = if bare { 0.0 } else { plan.blades[0].iter().map(|b| 0.5 * b.area()).sum() };
-    hull(lods, |v| bare && v.position[1] > 0.2 * plan.height, cover)
-}
-
-/// Hülle um alles Laub und die Vertices, die `also` nennt; `cover` ist die
-/// halbe Laubfläche darin.
-fn hull(lods: &[Mesh], also: impl Fn(&Vertex) -> bool, cover: f32) -> CrownHull {
-    let points: Vec<Vec3> =
-        lods.iter().flat_map(|m| &m.vertices).filter(|v| v.leaf > 0.5 || also(v)).map(|v| v.position.into()).collect();
+    let inside = |v: &&Vertex| v.leaf > 0.5 || (bare && v.position[1] > 0.2 * plan.height);
+    let points: Vec<Vec3> = lods.iter().flat_map(|m| &m.vertices).filter(inside).map(|v| v.position.into()).collect();
     let base = points.iter().map(|p| p.y).fold(f32::MAX, f32::min);
     let top = points.iter().map(|p| p.y).fold(f32::MIN, f32::max);
     let mut profile = [0.0f32; 8];
