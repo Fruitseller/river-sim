@@ -326,38 +326,27 @@ impl World {
 
     /// Kopie eines Felds. Leer, wenn die zugehörige Physik aus ist.
     pub fn field<T: Element>(&self, name: &str) -> Result<Vec<T>> {
-        let mut out = Vec::new();
-        self.read_field(name, &mut out)?;
-        Ok(out)
-    }
-
-    /// Rohbytes eines Felds (Little-Endian), gleich welchen Typs.
-    pub fn field_bytes(&self, name: &str) -> Result<Vec<u8>> {
-        let field = lookup(name)?;
-        let mut out = Vec::new();
-        self.read_raw(field, &mut out)?;
-        Ok(out)
-    }
-
-    /// Wie [`Self::field`], aber in einen wiederverwendeten Puffer: ohne neue
-    /// Allokation, wenn er schon groß genug ist.
-    pub fn read_field<T: Element>(&self, name: &str, out: &mut Vec<T>) -> Result<()> {
         let field = lookup(name)?;
         if field.element != T::TYPE {
             return Err(Error(format!("Feld „{name}“ hat {:?}, verlangt ist {:?}", field.element, T::TYPE)));
         }
-        self.read_raw(field, out)
+        self.read(field)
+    }
+
+    /// Rohbytes eines Felds (Little-Endian), gleich welchen Typs.
+    pub fn field_bytes(&self, name: &str) -> Result<Vec<u8>> {
+        self.read(lookup(name)?)
     }
 
     /// `T` ist der Elementtyp des Felds oder `u8` für dessen Bytes.
-    fn read_raw<T: Element>(&self, field: &Field, out: &mut Vec<T>) -> Result<()> {
+    fn read<T: Element>(&self, field: &Field) -> Result<Vec<T>> {
         let c_name = CString::new(field.name).expect("Name steht in der Feldliste");
         let stride = size_of::<T>();
         // Karten haben eine bekannte Länge: ein Aufruf genügt. Das spart bei
         // nachgerechneten Feldern (`sim_flowWeight`) die zweite Rechnung.
         let guess =
             if field.is_grid { self.grid_size().pow(2) * field.components * field.element.size() / stride } else { 0 };
-        out.resize(guess, T::default());
+        let mut out = vec![T::default(); guess];
         loop {
             let capacity = out.len() * stride;
             // SAFETY: `out` hat genau `capacity` beschreibbare Bytes, und jedes
@@ -367,7 +356,7 @@ impl World {
             })?;
             out.resize(need / stride, T::default());
             if need <= capacity {
-                return Ok(());
+                return Ok(out);
             }
         }
     }

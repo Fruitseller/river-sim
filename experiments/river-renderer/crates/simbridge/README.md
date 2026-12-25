@@ -6,7 +6,7 @@ ihre Felder lesen (Namen, Typen, Einheiten: `docs/EXPORT_FORMAT.md`).
 ```rust
 let mut world = simbridge::World::new(1337)?;   // Produktions-Config samt Einlauf, blockiert
 world.step(100.0)?;                             // blockiert
-world.read_field("sim_h", &mut heights)?;       // Vec<f32>, n×n, wiederverwendet
+let heights: Vec<f32> = world.field("sim_h")?;  // n×n
 ```
 
 | Teil | Ort |

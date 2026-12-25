@@ -7,7 +7,7 @@
 //! Weitere Schalter: `--step <Jahre je Schritt>` (100), `--n <Gitter>` (0 =
 //! Produktion).
 
-use simbridge::{ElementType, Tool, World, fields};
+use simbridge::{Tool, World, fields};
 use std::error::Error;
 use std::time::{Duration, Instant};
 
@@ -76,12 +76,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("\n{:<26}{:>5}{:>12}{:>10}", "Feld", "Typ", "Bytes", "ms");
     let mut total = (0, 0.0);
     for field in fields() {
-        let (bytes, time) = match field.element {
-            ElementType::F32 => copy::<f32>(&world, field.name)?,
-            ElementType::I32 => copy::<i32>(&world, field.name)?,
-            ElementType::U32 => copy::<u32>(&world, field.name)?,
-            ElementType::U8 => copy::<u8>(&world, field.name)?,
-        };
+        let (bytes, time) = copy(&world, field.name)?;
         println!("{:<26}{:>5}{bytes:>12}{time:>10.2}", field.name, format!("{:?}", field.element).to_lowercase());
         total = (total.0 + bytes, total.1 + time);
     }
@@ -90,16 +85,14 @@ fn main() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// Bytes und Median-Zeit aus fünf Kopien in denselben Puffer, wie im Spiel.
-fn copy<T: simbridge::Element>(world: &World, name: &str) -> Result<(usize, f64), simbridge::Error> {
-    let mut buffer = Vec::<T>::new();
-    world.read_field(name, &mut buffer)?;
-    let mut times = [0.0; 5];
+/// Bytes und Median-Zeit aus fünf Kopien, jede in einen neuen Puffer wie im Spiel.
+fn copy(world: &World, name: &str) -> Result<(usize, f64), simbridge::Error> {
+    let (mut bytes, mut times) = (0, [0.0; 5]);
     for time in &mut times {
         let start = Instant::now();
-        world.read_field(name, &mut buffer)?;
+        bytes = world.field_bytes(name)?.len();
         *time = ms(start.elapsed());
     }
     times.sort_by(f64::total_cmp);
-    Ok((buffer.len() * size_of::<T>(), times[2]))
+    Ok((bytes, times[2]))
 }
