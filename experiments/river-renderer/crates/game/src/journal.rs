@@ -294,8 +294,11 @@ impl Journal {
         self.current.ran = ms(ran.saturating_sub(std::mem::replace(&mut self.ran, ran)));
         match gap {
             Some(gap) => self.finish(ms(gap), now),
-            // Die Last des nächsten langsamen Bilds reicht nicht in die Pause zurück.
-            None => self.meter.restart(),
+            // Die Last des nächsten langsamen Bilds reicht nicht in die Pause zurück, seine Abschnitte auch nicht.
+            None => {
+                self.meter.restart();
+                self.current.cpu.clear();
+            }
         }
         self.current.at = (now - self.started).as_secs_f64();
         gap
@@ -598,6 +601,29 @@ mod tests {
         #[cfg(target_os = "macos")]
         assert!(slow[0].contains(" | CPU-Last Rechner "), "{}", slow[0]);
         assert!(text.contains("ENDE 3 Bilder"));
+    }
+
+    /// Das erste Bild nach einer Pause nennt nur seine eigenen Abschnitte, nicht die des letzten davor.
+    #[test]
+    fn a_slow_frame_after_a_pause_counts_only_itself() {
+        let path = std::env::temp_dir().join(format!("riversim-pause-{}.log", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let mut j = Journal::open(path.clone());
+        let t = Instant::now();
+        let at = |ms: u64| t + Duration::from_millis(ms);
+        j.begin(at(0));
+        j.stage("davor", Duration::from_millis(30));
+        j.suspend();
+        j.stage("Takt", Duration::from_millis(12));
+        assert_eq!(j.begin(at(5000)), None);
+        j.stage("danach", Duration::from_millis(70));
+        j.begin(at(5080));
+        j.close();
+        let text = std::fs::read_to_string(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        let slow: Vec<_> = text.lines().filter(|l| l.contains("LANGSAM")).collect();
+        assert!(slow.len() == 1 && slow[0].contains("danach 70.0, außerhalb 10"), "{text}");
+        assert!(!slow[0].contains("davor") && !slow[0].contains("Takt"), "{}", slow[0]);
     }
 
     /// Ein Rohr, das niemand liest, nimmt 64 KB und hält dann jeden Schreiber an, wie eine Platte unter
