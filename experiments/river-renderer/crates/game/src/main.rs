@@ -465,6 +465,35 @@ struct App {
     error: Option<anyhow::Error>,
 }
 
+/// Erkennt den Klick, der das Fenster nach vorn holt. Er gilt der Oberfläche, formt aber nicht: Solange ein anderes
+/// Fenster vorn ist, folgt der Ring dem Zeiger nicht, niemand sieht also, wo und wie groß er träfe.
+#[derive(Default)]
+struct Front {
+    /// Ein anderes Fenster ist vorn.
+    away: bool,
+    /// Seit wann wieder dieses, solange noch der Druck kommen kann, der es geholt hat.
+    back: Option<Instant>,
+}
+
+impl Front {
+    /// So lange nach dem Fokus kann der Druck noch folgen. Wer mit der Tastatur wechselt, klickt später.
+    const FETCH: Duration = Duration::from_millis(100);
+
+    fn focus(&mut self, on: bool, now: Instant) {
+        *self = Front { away: !on, back: (on && self.away).then_some(now) };
+    }
+
+    /// Vor jedem Bild. Nur hier läuft die Frist ab: Nach einem langen Bild kommt der Druck später an, als er geschah.
+    fn frame(&mut self, now: Instant) {
+        self.back = self.back.filter(|t| now.duration_since(*t) < Self::FETCH);
+    }
+
+    /// Hat dieser Druck das Fenster geholt? Ob das System erst ihn oder erst den Fokus meldet, ist gleich.
+    fn fetched(&mut self) -> bool {
+        std::mem::take(&mut self.away) | self.back.take().is_some()
+    }
+}
+
 struct State {
     window: Arc<Window>,
     screen: Screen,
@@ -478,6 +507,7 @@ struct State {
     wiped: f32,
     /// Rechte Maustaste gedrückt, letzter Ort des Zeigers.
     turning: bool,
+    front: Front,
     presence: presence::Presence,
     /// Seit wann niemand das Fenster sieht.
     hidden: Option<Instant>,
@@ -525,7 +555,13 @@ impl ApplicationHandler for App {
                 }
                 s.redraw(now);
             }
-            _ => s.input(event, self.script.is_some() && !self.options.input),
+            _ => {
+                if self.options.input {
+                    // Die Prüfung holt das Fenster selbst nach vorn, ihr erster Klick gilt dem Gelände.
+                    s.front = Front::default();
+                }
+                s.input(event, self.script.is_some() && !self.options.input)
+            }
         }
         if s.quit {
             el.exit();
@@ -610,6 +646,7 @@ impl State {
             modifiers: ModifiersState::empty(),
             wiped: 0.0,
             turning: false,
+            front: Front::default(),
             hidden: None,
             counted: (0, Instant::now()),
             quit: false,
@@ -678,11 +715,16 @@ impl State {
                 if state == ElementState::Pressed {
                     self.settle();
                 }
+                let fetched = state == ElementState::Pressed && self.front.fetched();
                 let g = &mut self.game;
                 // Auch wer blind klickt, sieht danach, wo.
                 g.moved = Instant::now();
                 match state {
-                    ElementState::Pressed if !self.ui.press(g.cursor.unwrap_or_default()) => g.press(),
+                    ElementState::Pressed if !self.ui.press(g.cursor.unwrap_or_default()) => {
+                        if !fetched {
+                            g.press()
+                        }
+                    }
                     ElementState::Released if !self.ui.release(g.cursor) => g.end_stroke(),
                     _ => {}
                 }
@@ -692,7 +734,9 @@ impl State {
             WindowEvent::PinchGesture { delta, .. } if delta.is_finite() => {
                 g.camera.zoom(0.0, 1.0 / (1.0 + delta as f32).max(0.1))
             }
+            WindowEvent::Focused(true) => self.front.focus(true, Instant::now()),
             WindowEvent::Focused(false) => {
+                self.front.focus(false, Instant::now());
                 // Loslassen außerhalb des Fensters kommt hier nicht an.
                 g.end_stroke();
                 self.ui.release(None);
@@ -833,6 +877,7 @@ impl State {
     }
 
     fn redraw(&mut self, now: Instant) {
+        self.front.frame(now);
         // Unter „Beenden?" steht die Kamera, auch wenn die Taste schon vorher gedrückt war.
         let held = |code| f32::from(!self.ui.asking() && self.keys.contains(&code));
         let axis = |plus, minus| held(plus) - held(minus);
@@ -904,6 +949,39 @@ fn gpu_turn() -> Option<std::sync::MutexGuard<'static, ()>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Der Klick, der das Fenster holt, formt nicht, jeder weitere schon.
+    #[test]
+    fn only_the_click_that_fetches_the_window_spares_the_ground() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let away = || Front { away: true, back: None };
+        assert!(!Front::default().fetched(), "das Fenster war nie weg");
+
+        // Erst der Druck, dann der Fokus.
+        let mut f = away();
+        assert!(f.fetched());
+        f.focus(true, at(0));
+        assert!(!f.fetched(), "der zweite Klick formt");
+
+        // Erst der Fokus, dann der Druck; dazwischen auch ein Bild, das 300 ms braucht.
+        for frame in [None, Some(5)] {
+            let mut f = away();
+            f.focus(true, at(0));
+            frame.into_iter().for_each(|t| f.frame(at(t)));
+            assert!(f.fetched() && !f.fetched(), "{frame:?}");
+        }
+
+        // Mit der Tastatur gewechselt, dann geklickt.
+        let mut f = away();
+        f.focus(true, at(0));
+        (0..13).for_each(|k| f.frame(at(k * 16)));
+        assert!(!f.fetched());
+
+        // Noch einmal weg.
+        f.focus(false, at(500));
+        assert!(f.fetched());
+    }
 
     /// `--set` gilt über Stimmung und Güte, gleich was zuerst dasteht: `rr` macht es ebenso.
     #[test]
