@@ -557,8 +557,15 @@ impl Game {
             Action::NewIsland => self.new_island(),
             Action::Save => drop(self.save()),
             Action::Load => self.load(),
-            Action::View(k) => self.preset(k, false),
-            Action::Fly => self.toggle_fly(),
+            Action::View(k) => {
+                // Die Kamera fährt von selbst: Ein gehaltener Strich zöge quer über die Insel mit.
+                self.end_stroke();
+                self.preset(k, false);
+            }
+            Action::Fly => {
+                self.end_stroke();
+                self.toggle_fly();
+            }
             Action::Rewind(way) => self.rewind(way),
         }
     }
@@ -2129,6 +2136,33 @@ mod tests {
         assert_eq!(sent.lock().unwrap().len(), before, "die Simulation bekam einen unsichtbaren Strich");
         game.press();
         assert!(game.stroking(), "mit Ring formt der nächste Druck wieder");
+        let _ = std::fs::remove_file(log);
+    }
+
+    /// F1–F3 und F beim Formen: Der Strich endet, bevor die Kamera losfährt, und erst ein neuer Druck formt wieder.
+    #[test]
+    fn a_view_ends_the_stroke() {
+        let Some(_turn) = crate::gpu_turn() else { return };
+        let (mut game, _, log) = playing(island("ansicht"), "ansicht");
+        let sent = Arc::new(std::sync::Mutex::new(Vec::new()));
+        game.source = Box::new(Noted(Fed(std::sync::mpsc::channel().1), sent.clone()));
+        game.cursor = Some(Vec2::new(32.0, 18.0));
+        // F führt in den Flug und wieder hinaus.
+        for (key, action) in [
+            ("F1", Action::View(0)),
+            ("F2", Action::View(1)),
+            ("F3", Action::View(2)),
+            ("F", Action::Fly),
+            ("F zurück", Action::Fly),
+        ] {
+            game.begin_stroke();
+            assert!(game.stroking(), "vor {key}");
+            game.act(action);
+            sent.lock().unwrap().clear();
+            game.strike_then_receive(Duration::from_millis(16));
+            let shaped = sent.lock().unwrap().iter().any(|c| matches!(c, Command::Dab(_)));
+            assert!(!game.stroking() && !shaped, "{key}: der Strich fährt mit");
+        }
         let _ = std::fs::remove_file(log);
     }
 
