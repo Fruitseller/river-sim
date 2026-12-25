@@ -420,12 +420,8 @@ impl Relief {
             usage: wgpu::BufferUsages::UNIFORM,
         });
         let clouds = clouds::texture(device, init.queue);
-        let params = device.buffer(&wgpu::BufferDescriptor {
-            label: Some("relief params"),
-            size: SLOTS * STRIDE,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let params =
+            device.buffer("relief params", SLOTS * STRIDE, wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST);
 
         // Gemeinsam: Sim-Felder, Scans, Parameter.
         let fields = FIELDS.iter().map(|n| init.fields.get(n)).collect::<anyhow::Result<Vec<_>>>()?;
@@ -511,16 +507,13 @@ impl Relief {
             .collect();
 
         let boulders = {
-            let buffer = |label, size, usage| {
-                device.buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage, mapped_at_creation: false })
-            };
             use wgpu::BufferUsages as U;
-            let instances = buffer("boulders", MAX_BOULDERS * 32, U::STORAGE);
-            let was = buffer("boulders was", MAX_BOULDERS * 32, U::STORAGE);
-            let counter = buffer("boulder counter", 32, U::STORAGE | U::INDIRECT | U::COPY_SRC);
+            let instances = device.buffer("boulders", MAX_BOULDERS * 32, U::STORAGE);
+            let was = device.buffer("boulders was", MAX_BOULDERS * 32, U::STORAGE);
+            let counter = device.buffer("boulder counter", 32, U::STORAGE | U::INDIRECT | U::COPY_SRC);
             let candidates: u64 = BOULDER_CELLS.iter().map(|(_, cell)| ((rect[3] / cell).ceil() as u64).pow(2)).sum();
-            let slots = buffer("boulder slots", candidates * 4, U::STORAGE | U::COPY_DST);
-            let none = buffer("boulder none", 32, U::STORAGE);
+            let slots = device.buffer("boulder slots", candidates * 4, U::STORAGE | U::COPY_DST);
+            let none = device.buffer("boulder none", 32, U::STORAGE);
             let storage = |binding, read_only| {
                 frame::buffer_entry(
                     binding,
@@ -610,12 +603,11 @@ impl Relief {
             shade: pipeline(&shade_layout, "cs_shade"),
             groups,
             params,
-            info: device.buffer(&wgpu::BufferDescriptor {
-                label: Some("relief info"),
-                size: std::mem::size_of::<Info>() as u64,
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            }),
+            info: device.buffer(
+                "relief info",
+                std::mem::size_of::<Info>() as u64,
+                wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            ),
             mips: mip_steps(init, &whole)?,
             top: Top::new(init, &slice(&whole[0], 0, 0), n)?,
             boulders,

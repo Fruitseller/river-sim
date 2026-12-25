@@ -124,12 +124,8 @@ impl Own {
                 .create_view(&Default::default())
         };
         let cells = |label| {
-            device.buffer(&wgpu::BufferDescriptor {
-                label: Some(label),
-                size: half.iter().map(|v| v.div_ceil(2) as u64).product::<u64>() * 4,
-                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            })
+            let size = half.iter().map(|v| v.div_ceil(2) as u64).product::<u64>() * 4;
+            device.buffer(label, size, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST)
         };
         Ok(Own {
             gather: step(

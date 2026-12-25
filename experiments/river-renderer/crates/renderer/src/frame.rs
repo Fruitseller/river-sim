@@ -290,12 +290,7 @@ pub struct FrameBindings {
 impl FrameBindings {
     pub fn new(device: &wgpu::Device, layouts: &Layouts) -> FrameBindings {
         let buf = |label, size: usize| {
-            device.buffer(&wgpu::BufferDescriptor {
-                label: Some(label),
-                size: size as u64,
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            })
+            device.buffer(label, size as u64, wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST)
         };
         let uniforms = buf("frame uniforms", std::mem::size_of::<FrameUniforms>());
         let switches = buf("switches", MAX_SWITCHES * 4);

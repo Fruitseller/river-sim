@@ -139,14 +139,8 @@ impl Sim {
             contents: bytemuck::cast_slice(&list),
             usage: wgpu::BufferUsages::STORAGE,
         });
-        let buffer = |label, size| {
-            device.buffer(&wgpu::BufferDescriptor {
-                label: Some(label),
-                size,
-                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            })
-        };
+        let buffer =
+            |label, size| device.buffer(label, size, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST);
         let cells = count as u64 * CELLS;
         let ground = buffer("sim ground", cells * GROUND_BYTES);
         let states = [buffer("sim state a", cells * 16), buffer("sim state b", cells * 16)];

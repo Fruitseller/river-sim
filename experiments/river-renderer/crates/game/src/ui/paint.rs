@@ -65,12 +65,7 @@ impl Paint {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
-        let screen = gpu.device.buffer(&wgpu::BufferDescriptor {
-            label: Some("ui"),
-            size: 16,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let screen = gpu.device.buffer("ui", 16, wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST);
         let [vertices, indices] =
             [wgpu::BufferUsages::VERTEX, wgpu::BufferUsages::INDEX].map(|usage| Refill::new("ui", usage));
         Paint { pipeline, sampler, screen, vertices, indices, textures: HashMap::new() }

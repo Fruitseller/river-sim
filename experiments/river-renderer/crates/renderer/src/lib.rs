@@ -463,12 +463,11 @@ impl Renderer {
             self.passes.vegetation.draw_depth_only(&mut pass, &ctx);
         }
         let row = (size * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
-        let buffer = gpu.device.buffer(&wgpu::BufferDescriptor {
-            label: Some("vegetation depth"),
-            size: row as u64 * size as u64,
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
+        let buffer = gpu.device.buffer(
+            "vegetation depth",
+            row as u64 * size as u64,
+            wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        );
         encoder.copy_texture_to_buffer(
             wgpu::TexelCopyTextureInfo { aspect: wgpu::TextureAspect::DepthOnly, ..map.as_image_copy() },
             wgpu::TexelCopyBufferInfo {
@@ -515,12 +514,11 @@ impl Renderer {
         anyhow::ensure!(four_bytes, "`{name}` ist {:?}", t.format());
         anyhow::ensure!(t.usage().contains(wgpu::TextureUsages::COPY_SRC), "`{name}` ohne COPY_SRC: läse still Nullen");
         let row = (t.width() * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
-        let buffer = gpu.device.buffer(&wgpu::BufferDescriptor {
-            label: Some("read field"),
-            size: row as u64 * t.height() as u64,
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
+        let buffer = gpu.device.buffer(
+            "read field",
+            row as u64 * t.height() as u64,
+            wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        );
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
         encoder.copy_texture_to_buffer(
             t.as_image_copy(),
@@ -970,12 +968,11 @@ impl Offscreen {
         ));
         let padded_row =
             (size[0] * 4).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
-        let readback = device.buffer(&wgpu::BufferDescriptor {
-            label: Some("offscreen readback"),
-            size: padded_row as u64 * size[1] as u64,
-            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let readback = device.buffer(
+            "offscreen readback",
+            padded_row as u64 * size[1] as u64,
+            wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+        );
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         Offscreen { texture, view, readback, size, padded_row }
     }

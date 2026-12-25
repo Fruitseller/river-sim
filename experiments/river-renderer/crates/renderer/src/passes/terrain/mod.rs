@@ -183,12 +183,11 @@ impl TerrainPass {
             patch: frame::vertex_buffer(device, "terrain patch", bytemuck::cast_slice(&verts)),
             index_count: idx.len() as u32,
             indices: frame::index_buffer(device, "terrain indices", &idx),
-            leaves: device.buffer(&wgpu::BufferDescriptor {
-                label: Some("terrain leaves"),
-                size: (lod::MAX_LEAVES * std::mem::size_of::<lod::Leaf>()) as u64,
-                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            }),
+            leaves: device.buffer(
+                "terrain leaves",
+                (lod::MAX_LEAVES * std::mem::size_of::<lod::Leaf>()) as u64,
+                wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            ),
         })
     }
 

@@ -757,9 +757,6 @@ impl LightField {
 
         let trees = tree_shadow::TreeShadow::new(init, rect)?;
 
-        let buffer = |label, size, usage| {
-            device.buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage, mapped_at_creation: false })
-        };
         use wgpu::BufferUsages as U;
         let globals_size = 5 * 16;
         let whole = |t: &wgpu::Texture| t.create_view(&Default::default());
@@ -769,9 +766,9 @@ impl LightField {
         let bank = Bank {
             device: device.clone(),
             layout: init.layouts.light.clone(),
-            info: buffer("light info", std::mem::size_of::<LightUniforms>() as u64, U::UNIFORM | U::COPY_DST),
-            globals: buffer("light globals", globals_size, U::STORAGE),
-            no_globals: buffer("light globals (leer)", globals_size, U::STORAGE),
+            info: device.buffer("light info", std::mem::size_of::<LightUniforms>() as u64, U::UNIFORM | U::COPY_DST),
+            globals: device.buffer("light globals", globals_size, U::STORAGE),
+            no_globals: device.buffer("light globals (leer)", globals_size, U::STORAGE),
             views: vec![
                 whole(&transmittance),
                 whole(&multi),
@@ -809,7 +806,7 @@ impl LightField {
             ],
             dummy: [empty.clone(), whole(&volume(device, "leer 3D", [1, 1, 1], HALF))],
         };
-        let table = buffer("sky table", 16 * 65 * 3 * 16, U::STORAGE);
+        let table = device.buffer("sky table", 16 * 65 * 3 * 16, U::STORAGE);
 
         // Bindungen der Gruppe 3 je Schritt.
         enum Own<'a> {
@@ -985,7 +982,7 @@ impl LightField {
         for (k, r) in rows.as_chunks::<4>().0.iter().enumerate() {
             padded[k * 64..k * 64 + 4].copy_from_slice(r);
         }
-        let row_buffer = buffer("light strips", padded.len() as u64 * 4, U::UNIFORM | U::COPY_DST);
+        let row_buffer = device.buffer("light strips", padded.len() as u64 * 4, U::UNIFORM | U::COPY_DST);
         init.queue.write_buffer(&row_buffer, 0, bytemuck::cast_slice(&padded));
         let row = |table: u32, k: u32| Chunk(9, &row_buffer, ((table * STRIPS + k) * 256) as u64);
         let strip_groups = |res: u32| [res.div_ceil(8), (res / STRIPS).div_ceil(8), 1];

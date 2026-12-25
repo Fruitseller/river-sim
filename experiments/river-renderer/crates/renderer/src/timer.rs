@@ -170,14 +170,7 @@ impl GpuTimer {
             return None;
         }
         let count = MAX_PASSES * 2;
-        let buffer = |label, usage| {
-            device.buffer(&wgpu::BufferDescriptor {
-                label: Some(label),
-                size: count as u64 * 8,
-                usage,
-                mapped_at_creation: false,
-            })
-        };
+        let buffer = |label, usage| device.buffer(label, count as u64 * 8, usage);
         use wgpu::BufferUsages as U;
         let slot = || Slot {
             query_set: device.create_query_set(&wgpu::QuerySetDescriptor {

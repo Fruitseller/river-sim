@@ -40,15 +40,13 @@ pub struct View {
 impl View {
     pub fn new(init: &PassInit, world: &Plants, library: &Library) -> anyhow::Result<View> {
         let device = init.device;
-        let buffer = |label, size, usage| {
-            device.buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage, mapped_at_creation: false })
-        };
         let buckets = library::buckets() as u64;
-        let uniform = buffer("veg view", size_of::<ViewUniform>() as u64, U::UNIFORM | U::COPY_DST);
-        let counts = buffer("veg counts", buckets * 4, U::STORAGE);
-        let visible = buffer("veg visible", MAX_VISIBLE * INSTANCE_BYTES, U::STORAGE | U::COPY_SRC | U::COPY_DST);
-        let picks = buffer("veg picks", plants::MAX_PLANTS * 8, U::STORAGE | U::COPY_DST);
-        let args = buffer("veg draw args", buckets * 20, U::STORAGE | U::INDIRECT | U::COPY_SRC);
+        let uniform = device.buffer("veg view", size_of::<ViewUniform>() as u64, U::UNIFORM | U::COPY_DST);
+        let counts = device.buffer("veg counts", buckets * 4, U::STORAGE);
+        let visible =
+            device.buffer("veg visible", MAX_VISIBLE * INSTANCE_BYTES, U::STORAGE | U::COPY_SRC | U::COPY_DST);
+        let picks = device.buffer("veg picks", plants::MAX_PLANTS * 8, U::STORAGE | U::COPY_DST);
+        let args = device.buffer("veg draw args", buckets * 20, U::STORAGE | U::INDIRECT | U::COPY_SRC);
         // Ohne Vorgänger die eigenen: Dann steht die Uhr auf 1, und niemand liest sie.
         let old = init.carry.and_then(|c| c.flora.as_ref()).map(|f| f.river.clone());
         let river = match old {

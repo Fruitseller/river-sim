@@ -58,14 +58,7 @@ impl Fade {
         });
         let views = [&prev, &next, shown].map(|t| t.create_view(&Default::default()));
         let params: Vec<_> = (0..strips)
-            .map(|_| {
-                device.buffer(&wgpu::BufferDescriptor {
-                    label: Some("fade"),
-                    size: 16,
-                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                    mapped_at_creation: false,
-                })
-            })
+            .map(|_| device.buffer("fade", 16, wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST))
             .collect();
         let groups = params.iter().map(|p| {
             let view = |binding, v| wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(v) };

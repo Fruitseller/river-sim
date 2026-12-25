@@ -37,14 +37,7 @@ impl ProbePass {
         t: &Targets,
     ) -> Vec<[f32; 4]> {
         let bytes = t.size[0] as u64 * t.size[1] as u64 * 16;
-        let buffer = |usage| {
-            gpu.device.buffer(&wgpu::BufferDescriptor {
-                label: Some("probe"),
-                size: bytes,
-                usage,
-                mapped_at_creation: false,
-            })
-        };
+        let buffer = |usage| gpu.device.buffer("probe", bytes, usage);
         let data = buffer(wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC);
         let readback = buffer(wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST);
         let group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {

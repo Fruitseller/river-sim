@@ -46,7 +46,7 @@ pub trait Tracked {
     fn buffer_shared(&self, label: &str, usage: wgpu::BufferUsages, data: &'static [u8]) -> wgpu::Buffer;
     /// `data` Schicht für Schicht, darin Mip für Mip.
     fn texture_with(&self, queue: &wgpu::Queue, desc: &wgpu::TextureDescriptor, data: &[u8]) -> wgpu::Texture;
-    fn buffer(&self, desc: &wgpu::BufferDescriptor) -> wgpu::Buffer;
+    fn buffer(&self, label: &str, size: u64, usage: wgpu::BufferUsages) -> wgpu::Buffer;
     fn buffer_with(&self, desc: &BufferInitDescriptor) -> wgpu::Buffer;
 }
 
@@ -87,8 +87,9 @@ impl Tracked for wgpu::Device {
     }
 
     #[track_caller]
-    fn buffer(&self, desc: &wgpu::BufferDescriptor) -> wgpu::Buffer {
-        note_buffer(self.create_buffer(desc), desc.label, Location::caller())
+    fn buffer(&self, label: &str, size: u64, usage: wgpu::BufferUsages) -> wgpu::Buffer {
+        let desc = wgpu::BufferDescriptor { label: Some(label), size, usage, mapped_at_creation: false };
+        note_buffer(self.create_buffer(&desc), desc.label, Location::caller())
     }
 
     #[track_caller]

@@ -116,14 +116,7 @@ impl Plants {
         let kept = |label: &str| field(label, F::Rgba8Unorm, T::STORAGE_BINDING | T::COPY_SRC);
         let (site, ground) = (kept("veg_site"), kept("veg_ground"));
 
-        let storage = |label, size, extra| {
-            device.buffer(&wgpu::BufferDescriptor {
-                label: Some(label),
-                size,
-                usage: U::STORAGE | U::COPY_DST | U::COPY_SRC | extra,
-                mapped_at_creation: false,
-            })
-        };
+        let storage = |label, size, extra| device.buffer(label, size, U::STORAGE | U::COPY_DST | U::COPY_SRC | extra);
         let buffer = storage("plants", MAX_PLANTS * PLANT_BYTES, U::empty());
         let counter = storage("plant counter", 64, U::INDIRECT);
         let cells = |cell: f32| (rect[3] / cell).ceil() as u32;

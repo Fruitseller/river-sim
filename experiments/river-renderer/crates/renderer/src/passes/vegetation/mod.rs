@@ -329,12 +329,7 @@ impl Stats {
 }
 
 fn read_u32(gpu: &crate::Gpu, buffer: &wgpu::Buffer) -> Vec<u32> {
-    let copy = gpu.device.buffer(&wgpu::BufferDescriptor {
-        label: Some("veg stats"),
-        size: buffer.size(),
-        usage: U::COPY_DST | U::MAP_READ,
-        mapped_at_creation: false,
-    });
+    let copy = gpu.device.buffer("veg stats", buffer.size(), U::COPY_DST | U::MAP_READ);
     let mut encoder = gpu.device.create_command_encoder(&Default::default());
     encoder.copy_buffer_to_buffer(buffer, 0, &copy, 0, buffer.size());
     gpu.queue.submit([encoder.finish()]);

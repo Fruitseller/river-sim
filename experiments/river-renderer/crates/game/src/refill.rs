@@ -20,8 +20,7 @@ impl Refill {
         self.buffer.take_if(|b| b.size() < need);
         let buffer = self.buffer.get_or_insert_with(|| {
             let size = need.next_power_of_two().max(1 << 12);
-            let (label, usage) = (Some(self.label), self.usage);
-            gpu.device.buffer(&wgpu::BufferDescriptor { label, size, usage, mapped_at_creation: false })
+            gpu.device.buffer(self.label, size, self.usage)
         });
         gpu.queue.write_buffer(buffer, 0, bytes);
         buffer

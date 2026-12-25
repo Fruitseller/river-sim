@@ -63,13 +63,10 @@ impl BoulderPass {
         let device = init.device;
         let library = Library::new(device);
         let [instances, was, counter] = relief.boulders();
-        let buffer = |label, size, usage| {
-            device.buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage, mapped_at_creation: false })
-        };
-        let counts = buffer("boulder counts", BUCKETS as u64 * 4, U::STORAGE);
-        let visible = buffer("boulder visible", instances.size() / 8, U::STORAGE | U::COPY_DST);
-        let lifts = buffer("boulder lifts", instances.size() / 4, U::STORAGE | U::COPY_DST);
-        let args = buffer("boulder draw args", BUCKETS as u64 * 20, U::STORAGE | U::INDIRECT);
+        let counts = device.buffer("boulder counts", BUCKETS as u64 * 4, U::STORAGE);
+        let visible = device.buffer("boulder visible", instances.size() / 8, U::STORAGE | U::COPY_DST);
+        let lifts = device.buffer("boulder lifts", instances.size() / 4, U::STORAGE | U::COPY_DST);
+        let args = device.buffer("boulder draw args", BUCKETS as u64 * 20, U::STORAGE | U::INDIRECT);
 
         let module = init.shaders.module(device, "passes/boulders/cull.wgsl")?;
         let buffers = [instances, counter, &library.templates, was, &counts, &visible, &args, &lifts];

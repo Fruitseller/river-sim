@@ -36,12 +36,7 @@ impl Matching {
         info: wgpu::Buffer,
     ) -> anyhow::Result<Matching> {
         let device = init.device;
-        let table = device.buffer(&wgpu::BufferDescriptor {
-            label: Some("veg match"),
-            size: SLOTS * 4,
-            usage: U::STORAGE | U::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let table = device.buffer("veg match", SLOTS * 4, U::STORAGE | U::COPY_DST);
         let module = init.shaders.module(device, "passes/vegetation/match.wgsl")?;
         let step = |entry: &str, slots: &[(u32, Slot)], groups: &wgpu::Buffer| {
             let (layout, group) = group(device, entry, slots);
