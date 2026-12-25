@@ -7,6 +7,8 @@ Aufbau der Jobs: `AGENTS.md` §CI, Definition: `ci.yml`, `rust-sim.yml` und
 Laufzeit ist ein Budget: Eine Suite, deren Rücklauf man nicht mehr abwartet, wird
 umgangen. Mess- und Sweep-Läufe laufen deshalb nicht in CI (§ SimCore-Suite).
 
+Die Messreihen hinter den Kurzfassungen zeigt `git show 9b200936:docs/ci-measurements.md`.
+
 ## Budget
 
 | Ebene | Deckel | Wirkung bei Überschreitung |
@@ -16,9 +18,8 @@ umgangen. Mess- und Sweep-Läufe laufen deshalb nicht in CI (§ SimCore-Suite).
 | Swift-Brücke und Rust-Spiel (`rust-sim`), nur bei Treffer im Pfadfilter | **15 min**, auch kalt | `timeout-minutes: 45` bricht ab |
 | Skripte des Renderers (`rust-scripts`), nur bei Treffer im Pfadfilter | **2 min** (gemessen 36 bis 56 s) | `timeout-minutes: 5` bricht ab |
 
-Der Deckel für die Pflichtsuite liegt gut doppelt über dem lokal gemessenen Wert
-(6:58), weil der GitHub-Runner langsamer ist als der Messhost und der
-Cache-Restore dazukommt.
+Gemessen sind 177, 180 und 207 s Testzeit je Teil (24.12.2026, § Suite in drei Teilen). Der Runner streut
+stark: Vor den geteilten Produktionswelten lag die Summe in acht Läufen zwischen 9,4 und 13,9 min.
 
 Die `timeout-minutes` liegen bewusst über dem Budget: sie fangen den *Hänger* ab,
 nicht das langsame Wachstum. Das Wachstum fängt dieses Dokument — wer einen
@@ -36,123 +37,43 @@ Toolchain-Entpacken und langsamere I/O.
 
 ### SimCore-Suite (Job `test`)
 
-| Stand | ausgeführt / übersprungen | Testlauf | + Build (warm) |
-| --- | --- | --- | --- |
-| vor #52 | 211 / 12 | **689 s** (11:29) | 741 s (12:21) |
-| nach #52, ohne `RS_MEASURE` | 196 / 29 | **418 s** (6:58) | 443 s (7:23) |
+Messläufe drucken Tabellen und prüfen fast nichts, deshalb laufen sie nicht in CI. Sie enden auf
+`…Diagnostic` und starten nur mit `RS_MEASURE=1`. Der Schalter prüft auf den Wert `1`, damit ein versehentliches
+`RS_MEASURE=0` sie nicht zurückholt (`SimCore/Tests/SimCoreTests/MeasurementGate.swift`). #52 nahm so
+17 Läufe mit zusammen 270 s aus der Pflichtsuite.
 
-Beide Läufe grün, 0 Fehlschläge. Der Testlauf verliert **271 s (−39 %)**.
+Eine Prüfung ging dabei bewusst verloren: Dass der Regen den Abfluss zur Luvseite verschiebt, prüfte
+ein Lauf im Schnitt über sechs Seeds. In der Pflichtsuite prüfen das `testRainWeightedFlowFavorsLuv`
+und `testRainWeightedMFDFavorsLuv` nur für Seed 1337. Einen Bruch, den erst der Schnitt zeigt, findet
+nur `testRainWeightLuvLeeIsSeedRobustDiagnostic` auf Abruf.
 
-Herausgenommen wurden **17 Läufe mit zusammen 270 s** — Tests, die gar nicht rot
-werden können: die `…Diagnostic`-Methoden drucken die Tabellen für
-`docs/*-measurements.md`. (Zwölf weitere waren schon vorher gegatet, nur unter
-drei verschiedenen Schaltern; sie stecken in den „12 übersprungen" der ersten
-Zeile.) Die teuersten Einzelposten:
+Die teuersten Wächter auf dem Runner (Läufe 51728842924, 51737530154 und 51743419069 vom 25.12.2026):
 
 | Test | Laufzeit |
 | --- | --- |
-| `Glacier.testValleyShapeSeriesDiagnostic` | 55,7 s |
-| `Glacier.testGlacialErosionSweepDiagnostic` | 48,1 s |
-| `Glacier.testIcePassCostDiagnostic` | 31,3 s |
-| `ClimateSnow.testProductionResolutionDiagnostic` | 26,4 s |
-| `Glacier.testPeakHeightSeriesDiagnostic` | 24,3 s |
-| `Glacier.testIceParameterSweepDiagnostic` | 24,0 s |
-| `MeltRunoff.testSnowyIslandScanDiagnostic` | 16,6 s |
+| `testProductionGlaciersCarveTroughs` | 66 bis 76 s |
+| `testIceIsFramerateIndependentInProduction` | 48 bis 55 s |
+| `testSimulationCreatesNoDeepPits` | 45 bis 51 s |
+| `testBraidingBuildsBars` | 29 bis 47 s |
+| `testProductionWorldRibbonsHoldGeometryAndHandover` | 37 bis 42 s |
 
-Der Pflichtsuite bleibt damit auch nach oben Luft: der teuerste verbliebene Test
-ist `DeepPitDiag.testSimulationCreatesNoDeepPits` mit 84 s — ein echter Wächter
-(keine tiefen Löcher nach einem langen Lauf), der bleibt.
+**Nachtrag #279 (Braiding-Wächter als Gabel).** `testBraidingBuildsBars` misst je Seed drei Gabeln à 16
+Schritte, statt zwei getrennte Läufe über 30.000 Jahre zu vergleichen. Das kostet im Median 21,3 statt
+12,9 s (M4 Max, 4 Runden im Wechsel, alt 12,5 bis 13,7 s, neu 20,2 bis 22,7 s), auf dem Runner 37,8 statt
+27,1 s. Dafür trennt er unter Produktionsphysik. Die alte Fassung stand auf einer Seed-Mehrheit, die in
+jeder dritten Realisierung reißt (`docs/endorheic-evaporation-measurements.md` §F).
+Die Gegenprobe auf 24 weiteren Seeds läuft auf Abruf (`testBraidingForkSpreadDiagnostic`, 144 s auf dem M4 Max).
 
-Drei der herausgenommenen Läufe trugen je **eine** Zusicherung mit. Was davon in
-der Pflichtsuite bleibt und was nicht — die Aufstellung ist bewusst genau, weil
-„ist ja anderswo gedeckt" der Satz ist, mit dem Abdeckung verschwindet:
+**Nachtrag #276 (Gletschertal-Wächter ohne den Arm bis Jahr 50.000).**
+`testGlaciatedValleysWidenTowardsU` prüft, dass Gletscher Täler von V nach U weiten, und läuft nur noch bis
+Jahr 30.000 (3,87 → 2,55 s, M4 Max). Die Schranke bei 50.000 schloss nur noch eine starke Umkehr aus
+(`docs/glacier-measurements.md` §M).
 
-- `MeltRunoff.testMeltRunoffMeasurementDiagnostic` und
-  `RainWeightedFlow.testRainWeightMeasurementDiagnostic` prüften je
-  `landRelief() > 0.10` („Terrain nicht eingeebnet"). **Vollständig gedeckt** von
-  `LongRunCollapse.testLongRunDoesNotRunAway`, dort mit `> 0.30` über den vollen
-  Horizont statt als Beifang einer Messreihe.
-- `RainWeightedFlow.testRainWeightLuvLeeIsSeedRobustDiagnostic` prüfte gepoolt
-  über sechs Seeds, dass der gewichtete Abfluss die Drainagedichte Richtung Luv
-  verschiebt (Faktor > 1,05). Die **Richtung** bleibt gedeckt, sogar schärfer:
-  `testRainWeightedFlowFavorsLuv` (D8) und `testRainWeightedMFDFavorsLuv` (MFD)
-  fordern Faktor > 1,10, beide ungegatet. Was die Pflichtsuite verliert, ist die
-  **Seed-Robustheit** dieser Richtung — die hing an sechs 20.000-Jahre-Läufen
-  und ist mit `RS_MEASURE=1` reproduzierbar. Ein Bruch, den nur der Seed-Schnitt
-  zeigt, fällt damit erst bei der nächsten Messreihe auf; das ist der bewusst
-  in Kauf genommene Rest.
-
-Das Gate ist ein Schalter für alle: `RS_MEASURE=1`. Vorher waren es drei
-(`RS_MEASURE`, `RS_SWEEP`, `RS_EVAP_MEASURE`) plus ein Dutzend ungegateter
-Diagnose-Läufe. `MeasurementGateTests` hält die Konvention beidseitig fest
-(Details: `SimCore/Tests/SimCoreTests/MeasurementGate.swift`).
-
-Der Schalter prüft auf den **Wert `1`**, nicht auf „gesetzt": ein versehentlich
-exportiertes `RS_MEASURE=0` soll die Messläufe nicht wieder in die Pflichtsuite
-holen. Der Konventions-Wächter sieht diesen Fall nicht — er prüft nur die
-Paarung „`Diagnostic` ↔ `skipUnlessMeasuring()`".
-
-**Nachtrag #93 (Render-Zustand in SimRender):** zehn neue Wächter — acht
-`RenderStateTests` plus die beiden `testRecomputeFlowAfterEdit…` in
-`TerrainAPITests` — laufen zusammen in **0,3 s** (release, M4-Max-Referenz-Mac);
-der teuerste Einzelposten ist `testEveryMutatingEntryLeavesFreshMaterialsBehind`
-mit 0,08 s. Kein Budget-Posten. Gegenprobe in CI: der Job `test` lag auf dem
-PR-Head bei **6:41 min** (Lauf vom 2026-08-31), weiter klar unter dem
-15-min-Budget.
-
-**Nachtrag PR #231 (`braidPass` parallel):** ein neuer Wächter,
-`BraidPassTests.testBraidPassMatchesSerialReferenceOnOddGridAndCappedBasin`
-(bitgenauer Vergleich gegen die serielle Referenz: ein Welt-Paar n = 193 über
-5 Schritte, vier Paare n = 256 über je 4 Schritte, inkrementell statt je
-Schritt neu generiert, dazu zwei Paare auf dem Flow-Stand vom Schrittanfang).
-Laufzeit **2,0 s** (release, M4-Max-Referenz-Mac), im CI-Image
-`swift:6.3.3-jammy` (Docker auf demselben Mac) in derselben Größenordnung. Die
-Vorfassung mit je Schritt neu generierten Welten brauchte auf dem Runner 4,2 s.
-Kein Budget-Posten.
-
-**Nachtrag #276 (V→U-Wächter ohne 50k-Arm):**
-`Glacier.testGlaciatedValleysWidenTowardsU` läuft nur noch bis 30.000 statt
-50.000 Jahre (zwei Welten, n = 384). Laufzeit im Median **3,87 s → 2,55 s**
-(−1,3 s, −34 %; release, M4-Max-Referenz-Mac, 7 Runden alt/neu abwechselnd,
-dabei fremde Agenten-Last auf der Maschine, Load 6…8). Spannen: alt
-3,76…4,03 s, neu 2,48…3,51 s. Der Wert bei 30k ist auf beiden Ständen derselbe
-(Δb +0,173, n = 57). Auf dem 4-Kern-Runner nicht gemessen. Kein Budget-Posten;
-der Arm ging, weil seine Schranke nichts mehr prüfte (`docs/glacier-measurements.md`
-§M „Der Mechanik-Wächter bei 50k“).
-
-**Nachtrag #279 (Braiding-Wächter als Gabel):**
-`RiverDynamicsTests.testBraidingBuildsBars` misst je Seed drei Gabeln à
-16 Schritte statt zwei getrennte 30k-Läufe zu vergleichen. Laufzeit im Median
-**12,9 s → 21,3 s** (+8,4 s, +65 %; release, M4-Max-Referenz-Mac, 4 Runden
-alt/neu abwechselnd, dabei fremde Agenten-Last, Load 2…6). Spannen: alt
-12,5…13,7 s, neu 20,2…22,7 s. Auf dem Runner brauchte die alte Fassung 27,1 s
-(Lauf auf `main` vom 2026-12-19); mit demselben Faktor waren dort rund 45 s zu
-erwarten. Gemessen im `test`-Job von PR #331 (Run 50431141223): 37,8 s, also
-etwa +11 s; die ganze Pflichtsuite lief dort 651,6 s (719 Tests). Das ist ein
-Budget-Posten innerhalb der 15 min. Den
-Preis zahlt der Wächter dafür, dass er unter Produktionsphysik (mit #11 und
-#12) trennt, statt auf einer Seed-Mehrheit zu stehen, die in jeder dritten
-Realisierung reißt (`docs/endorheic-evaporation-measurements.md` §F). Die
-Gegenprobe auf 24 weiteren Seeds läuft hinter `RS_MEASURE`
-(`testBraidingForkSpreadDiagnostic`, gemessen 144 s auf dem M4-Max-Referenz-Mac,
-release, unter Fremdlast mit Load 3…6).
-
-**Nachtrag #258 (Band-Geometrie auf der Produktionswelt):**
-`WaterRendererTests.testProductionWorldRibbonsHoldGeometryAndHandover` prüft die
-Band-Geometrie auf der Welt des Spiels (n = 720, `SimConfig.production`,
-3000 J. Einlauf, Seed 1337; Zustand A nach `step(4000)`, Zustand B im ersten
-Jahr ab 20.000 mit Altarm- und Delta-Bändern, auf dem Mac Jahr 20.000).
-Der Test generiert die Welt EINMAL und klont sie für B über `WorldSnapshot`.
-Laufzeit **12,8 s** (release, M4-Max-Referenz-Mac), im Linux-Docker
-(`swift:6.3.3-jammy`, M4 Max) 12,5 s. Auf dem Runner **23,7 s** (Job `test`
-von PR #333 auf 8c3a2c60, Run 50482854370); die ganze Pflichtsuite lief dort
-487,7 s (735 Tests), bleibt also deutlich im Budget von 15 min. Die erste
-Fassung mit zwei Generierungen kostete auf dem Runner 65,4 s bei 879,7 s
-Suite (Run 50475422528); dieselbe Suite auf `main` lief am selben Tag
-462,1 s (Run 50472956783) und 776,1 s (Run 50455975984), die Streuung des
-Runners ist größer als der neue Posten. Liegt B auf dem Runner später als
-Jahr 20.000, wächst der Lauf um ~0,4 s je 1000 Jahre (Mac-Wert, Deckel Jahr
-80.000).
+**Produktionswelten im Test sind teuer.** `testProductionWorldRibbonsHoldGeometryAndHandover` (#258)
+erzeugt seine Welt einmal und klont sie über `WorldSnapshot` (12,8 s auf dem M4 Max). Mit zwei
+Generierungen brauchte er auf dem Runner 65,4 s. Aus demselben Grund rechnet
+`testBraidPassMatchesSerialReferenceOnOddGridAndCappedBasin` (#231) seine Welten inkrementell weiter
+(2,0 s auf dem M4 Max). Mit neu erzeugten Welten je Schritt brauchte er auf dem Runner 4,2 s.
 
 #### Suite in drei Teilen (2026-12-24)
 
@@ -199,10 +120,11 @@ einem Job bei 8,4 bis 14,8 min (Median 13,6 min, 23 Läufe) und in drei Teilen z
 Produktionswelten (Seeds 1337 und 20) je selbst bis Jahr 20.000. Jetzt entsteht jede Welt
 einmal je Prozess. Ein Lauf vorher (51669634577) gegen einen nachher (51671742621): Die
 betroffenen Klassen brauchen 166 statt 345 s, alle anderen 389 statt 370 s (Runner), der
-langsamste Teil 212 statt 267 s (beide noch vor der Aufteilung oben). 751 Tests und 85 übersprungene wie zuvor. Alle elf
-Messzeilen dieser Wächter sind Zeichen für Zeichen gleich. Der Preis ist Speicher: Der
-Testprozess von Teil 1 braucht in der Spitze 2,2 GB. Gegenprobe (Lauf 51673303637): Ein Test,
-der die geteilte Welt ein Jahr weiterrechnet, wird rot, ebenso alle, die sie danach lesen.
+langsamste Teil 212 statt 267 s (beide noch mit einer anderen Verteilung der Klassen als
+oben). 751 Tests und 85 übersprungene wie zuvor. Alle elf Messzeilen dieser Wächter sind
+Zeichen für Zeichen gleich. Der Preis ist Speicher: Der Testprozess von Teil 1 braucht in
+der Spitze 2,2 GB. Gegenprobe (Lauf 51673303637): Ein Test, der die geteilte Welt ein Jahr
+weiterrechnet, wird rot, ebenso alle, die sie danach lesen.
 
 Gegenprobe (Lauf 51585948699): Ein absichtlich roter Test in Teil 1 färbte `test` rot,
 und das Log von `test` nannte ihn mit Datei und Zeile. Der Sammel-Job druckt die
@@ -237,32 +159,14 @@ Gemessen in PR #400, je ein Lauf:
 | `test-teil (2)` | 7 min 53 s | 4 min 16 s |
 | `test-teil (rest)` | 8 min 20 s | 5 min 21 s |
 
-Beide Male liefen 65, 25 und 661 Tests (noch vor den geteilten Produktionswelten), davon 12, 2
-und 71 übersprungen. Der zweite Lauf war zugleich die Gegenprobe: Ein geändertes `#include` in
-`ocean.gdshader`, also außerhalb des Keys, färbte `testSharedShaderHelpersHaveOneSource` und
-damit `test` rot, obwohl das Testprogramm aus dem Cache kam.
+Beide Male liefen dieselben 751 Tests. Gegenprobe im zweiten Lauf: Eine Änderung außerhalb des Keys
+färbte `test` rot, obwohl das Testprogramm aus dem Cache kam.
 
 ### Swift-Brücke und Rust-Spiel (Job `rust-sim`)
 
-Auf dem Runner gemessen (PR #347, 2026-12-22, je ein Lauf):
-
-| | leerer Cache | gefüllter Cache |
-| --- | --- | --- |
-| Job gesamt | 7 min 52 s | 6 min 15 s |
-| davon Bau (SimCore, Brücke, alle Tests) | 2 min 21 s | 1 min 17 s |
-| davon Toolchains und Cache holen | 50 s | 49 s |
-
-Der Cache ist 421 MB groß. Mit ihm bleiben die übersetzten Abhängigkeiten, die eigenen
-Crates baut cargo nach jedem Checkout neu. Der Rest ist Rechenzeit der Tests, den
-größten Teil davon brauchen `check_thread` (rund 2 min) und `live` (rund 1 min).
-
-Seit PR #393 (2026-12-24) laufen die Tests von `game` mit. Sie selbst brauchen 1,1 s, aber
-der Bau übersetzt dafür den Renderer samt wgpu und egui:
-
-| | ohne `game` (4 Läufe) | mit `game`, Cache gefüllt (2 Läufe) | mit `game`, neue Abhängigkeiten noch nicht im Cache (2 Läufe) |
-| --- | --- | --- | --- |
-| Job gesamt | 5 min 14 s bis 5 min 58 s | 5 min 34 s und 6 min 57 s | 8 min 39 s und 8 min 58 s |
-| davon Bau und Tests | 4 min 29 s bis 5 min 20 s | 4 min 47 s und 5 min 55 s | 7 min 54 s und 8 min 8 s |
+Den größten Teil der Testzeit brauchen `check_thread` (rund 2 min) und `live` (rund 1 min). Seit
+PR #393 (2026-12-24) laufen die Tests von `game` mit, dafür übersetzt der Bau den Renderer samt wgpu
+und egui.
 
 Seit dem 24.12. laufen die Tests auf zwei Runnern (`rust-teil`), `rust-sim` fasst sie
 zusammen. Median aus 16 grünen PR-Läufen in einem Job: Bau 83 s, Tests von `sim` 156 s, alle
@@ -285,8 +189,8 @@ und 5 min 58 s (ein Lauf). Gegenprobe (Lauf 51676092276): Eine umgedrehte Prüfu
 
 `rest` prüft danach den Renderer, soweit das ohne GPU geht: seine Unit-Tests und `shaders` (jede
 WGSL-Datei durch naga). Die Zeiten oben sind ohne diesen Schritt gemessen. In PR #398, wo er
-zuerst lief, dauerte er 47 und 60 s (Läufe 51671378795 und 51672705243), `rest` bleibt damit
-kürzer als `sim`.
+zuerst lief, dauerte er 47 und 60 s (Läufe 51671378795 und 51672705243). `rest` ist
+seither mal kürzer als `sim`, mal gleich lang.
 
 Seit PR #412 (2026-12-25) brauchen die Tests von `game` 11,3 s statt 1,1 s (Lauf 51720644697,
 159 Tests). Fast alles davon war `every_way_out_has_a_way_back`, der alle Folgen von drei Schritten
@@ -304,26 +208,10 @@ sofort F9, 48 Fälle. Mit einer festen Pause von 700 ms je Zeitraffer-Fall brauc
 braucht 17,4 s (Lauf 51731040724). `sim` dauerte dort trotzdem 6 min 2 s: Auch das Bauen und die
 unveränderten Tests liefen langsamer, `check_thread` und `live` zusammen 184 s statt 156 s.
 
-Der Cache-Eintrag wuchs mit `game` von 434 auf 646 MB, alle zusammen lagen über dem Limit von
-10 GB (14 Einträge mit 7,5 GB allein von `rust-sim`). Seitdem hängt er nur noch an `Cargo.lock`,
+Der Cache-Eintrag wuchs mit `game` von 434 auf 646 MB (heute 382 MB), alle zusammen
+lagen über dem Limit von 10 GB (14 Einträge mit 7,5 GB allein von `rust-sim`). Seitdem hängt er nur noch an `Cargo.lock`,
 den `Cargo.toml`, dem Workflow und den Toolchains, nicht mehr an SimCore: Die Swift-Pakete
 übersetzt ohnehin jeder Lauf neu.
-
-Lokal gemessen (Linux-VM, 4 Kerne, Swift 6.3.3, Rust 1.100.1, 2026-12-22, frischer
-Worktree ohne `target/` und `.build`, Crates schon heruntergeladen, anfangs mit
-Fremdlast):
-
-| Schritt | Laufzeit |
-| --- | --- |
-| Kaltbau (SimCore, Brücke, alle Tests) | 2 min 36 s |
-| Tests zusammen (80, danach `target` 873 MB) | 2 min 38 s |
-| davon `sim/live` (echte Welt im Sim-Thread) | 84 s |
-| davon `simbridge/world` (samt Bau von `simexport`) | 29 s |
-| davon `scene` | 17 s |
-| davon `simbridge/memory` | 14 s |
-
-Die Tabelle ist älter als die Prüfungen `check_thread`, `check_ffi` und `check_state`: Sie
-verlängern den Testlauf um gut zwei Minuten (`check_thread` allein lokal rund 125 s).
 
 ## apt-Hänger in der Toolchain-Action (2026-12-24)
 
