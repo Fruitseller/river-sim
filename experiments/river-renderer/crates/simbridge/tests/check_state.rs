@@ -110,11 +110,12 @@ fn flow_updates_inside_a_stroke_leave_height_and_water() {
     assert!(rest.iter().all(|f| *f == "sim_lakeBalance"), "{rest:?}");
 }
 
-/// Drei Frame-Felder erinnern sich an frühere Frames, mit Absicht (Waldmaske: Issue
-/// #167, Wasserfeld und Schutzmaske: Stand der Flussbänder). Alle anderen kommen nur aus
-/// dem Weltstand, und die Welt selbst merkt vom Zeichnen nichts.
+/// Sechs Frame-Felder erinnern sich an frühere Frames, mit Absicht (Waldmaske: Issue
+/// #167, Wasserfeld und Schutzmaske: Stand der Flussbänder, Farbe und Material: nasse Wiese
+/// aus dem Wasserfeld). Alle anderen kommen nur aus dem Weltstand, und die Welt selbst
+/// merkt vom Zeichnen nichts.
 #[test]
-fn only_water_protect_and_forest_remember_earlier_frames() {
+fn only_water_material_and_masks_remember_earlier_frames() {
     let (mut often, mut once) = (world(), world());
     for _ in 0..20 {
         for w in [&mut often, &mut once] {
@@ -129,7 +130,7 @@ fn only_water_protect_and_forest_remember_earlier_frames() {
         w.prepare_frame().unwrap();
         let found = names(&often, w);
         // `sim_meander_born` steht nicht im Spielstand.
-        let known = ["water", "protect", "forest", "sim_meander_born"];
+        let known = ["water", "color", "surface", "cover", "protect", "forest", "sim_meander_born"];
         assert!(found.iter().all(|f| known.contains(f)), "{found:?}");
         assert!(found.contains(&"forest"), "kein Gedächtnis mehr? Doku und Header anpassen");
     }

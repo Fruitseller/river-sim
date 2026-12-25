@@ -252,9 +252,10 @@ von `BrushTool` ein Vertrag mit den `Tool`-Typen in `crates/simbridge` und `crat
 | `forest` | `ForestCanopyMask`: weicht Wasser sofort, wächst über Sim-Jahre nach |
 | `plume` | `SedimentPlume`: Trübung vor großen Mündungen |
 
-`water`, `protect` und `forest` hängen auch an früheren Frames derselben Sitzung: Der Wald wächst nach,
-und die Flussbänder entstehen erst neu, wenn sich ein Lauf merklich bewegt hat. Zwei Welten mit gleichem
-Fingerabdruck können dort verschieden sein.
+`water`, `color`, `surface`, `cover`, `protect` und `forest` hängen auch an früheren Frames derselben
+Sitzung: Der Wald wächst nach, und die Flussbänder entstehen erst neu, wenn sich ein Lauf merklich bewegt
+hat; neue Arme wachsen über 180 Jahre ein, verlassene versiegen über 150. Aus dem Wasserfeld kommt die
+nasse Wiese in Farbe und Material. Zwei Welten mit gleichem Fingerabdruck können dort verschieden sein.
 
 **Band-Deckung.** Vom `RiverRibbonRenderer` zählt, welche Zellen ein Flussband deckt
 (`bandChannelFlags`, `bandCoverage`, `bandOwner`, `bandVisibleCoverage`): Dort nimmt sich das

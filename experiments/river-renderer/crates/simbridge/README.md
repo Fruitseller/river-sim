@@ -46,13 +46,15 @@ abgeschaltetem Feature leer mitgebaut würde.
   (`heights`, `filled`, `bands`, `water`, `color`, `surface`, `cover`, `flow`, `protect`,
   `forest`, `plume`) rechnet erst `prepare_frame`; jede Änderung der Welt verwirft sie. So
   stammen beide Sorten immer aus einem Stand.
-- **Drei Frame-Felder haben ein Gedächtnis.** `water`, `protect` und `forest` hängen auch an
-  früheren Frames desselben Handles, mit Absicht: Wald wächst über Jahre nach (Issue #167).
-  Wasserfeld und Schutzmaske folgen den Flussbändern, und die entstehen erst neu, wenn sich
-  ein Lauf merklich bewegt hat; neue Arme wachsen ein, verlassene versiegen. Zwei Handles mit
+- **Sechs Frame-Felder haben ein Gedächtnis.** `water`, `color`, `surface`, `cover`, `protect`
+  und `forest` hängen auch an früheren Frames desselben Handles, mit Absicht: Wald wächst über
+  Jahre nach (Issue #167). Wasserfeld und Schutzmaske folgen den Flussbändern, und die entstehen
+  erst neu, wenn sich ein Lauf merklich bewegt hat; neue Arme wachsen über 180 Jahre ein,
+  verlassene versiegen über 150. Farbe und Material (`color`, `surface`, `cover`) übernehmen die
+  nasse Wiese aus dem Wasserfeld. Zwei Handles mit
   gleichem Fingerabdruck können dort verschieden sein, ebenso eine Welt vor dem Speichern und
   nach dem Laden. Alle anderen Felder kommen nur aus dem Weltstand
-  (`tests/check_state.rs`: `only_water_protect_and_forest_remember_earlier_frames`).
+  (`tests/check_state.rs`: `only_water_material_and_masks_remember_earlier_frames`).
 - **Grenzen.** Ein Schritt rechnet höchstens 100.000 Jahre. Laden lehnt Dateien mit
   unmöglichen Werten ab, statt dass die Simulation später den Prozess beendet.
 - **Nach Pinselhieben** `recompute_flow`, sonst bleiben Abfluss und Seen auf dem alten Stand.

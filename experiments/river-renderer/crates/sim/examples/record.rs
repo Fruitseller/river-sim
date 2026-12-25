@@ -17,9 +17,9 @@
 //! `--gaps`: Jahre zwischen den Ständen. `--step`: Jahre je Schritt dazwischen; 15 ist
 //! ein Takt bei 60 J./s. Wie im Spiel folgt auf jeden Schritt ein Frame: daran hängt
 //! das Gedächtnis der Waldmaske (Wald wächst langsam nach).
-//! `water`, `protect` und `forest` hängen damit an allen früheren Frames. Dieselbe Folge
-//! entsteht nur mit derselben Vorgeschichte, also denselben Schaltern; der Fingerabdruck
-//! in `folge.json` deckt diese drei Felder NICHT ab.
+//! `water`, `color`, `surface`, `cover`, `protect` und `forest` hängen damit an allen
+//! früheren Frames. Dieselbe Folge entsteht nur mit derselben Vorgeschichte, also denselben
+//! Schaltern; der Fingerabdruck in `folge.json` deckt diese sechs Felder NICHT ab.
 //!
 //! `--settle`: so viele Jahre vor dem ersten Stand laufen schon in kleinen Schritten,
 //! davor in 2000ern; beim Wechsel springt die Welt nach. Dort und alle 1000 Jahre danach

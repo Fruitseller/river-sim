@@ -101,8 +101,8 @@ Regeln:
 ## Frame-Felder
 
 `source: "frame"`: was `SimRender` aus dem Weltstand ableitet. Die Brücke rechnet sie in
-`rsb_prepare_frame` (`simbridge/Sources/RiverSimBridge/Bridge.swift`). `water`, `protect` und
-`forest` hängen auch an früheren Frames (`crates/simbridge/README.md`).
+`rsb_prepare_frame` (`simbridge/Sources/RiverSimBridge/Bridge.swift`). `water`, `color`,
+`surface`, `cover`, `protect` und `forest` hängen auch an früheren Frames (`crates/simbridge/README.md`).
 
 | Name | dtype, Form | Bedeutung |
 | --- | --- | --- |
