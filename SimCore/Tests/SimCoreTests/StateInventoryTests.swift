@@ -234,8 +234,6 @@ final class StateInventoryTests: XCTestCase {
             + "und räumt sie am Ende des Passes wieder auf −1.")),
         ("segPos", .scratch(reason:
             "Position der Zelle in ihrem D8-Abschnitt, wie `segOwner`.")),
-        ("beltCouplingLog", .scratch(reason:
-            "Diagnose-Haken der Kopplung (nur Tests), kein Zustand.")),
         ("noise", .derived(reason:
             "Permutationstabelle, rein aus `seed` rekonstruiert — `restore` baut "
             + "sie mit `SimplexNoise(seed:)` neu auf, statt sie zu speichern.",

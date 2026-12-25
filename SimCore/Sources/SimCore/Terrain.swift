@@ -602,7 +602,6 @@ public final class Terrain {
         self.beltCouplingCarry = cfg.meanderBeltCouplingYears
         self.disturbActive = false
         self.beltSubsteps = 0
-        self.beltCouplingLog = nil
         self.noise = SimplexNoise(seed: seed)
         self.meander = MeanderState()
         self.heightBands = cfg.heightBandsOverride ?? .legacyAbsolute
@@ -4740,10 +4739,9 @@ public final class Terrain {
     /// detachment-begrenzt: `outletIncision` (Stream-Power) und `channelCarve`
     /// tragen Material ab, das danach NIRGENDS mehr liegt, und die Tropfen
     /// laden ihre Fracht am Eintritt ins tiefe Wasser bzw. beim Verdunsten ab.
-    /// Gemessen (`RiverDelta.swift`, `testDeltaBudgetDiagnostic`, Seed 1337,
-    /// Jahr 20.000, größte Mündung): das Einzugsgebiet verliert über die
-    /// Stream-Power-Inzision 7,9 Zellen·Höhe je 1000 Jahre, ins Meer davor
-    /// kommt fluvial −0,1…+0,1. Ohne Fracht an der Küste gibt es keinen
+    /// Gemessen (Seed 1337, Jahr 20.000, größte Mündung): das Einzugsgebiet
+    /// verliert über die Stream-Power-Inzision 7,9 Zellen·Höhe je 1000 Jahre,
+    /// ins Meer davor kommt fluvial −0,1…+0,1. Ohne Fracht an der Küste gibt es keinen
     /// Ablagerungskörper und damit kein Delta (Messreihe
     /// `docs/zielbild-measurements.md` § Delta).
     ///
@@ -7578,20 +7576,19 @@ public final class Terrain {
             for r in acc { selected[r] = true }
             let L = seg.cells.count
             var nodes: [MeanderNode] = [], pos: [Int] = [], inserted: [Bool] = []
-            var place: [Int] = [], born: [Double] = []
-            func addCells(_ from: Int, _ to: Int, _ where_: Int) {
+            var born: [Double] = []
+            func addCells(_ from: Int, _ to: Int) {
                 guard from < to else { return }
                 for p in from..<to {
                     let k = Int(seg.cells[p])
                     nodes.append(MeanderNode(x: Double(k % nn), z: Double(k / nn))); pos.append(p); inserted.append(true)
-                    place.append(where_); born.append(years)
+                    born.append(years)
                 }
             }
-            var prevPb = -1, prevLine = -1
+            var prevPb = -1
             for r in acc {
                 let run = runs[r]
-                addCells(prevPb + 1, run.pa, prevLine < 0 ? 0 : (prevLine == run.line ? 1 : 2))
-                prevLine = run.line
+                addCells(prevPb + 1, run.pa)
                 let ch = old[run.line]
                 for i in run.i0...run.i1 {
                     nodes.append(ch.nodes[i])
@@ -7599,12 +7596,12 @@ public final class Terrain {
                     // Älter als das Einwachsen: für den Render ausgewachsen,
                     // also wieder −∞ (hält `born` meist leer, s. dort).
                     let b = ch.bornAt(i)
-                    inserted.append(false); place.append(-1)
+                    inserted.append(false)
                     born.append(b >= years - WaterRender.ribbonGrowYears ? b : -.infinity)
                 }
                 prevPb = max(prevPb, run.pb)
             }
-            addCells(prevPb + 1, L, prevLine < 0 ? 0 : 3)
+            addCells(prevPb + 1, L)
             guard nodes.count >= 3 else { continue }
             // Eingesetzte D8-Zellen glätten (Treppe aus Achtel-Richtungen), Nachbarn fest.
             for _ in 0..<3 {
@@ -7632,18 +7629,8 @@ public final class Terrain {
                     dis[i] = run
                 }
             }
-            for i in nodes.indices where dis[i] >= cfg.meanderBeltMinCells {
-                if inserted[i] {
-                    meander.coupledInserted += 1
-                    if !acc.isEmpty { meander.insertedByPlace[place[i]] += 1 }
-                } else { meander.coupledKept += 1 }
-            }
-            if let log = beltCouplingLog, (dis.last ?? 0) >= cfg.meanderBeltMinCells {
-                var line = "SEG \(s) L=\(L) conf=\(seg.endsAtConfluence) Q=\(Int(dis.last ?? 0)) Kandidaten \(cand.count) gewählt:"
-                for r in acc { let q = runs[r]; line += " [Lauf \(q.line) Knoten \(q.i0)…\(q.i1)/\(old[q.line].nodes.count) pos \(q.pa)…\(q.pb)]" }
-                for r in cand where !acc.contains(r) { let q = runs[r]; line += " verworfen[Lauf \(q.line) \(q.i0)…\(q.i1) pos \(q.pa)…\(q.pb)]" }
-                line += " eingesetzt \(inserted.filter { $0 }.count) von \(nodes.count)"
-                log(line)
+            for i in nodes.indices where inserted[i] && dis[i] >= cfg.meanderBeltMinCells {
+                meander.coupledInserted += 1
             }
             // Unverändert (eine Strecke = ein ganzer alter Lauf, nichts eingesetzt):
             // nicht neu abtasten.
@@ -7662,7 +7649,6 @@ public final class Terrain {
             meander.avulsions += 1
             abandonChannel(Array(ch.nodes[g.i0...g.i1]), width: g.width, age: dt)
         }
-        meander.retraced += segs.indices.filter { segRuns[$0].isEmpty }.count
         meander.channels = newChannels
     }
     private var segOwner: [Int32] = []
@@ -7682,11 +7668,6 @@ public final class Terrain {
         return exposure
     }
     private var segPos: [Int32] = []
-    /// Diagnose-Haken (nur Tests): Aufbau der Läufe wandernder Größe je Schritt.
-    var beltCouplingLog: ((String) -> Void)?
-
-    /// Gürtelbett-Sperre der Tropfen an Zelle `k` (Diagnose).
-    func beltBedLockedForTests(_ k: Int) -> Bool { dropletGateBuf.count > k && dropletGateBuf[k] }
 
     /// Protokoll der realen Zellzugriffe eines parallelen Gürtel-Arbeiters
     /// (nur Tests, `BeltParallelTests`).

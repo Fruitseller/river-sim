@@ -96,17 +96,11 @@ public final class MeanderState {
     public private(set) var neckCutoffs = 0
     public private(set) var chuteCutoffs = 0
     /// Zähler der Kopplung an die Entwässerung (Issue #187), ebenfalls nur
-    /// Diagnose: Avulsionen (verlassenes Gerinne eines wandernden Laufs) und
-    /// D8-Abschnitte, die ohne alte Linie neu getrasst wurden (je Schritt).
+    /// Diagnose: Avulsionen (verlassenes Gerinne eines wandernden Laufs).
     public internal(set) var avulsions = 0
-    public internal(set) var retraced = 0
     /// Knoten wandernder Größe (Abfluss ab `meanderBeltMinCells`), die die
-    /// Kopplung übernommen bzw. durch D8-Zellen ersetzt hat (kumuliert).
-    public internal(set) var coupledKept = 0
+    /// Kopplung durch D8-Zellen ersetzt hat (kumuliert).
     public internal(set) var coupledInserted = 0
-    /// Davon: vor der ersten Strecke, zwischen zwei Strecken desselben alten
-    /// Laufs, zwischen Strecken verschiedener Läufe, nach der letzten (Diagnose).
-    public internal(set) var insertedByPlace = [0, 0, 0, 0]
 
     // Wiederverwendbare Puffer des räumlichen Cutoff-Index (Produktion,
     // meanderSpatialCutoffIndex): flaches Bin-Gitter mit Linked-List statt
@@ -920,9 +914,6 @@ extension MeanderState {
                let lastR = r.lastIndex(where: { $0 != 0 }) {
                 for i in firstR...lastR where r[i] != 0 {
                     let m = max(-maxStep, min(maxStep, r[i] * dt))
-                    #if RS_BELT_CLAMP_DIAGNOSTIC
-                    Self.beltClampLog?(r[i] * dt, m)
-                    #endif
                     ch.nodes[i].x += m * g.nx[i]; ch.nodes[i].z += m * g.nz[i]
                 }
             }
@@ -967,9 +958,6 @@ extension MeanderState {
                let lastR = r.lastIndex(where: { $0 != 0 }) {
                 for i in firstR...lastR where r[i] != 0 {
                     let m = max(-maxStep, min(maxStep, r[i] * dt))
-                    #if RS_BELT_CLAMP_DIAGNOSTIC
-                    Self.beltClampLog?(r[i] * dt, m)
-                    #endif
                     ch.nodes[i].x += m * g.nx[i]; ch.nodes[i].z += m * g.nz[i]
                 }
             }
@@ -1089,7 +1077,7 @@ extension MeanderState {
     /// wachsen und wandern stromab, eine einmal gerade Strecke bleibt gerade.
     /// Ohne Störquelle spülte der Kern seine Anfangszacken in ~60.000 Jahren
     /// hinaus und lag danach als gerade Linie mit einer Spirale am festen Ende
-    /// da (gemessen: Sinuosität 1,00 ab Jahr 62.000, `testBeltKernelDiagnostic`).
+    /// da (gemessen: Sinuosität 1,00 ab Jahr 62.000).
     /// In echten Auen kommt die Störung aus der Heterogenität der Ufer
     /// (Tonpfropfen alter Altarme, Bewuchs, Zubringer).
     ///
@@ -1161,12 +1149,6 @@ extension MeanderState {
         return min(sub * maxStep, perturbMaxStep(maxWidth: maxWidth, dt: dt * sub, config: config,
                                                  maxStep: .infinity))
     }
-
-    #if RS_BELT_CLAMP_DIAGNOSTIC
-    /// Diagnose-Haken: nur der Messlauf setzt ihn vor dem Parallelstart;
-    /// seine Aggregation synchronisiert der Aufrufer. Kein Sim-Zustand.
-    static var beltClampLog: ((Double, Double) -> Void)?
-    #endif
 
     /// Gleichverteilt in [−1, 1) aus (Schlüssel, Index), SplitMix64-Finalisierer.
     @inline(__always) static func hashUnit(_ key: UInt64, _ i: Int) -> Double {
