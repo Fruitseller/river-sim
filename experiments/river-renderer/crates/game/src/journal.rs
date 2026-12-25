@@ -5,12 +5,17 @@
 //! Bildzeit = Wanduhr von Bildbeginn zu Bildbeginn. Weil die GPU ein bis zwei Bilder
 //! nachläuft, liegt die Ursache eines Hängers oft im Bild DAVOR: Die Zeile nennt
 //! deshalb GPU-Zeiten und Ereignisse der letzten drei Bilder.
+//!
+//! Auf die Platte und nach stderr schreibt ein eigener Faden. Bauen andere Programme nebenher,
+//! hält schon das Anhängen von 300 Byte seinen Rufer manchmal fest (M4 Max, 25.12.2026: bis
+//! 146 ms), und im Bildtakt wäre das ein Hänger.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use renderer::pace::{Shown, shares};
@@ -84,10 +89,61 @@ struct Frame {
 /// Zeile, die später kommt, mit ihrem Zeitpunkt (s seit dem Start).
 type Late = (f64, String);
 
-pub struct Journal {
+/// Was der schreibende Faden zu tun bekommt.
+enum Note {
+    File(String),
+    Console(String),
+}
+
+/// Die Logdatei. Gehört dem schreibenden Faden.
+struct Sink {
     path: PathBuf,
     file: Option<File>,
     bytes: u64,
+}
+
+impl Sink {
+    fn reopen(&mut self) -> std::io::Result<()> {
+        std::fs::create_dir_all(self.path.parent().unwrap_or(Path::new(".")))?;
+        if std::fs::metadata(&self.path).is_ok_and(|m| m.len() > MAX_BYTES / 2) {
+            std::fs::rename(&self.path, self.path.with_extension("1.log"))?;
+        }
+        let file = File::options().create(true).append(true).open(&self.path)?;
+        self.bytes = file.metadata()?.len();
+        self.file = Some(file);
+        Ok(())
+    }
+
+    fn append(&mut self, text: &str) {
+        if self.bytes > MAX_BYTES && self.reopen().is_err() {
+            self.file = None;
+        }
+        if let Some(f) = &mut self.file {
+            // Ein volles Dateisystem beendet das Spiel nicht.
+            let _ = f.write_all(text.as_bytes());
+            self.bytes += text.len() as u64;
+        }
+    }
+
+    /// Bis der letzte Absender geht.
+    fn run(mut self, notes: Receiver<Note>) {
+        if let Err(e) = self.reopen() {
+            eprintln!("Protokoll {} nicht schreibbar: {e}", self.path.display());
+        }
+        for note in notes {
+            match note {
+                Note::File(text) => self.append(&text),
+                Note::Console(line) => eprintln!("{line}"),
+            }
+        }
+    }
+}
+
+pub struct Journal {
+    path: PathBuf,
+    /// Weg zum schreibenden Faden, `None` nach `close`.
+    notes: Option<Sender<Note>>,
+    writer: Option<JoinHandle<()>>,
     started: Instant,
     /// Beginn des laufenden Bilds.
     begun: Option<Instant>,
@@ -123,10 +179,13 @@ pub struct Journal {
 impl Journal {
     pub fn open(path: PathBuf) -> Journal {
         let now = Instant::now();
-        let mut j = Journal {
-            file: None,
-            bytes: 0,
+        let (notes, taken) = channel();
+        let sink = Sink { path: path.clone(), file: None, bytes: 0 };
+        let writer = std::thread::spawn(move || sink.run(taken));
+        Journal {
             path,
+            notes: Some(notes),
+            writer: Some(writer),
             started: now,
             begun: None,
             ran: Duration::ZERO,
@@ -147,22 +206,7 @@ impl Journal {
             power: channel(),
             asked: 0,
             throttled: false,
-        };
-        if let Err(e) = j.reopen() {
-            eprintln!("Protokoll {} nicht schreibbar: {e}", j.path.display());
         }
-        j
-    }
-
-    fn reopen(&mut self) -> std::io::Result<()> {
-        std::fs::create_dir_all(self.path.parent().unwrap_or(Path::new(".")))?;
-        if std::fs::metadata(&self.path).is_ok_and(|m| m.len() > MAX_BYTES / 2) {
-            std::fs::rename(&self.path, self.path.with_extension("1.log"))?;
-        }
-        let file = File::options().create(true).append(true).open(&self.path)?;
-        self.bytes = file.metadata()?.len();
-        self.file = Some(file);
-        Ok(())
     }
 
     /// Netz oder Akku und der Energiemodus, für die erste Zeile.
@@ -178,14 +222,25 @@ impl Journal {
 
     fn write_at(&mut self, at: f64, line: &str) {
         let ago = Duration::from_secs_f64((self.started.elapsed().as_secs_f64() - at).max(0.0));
-        let text = format!("{} +{at:.3} s {line}\n", utc(SystemTime::now() - ago));
-        if self.bytes > MAX_BYTES && self.reopen().is_err() {
-            self.file = None;
+        self.note(Note::File(format!("{} +{at:.3} s {line}\n", utc(SystemTime::now() - ago))));
+    }
+
+    /// Eine Zeile nach stderr, aus dem Bildtakt.
+    pub fn say(&self, line: impl Into<String>) {
+        self.note(Note::Console(line.into()));
+    }
+
+    fn note(&self, note: Note) {
+        if let Some(notes) = &self.notes {
+            let _ = notes.send(note);
         }
-        if let Some(f) = &mut self.file {
-            // Ein volles Dateisystem darf das Spiel nicht anhalten.
-            let _ = f.write_all(text.as_bytes());
-            self.bytes += text.len() as u64;
+    }
+
+    /// Wartet, bis alles geschrieben ist; danach nimmt das Protokoll nichts mehr an.
+    fn flush(&mut self) {
+        self.notes = None;
+        if let Some(writer) = self.writer.take() {
+            let _ = writer.join();
         }
     }
 
@@ -355,19 +410,25 @@ impl Journal {
         }
     }
 
-    /// Letzte Zeilen und die Zusammenfassung.
+    /// Letzte Zeilen und die Zusammenfassung, geschrieben, wenn der Ruf zurückkommt.
     pub fn close(&mut self) {
         while let Some(&n) = self.slow.front() {
             self.report(n);
         }
         self.plugged(machine::on_mains());
         self.powered(Duration::from_millis(200));
-        if self.all.is_empty() {
-            return;
+        if !self.all.is_empty() {
+            let line = format!("ENDE {}", describe(&mut std::mem::take(&mut self.all)));
+            self.write(&line);
+            self.say(format!("Bildzeiten: {}\nProtokoll: {}", &line[5..], self.path.display()));
         }
-        let line = format!("ENDE {}", describe(&mut std::mem::take(&mut self.all)));
-        self.write(&line);
-        eprintln!("Bildzeiten: {}\nProtokoll: {}", &line[5..], self.path.display());
+        self.flush();
+    }
+}
+
+impl Drop for Journal {
+    fn drop(&mut self) {
+        self.flush();
     }
 }
 
@@ -536,6 +597,41 @@ mod tests {
         assert!(text.contains("ENDE 3 Bilder"));
     }
 
+    /// Ein Rohr, das niemand liest, nimmt 64 KB und hält dann jeden Schreiber an, wie eine Platte unter
+    /// fremder Last. Das Bild darf davon nichts merken, und am Ende steht trotzdem jede Zeile da.
+    #[cfg(unix)]
+    #[test]
+    fn a_stuck_disk_does_not_hold_up_the_frame() {
+        use std::io::Read;
+        const LINES: usize = 100;
+        let path = std::env::temp_dir().join(format!("riversim-rohr-{}.log", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        assert!(std::process::Command::new("mkfifo").arg(&path).status().unwrap().success());
+        // Lesend und schreibend: Sonst wartete schon das Öffnen auf die Gegenseite.
+        let mut pipe = File::options().read(true).write(true).open(&path).unwrap();
+        let (done, frame) = channel();
+        let to = path.clone();
+        std::thread::spawn(move || {
+            let mut j = Journal::open(to);
+            for k in 0..LINES {
+                j.write(&format!("Zeile {k} {}", "x".repeat(2000)));
+            }
+            let _ = done.send(j);
+        });
+        let j = frame.recv_timeout(Duration::from_secs(10)).expect("das Bild wartet auf die Platte");
+        let closed = std::thread::spawn(move || drop(j));
+        let mut text = String::new();
+        let mut part = [0; 1 << 14];
+        while !text.contains(&format!("Zeile {} ", LINES - 1)) || !text.ends_with('\n') {
+            let n = pipe.read(&mut part).unwrap();
+            text += std::str::from_utf8(&part[..n]).unwrap();
+        }
+        closed.join().unwrap();
+        std::fs::remove_file(path).unwrap();
+        let order: Vec<_> = text.lines().filter_map(|l| l.split(' ').nth(4)?.parse::<usize>().ok()).collect();
+        assert_eq!(order, (0..LINES).collect::<Vec<_>>());
+    }
+
     #[test]
     fn a_line_when_the_power_source_changes_and_only_then() {
         let path = std::env::temp_dir().join(format!("riversim-strom-{}.log", std::process::id()));
@@ -547,6 +643,7 @@ mod tests {
             assert_eq!(j.asked, changed);
             j.powered(Duration::from_secs(10));
         }
+        drop(j);
         let text = std::fs::read_to_string(&path).unwrap();
         std::fs::remove_file(path).unwrap();
         let lines: Vec<_> = text.lines().filter_map(|l| l.split_once(" s ")).map(|l| &l.1[..11]).collect();
@@ -561,6 +658,7 @@ mod tests {
         for priority in [Some(47), Some(4), None, Some(4), Some(54)] {
             j.prioritized(priority);
         }
+        drop(j);
         let text = std::fs::read_to_string(&path).unwrap();
         std::fs::remove_file(path).unwrap();
         let lines: Vec<_> = text.lines().filter_map(|l| l.split_once(" s ")).map(|l| l.1).collect();

@@ -893,13 +893,14 @@ impl State {
         self.game.sizing = self.ui.sizing();
         let built = since.elapsed();
         self.quit |= self.game.leave();
+        let since = Instant::now();
         let Some((frame, view)) = self.screen.acquire(self.game.gpu()) else {
             // Verdeckt: nicht im Leerlauf drehen.
             self.game.suspend();
             std::thread::sleep(Duration::from_millis(20));
             return;
         };
-        self.game.frame(now, now.elapsed() - built, &view, &|low, high| self.ui.touches(low, high));
+        self.game.frame(now, since.elapsed(), &view, &|low, high| self.ui.touches(low, high));
         let since = Instant::now();
         self.ui.draw(&mut self.paint, self.game.gpu(), &view, self.screen.size());
         self.game.journal.stage("Oberfläche", built + since.elapsed());

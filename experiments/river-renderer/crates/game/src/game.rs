@@ -1672,8 +1672,8 @@ impl Game {
 
     fn write_log(&mut self) {
         for line in self.log.lines.drain(..) {
-            eprintln!("{line}");
             self.journal.write(&line);
+            self.journal.say(line);
         }
     }
 

@@ -344,14 +344,14 @@ impl Script {
             }
             verdict = format!(" | geprüft ab Bild {from}");
         }
-        eprintln!("{:>22}: {}{verdict}{paced}", p.name, describe(v));
+        game.journal.say(format!("{:>22}: {}{verdict}{paced}", p.name, describe(v)));
         v.clear();
         #[cfg(target_os = "macos")]
         if let Act::Input(k) = p.act {
             match crate::events::CASES[k].check(game) {
-                Ok(seen) => eprintln!("{:>22}  ok: {seen}", ""),
+                Ok(seen) => game.journal.say(format!("{:>22}  ok: {seen}", "")),
                 Err(e) => {
-                    eprintln!("{:>22}  FEHLT: {e}", "");
+                    game.journal.say(format!("{:>22}  FEHLT: {e}", ""));
                     self.failures.push(format!("{}: {e}", p.name));
                 }
             }
@@ -373,8 +373,8 @@ impl Script {
                 sum / n,
                 game.shown_year()
             );
-            eprintln!("{:>22}  {line}", "");
             game.journal.write(&line);
+            game.journal.say(format!("{:>22}  {line}", ""));
         }
         self.at += 1;
         self.since = Instant::now();
@@ -397,7 +397,7 @@ impl Script {
             Act::Stroke => {
                 if let Some(at) = game.pointer() {
                     let at = Vec2::new(at.x, at.z);
-                    eprintln!("{:>22}  Höhe am Strich vorher {:.2}", "", game.height_at(at));
+                    game.journal.say(format!("{:>22}  Höhe am Strich vorher {:.2}", "", game.height_at(at)));
                     self.mark = Some((at, game.heights()));
                 }
                 game.begin_stroke();
