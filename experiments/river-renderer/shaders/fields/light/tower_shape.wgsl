@@ -2,37 +2,14 @@
 // flacher Basis stehen je Wolke mehrere Säulen aus gestapelten Kugeln, die sich nach oben
 // verjüngen und im Wind neigen, dazwischen kleinere Schultern. Zwei Größenklassen: Türme und
 // Haufen. Maße: TOWER_TILE, TOWER_THICK in common/clouds.wgsl.
-#import "common/frame.wgsl"
+#import "common/clouds.wgsl"
+#import "fields/light/cloud_puffs.wgsl"
 
 @group(3) @binding(0) var shape_out: texture_storage_3d<r32float, write>;
 
-const TILE: f32 = 1152.0;
-const THICK: f32 = 72.0;
-
-fn rnd(p: vec3<i32>) -> vec3<f32> {
-    var v = vec3<u32>(p + 65536) * 1664525u + 1013904223u;
-    v.x += v.y * v.z;
-    v.y += v.z * v.x;
-    v.z += v.x * v.y;
-    v ^= v >> vec3<u32>(16u);
-    v.x += v.y * v.z;
-    v.y += v.z * v.x;
-    v.z += v.x * v.y;
-    return vec3<f32>(v >> vec3<u32>(8u)) / 16777215.0;
-}
-
-fn smin(a: f32, b: f32, k: f32) -> f32 {
-    let h = max(k - abs(a - b), 0.0) / k;
-    return min(a, b) - h * h * k * 0.25;
-}
-
-fn wrap(i: vec2<i32>, n: i32) -> vec2<i32> {
-    return ((i % n) + n) % n;
-}
-
 // Wolken einer Klasse: `cells`² Zellen je Kachel, Radius r0…r1 der Basis, Höhe h0…h1.
 fn clouds(p: vec3<f32>, cells: i32, chance: f32, r0: f32, r1: f32, h0: f32, h1: f32, columns: i32, salt: i32) -> f32 {
-    let size = TILE / f32(cells);
+    let size = TOWER_TILE / f32(cells);
     let base = vec2<i32>(floor(p.xz / size));
     var best = 60.0;
     for (var k = 0; k < 9; k++) {
@@ -86,21 +63,10 @@ fn clouds(p: vec3<f32>, cells: i32, chance: f32, r0: f32, r1: f32, h0: f32, h1: 
     return best;
 }
 
-fn worley(x: vec3<f32>, period: vec3<i32>) -> f32 {
-    let i = vec3<i32>(floor(x));
-    var best = 1.0;
-    for (var k = 0; k < 27; k++) {
-        let c = i + vec3<i32>(k % 3, (k / 3) % 3, k / 9) - 1;
-        let w = ((c % period) + period) % period;
-        best = min(best, distance(vec3<f32>(c) + rnd(w + vec3<i32>(0, 0, 900)), x));
-    }
-    return 1.0 - best;
-}
-
 @compute @workgroup_size(4, 4, 4)
 fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
     let size = vec3<f32>(textureDimensions(shape_out));
-    let p = vec3<f32>((f32(id.x) + 0.5) / size.x * TILE, f32(id.z) / (size.z - 1.0) * THICK, (f32(id.y) + 0.5) / size.y * TILE);
+    let p = vec3<f32>((f32(id.x) + 0.5) / size.x * TOWER_TILE, f32(id.z) / (size.z - 1.0) * TOWER_THICK, (f32(id.y) + 0.5) / size.y * TOWER_TILE);
     var d = clouds(p, 6, 0.80, 26.0, 54.0, 28.0, 70.0, 8, 1);
     d = smin(d, clouds(p, 13, 0.50, 9.0, 20.0, 7.0, 18.0, 5, 2), 3.0);
     if (d < 20.0) {

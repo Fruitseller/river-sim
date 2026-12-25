@@ -2,38 +2,15 @@
 // verschmolzener Kugeln (große im Kern, kleine am Rand, nach oben gestaffelt)
 // auf flacher Basis, darüber zwei Oktaven Quellkuppen. Drei Größenklassen:
 // Bänke, Haufen, Fetzen.
-#import "common/frame.wgsl"
+#import "common/clouds.wgsl"
+#import "fields/light/cloud_puffs.wgsl"
 
 @group(3) @binding(0) var shape_out: texture_storage_3d<r32float, write>;
-
-const TILE: f32 = 384.0;
-const THICK: f32 = 7.0;
-
-fn rnd(p: vec3<i32>) -> vec3<f32> {
-    var v = vec3<u32>(p + 65536) * 1664525u + 1013904223u;
-    v.x += v.y * v.z;
-    v.y += v.z * v.x;
-    v.z += v.x * v.y;
-    v ^= v >> vec3<u32>(16u);
-    v.x += v.y * v.z;
-    v.y += v.z * v.x;
-    v.z += v.x * v.y;
-    return vec3<f32>(v >> vec3<u32>(8u)) / 16777215.0;
-}
-
-fn smin(a: f32, b: f32, k: f32) -> f32 {
-    let h = max(k - abs(a - b), 0.0) / k;
-    return min(a, b) - h * h * k * 0.25;
-}
-
-fn wrap(i: vec2<i32>, n: i32) -> vec2<i32> {
-    return ((i % n) + n) % n;
-}
 
 // Wolken einer Größenklasse: Raster aus `cells`² Zellen je Kachel, `chance` je
 // Zelle, Radius r0…r1, `puffs` Kugeln.
 fn clouds(p: vec3<f32>, cells: i32, chance: f32, r0: f32, r1: f32, puffs: i32, salt: i32) -> f32 {
-    let size = TILE / f32(cells);
+    let size = CLOUD_TILE / f32(cells);
     let base = vec2<i32>(floor(p.xz / size));
     var best = 8.0;
     for (var k = 0; k < 9; k++) {
@@ -62,7 +39,7 @@ fn clouds(p: vec3<f32>, cells: i32, chance: f32, r0: f32, r1: f32, puffs: i32, s
             continue;
         }
         // Schönwetterwolken sind flach: ein Viertel bis halb so hoch wie breit.
-        let height = min(radius * mix(0.28, 0.55, e.x * e.x), THICK - 1.6);
+        let height = min(radius * mix(0.28, 0.55, e.x * e.x), CLOUD_THICK - 1.6);
         // Kern: hält die Wolke zusammen, auch wenn sie über der Insel schrumpft.
         let core = vec3<f32>(0.62 * radius, 0.5 * height, 0.62 * radius);
         let k0 = length((q - vec3<f32>(0.0, 0.3 * height, 0.0)) / core);
@@ -87,21 +64,10 @@ fn clouds(p: vec3<f32>, cells: i32, chance: f32, r0: f32, r1: f32, puffs: i32, s
     return best;
 }
 
-fn worley(x: vec3<f32>, period: vec3<i32>) -> f32 {
-    let i = vec3<i32>(floor(x));
-    var best = 1.0;
-    for (var k = 0; k < 27; k++) {
-        let c = i + vec3<i32>(k % 3, (k / 3) % 3, k / 9) - 1;
-        let w = ((c % period) + period) % period;
-        best = min(best, distance(vec3<f32>(c) + rnd(w + vec3<i32>(0, 0, 900)), x));
-    }
-    return 1.0 - best;
-}
-
 @compute @workgroup_size(4, 4, 4)
 fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
     let size = vec3<f32>(textureDimensions(shape_out));
-    let p = vec3<f32>((f32(id.x) + 0.5) / size.x * TILE, f32(id.z) / (size.z - 1.0) * THICK, (f32(id.y) + 0.5) / size.y * TILE);
+    let p = vec3<f32>((f32(id.x) + 0.5) / size.x * CLOUD_TILE, f32(id.z) / (size.z - 1.0) * CLOUD_THICK, (f32(id.y) + 0.5) / size.y * CLOUD_TILE);
     // Bänke von 1 bis 4 km Länge, dazu Fetzen.
     var d = clouds(p, 9, 0.36, 5.0, 10.0, 48, 1);
     d = smin(d, clouds(p, 17, 0.36, 2.4, 5.0, 26, 2), 0.6);
