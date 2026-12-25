@@ -2,34 +2,18 @@ import XCTest
 @testable import SimCore
 
 /// Wächter für das, was die Rust-Brücke (`RepoSource.bridge`) aus SimCore
-/// übernehmen muss: Überhöhung (Issue #51), Produktions-Config (Issue #97) und
-/// Einlauf der Generierung.
+/// übernehmen muss: Überhöhung (Issue #51) und Produktions-Config (Issue #97).
 ///
 /// Textvergleich, weil die Brücke ein eigenes Swift-Paket ist und hier nicht
-/// läuft. Was sie rechnet, prüfen die Rust-Tests in `crates/simbridge/tests`;
-/// hier steht nur, was dort nicht auffiele: eine Welt mit eigener Config oder
-/// ohne Einlauf ist in sich stimmig, nur nicht die kalibrierte.
+/// läuft. Was sie rechnet, prüfen die Rust-Tests in `crates/simbridge/tests`,
+/// auch den Einlauf ohne Angabe; hier steht nur, was dort nicht auffiele: eine
+/// Welt mit eigener Config ist in sich stimmig, nur nicht die kalibrierte.
 final class RenderContractTests: XCTestCase {
 
     func testBridgeTakesTheHeightScaleFromTheContract() throws {
         XCTAssertEqual(RenderContract.heightScale, 24.0)
         assertContains(try RepoSource.probe(RepoSource.bridge), "pooled { RenderContract.heightScale }",
                        hint: "Die Brücke reicht RenderContract.heightScale weiter, statt eine Zahl zu halten")
-    }
-
-    /// „Neu" muss dieselbe eingelaufene Welt erzeugen wie der Start. Fehlt der
-    /// Einlauf auf einem der beiden Wege, zeigt Jahr 0 dort wieder den
-    /// synthetischen Startzustand (Punktgipfel + D8-Kerben).
-    func testBothBridgeGeneratePathsSettle() throws {
-        let bridge = try RepoSource.probe(RepoSource.bridge)
-        assertContains(bridge, "years < 0 ? SimConfig.productionSettleYears : years",
-                       hint: "Ohne eigene Angabe gilt der Einlauf der Produktion")
-        XCTAssertEqual(bridge.count(of: "let settleYears = settle(settleYears)"), 2,
-                       "rsb_create und rsb_generate müssen den Einlauf beide auflösen")
-        assertContains(bridge, "Session(config: config, seed: seed, settleYears: settleYears)",
-                       hint: "rsb_create läuft ein")
-        assertContains(bridge, "generate(seed: seed, settleYears: settleYears)",
-                       hint: "rsb_generate läuft ein")
     }
 
     /// Setzt die Brücke die Perf-Schalter selbst, fahren App und Mess-Harness
