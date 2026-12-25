@@ -63,8 +63,9 @@ fn brushing_after_load_equals_brushing_without_load() {
     whole.step(200.0).unwrap();
     let ice = whole.field::<f32>("sim_ice").unwrap();
     let n = whole.grid_size();
-    // Ab `SimConfig.iceMinThickness` sperrt das Eis das Bett.
-    let k = ice.iter().position(|v| *v > 0.002).expect("die Welt braucht Eis");
+    // Unter dem dicksten Eis ist das Bett gesperrt.
+    let k = (0..ice.len()).max_by(|&a, &b| ice[a].total_cmp(&ice[b])).unwrap();
+    assert!(ice[k] > 0.0, "die Welt braucht Eis");
     let (cell, half) = (whole.cell_size(), whole.world_size() / 2.0);
     let (x, z) = ((k % n) as f64 * cell - half, (k / n) as f64 * cell - half);
     let mut loaded = reload(&mut whole, "eis");

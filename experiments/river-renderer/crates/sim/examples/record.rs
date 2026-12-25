@@ -47,12 +47,12 @@ fn main() -> anyhow::Result<()> {
     let usage =
         "Aufruf: record <ordner> [--seed …] [--year …] [--gaps …] [--step …] [--settle …] [--views 1] [--world …]";
     let out = PathBuf::from(args.next().context(usage)?);
-    let (mut seed, mut year, mut gaps, mut tick) = (1337u32, None, None, 15.0f64);
+    let (mut seed, mut year, mut gaps, mut tick) = (None, None, None, 15.0f64);
     let (mut settle, mut views, mut saved) = (500.0f64, false, None::<PathBuf>);
     while let Some(flag) = args.next() {
         let value = args.next().with_context(|| format!("{flag} ohne Wert"))?;
         match flag.as_str() {
-            "--seed" => seed = value.parse()?,
+            "--seed" => seed = Some(value.parse()?),
             "--year" => year = Some(value.parse()?),
             "--gaps" => gaps = Some(value.split(',').map(str::parse).collect::<Result<_, _>>()?),
             "--step" => tick = value.parse()?,
@@ -63,6 +63,7 @@ fn main() -> anyhow::Result<()> {
         }
     }
     anyhow::ensure!(tick > 0.0, "--step muss positiv sein");
+    anyhow::ensure!(seed.is_none() || saved.is_none(), "--seed gilt nicht neben --world, der Stand hat einen");
 
     let (mut world, start, steps) = match saved {
         Some(path) => {
@@ -71,7 +72,7 @@ fn main() -> anyhow::Result<()> {
             (world, year, vec![])
         }
         None => {
-            let mut world = simbridge::World::new(seed)?;
+            let mut world = simbridge::World::new(seed.unwrap_or(1337))?;
             world.recompute_flow()?; // wie das Spiel nach dem Erzeugen
             (world, 20_000.0, vec![15.0, 45.0, 60.0, 120.0, 240.0])
         }

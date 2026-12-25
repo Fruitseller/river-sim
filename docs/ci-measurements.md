@@ -43,9 +43,10 @@ Messläufe drucken Tabellen und prüfen fast nichts, deshalb laufen sie nicht in
 17 Läufe mit zusammen 270 s aus der Pflichtsuite.
 
 Eine Prüfung ging dabei bewusst verloren: Dass der Regen den Abfluss zur Luvseite verschiebt, prüfte
-ein Lauf im Schnitt über sechs Seeds. In der Pflichtsuite prüfen das `testRainWeightedFlowFavorsLuv`
-und `testRainWeightedMFDFavorsLuv` nur für Seed 1337. Einen Bruch, den erst der Schnitt zeigt, findet
-nur `testRainWeightLuvLeeIsSeedRobustDiagnostic` auf Abruf.
+ein Lauf im Schnitt über sechs Seeds. In der Pflichtsuite prüft das `testRainWeightedFlowFavorsLuv` nur
+für D8 und Seed 1337, `MFDRouteTests` rechnet das MFD-Feld aus demselben Gewicht nach. Einen Bruch, den
+erst der Schnitt zeigt, findet kein Test mehr (Ergebnis und Messcode:
+`docs/rain-weighted-flow-measurements.md`).
 
 Die teuersten Wächter auf dem Runner (Läufe 51728842924, 51737530154 und 51743419069 vom 25.12.2026):
 
@@ -62,7 +63,7 @@ Schritte, statt zwei getrennte Läufe über 30.000 Jahre zu vergleichen. Das kos
 12,9 s (M4 Max, 4 Runden im Wechsel, alt 12,5 bis 13,7 s, neu 20,2 bis 22,7 s), auf dem Runner 37,8 statt
 27,1 s. Dafür trennt er unter Produktionsphysik. Die alte Fassung stand auf einer Seed-Mehrheit, die in
 jeder dritten Realisierung reißt (`docs/endorheic-evaporation-measurements.md` §F).
-Die Gegenprobe auf 24 weiteren Seeds läuft auf Abruf (`testBraidingForkSpreadDiagnostic`, 144 s auf dem M4 Max).
+Dort stehen auch die Gegenprobe auf 24 weiteren Seeds und ihr Messcode.
 
 **Nachtrag #276 (Gletschertal-Wächter ohne den Arm bis Jahr 50.000).**
 `testGlaciatedValleysWidenTowardsU` prüft, dass Gletscher Täler von V nach U weiten, und läuft nur noch bis

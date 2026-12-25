@@ -55,8 +55,6 @@ final class WaterFieldRenderer {
     /// von Wald. Kalibrierung: `WaterRender.flowDetailIntensity`.
     func flowDetailField(_ terrain: Terrain) -> [UInt8] {
         let n = terrain.cfg.n
-        // Leeres Terrain: leeres Feld.
-        guard n > 0 else { return [] }
         let cnt = n * n
         let h = terrain.h, area = terrain.areaMFD
         precondition(h.count == cnt && area.count == cnt, "Feldgröße passt nicht zum Gitter")
@@ -101,8 +99,6 @@ final class WaterFieldRenderer {
     func bytes(_ terrain: Terrain, bandChannelFlags: [Bool], bandCoverage: [Double],
                bandOwner: [Int32] = [], blurred: Bool = true) -> [UInt8] {
         let n = terrain.cfg.n
-        // Leeres Terrain: leeres Feld.
-        guard n > 0 else { return [] }
         let cnt = n * n
         let h = terrain.h, hf = terrain.waterLevel, area = terrain.areaMFD, rec = terrain.receiver
         precondition(h.count == cnt && hf.count == cnt && area.count == cnt && rec.count == cnt
