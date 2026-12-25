@@ -299,9 +299,16 @@ fn leave_bed(input: &Input, runs: &mut Vec<Line>, k: usize, leaves: usize, back:
         // Davor bringt höchstens ein Zubringer noch Wasser, sonst ist es ein Stummel.
         split(runs, rest_at, i);
         // Das Stück danach, jetzt der letzte Lauf, ist oft zu kurz für einen eigenen. Ein Fluss findet trotzdem weiter
-        // (`close_gaps`), ein Bach endete kurz vor dem Meer: Er nimmt es mit.
+        // (`close_gaps`), ein Bach endete kurz vor dem Meer: Er nimmt es mit, wenn sein Wasser darin bis ans Ende läuft.
+        // Kreuzt es das alte Bett nur, folgt er ihm weiter (`captured`).
         let brook = *runs[k].q.last().unwrap() < BRANCH_MIN_Q;
-        if let Some(tail) = runs.pop_if(|tail| brook && length(&tail.pts) < MIN_LENGTH + COVER) {
+        let short = |tail: &Line| length(&tail.pts) < MIN_LENGTH + COVER;
+        let stays = |tail: &Line| {
+            let end = *tail.pts.last().unwrap();
+            let mut path = downstream(input, channel(input, tail.pts[0])).take(2 * (MIN_LENGTH + COVER) as usize);
+            path.any(|c| dist(cell(input, c), end) < COVER)
+        };
+        if let Some(tail) = runs.pop_if(|tail| brook && short(tail) && stays(tail)) {
             ahead.extend(&tail.pts[1..]);
         }
     }

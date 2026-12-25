@@ -94,6 +94,26 @@ fn a_brook_that_returns_near_the_coast_reaches_the_sea() {
     assert!(short.is_empty(), "Rückkehr und Ende bei x, Küste {COAST}: {short:?}");
 }
 
+/// Das Wasser kreuzt das alte Bett kurz vor der Küste nur: Der Bach bleibt bei ihm, statt in die trockene Mündung zu laufen.
+#[test]
+fn a_brook_that_only_crosses_its_old_bed_stays_with_its_water() {
+    let mut lost = Vec::new();
+    for at in [89.0, 91.0, 93.0] {
+        let old = trace(&[[5.0, 40.0], [40.0, 40.0], [40.0, 80.0], [70.0, 80.0], [70.0, 40.0], [104.0, 40.0]]);
+        let new = trace(&[[5.0, 40.0], [40.0, 40.0], [50.0, 30.0], [at, 30.0], [at, 60.0], [104.0, 60.0]]);
+        let land = |p: Point| {
+            let aside = near(&old, p).min(near(&new, p));
+            0.15 * (COAST - 0.5 - p[0]) + if p[0] < COAST { (0.3 * aside).min(1.0) } else { 0.0 }
+        };
+        // Sein Abfluss wächst stromab wie in der Sim, sonst wäre an der Kreuzung offen, wohin er fließt.
+        let water: Vec<_> = new.windows(2).zip(0..).map(|(w, i)| (w.to_vec(), 400.0 + 0.5 * i as f32)).collect();
+        let runs = flowing(&island(land, &water, &[(old.clone(), 400.0)]));
+        let behind = new.iter().filter(|p| p[1] > 41.0 && p[0] < COAST);
+        lost.push((at, behind.filter(|&&p| runs.iter().all(|r| near(r, p) > 3.0)).count()));
+    }
+    assert!(lost.iter().all(|l| l.1 == 0), "Kreuzung bei x und Wasserzellen ohne Bach dahinter: {lost:?}");
+}
+
 /// Ein Bach mündet in die Spitze einer Falte, die nicht gezeichnet wird. Die flache lässt die Sim so stehen
 /// (`applyBeltCutoffs`), die tiefe zeigt den Fehler deutlicher.
 #[test]
