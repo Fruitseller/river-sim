@@ -123,7 +123,7 @@ fn glide_at(xz: vec2<f32>) -> Glide {
         g.front = drift.z * far;
         let ahead = unspoilt(drift, frame.settle.x);
         let behind = left_behind(drift, frame.settle.x);
-        g.shift = drift.xy * (1.0 - ahead * smoothstep(0.1, 0.5, far)) * (1.0 - behind);
+        g.shift = shift_of(drift, frame.settle.x);
         // An der Abbruchkante, im Saum der neuen Uferkante und wo sich das Land hinter dem Lauf beruhigt.
         let soon = ahead > 0.0 && (ahead < 1.0 || (drift.z > 0.85 && drift.z < 1.7));
         let calms = behind > 0.0 && (behind < 1.0 || (drift.w > 0.0 && drift.w < 0.2));
@@ -218,6 +218,12 @@ fn unspoilt(drift: vec4<f32>, s: f32) -> f32 {
 fn left_behind(drift: vec4<f32>, s: f32) -> f32 {
     let far = length(drift.xy);
     return smoothstep(0.0, 0.25 / max(far, 0.1), s - drift.w) * smoothstep(0.1, 0.5, far);
+}
+
+// Versatz (Welt, xz) aus einem Texel von `drift_field`, wie er zur Uhr `t` aller gilt.
+fn shift_of(drift: vec4<f32>, t: f32) -> vec2<f32> {
+    let still = unspoilt(drift, t) * smoothstep(0.1, 0.5, length(drift.xy));
+    return drift.xy * (1.0 - still) * (1.0 - left_behind(drift, t));
 }
 
 // Was beim Fortschritt `s` und Versatz `shift` an xz zu sehen ist, lag im vorigen Stand bei xy und

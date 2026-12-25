@@ -4847,3 +4847,53 @@ fn every_presented_drawable_reports_back() {
     let told = csv.lines().skip(1).filter(|l| !l.ends_with(',')).count();
     assert!(told >= 30, "nur {told} von 40 gemeldet");
 }
+
+#[allow(dead_code)]
+#[path = "../../scene/examples/anschluss-folge.rs"]
+mod anschluss_folge;
+
+/// Das Beispiel `anschluss-folge` zählt Risse im Fluss mit einer Abschrift dieser Formeln. Geprüft sind ihre Bausteine:
+/// Uhr und Versatz eines Texels, `span_of`, `front_settle`, `water_between` und `tied`. Wie `front_between` sie
+/// zusammensetzt, steht hier ein zweites Mal und ist nicht bewacht.
+#[test]
+fn the_count_of_torn_rivers_follows_the_shader() {
+    let Some(mut t) = rig("abschrift", &["height_res=512", "channel_res=512"]) else { return };
+    let camera = t.camera;
+    t.frame(&camera);
+    let uniforms = *t.r.frame_uniforms();
+    let sea = uniforms.grid[3];
+    let time = |k: usize| (k % 21) as f32 / 20.0;
+    let same = |a: [f32; 4], b: [f32; 4], what: String| {
+        assert!((0..4).all(|c| (a[c] - b[c]).abs() < 2e-3), "{what}: Shader {a:?}, Beispiel {b:?}");
+    };
+    // Beginn, Dauer, Versatz, Ankunft; der Abzug folgt ihr.
+    let clocks: Vec<[f32; 4]> = (0..21 * 3 * 5 * 6)
+        .map(|k| [k / 21 % 3, k / 63 % 5, k / 315])
+        .map(|[bed, far, when]| {
+            let [start, takes] = [[0.0, 1.0], [0.45, 0.35], [0.15, 0.85]][bed];
+            [start, takes, [0.0, 0.08, 0.3, 0.9, 2.5][far], 0.3 * when as f32]
+        })
+        .collect();
+    let body = "let d = vec4<f32>(p.z, 0.0, p.w, 0.7 * p.w - 0.2); let t = f32(id.x % 21u) / 20.0; data[id.x] = vec4<f32>(settle_of(p.xy, d, vec2<f32>(t)).x, bed_share(p.xy), shift_of(d, t));";
+    let probe = Probe { fields: LIVE_FIELDS, import: "common/live.wgsl", body };
+    for (k, (p, got)) in clocks.iter().zip(run_points_in(&t, probe, &clocks, uniforms)).enumerate() {
+        let (clock, bed, shift) = anschluss_folge::glide([p[0], p[1]], [p[2], 0.0, p[3], 0.7 * p[3] - 0.2], time(k));
+        same(got, [clock, bed, shift[0], 0.0], format!("{p:?} zur Zeit {}", time(k)));
+    }
+    // Spiegel im vorigen und im neuen Stand (-60: keiner), dann beide Böden. Wie tief er ohne Wasser in beiden Ständen
+    // liegt, ist egal. Die beiden oberen liegen so nah beieinander, dass das Wasser dem Boden nur zum Teil vorauseilt.
+    let levels = [-60.0, sea, sea + 0.57, sea + 0.6];
+    // Krumm, damit der Boden zu keiner Uhr genau auf Normalnull liegt: Dort entscheidet das letzte Bit.
+    let grounds = [sea - 0.23, sea + 0.047, sea + 0.51];
+    let waters: Vec<[f32; 4]> = (0..21 * 9 * 4 * 4 * 3 * 3)
+        .map(|k| k / 189)
+        .map(|k| [levels[k % 4], levels[k / 4 % 4], grounds[k / 16 % 3], grounds[k / 48]])
+        .collect();
+    let body = "let t = f32(id.x % 21u) / 20.0; let g = Glide(vec2<f32>(t), 0.0, f32(id.x / 21u % 3u) / 2.0, vec2<f32>(0.0), 0.0, false, 0.0, 0.0); let sea = frame.grid.w; let ground = mix(p.z, p.w, t); let coastal = may_flood(p.w, p.y) && may_flood(p.z, p.x); let span = span_of(p.x, p.y); var level = mix(span.x, span.y, front_settle(g, span.y - span.x)); if (coastal && ground < sea) { level = max(level, sea); } if (max(p.x, p.y) > NO_WATER && abs(level - sea) >= 1e-3) { let water = water_between(g, p.xy, p.zw); level = tied(water.x, ground, water.y, 1.5 * f32(id.x / 63u % 3u), coastal); } data[id.x] = vec4<f32>(max(level, NO_WATER), 0.0, 0.0, 0.0);";
+    let probe = Probe { fields: LIVE_FIELDS, import: "common/live.wgsl", body };
+    for (k, (p, got)) in waters.iter().zip(run_points_in(&t, probe, &waters, uniforms)).enumerate() {
+        let (bed, shore) = ((k / 21 % 3) as f32 / 2.0, 1.5 * (k / 63 % 3) as f32);
+        let level = anschluss_folge::level(time(k), bed, [p[0], p[1]], [p[2], p[3]], shore, sea);
+        same(got, [level.max(-50.0), 0.0, 0.0, 0.0], format!("{p:?} zur Uhr {}, Bett {bed}, Ufer {shore}", time(k)));
+    }
+}

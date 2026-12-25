@@ -195,9 +195,11 @@ impl Texel {
             .max(self.rill * beyond.max(moved * meets).max(dry));
         let old = shuts * (1.0 - new);
         let share = if new + old > 0.0 { new / (new + old) } else { 1.0 };
-        // Wo ein Lauf bleibt, gilt in seinem Wasser die Uhr aller. Nur eine neue Rinne, die in ihn mündet, geht vor. Liegt
-        // er im alten Bett, läuft seine Uhr weit in dessen Verlanden aus. In einen verlassenen Arm, der neben ihm
-        // abzweigt, reicht sie nicht: Der verlandete sonst an seinem Anfang zuerst.
+        // Wo ein Lauf bleibt, gilt in seinem Wasser die Uhr aller. Zweierlei geht vor: eine neue Rinne, die in ihn mündet,
+        // und ein verlassener Arm, der neben ihm abzweigt, sonst verlandete der an seinem Anfang zuerst. Ein breiter Arm
+        // hält dabei an der Abzweigung auch das Wasser des Flusses an, bis er selbst zugeht. Das ist in Kauf genommen:
+        // Behielte der Fluss dort seine Uhr, risse der Anschluss in mehr Übergängen auf (`anschluss-folge`). Liegt der
+        // Lauf im alten Bett, läuft seine Uhr weit in dessen Verlanden aus.
         let stays = self.stays * (1.0 - self.rill);
         let w = new * (1.0 - stays) + old * (1.0 - self.around * (1.0 - self.left) * (1.0 - self.rill));
         let late = if self.shuts[1] > 0.0 { self.shuts[0] / self.shuts[1] } else { CLOSES };
@@ -306,8 +308,8 @@ pub(super) fn field(
     .unzip();
     let busy = busy.concat();
     let tile = |c: [f32; 2]| c.map(|v| (v.max(0.0) as usize / TILE).min(tiles - 1));
-    // Ein Lauf, der an seinem Ort bleibt, ist an beiden Enden nass: Zwischen ihnen hält ihn die gemeinsame Uhr nass,
-    // die eines Betts daneben senkte seinen Spiegel vor seinem Boden.
+    // Ein Lauf, der an seinem Ort bleibt, geht nach der gemeinsamen Uhr. Nach der eines Betts daneben stünde sein Spiegel
+    // hier noch, während er ein Stück weiter schon sinkt, und eilte steigend voraus.
     let mut staying = Vec::new();
     for (s, m) in now.iter().zip(moves).flat_map(|(run, moves)| run.iter().zip(moves)) {
         let w = m.1 * drift::stands(m.0);
@@ -859,27 +861,32 @@ mod tests {
     }
 
     /// Zweigt von einem Fluss, der bleibt, ein verlassener Arm ab, hält der auch an seinem Anfang, bis sein Ersatz
-    /// offen ist.
+    /// offen ist, auch ein doppelt so breiter. Der Fluss geht nach der Uhr aller, neben dem breiten Arm erst ein Stück
+    /// weiter.
     #[test]
     fn an_abandoned_arm_beside_a_river_that_stays_holds_from_its_start() {
         let input = input();
         let river = run(0.0);
-        let arm: Vec<_> = (river.iter().take(100).enumerate())
-            .map(|(i, s)| Station { pos: [75.0 * 0.16, (40.0 + 0.5 * i as f32) * 0.16], tan: [0.0, 1.0], ..*s })
-            .collect();
-        let bed = river.iter().map(|s| Station { pos: [s.pos[0], s.pos[1] - 3.2], ..*s }).collect();
-        let (old, now) = ([&river[..], &arm[..]], [river.clone(), bed]);
-        let before = Before::new(&input, old.into_iter());
-        let moves = drift::moves(&before, &now);
-        let field = super::field(&input, &[], &Wet::new(&input, old.into_iter()), &before, &now, &moves);
-        for z in [43.0, 44.0, 46.0, 50.0] {
-            assert!(progress(&field, 75.0, z, 0.5) < 0.1, "z = {z}: {}", progress(&field, 75.0, z, 0.5));
+        let bed: Vec<_> = river.iter().map(|s| Station { pos: [s.pos[0], s.pos[1] - 3.2], ..*s }).collect();
+        for (wide, beside) in [(1.0, 0.0), (2.0, 10.0)] {
+            let half = river[0].half.map(|v| wide * v);
+            let arm: Vec<_> = (river.iter().take(100).enumerate())
+                .map(|(i, s)| ([75.0 * 0.16, (40.0 + 0.5 * i as f32) * 0.16], s))
+                .map(|(pos, s)| Station { pos, tan: [0.0, 1.0], half, ..*s })
+                .collect();
+            let (old, now) = ([&river[..], &arm[..]], [river.clone(), bed.clone()]);
+            let before = Before::new(&input, old.into_iter());
+            let moves = drift::moves(&before, &now);
+            let field = super::field(&input, &[], &Wet::new(&input, old.into_iter()), &before, &now, &moves);
+            for z in [43.0, 44.0, 46.0, 50.0] {
+                let held = progress(&field, 75.0, z, 0.5);
+                assert!(held < 0.1, "Arm {wide}, z = {z}: {held}");
+            }
+            for x in [75.0 - beside, 75.0 + beside] {
+                let river = progress(&field, x, 40.0, 0.5);
+                assert!((river - 0.5).abs() < 0.05, "Arm {wide}, im Fluss bei {x}: {river}");
+            }
         }
-        assert!(
-            (progress(&field, 75.0, 40.0, 0.5) - 0.5).abs() < 0.05,
-            "im Fluss: {}",
-            progress(&field, 75.0, 40.0, 0.5)
-        );
     }
 
     /// Ein neuer Arm auf dem Weg eines wandernden Flusses öffnet sich nach seiner eigenen Uhr: Der Fluss zieht nur
