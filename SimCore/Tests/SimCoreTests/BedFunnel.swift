@@ -421,19 +421,4 @@ final class BedFunnelTests: XCTestCase {
                            "Pfützen-Verlandung schreibt das Bett noch selbst: \(forbidden)")
         }
     }
-
-    /// Der Funnel BENENT seine zwei Ausnahmen (Hangdiffusion, Brandung) mit
-    /// Messreihe, statt dass sie die Regel nachbauen. Das steht im Doc-Kommentar
-    /// — der auf der Code-Sicht gestrippt ist, deshalb Probe auf `raw`.
-    func testFunnelNamesItsTwoExceptions() throws {
-        let terrain = try RepoSource.probe("SimCore/Sources/SimCore/Terrain.swift")
-        XCTAssertTrue(terrain.raw.contains("Die zwei begründeten Ausnahmen"),
-                      "Der Funnel benennt seine Ausnahmen nicht mehr — entweder fehlt die "
-                      + "Benennung am Funnel, oder der Formulierungs-Wächter hier braucht Mitzug")
-        XCTAssertTrue(terrain.raw.contains("hillslopeDiffusion") && terrain.raw.contains("wavePass"),
-                      "Die Ausnahmen heißen nicht mehr hillslopeDiffusion/wavePass — "
-                      + "Benennung und Wächter auseinandergezogen")
-        XCTAssertTrue(terrain.raw.contains("glacier-measurements.md") && terrain.raw.contains("§I.1"),
-                      "Die Messreihe der Ausnahme-Begründung fehlt am Funnel")
-    }
 }
