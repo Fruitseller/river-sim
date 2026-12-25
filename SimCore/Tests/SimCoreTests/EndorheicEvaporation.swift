@@ -55,8 +55,7 @@ final class EndorheicEvaporation: XCTestCase {
         // 0 gegen 1098 Krustenzellen — mit Schmelze ist das größte gedeckelte
         // Becken wieder ein gespeistes, das nicht trockenfällt. Dass die
         // Playa-Bildung selbst intakt bleibt (inselweit, über mehrere Seeds), hält
-        // `MeltRunoff.testEndorheicMechanicsSurviveMeltRunoff` fest — genau die
-        // Rolle, die `Lithology.testEndorheicMechanicsSurviveLithology` für #12 hat.
+        // `Lithology.testEndorheicMechanicsSurviveLithology` mit eigenem Arm fest.
         c.meltRunoffEnabled = false
         // Gletscher (Issue #35) AUSGEPINNT — vierter Pin, gleiche Doktrin. Seed
         // 1337 ist bei n=256 eine alpine Insel; unter dem Eis liegt der fluviale

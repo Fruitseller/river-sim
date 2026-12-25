@@ -19,8 +19,9 @@ import XCTest
 ///    UND schneefreie Welt), `testWithoutClimateThereIsNoRunoffWeight`,
 ///    `testUnweightedFlowIgnoresTheMelt` (der Cross-Worktree-Beleg gegen
 ///    `origin/main` steht in `docs/melt-runoff-measurements.md` §F)
-/// 5. bestehende Wächter bleiben grün → `testEndorheicMechanicsSurviveMeltRunoff`
-///    (#11 inselweit) und `Lithology.testSlopeBreakSurvivesMeltRunoff` (#12);
+/// 5. bestehende Wächter bleiben grün →
+///    `Lithology.testEndorheicMechanicsSurviveLithology` (#11 inselweit)
+///    und `Lithology.testSlopeBreakSurvivesMeltRunoff` (#12);
 ///    was dabei umgepinnt werden musste und warum: Messreihe §I
 ///
 /// Dazu die Reichweite des Features (`testSnowyIslandScanDiagnostic`: nur alpine
@@ -497,35 +498,6 @@ final class MeltRunoff: XCTestCase {
                              + "Einlagerung hebt den Normierungsfaktor nicht")
         XCTAssertLessThanOrEqual(maxRatio, 1 + t.cfg.meltRunoffCapPerRain + 1e-9,
                                  "der Deckel muss auch mit Einlagerung halten")
-    }
-
-    // MARK: - Rückwirkung auf bestehende Wächter
-
-    /// **Der Becken-Wasserhaushalt (#11) übersteht die Schmelze** — dieselbe
-    /// Rolle, die `Lithology.testEndorheicMechanicsSurviveLithology` für #12 hat,
-    /// und aus demselben Grund: die #11-Wächter pinnen ihre Physik auf EIN
-    /// konkretes Becken (das größte von Seed 1337 bei n=256), und die Schmelze
-    /// verschiebt, welches Becken das ist (`EndorheicEvaporation.cfg`). Hier wird
-    /// deshalb INSELWEIT und über mehrere Seeds gezählt: entstehen weiter
-    /// Salzpfannen?
-    func testEndorheicMechanicsSurviveMeltRunoff() {
-        var c = SimConfig(); c.n = 256; c.world = calibrationWorld; c.endorheicEvapRatio = 6   // dryCfg von #11
-        c.rangeLandform = calibrationRangeLandform  // Großform vor #174
-        var ref = c; ref.meltRunoffEnabled = false                 // Arm der #11-Wächter
-
-        var playaOn = 0, playaOff = 0
-        for seed: UInt32 in [1337, 42, 2024, 7] {
-            let on = playaBalance(c, seed), off = playaBalance(ref, seed)
-            print("[#36] Schmelze × #11 Seed \(seed) — an: Kruste>0.5 \(on.bed) / >0.9 "
-                  + "\(on.crusted) / Becken \(on.basins); aus: \(off.bed) / \(off.crusted) "
-                  + "/ \(off.basins)")
-            if on.bed > 100 && on.crusted > 20 { playaOn += 1 }
-            if off.bed > 100 && off.crusted > 20 { playaOff += 1 }
-        }
-        XCTAssertGreaterThan(playaOn, 0,
-            "mit Schmelzwasser entsteht auf keinem Seed mehr eine Salzpfanne — #11 wäre kaputt")
-        XCTAssertGreaterThanOrEqual(playaOn, playaOff,
-            "Schmelzwasser kostet Salzpfannen-Seeds (an \(playaOn) gegen aus \(playaOff))")
     }
 
     // MARK: - Invarianten: Determinismus, dt, Kosten

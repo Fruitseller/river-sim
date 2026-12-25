@@ -349,7 +349,8 @@ Rückwirkung wie bei #12, s. `docs/lithology-measurements.md` §E):
    Becken von Seed 1337 (n = 256), und die Schmelze verschiebt, welches Becken das
    ist: mit Schmelze trägt es 0 statt 1098 Krustenzellen, weil es wieder ein
    GESPEISTES Becken ist. Dass die Playa-Bildung intakt bleibt, zählt
-   `MeltRunoff.testEndorheicMechanicsSurviveMeltRunoff` inselweit über 4 Seeds:
+   `Lithology.testEndorheicMechanicsSurviveLithology` inselweit über 4 Seeds
+   (Arm „ohne Schmelze"):
    ```
    Seed 1337 — an: Kruste>0.5 2030 / >0.9 445 / Becken 5;  aus: 1253 / 1104 / 7
    Seed 42   — an: 0 / 0 / 1                               aus: 0 / 0 / 1

@@ -315,7 +315,9 @@ final class Lithology: XCTestCase {
     /// sie die Mechanik an EINEM konkreten Becken prüfen und die Lithologie
     /// mitentscheidet, welches Becken das größte ist. Damit dieses Auspinnen keine
     /// echte Regression verdeckt, prüft dieser Wächter die #11-MECHANIK genau
-    /// umgekehrt: **mit** Lithologie, über mehrere Seeds.
+    /// umgekehrt: **mit** Lithologie, über mehrere Seeds. Dasselbe gilt für das
+    /// Schmelzwasser (#36), das die #11-Wächter ebenfalls auspinnen: es läuft hier
+    /// mit und hat seinen eigenen Referenzarm.
     ///
     /// Geprüft wird (a) es entstehen weiterhin Salzpfannen (trockengefallener
     /// Beckenboden mit Kruste) und (b) der Bilanz-Spiegel bleibt ratenbegrenzt:
@@ -330,24 +332,26 @@ final class Lithology: XCTestCase {
         var c = SimConfig(); c.n = 256; c.world = calibrationWorld; c.endorheicEvapRatio = 6   // dryCfg von #11, Lithologie AN
         c.rangeLandform = calibrationRangeLandform  // Großform vor #174
         var ref = c; ref.lithologyEnabled = false                  // derselbe Arm wie der #11-Wächter
+        var noMelt = c; noMelt.meltRunoffEnabled = false           // ebenso, für #36
         let seeds: [UInt32] = [1337, 42, 2024, 7]
 
-        var playaOn = 0, playaOff = 0
+        var playaOn = 0, playaOff = 0, playaNoMelt = 0
         for seed in seeds {
-            let on = playaBalance(c, seed), off = playaBalance(ref, seed)
-            print("[#12] Lithologie × #11 Seed \(seed) — an: Kruste>0.5 \(on.bed) / >0.9 \(on.crusted) "
-                  + "/ Becken \(on.basins); aus: \(off.bed) / \(off.crusted) / \(off.basins)")
+            let on = playaBalance(c, seed), off = playaBalance(ref, seed), dry = playaBalance(noMelt, seed)
             if on.bed > 100 && on.crusted > 20 { playaOn += 1 }
             if off.bed > 100 && off.crusted > 20 { playaOff += 1 }
+            if dry.bed > 100 && dry.crusted > 20 { playaNoMelt += 1 }
         }
         // Ohne Pins (seit #277) trägt auf Mac und Linux nur Seed 1337 eine
         // Pfanne, in beiden Armen mit Abstand zu den Schwellen; die Streuung
         // über weitere Seeds ist ungemessen (`docs/lithology-measurements.md`
         // § F). Kippt der Vergleich, Messgröße umbauen statt neu pinnen.
         XCTAssertGreaterThan(playaOn, 0,
-            "mit Lithologie entsteht auf keinem Seed mehr eine Salzpfanne — #11 wäre kaputt")
+            "mit Lithologie und Schmelze entsteht auf keinem Seed mehr eine Salzpfanne — #11 wäre kaputt")
         XCTAssertGreaterThanOrEqual(playaOn, playaOff,
             "Lithologie kostet Salzpfannen-Seeds (an \(playaOn) gegen aus \(playaOff))")
+        XCTAssertGreaterThanOrEqual(playaOn, playaNoMelt,
+            "Schmelzwasser kostet Salzpfannen-Seeds (an \(playaOn) gegen aus \(playaNoMelt))")
 
         // Ratenbegrenzung MIT Gesteinsfeld (in #11 ist es ausgepinnt, deshalb
         // steht die Messung hier), als STUFENANTWORT wie

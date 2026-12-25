@@ -304,8 +304,8 @@ func beltDetourLine(_ t: Terrain) -> RiverChannel {
                                config: t.cfg)
 }
 
-/// Salzpfannen-Bilanz eines Seeds nach 2000 Jahren: (Krustenzellen > 0.5, > 0.9, Becken).
-func playaBalance(_ config: SimConfig, _ seed: UInt32) -> (bed: Int, crusted: Int, basins: Int) {
+/// Salzpfannen-Bilanz eines Seeds nach 2000 Jahren: (Krustenzellen > 0.5, > 0.9).
+func playaBalance(_ config: SimConfig, _ seed: UInt32) -> (bed: Int, crusted: Int) {
     let t = Terrain(config: config, seed: seed)
     for _ in 0..<10 { t.step(dtYears: 200) }
     var bed = 0, crusted = 0
@@ -313,5 +313,5 @@ func playaBalance(_ config: SimConfig, _ seed: UInt32) -> (bed: Int, crusted: In
         if t.saltCrust[k] > 0.5 { bed += 1 }
         if t.saltCrust[k] > 0.9 { crusted += 1 }
     }
-    return (bed, crusted, t.endorheicStats().basins)
+    return (bed, crusted)
 }
