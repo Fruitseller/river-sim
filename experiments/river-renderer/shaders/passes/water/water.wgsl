@@ -1236,6 +1236,7 @@ fn fs_main(in: FullscreenOut) -> Out {
     var foam = 0.0;
     var lace = 1.0; // Blasenmuster: auch dichter Schaum ist keine glatte Fläche
     var aeration = 0.0;
+    var dammed = 0.0;     // Stau vor der Mündung, nimmt dem Fluss seinen Schaum
     var caps = 0.0;
     var bent = vec2<f32>(0.0);      // weiche Verbiegung, gegen sichtbare Wiederholung und Streifen
     var tone = 1.0;                 // Helligkeit des Flusses nach Kolk, Riffel und Bahn
@@ -1366,7 +1367,9 @@ fn fs_main(in: FullscreenOut) -> Out {
             tails += 1.1 * carried.x * se.on;
             // Vor der Mündung staut das Meer den Lauf: Er wird ruhig, sein Schaum reißt auf. Sonst endete das Weiß
             // an der Küste wie abgeschnitten. Wo es steil hinabgeht, bleibt es weiß.
-            tails *= 1.0 - 0.9 * smoothstep(0.15, 0.04, arrival.level - sea_y) * smoothstep(-0.9, 0.0, coast.x) * (1.0 - smoothstep(0.2, 0.5, fall));
+            dammed = 0.9 * smoothstep(0.15, 0.04, arrival.level - sea_y) * smoothstep(-0.9, 0.0, coast.x)
+                * (1.0 - max(smoothstep(0.2, 0.5, fall), plunge));
+            tails *= 1.0 - dammed;
             // Auf schnellen Strecken zieht der Schaum in Bahnen, dazwischen bleibt
             // grünes Wasser; geschlossen weiß ist erst der Sturz.
             tails *= mix(mix(0.22, 1.15, smoothstep(0.36, 0.64, lane)), 1.0, smoothstep(0.4, 0.9, fall));
@@ -1499,7 +1502,7 @@ fn fs_main(in: FullscreenOut) -> Out {
     // deren Mittel. Sonst bliebe nur ein dunkler Faden.
     if (is_channel) {
         let far = 1.0 - smoothstep(2.5, 6.0, 2.0 * half_width / footprint);
-        foam = max(foam, fed * far * river * (1.0 - 0.75 * veiled) * (0.10 + 0.35 * smoothstep(0.1, 0.5, fe.z)) * smoothstep(0.08, 0.3, speed));
+        foam = max(foam, fed * far * river * (1.0 - 0.75 * veiled) * (0.10 + 0.35 * smoothstep(0.1, 0.5, fe.z)) * smoothstep(0.08, 0.3, speed) * (1.0 - dammed));
     }
 
     let n = normalize(vec3<f32>(-w.slope.x, 1.0, -w.slope.y));
