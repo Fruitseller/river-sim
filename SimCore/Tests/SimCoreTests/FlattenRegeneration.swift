@@ -68,36 +68,6 @@ final class FlattenRegeneration: XCTestCase {
 
     // MARK: - Kennzahlen
 
-    /// Anteil der Landzellen mit `veg > 0.45` (ab da malte der Renderer damals
-    /// Wald und setzte Baum-Instanzen — die „Waldtapete" des Reports; seit #152
-    /// ein Kronendach aus `SimRender.ForestCanopyMask`).
-    private func forestFraction(_ t: Terrain) -> Double {
-        var land = 0, forest = 0
-        for k in 0..<t.cfg.count where t.h[k] > t.cfg.sea {
-            land += 1
-            if t.veg[k] > 0.45 { forest += 1 }
-        }
-        return land == 0 ? 0 : Double(forest) / Double(land)
-    }
-
-    /// Mittlere MAKRO-Steigung über ±2 Zellen (`Terrain.macroSlope`, dieselbe
-    /// Ableitung, die Vegetation und Biom-Farbe lesen) — misst die räumliche
-    /// Differenzierung der Fläche unabhängig von der Rinnen-Textur.
-    private func macroSlope(_ t: Terrain) -> Double {
-        let n = t.cfg.n
-        var sum = 0.0
-        var cnt = 0
-        for j in 2..<(n - 2) {
-            for i in 2..<(n - 2) {
-                let k = j * n + i
-                guard t.h[k] > t.cfg.sea else { continue }
-                sum += Terrain.macroSlope(t.h, k, n)
-                cnt += 1
-            }
-        }
-        return cnt == 0 ? 0 : sum / Double(cnt)
-    }
-
     /// Anteil der Landzellen mit etabliertem Lauf (`streamMap ≥ 0.5`, also
     /// Besuchsrate über der Sättigungsreferenz) — objektives Maß für
     /// „es gibt wieder ein Entwässerungsnetz".
@@ -152,6 +122,9 @@ final class FlattenRegeneration: XCTestCase {
         return out
     }
 
+    /// Anteil der Landzellen mit `veg > 0.45` (ab da malte der Renderer damals
+    /// Wald und setzte Baum-Instanzen — die „Waldtapete" des Reports; seit #152
+    /// ein Kronendach aus `SimRender.ForestCanopyMask`).
     private func interiorForest(_ t: Terrain, margin: Int = 16) -> Double {
         let n = t.cfg.n
         var land = 0, forest = 0
@@ -166,6 +139,10 @@ final class FlattenRegeneration: XCTestCase {
         return land == 0 ? 0 : Double(forest) / Double(land)
     }
 
+    /// Mittlere MAKRO-Steigung über ±2 Zellen (`Terrain.macroSlope`, dieselbe
+    /// Ableitung, die Vegetation und Biom-Farbe lesen) — misst die räumliche
+    /// Differenzierung der Fläche unabhängig von der Rinnen-Textur. `margin`
+    /// ist mindestens 2.
     private func interiorMacroSlope(_ t: Terrain, margin: Int = 16) -> Double {
         let n = t.cfg.n
         var sum = 0.0, cnt = 0.0
@@ -245,7 +222,7 @@ final class FlattenRegeneration: XCTestCase {
     private func row(_ t: Terrain) -> String {
         String(format: "%7.0f | %8.4f | %8.5f | %8.5f | %8.5f | %6.1f%% | %6.2f%% | %6.2f%% | %6.4f | %6.4f",
                t.years, t.landRelief(), t.landReliefHigh(), t.landReliefLow(),
-               macroSlope(t), forestFraction(t) * 100, channelFraction(t) * 100,
+               interiorMacroSlope(t, margin: 2), interiorForest(t, margin: 0) * 100, channelFraction(t) * 100,
                drainageFraction(t) * 100, meanStream(t), vegSpread(t))
     }
 
@@ -336,8 +313,8 @@ final class FlattenRegeneration: XCTestCase {
     /// Vegetations-Klassen bleiben ein Mosaik statt einer Fläche.
     func testSuccessionInsteadOfInstantForest() {
         let t = flattenedTerrain()
-        XCTAssertLessThan(forestFraction(t), 0.05,
-            "Eingeebnete Fläche übernimmt den alten Waldbestand (\(forestFraction(t)))")
+        XCTAssertLessThan(interiorForest(t, margin: 0), 0.05,
+            "Eingeebnete Fläche übernimmt den alten Waldbestand (\(interiorForest(t, margin: 0)))")
         while t.years < 500 { t.step(dtYears: 250) }
         let earlyForest = interiorForest(t)
         XCTAssertLessThan(earlyForest, 0.5,
