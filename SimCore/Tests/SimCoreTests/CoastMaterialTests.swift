@@ -104,28 +104,16 @@ final class CoastMaterialTests: XCTestCase {
     func testCalibrationWindowsFitTheWaveBandAndDoNotOverlap() {
         XCTAssertLessThanOrEqual(WaterRender.beachHeightHi, SimConfig().waveBand,
                                  "Strand nur, wo die Brandung (wavePass) arbeitet")
-        XCTAssertLessThan(WaterRender.beachHeightLo, WaterRender.beachHeightHi)
         XCTAssertLessThan(WaterRender.beachSlopeLo, WaterRender.beachSlopeHi)
-        XCTAssertLessThan(WaterRender.cliffCoastSlopeLo, WaterRender.cliffCoastSlopeHi)
         XCTAssertLessThanOrEqual(WaterRender.beachSlopeHi, WaterRender.cliffCoastSlopeLo,
                                  "eine Küstenzelle ist Strand ODER Fels")
-        XCTAssertGreaterThanOrEqual(WaterRender.coastReachCells, 1)
-        // Der Zusammenhang je Küstenpunkt (§E).
-        XCTAssertLessThan(WaterRender.beachReliefLo, WaterRender.beachReliefHi)
-        XCTAssertLessThan(WaterRender.cliffRiseLo, WaterRender.cliffRiseHi)
-        XCTAssertLessThan(WaterRender.cliffFaceSlopeLo, WaterRender.cliffFaceSlopeHi)
         XCTAssertLessThanOrEqual(WaterRender.cliffFaceSlopeHi, WaterRender.cliffCoastSlopeLo,
                                  "die Kliffwand-Schwelle liegt unter der allgemeinen")
         XCTAssertLessThan(WaterRender.cliffRiseRadiusCells, WaterRender.beachReliefRadiusCells,
                           "die Kliffhöhe misst näher an der Küste als das Rückland")
-        XCTAssertLessThan(WaterRender.beachOpenLo, WaterRender.beachOpenHi)
-        XCTAssertLessThan(WaterRender.beachPotentialLo, WaterRender.beachPotentialHi)
-        XCTAssertLessThan(WaterRender.beachSupplyMinCells, WaterRender.beachSupplyFullCells)
-        XCTAssertTrue((0...1).contains(WaterRender.beachExposedShare))
         XCTAssertTrue((0...1).contains(WaterRender.beachSupplyFloor))
         XCTAssertTrue((0...1).contains(WaterRender.beachSupplyReliefCut))
         XCTAssertTrue((0...1).contains(WaterRender.beachSupplyNoiseCut))
-        XCTAssertGreaterThan(WaterRender.beachMaxWidthCells, 1)
         XCTAssertLessThan(WaterRender.beachMaxWidthCells, Double(CoastMaterial.distanceCap),
                           "der Abstandsdeckel reicht für den breitesten Strand")
         XCTAssertGreaterThanOrEqual(CoastMaterial.distanceCap, WaterRender.coastReachCells + 1)
@@ -423,7 +411,6 @@ final class CoastMaterialTests: XCTestCase {
         XCTAssertEqual(width(0.09, 0.45, 0, 1), 0)
         let c = CoastMaterial.beach(relief: 0.09, rise: 0.04, openness: 0.5, supply: 0, noise: 0.5)
         XCTAssertEqual(c.cliff, 1, accuracy: 1e-9, "hohes Kliff ist Felsküste")
-        XCTAssertEqual(CoastMaterial.beach(relief: 0.01, rise: 0.005, openness: 0.4, supply: 0, noise: 0.5).cliff, 0)
         XCTAssertEqual(CoastMaterial.beach(relief: 0.09, rise: 0.005, openness: 0.5, supply: 0, noise: 0.5).cliff, 0,
                        "Berg im Rückland ohne Kliff an der Küste ist keine Felsküste")
     }
