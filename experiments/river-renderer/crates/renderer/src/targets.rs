@@ -1,6 +1,6 @@
 //! Render-Ziele eines Bilds und die Flächen-Klassen des G-Buffers. Formate
 //! und Packung stehen NUR hier und in `shaders/common/gbuffer_write.wgsl` bzw.
-//! `gbuffer_read.wgsl`; alle Module benutzen diese beiden Helfer.
+//! `gbuffer_read.wgsl`. Wer nur die Klasse braucht, liest `gb_id >> 28u` selbst.
 
 use crate::memory::Tracked;
 use std::fmt::Write;

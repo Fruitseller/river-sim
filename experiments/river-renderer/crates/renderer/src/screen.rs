@@ -25,7 +25,7 @@ impl Screen {
         let caps = surface.get_capabilities(&gpu.adapter);
         config.format =
             caps.formats.iter().copied().find(|f| f.has_srgb_suffix()).unwrap_or(config.format.add_srgb_suffix());
-        // Kein stilles Ausweichen: die Messung muss nennen können, was wirklich gilt.
+        // Ohne `Immediate` gilt Fifo, auch wenn VSync aus sein soll; `describe` nennt, was wirklich gilt.
         config.present_mode = match vsync || !caps.present_modes.contains(&wgpu::PresentMode::Immediate) {
             true => wgpu::PresentMode::Fifo,
             false => wgpu::PresentMode::Immediate,

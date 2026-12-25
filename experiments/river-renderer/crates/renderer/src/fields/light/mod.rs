@@ -9,7 +9,7 @@
 //! | `irr_sky_*` | 2048² | 3 × Rgba16Float | SH L1 des sichtbaren Himmels je Farbkanal |
 //! | `irr_gi_*` | 1024² | 3 × Rgba16Float | SH L1 der Abstrahlung sichtbarer Hänge |
 //! | `rad` | 2048², Mips | Rgba16Float | Abstrahlung (Leuchtdichte), A = Wasser |
-//! | `crown` | 4096², Mips | Rgba16Float | Kronenbasis, -dach, Dichte, Deckung (Erzeuger: `passes/vegetation`, je Bild) |
+//! | `crown` | 4096², Mips | Rgba16Float | Kronenbasis, -dach, Dichte, Deckung (Erzeuger: `passes/vegetation`, bei neuem Stand) |
 //! | `cloud_shape` | 768² × 40 | R32Float 3D | Kachel Kumuli als Abstandsfeld (384² × 7 Einheiten) |
 //! | `cloud_od` | 640² × 40 | R32Float 3D | optische Tiefe der Kumuli zur Sonne, geschert |
 //! | `tower_shape` | 384² × 64 | R32Float 3D | Kachel Wolkentürme als Abstandsfeld (1152² × 72 Einheiten) |
@@ -1222,10 +1222,10 @@ impl LightField {
                 }
             }
         }
+        self.fades.iter().for_each(|f| f.record(encoder, ctx));
         // Die Lichtung über der Insel steht, die Wolken ziehen: nachrechnen, bevor es
         // auffällt, ein Streifen je Bild. In kleinen Schritten: der fertige Stand wechselt am
         // Stück, nach einer ganzen Einheit Zug war das im ruhigen Bild als Tick zu sehen.
-        self.fades.iter().for_each(|f| f.record(encoder, ctx));
         if ctx.switches.on("clouds") && !fresh.contains(&CLOUD_OD_PASS) {
             let moved = (drift - self.od_drift.get()).abs() > 0.15 || self.fades[0].active();
             if self.od_work.get().is_none() && moved {

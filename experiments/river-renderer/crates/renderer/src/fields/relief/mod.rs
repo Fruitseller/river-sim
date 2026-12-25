@@ -1,7 +1,7 @@
 //! Relief: Felsform, Normale, Verdeckung und Material des Geländes, gebacken in
 //! Weltfelder statt je Bildpunkt gerechnet (`shaders/fields/relief/bake.wgsl`).
 //!
-//! - Stufe 0 deckt die ganze Welt (`relief_res`², 5,5 cm·100 je Texel) mit Mips,
+//! - Stufe 0 deckt die ganze Welt (`relief_res`², rund 5,5 m je Texel) mit Mips,
 //!   gerechnet bei neuem Stand.
 //! - Darüber `LEVELS` Fenster um die Kamera, jede Stufe doppelt so fein
 //!   (`clip.rs`). Bewegt sich die Kamera, werden nur die neuen Streifen gebacken,
@@ -195,7 +195,7 @@ pub struct Relief {
 }
 
 /// Platz für Blöcke (32 Byte je Stück) und Raster der Kandidaten je Größenklasse
-/// (Gegenstück `CELLS` und `PILE_CELL` in boulders.wgsl).
+/// (Gegenstück `CELLS` in boulders.wgsl).
 const MAX_BOULDERS: u64 = 1 << 20;
 const BOULDER_CELLS: [(&str, f32); 5] = [
     ("cs_place_huge", 0.70),
@@ -358,7 +358,6 @@ fn texture(device: &wgpu::Device, label: &str, size: u32, layers: u32, mips: u32
     })
 }
 
-/// Eine Schicht bzw. Mip-Stufe als 2D-Ansicht.
 fn slice(t: &wgpu::Texture, layer: u32, mip: u32) -> wgpu::TextureView {
     t.create_view(&wgpu::TextureViewDescriptor {
         dimension: Some(wgpu::TextureViewDimension::D2),

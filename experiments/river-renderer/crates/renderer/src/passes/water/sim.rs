@@ -125,7 +125,7 @@ struct State {
 }
 
 impl Sim {
-    /// None, wenn die Szene keine Kacheln hat.
+    /// None, wenn die Szene keine Kacheln hat oder mehr, als das Gerät in einem Durchgang rechnet.
     pub fn new(init: &PassInit) -> anyhow::Result<Option<Sim>> {
         let device = init.device;
         let list: Vec<SimTile> = init.fields.list("sim_tiles");

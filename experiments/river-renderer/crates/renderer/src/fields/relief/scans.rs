@@ -33,7 +33,7 @@ pub struct Scans {
 
 impl Scans {
     pub fn new(init: &PassInit) -> anyhow::Result<Scans> {
-        // Einmal je Prozess: `new` läuft bei jedem R und jeder Größenänderung.
+        // Einmal je Prozess: `new` läuft bei jedem R und jedem Weltstand.
         static PIXELS: OnceLock<Pixels> = OnceLock::new();
         let px: &'static Pixels = match PIXELS.get() {
             Some(p) => p,

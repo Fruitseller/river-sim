@@ -1,6 +1,7 @@
-//! GPU-Zeit je Pass über Timestamp-Queries (`Features::TIMESTAMP_QUERY`).
-//! Für `rr bench` und `rr shot --timings`; ohne die Fähigkeit gibt es keinen
-//! Timer, und die Messung weist nur die Bildzeit aus.
+//! GPU-Zeit je Pass über Timestamp-Queries (`Features::TIMESTAMP_QUERY`). Das Spiel regelt
+//! damit Auflösung und Bildtakt (`pace.rs`), `rr bench` und `--timings` weisen sie aus. Ohne
+//! die Fähigkeit gibt es keinen Timer: Dann bleibt die Auflösung fest, und Messungen nennen
+//! nur die Bildzeit.
 //!
 //! Ein Ring aus Messplätzen, damit das Auslesen nie auf die GPU wartet: Bilder
 //! überlappen wie im Betrieb. Ein Platz wird erst aufgelöst, wenn SEIN Bild

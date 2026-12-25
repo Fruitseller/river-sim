@@ -1,6 +1,6 @@
 //! Unter einem Strich steht Fels nach derselben Regel an wie im nächsten Stand der Sim: Die Zahlen im
-//! Shader sind die aus `MaterialRender`. Auf einem Delta steht keiner. Die Tests liegen in `scene`,
-//! weil CI (`rust-sim`) den Renderer nicht testet; ihr Pfadfilter umfasst alle Dateien.
+//! Shader sind die aus `MaterialRender`. Auf einem Delta steht keiner. Die Tests
+//! lesen nur Quelltext und brauchen keine GPU.
 
 use std::path::Path;
 

@@ -180,7 +180,7 @@ fn note(label: wgpu::Label, what: String, bytes: u64, alive: live::Handle, from:
     let file = from.file();
     let owner = file.rsplit_once("src/").map_or(file, |f| f.1).trim_end_matches(".rs").trim_end_matches("/mod");
     let mut entries = ENTRIES.lock().unwrap();
-    // Je Bild entstehen Puffer (Pinselkuppel): das Register darf nicht wachsen.
+    // Jeder Weltstand legt Texturen und Puffer neu an: Das Register darf nicht wachsen.
     if entries.len().is_multiple_of(1024) {
         entries.retain(|e| e.alive.is_alive());
     }

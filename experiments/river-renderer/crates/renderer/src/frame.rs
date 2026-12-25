@@ -5,14 +5,13 @@
 //! Feste Gruppen (WGSL-Gegenstück in `shaders/common/`):
 //! - 0 `frame.wgsl`: Uniforms, Schalter, Sampler (immer).
 //! - 1 `surface.wgsl`: abgeleitete Geländehöhe (immer außer in ihrem Erzeuger),
-//!   dazu `channel.wgsl`: Wasserspiegel, Gerinne, Strömung und `aue.wgsl`:
-//!   Geschichte der Aue (überall).
+//!   dazu `channel.wgsl` (Wasserspiegel, Gerinne, Strömung), `aue.wgsl` (Geschichte
+//!   der Aue), `wind.wgsl`, `lift.wgsl` und `live.wgsl` (Übergang der Stände).
 //! - 2 `gbuffer_read.wgsl`: Bild lesen (alle Stufen nach `geometry`).
 //! - 3 eigene Bindungen des Moduls (`FieldStore::group` oder selbst gebaut).
 //! - 4 `light_fields.wgsl`: Licht-Felder (alle Stufen nach `geometry`).
 //!
-//! Änderungen hier klein und additiv halten: neue Uniform-Felder hinten an
-//! `FrameUniforms` UND `struct Frame` anhängen.
+//! `FrameUniforms` spiegelt `struct Frame` Feld für Feld; ein neues Feld kommt in beide, hinten an.
 
 use crate::memory::Tracked;
 use crate::programs::Reused;
@@ -144,11 +143,11 @@ impl FrameUniforms {
     }
 }
 
-/// Die gemeinsamen Bind-Group-Layouts (Gruppen 0–2).
+/// Die gemeinsamen Bind-Group-Layouts (Gruppen 0–2 und 4).
 pub struct Layouts {
     pub frame: wgpu::BindGroupLayout,
     pub surface: wgpu::BindGroupLayout,
-    /// Gruppe 1 im Erzeuger der Höhe: nur Wasser (`channel.wgsl`) und Aue (`aue.wgsl`).
+    /// Gruppe 1 im Erzeuger der Höhe: nur Wasser (`channel.wgsl`), Aue (`aue.wgsl`) und `delta`.
     pub channel: wgpu::BindGroupLayout,
     /// Bild lesen, s. `Targets::read_*`.
     pub image: wgpu::BindGroupLayout,
@@ -227,7 +226,7 @@ impl Layouts {
                     },
                 ],
             ),
-            // 10 ist dem Strandfeld versprochen (common/strand.wgsl).
+            // 10 ist frei, 18 gehört zu `channel`.
             surface: bgl(
                 "surface",
                 &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15, 16, 17, 19]
@@ -250,8 +249,8 @@ impl Layouts {
         }
     }
 
-    /// Erzeuger der Geländehöhe selbst: Gruppen 0 und 3, in Gruppe 1 nur
-    /// Wasser und Aue (die ganze Gruppe läse, was er schreibt).
+    /// Erzeuger der Geländehöhe selbst: Gruppen 0 und 3, in Gruppe 1 nur Wasser,
+    /// Aue und `delta` (die ganze Gruppe läse, was er schreibt).
     pub fn height_producer(&self, device: &wgpu::Device, own: &wgpu::BindGroupLayout) -> wgpu::PipelineLayout {
         pipeline_layout(device, &[Some(&self.frame), Some(&self.channel), None, Some(own)])
     }
@@ -338,8 +337,8 @@ pub fn depth_state(write: bool, compare: wgpu::CompareFunction, bias: wgpu::Dept
     }
 }
 
-/// Was ein Modul beim Anlegen sieht. Angelegt wird neu bei Start, `R`
-/// (Shader neu laden) und Größenänderung.
+/// Was ein Modul beim Anlegen sieht. Angelegt wird neu bei Start, `R` (Shader neu laden) und
+/// jedem Weltstand; bei neuer Bildgröße läuft nur `Passes::resize`.
 pub struct PassInit<'a> {
     pub device: &'a wgpu::Device,
     pub queue: &'a wgpu::Queue,
@@ -400,7 +399,8 @@ impl<'a> FrameCtx<'a> {
         self.timer.and_then(|t| t.pass(name))
     }
 
-    /// Rechen-Pass mit Zeitstempel; Gruppen 0 und (außer für den Erzeuger der Höhe) 1 gebunden.
+    /// Rechen-Pass mit Zeitstempel. Gebunden sind Gruppe 0, Gruppe 1 (außer für den Erzeuger
+    /// der Höhe) und Gruppe 4 (außer in `fields/`).
     pub fn compute<'e>(&self, encoder: &'e mut wgpu::CommandEncoder, name: &'static str) -> wgpu::ComputePass<'e> {
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some(name),
@@ -449,7 +449,7 @@ impl<'a> FrameCtx<'a> {
     }
 
     /// Der gemeinsame Forward-Pass: schreibt HDR und Tiefe, liest die Kopien
-    /// `scene_color`/`scene_depth` (Gruppe 2). Gruppen 0–2 gebunden.
+    /// `scene_color`/`scene_depth` (Gruppe 2). Gruppen 0–2 und 4 gebunden.
     pub fn forward<'e>(&self, encoder: &'e mut wgpu::CommandEncoder) -> wgpu::RenderPass<'e> {
         let t = self.targets;
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -480,7 +480,6 @@ fn depth_attachment(view: &wgpu::TextureView, load: wgpu::LoadOp<f32>) -> wgpu::
     }
 }
 
-/// Vertex-Puffer aus Rohdaten.
 pub fn vertex_buffer(device: &wgpu::Device, label: &str, data: &[u8]) -> wgpu::Buffer {
     device.buffer_with(&wgpu::util::BufferInitDescriptor {
         label: Some(label),
@@ -582,7 +581,7 @@ pub fn fullscreen_pipeline_at(
     })
 }
 
-/// Farbanhang, der erst gelöscht (`clear`) oder geladen wird.
+/// Farbanhang: `clear` löscht auf Schwarz mit Alpha 1, sonst wird geladen.
 pub fn color_attachment(view: &wgpu::TextureView, clear: bool) -> Option<wgpu::RenderPassColorAttachment<'_>> {
     let load = if clear { wgpu::LoadOp::Clear(wgpu::Color::BLACK) } else { wgpu::LoadOp::Load };
     Some(wgpu::RenderPassColorAttachment {
@@ -593,7 +592,6 @@ pub fn color_attachment(view: &wgpu::TextureView, clear: bool) -> Option<wgpu::R
     })
 }
 
-/// Compute-Pipeline mit Einstieg `entry`.
 pub fn compute_pipeline(
     device: &wgpu::Device,
     module: &wgpu::ShaderModule,

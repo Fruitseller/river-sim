@@ -159,7 +159,7 @@ fn joined(old: Option<[f32; 4]>, c: &front::Change, time: f32) -> [f32; 4] {
     }
 }
 
-/// Spiegel zur Zeit `time`, Gegenstück `live_at` in live.wgsl.
+/// Spiegel zur Zeit `time`; dieselbe Kurve wie `front_of` in live.wgsl.
 fn level([from, to, start, _]: [f32; 4], time: f32) -> f32 {
     let t = ((time - start) / RISE).clamp(0.0, 1.0);
     from + (to - from) * t * t * (3.0 - 2.0 * t)

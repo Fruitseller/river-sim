@@ -32,10 +32,11 @@ pub const DEPENDS: &[&str] =
     &["surface_synth", "surface_talus", "surface_route", "surface_crag", "channel_carve", "aue_relief", "delta_relief"];
 
 pub struct HeightField {
-    /// Gruppe 1: `height`, `height_minmax`, Wasser-, Aue- und Windfelder, `lift`, `rest`.
+    /// Gruppe 1: Höhe und Schranken, Wasser, Aue, Wind und die Felder des Übergangs (`lift`,
+    /// `live`, `rest`, `past_water`, `opening`, `stroke`, `drift`, `swap`).
     pub surface: wgpu::BindGroup,
     pub height: Field,
-    /// Gruppe 1 im eigenen Pass: nur Wasser- und Aue-Felder.
+    /// Gruppe 1 im eigenen Pass: nur Wasser, Aue und `delta`.
     channel: wgpu::BindGroup,
     synth: Synth,
     /// Stufe 0 aus der Synthese: deren Ergebnis gibt es nur, bis es hier steht.

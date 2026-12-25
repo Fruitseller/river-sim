@@ -1,17 +1,4 @@
 //! River Renderer: wgpu-Bibliothek (Issue #344). Aufbau s. `docs/ARCHITECTURE.md`.
-//!
-//! - `frame`: gemeinsame Uniforms, Layouts, Pipeline-Helfer.
-//! - `targets`: G-Buffer, HDR, Kopien; Formate und Flächen-Klassen.
-//! - `fields`: Register der Weltfelder und ihre Erzeuger.
-//! - `memory`: Aufstellung aller Texturen und Puffer.
-//! - `passes`: je Pass ein Modul, feste Reihenfolge in `Passes::record`.
-//! - `carry`: GPU-Zustand, der von Weltstand zu Weltstand reist.
-//! - `programs`: Shader, Layouts und Pipelines, je GPU-Gerät einmal.
-//! - `resources`: Ordner der Shader, Scans, Fahrten und des Caches.
-//! - `shader`: WGSL von der Platte mit `#import`, Fehler mit Datei/Zeile.
-//! - `shown`: welches Bild wann am Schirm stand, samt Latenz der Eingabe.
-//! - `trace`: CPU-Zeiten und Ereignisse des letzten Bilds.
-//! - `switches`: Feature-Schalter (`--set name=wert`).
 
 pub mod between;
 pub mod camera;
@@ -355,7 +342,7 @@ impl Renderer {
         self.settle == [1.0; 2]
     }
 
-    /// Uniforms des letzten Bilds, für Tests.
+    /// Uniforms des letzten Bilds.
     pub fn frame_uniforms(&self) -> &FrameUniforms {
         &self.uniforms
     }
@@ -412,7 +399,7 @@ impl Renderer {
     }
 
     /// Tiefe der Vegetation aus einer eigenen Ansicht (Reverse-Z, quadratisch),
-    /// nach mindestens einem Bild. Muster für eine Schattenkarte und ihr Test.
+    /// nach mindestens einem Bild.
     pub fn vegetation_depth(
         &self,
         gpu: &Gpu,
@@ -947,7 +934,7 @@ fn build_passes(
     })
 }
 
-/// Offscreen-Ziel mit Rücklesen, für `shot`, `path` und `bench`.
+/// Offscreen-Ziel mit Rücklesen, für alles ohne Fenster (`rr`, `riversim --still`, Tests).
 pub struct Offscreen {
     texture: wgpu::Texture,
     pub view: wgpu::TextureView,
