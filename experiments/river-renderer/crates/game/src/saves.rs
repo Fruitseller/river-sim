@@ -62,25 +62,34 @@ fn set_aside(file: &Path) -> Result<Option<PathBuf>, String> {
     Ok(Some(stash))
 }
 
-/// So viele Welten bleiben liegen, zu denen kein Weg mehr führt, je rund 108 MB. Die jüngste ist die erste.
+/// So viele Welten bleiben liegen, zu denen kein Weg mehr führt, je rund 108 MB. Die jüngste ist die 1.
 pub const LAID: usize = 3;
 
+/// `k` = 0: Sie kommt gerade erst.
 pub fn laid(file: &Path, k: usize) -> PathBuf {
-    file.with_file_name(format!("weggelegt-{}.rsworld", k + 1))
+    file.with_file_name(format!("weggelegt-{k}.rsworld"))
 }
 
 /// Gleich ersetzt oder löscht das Spiel `old`, und keine andere Datei hat diese Welt: Unter einem zweiten Namen bleibt sie
-/// liegen, dafür weicht die älteste weggelegte. FAT und exFAT kennen keinen zweiten Namen, dort ist sie fort.
+/// liegen. Erst wenn sie den hat, weicht dafür die älteste weggelegte. FAT und exFAT kennen keinen, dort ist sie fort.
 fn lay_by(file: &Path, old: &Path) {
-    // Scheiterte das Schreiben beim letzten Mal, liegt sie schon da.
-    if (0..LAID).any(|k| head(&laid(file, k)) == head(old)) {
-        return;
+    let push = || {
+        let free = (1..LAID).find(|k| !lies(&laid(file, *k))).unwrap_or(LAID);
+        for k in (0..free).rev() {
+            let _ = std::fs::rename(laid(file, k), laid(file, k + 1));
+        }
+    };
+    if lies(&laid(file, 0)) {
+        // Beim letzten Mal kam ein Absturz dazwischen.
+        push();
     }
-    let free = (0..LAID).find(|k| !lies(&laid(file, *k))).unwrap_or(LAID - 1);
-    for k in (0..free).rev() {
-        let _ = std::fs::rename(laid(file, k), laid(file, k + 1));
+    // Scheiterte danach das Schreiben, oder holte der Spieler sie zurück, liegt sie schon da.
+    let new = head(old);
+    let there = (1..=LAID).find(|k| new.is_some() && head(&laid(file, *k)) == new);
+    let link = || std::fs::hard_link(old.canonicalize()?, laid(file, 0));
+    if there.map_or_else(link, |k| std::fs::rename(laid(file, k), laid(file, 0))).is_ok() {
+        push();
     }
-    let _ = old.canonicalize().and_then(|old| std::fs::hard_link(old, laid(file, 0)));
 }
 
 /// Was aus dem aufgehobenen Spielstand wurde.
@@ -293,6 +302,10 @@ pub fn open(file: &Path, scripted: bool) -> (Folder, Vec<(usize, bool)>) {
         // Einer ohne Platz, nach einem Absturz oder aus einem zweiten Spiel. Ist keiner frei, bleibt er liegen.
         // `.neu` hieß er bis Dezember 2026.
         for stash in stashes(file).chain([file.with_file_name("welt-davor.neu")]).filter(|stash| stash.is_file()) {
+            // Ist er überflüssig, weicht für ihn nichts.
+            if settle(file, &stash, None) == Settled::Same {
+                continue;
+            }
             let counts = left(file);
             let free = |slot: &usize| {
                 let path = back(file, *slot);
@@ -502,12 +515,17 @@ pub mod tests {
         let dir = Dir::new();
         let file = dir.file();
         prepare(&file).unwrap();
-        let lie = || (0..LAID).filter_map(|k| number(&std::fs::read(laid(&file, k)).ok()?)).collect::<Vec<_>>();
-        lay_by(&file, &file);
-        assert_eq!(lie(), [0; 0], "den Spielstand gibt es noch nicht");
-        for (number, all) in
-            [(1, &[1][..]), (2, &[2, 1]), (2, &[2, 1]), (3, &[3, 2, 1]), (1, &[3, 2, 1]), (4, &[4, 3, 2])]
-        {
+        let lie = || (0..=LAID).filter_map(|k| number(&std::fs::read(laid(&file, k)).ok()?)).collect::<Vec<_>>();
+        let cases = [
+            (1, &[1][..]),
+            (2, &[2, 1]),
+            (2, &[2, 1]),
+            (3, &[3, 2, 1]),
+            (1, &[1, 3, 2]),
+            (4, &[4, 1, 3]),
+            (5, &[5, 4, 1]),
+        ];
+        for (number, all) in cases {
             let place = back(&file, 0);
             let _ = std::fs::remove_file(&place);
             std::fs::write(&place, world(number, 1337, 0.0)).unwrap();
@@ -515,6 +533,21 @@ pub mod tests {
             assert_eq!(lie(), all);
             assert!(place.is_file(), "sie weicht erst, wenn die neue dasteht");
         }
+        lay_by(&file, &file);
+        assert_eq!(lie(), [5, 4, 1], "für einen Spielstand, den es nicht gibt, weicht keine");
+        std::fs::create_dir(&file).unwrap();
+        lay_by(&file, &file);
+        assert_eq!(lie(), [5, 4, 1], "und auch nicht, wenn sie keinen zweiten Namen bekommt");
+        // Den Namen gab ihr der Spieler, um sie zurückzuholen.
+        std::fs::rename(laid(&file, 1), back(&file, 1)).unwrap();
+        std::fs::remove_file(back(&file, 0)).unwrap();
+        std::fs::write(back(&file, 0), world(6, 1337, 0.0)).unwrap();
+        lay_by(&file, &back(&file, 0));
+        assert_eq!(lie(), [6, 4, 1], "die Lücke füllt sich, ohne dass eine weicht");
+        // Absturz, bevor sie ihre Nummer hatte.
+        std::fs::rename(laid(&file, 1), laid(&file, 0)).unwrap();
+        lay_by(&file, &back(&file, 1));
+        assert_eq!(lie(), [5, 6, 4]);
     }
 
     /// Das Menü nennt Insel und Jahr nur, wenn die Datei eine Welt dieses Programms ist: Aus einer fremden läse es irgendetwas.
@@ -641,14 +674,18 @@ pub mod tests {
         let file = dir.file();
         prepare(&file).unwrap();
         std::fs::write(&file, "Spielstand").unwrap();
-        for (k, stash) in stashes(&file).take(4).enumerate() {
-            std::fs::write(stash, ["Spielstand", "davor", "noch davor", "ganz davor"][k]).unwrap();
-        }
         for slot in 0..RESERVE {
             std::fs::write(back(&file, slot), format!("Insel {slot}")).unwrap();
         }
         // Diese zählt nichts mehr und darf weichen.
         rank(&file, &[], &std::array::from_fn(|slot| slot == 3));
+        let aside = |texts: &[&str]| stashes(&file).zip(texts).for_each(|(to, text)| std::fs::write(to, text).unwrap());
+        // Aber nicht für einen, der noch im Spielstand steht.
+        let before = dir.lies();
+        aside(&["Spielstand"]);
+        drop(open(&file, false));
+        assert_eq!(dir.lies(), before);
+        aside(&["Spielstand", "davor", "noch davor", "ganz davor"]);
         let (_folder, found) = open(&file, false);
         assert_eq!(found.len(), PLACES);
         let now = dir.lies();
@@ -684,12 +721,13 @@ pub mod tests {
             prepare(&file).unwrap();
             std::fs::write(&there, "Welt 1").unwrap();
             std::os::unix::fs::symlink(&there, &file).unwrap();
+            lay_by(&file, &file);
             let stash = set_aside(&file).unwrap().unwrap();
             std::fs::write(dir.0.join("neu"), "Welt 2").unwrap();
             std::fs::rename(dir.0.join("neu"), if written_through { &there } else { &file }).unwrap();
             assert_eq!(settle(&file, &stash, Some(0)), Settled::Placed);
-            let is = [&file, &back(&file, 0)].map(|f| std::fs::read_to_string(f).unwrap());
-            assert_eq!(is, ["Welt 2", "Welt 1"]);
+            let is = [&file, &back(&file, 0), &laid(&file, 1)].map(|f| std::fs::read_to_string(f).unwrap());
+            assert_eq!(is, ["Welt 2", "Welt 1", "Welt 1"]);
         }
     }
 

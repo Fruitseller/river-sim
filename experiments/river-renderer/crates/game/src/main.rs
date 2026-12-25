@@ -103,7 +103,8 @@ Bedienung (im Spiel: H)
   B                 Pinselring zeigen/verbergen       I          Zwischenbilder an/aus (experimentell)
 Spielstand: ein Platz im Datenordner des Systems (RR_SAVES = anderer Ordner), daneben
             bis zu sieben Sicherungen, die das Spiel selbst schreibt (Menü Zeitsprung),
-            und als weggelegt-1 bis -3 die letzten Welten, die einer anderen wichen
+            und als weggelegt-1.rsworld (die jüngste) bis -3 Welten, die einer anderen
+            wichen; `riversim <datei>` öffnet eine
 Protokoll der Bildzeiten: ~/Library/Logs/RiverSim/frames.log, ohne Fenster im Ordner der Bilder (RR_LOG = andere Datei)";
 
 /// Ein Prüfablauf gibt auf, wenn ihn so lange niemand sehen kann: Was macOS dann misst, ist

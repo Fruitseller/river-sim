@@ -123,8 +123,8 @@ impl Disk for Memory {
             Spot::Save => self.save,
             Spot::Place(slot) => self.places[slot].map(|(stand, _)| stand),
         };
-        let new = on.filter(|on| self.laid.iter().all(|l| l.id != on.id));
-        self.laid.splice(..0, new);
+        self.laid.retain(|l| on.is_none_or(|on| l.id != on.id));
+        self.laid.splice(..0, on);
         self.laid.truncate(LAID);
     }
 
@@ -173,10 +173,14 @@ impl Files for Memory {
     fn reopen(&mut self) -> Vec<(usize, bool)> {
         if !self.shared {
             for k in (0..self.stashes.len()).filter(|k| self.stashes[*k].is_some()).collect::<Vec<_>>() {
+                let stash = PathBuf::from(k.to_string());
+                if self.settle(&stash, None) == Settled::Same {
+                    continue;
+                }
                 let counts = self.left();
                 let to = (0..PLACES).find(|slot| counts.iter().all(|(on, _)| on != slot));
                 to.inspect(|slot| self.lay_by(Spot::Place(*slot)));
-                self.settle(Path::new(&k.to_string()), to);
+                self.settle(&stash, to);
             }
         }
         self.left()
@@ -216,7 +220,7 @@ impl Files for crate::saves::Folder {
 
     fn laid(&self) -> Vec<u32> {
         let id = |k| crate::saves::tests::number(&std::fs::read(laid(&self.file, k)).ok()?);
-        (0..LAID).filter_map(id).collect()
+        (0..=LAID).filter_map(id).collect()
     }
 
     fn reopen(&mut self) -> Vec<(usize, bool)> {
@@ -367,7 +371,7 @@ pub struct Walk<D> {
     began: bool,
     /// Was in diesem Schritt geschah.
     passed: bool,
-    ended: bool,
+    pub ended: bool,
     /// Wohin jeder Weg führt.
     leads: Vec<(Way, u32)>,
     /// Was der Spieler las, und ob es ein Fehler war.
@@ -719,7 +723,8 @@ impl<D: Files> Walk<D> {
     }
 
     /// Das Netz unter allen Regeln: Was seit `before` ersetzt oder gelöscht ist, hat noch eine Datei, vielleicht in einer
-    /// späteren Fassung, oder es ist weggelegt.
+    /// späteren Fassung, oder es ist weggelegt. Ein neuer Versuch derselben Welt gilt auch als spätere Fassung, hier wie in
+    /// `Worlds::spare`: Dass der davor zu früh weicht, sieht nur `owed`. Was der Spieler hergab, ist selbst weggelegt.
     fn caught(&self, before: Holds) -> Check {
         let ((save, places, beside), laid) = (self.worlds.disk.holds(), self.worlds.disk.laid());
         let now: Vec<_> = places.into_iter().flatten().chain(save).chain(beside).collect();
@@ -730,8 +735,12 @@ impl<D: Files> Walk<D> {
         // Machte sie erst ein F5 so wertvoll, hält ihre Sicherung sie noch für weniger wert.
         let built = |id: &u32| self.stands[*id as usize].built && !self.by_f5.contains(id);
         let was = before.1.into_iter().flatten().filter(built).chain(before.0).chain(before.2);
-        match was.filter(|_| self.foreign.is_none()).find(|id| !has(*id)) {
-            Some(id) => Err(format!("{id} ist ersetzt oder gelöscht, und keine Datei hat sie")),
+        if let Some(id) = was.filter(|_| self.foreign.is_none()).find(|id| !has(*id)) {
+            return Err(format!("{id} ist ersetzt oder gelöscht, und keine Datei hat sie"));
+        }
+        let gave = before.1.into_iter().flatten().filter(|id| self.gave.contains_key(id) && built(id));
+        match gave.filter(|id| !now.contains(id)).find(|id| !laid.contains(id)) {
+            Some(id) => Err(format!("{id} gab der Spieler her, und sie ist nicht weggelegt")),
             None => Ok(()),
         }
     }

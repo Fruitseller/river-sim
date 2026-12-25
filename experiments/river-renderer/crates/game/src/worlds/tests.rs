@@ -275,6 +275,15 @@ fn only_what_no_file_has_is_laid_by() {
             0,
         ),
         ("F5, F9 und ein neuer Versuch", 1, "Stroke F5 Calm Stroke F9 Calm Stroke F5 Calm Dock:1", 0),
+        ("zweimal F5 auf derselben Insel", 0, "Stroke F5 Calm Stroke F5 Calm", 0),
+        ("dieselbe Fassung im Spielstand und auf einem Platz", 0, "Stroke Calm F5 Calm Island Calm Dock:1", 0),
+        ("Inseln, auf denen nur Zeit verging", 0, "Lapse Island Calm Lapse Island Calm Dock:1", 0),
+        (
+            "ein F5 machte sie geformt, und jemand nahm den Spielstand",
+            4,
+            "Delete Lapse Wait Calm F5 Calm Island Calm Foreign Stroke Wait Calm",
+            1,
+        ),
         ("eine hergegeben", 5, "Stroke Sim Answer Calm", 1),
         ("und noch eine", 5, "Stroke Sim Answer Calm Island Answer Calm Stroke Calm Wait Calm", 2),
         (
@@ -288,6 +297,18 @@ fn only_what_no_file_has_is_laid_by() {
         let walk = play(start, all);
         assert_eq!(walk.worlds.disk.laid().len(), laid, "{what}");
     }
+}
+
+/// Das Netz verlässt sich nicht auf die Regeln: Hier halten sie den Spielstand fälschlich für entbehrlich.
+#[test]
+fn a_wrong_rule_loses_no_save() {
+    let mut walk = play(5, "Stroke F5 Answer:6 Calm Island Calm");
+    let save = walk.worlds.disk.holds().0.unwrap();
+    walk.worlds.doubt = false;
+    walk.worlds.all[0].heir = true;
+    walk.worlds.all[0].line = walk.worlds.save_line.unwrap();
+    more(&mut walk, "F5");
+    assert_eq!(walk.worlds.disk.laid()[0], save);
 }
 
 /// Die letzte Meldung nach jeder Folge, und ob sie ein Fehler ist.
@@ -768,8 +789,33 @@ fn a_failing_autosave_stays_quiet() {
     assert!(walk.worlds.unguarded());
     more(&mut walk, "Wait Sim");
     assert!(!walk.worlds.unguarded());
+    // Gelang dazwischen eine, ist es eine neue Störung.
+    more(&mut walk, "Stroke Sim Wait Fails");
+    assert_eq!(walk.said.len(), 2, "{:?}", walk.said);
     let walk = play(5, "Stroke Sim Answer Fails");
     assert_eq!(walk.said.len(), 2, "{:?}", walk.said);
+}
+
+/// Der Spieler sah nicht mehr, dass sein F5 scheiterte: „Beenden“ wartete schon darauf.
+#[test]
+fn an_f5_that_fails_after_quit_keeps_the_game_open() {
+    let mut walk = play(0, "Stroke Sim F5 Quit Fails");
+    assert!(!walk.worlds.leaving() && !walk.ended);
+    assert_eq!(walk.said.pop(), Some(("Platte voll. Das Spiel bleibt offen".into(), true)));
+    // Beim zweiten Mal hat er es gelesen.
+    more(&mut walk, "Quit");
+    assert!(walk.ended);
+}
+
+/// Hergegeben ist eine Welt nur für diesen einen Versuch.
+#[test]
+fn what_was_given_for_nothing_stays() {
+    let mut worlds = play(5, "Stroke Sim Answer:7 F9").worlds;
+    let way = worlds.all[0].way;
+    worlds.disk.delete(Spot::Save);
+    let view = View { island: 1, seen: 0.0, running: false, now: Instant::now() };
+    worlds.answer(Yield::World(way), &view);
+    assert_eq!(worlds.given, None);
 }
 
 /// Ein Ablauf (`--demo`, `--lapse`) lässt nichts zurück und rührt nichts an, was da liegt.
@@ -792,6 +838,21 @@ fn a_script_leaves_the_folder_alone() {
     worlds.finish(&view);
     worlds.ended(true);
     assert_eq!((&worlds.todo[..], worlds.unguarded(), &worlds.disk), (&[][..], false, &lies));
+}
+
+/// Wer mit einer weggelegten Welt beginnt, sucht sie. Ihre Datei weicht vielleicht bald, also bekommt sie einen Platz.
+#[test]
+fn a_laid_world_that_is_opened_gets_a_place() {
+    for (from_laid, saves) in [(false, &[][..]), (true, &[Do::Save(Spot::Place(0))])] {
+        let mut worlds = Worlds::new(STARTS[0].walk().worlds.disk);
+        let view = View { island: 1, seen: 0.0, running: false, now: Instant::now() };
+        worlds.from_laid = from_laid;
+        worlds.begin(1, Some(false), false, &[]);
+        worlds.meet(Stamp { world: 1, state: 1, year: 0.0 }, Instant::now());
+        worlds.finish(&view);
+        worlds.todo.retain(|what| !matches!(what, Do::Event(_)));
+        assert_eq!(worlds.todo, saves);
+    }
 }
 
 /// Ein Fehler beendet nur, was in der Simulation wirklich endete.

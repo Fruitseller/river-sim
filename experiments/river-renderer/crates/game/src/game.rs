@@ -21,7 +21,7 @@ use crate::clock::Clock;
 use crate::journal::Journal;
 use crate::notice::{self, About, Extra, Notice, Now, Pictures, Told};
 use crate::outlook::Cells;
-use crate::saves::Folder;
+use crate::saves::{self, Folder};
 use crate::takeover::{Built, Log, Worker};
 use crate::tools::{self, Setting, TOOLS};
 use crate::trail::Trail;
@@ -464,7 +464,7 @@ impl Game {
             strength: 1.0,
             speed: 1,
             running: false,
-            worlds: Worlds::new(Folder::closed(crate::saves::file())),
+            worlds: Worlds::new(Folder::closed(saves::file())),
             greeting: None,
             hidden: false,
             paused: None,
@@ -496,13 +496,15 @@ impl Game {
     pub fn begin_with(&mut self, seed: u32, file: Option<&Path>, scripted: bool) {
         let save = self.worlds.disk.file.clone();
         let real = |file: &Path| file.canonicalize().ok();
-        let file = file.map(|file| real(file).is_some_and(|file| real(&save) == Some(file)));
-        let (folder, found) = crate::saves::open(&save, scripted);
+        let is = |other: &Path| file.and_then(real).is_some_and(|file| real(other) == Some(file));
+        let begins = file.map(|_| is(&save));
+        self.worlds.from_laid = (1..=saves::LAID).any(|k| is(&saves::laid(&save, k)));
+        let (folder, found) = saves::open(&save, scripted);
         let alone = folder.owned().err().filter(|_| !scripted);
         self.greeting =
             alone.map(|why| format!("{why}. Dieses Spiel sichert nichts von selbst. Vor dem Beenden speichern (F5)"));
         self.worlds.disk = folder;
-        self.worlds.begin(seed, file, scripted, &found);
+        self.worlds.begin(seed, begins, scripted, &found);
     }
 
     pub fn gpu(&self) -> &Arc<Gpu> {

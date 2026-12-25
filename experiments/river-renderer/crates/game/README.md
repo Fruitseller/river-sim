@@ -67,9 +67,9 @@ Spielstand steht. Unten im Menü Zeitsprung steht jede Welt, in die es zurückge
   einer anderen Welt hatte: Jede Sitzung beginnt mit einer Insel, auch wenn ein Spielstand daliegt. Eine andere Fassung
   der Welt im Bild ersetzt `F5` einfach, außer nur `F9` führte vor ihren Sprung zurück.
 
-**Eine geformte Welt weicht nur auf zwei Arten.** Entweder der Spieler gibt sie her (die letzten drei liegen als
-`weggelegt-1.rsworld` bis `-3` noch neben dem Spielstand), oder ihr Weg endet, und das sagt das Menü vorher („gilt bis
-zum nächsten Sprung …“). So endet der Stand vor dem letzten Sprung mit dem nächsten, und auch
+**Eine geformte Welt weicht nur auf zwei Arten.** Entweder der Spieler gibt sie her (die letzten drei Dateien liegen als
+`weggelegt-1.rsworld` bis `-3` noch neben dem Spielstand, s. § Sicherungen), oder ihr Weg endet, und das sagt das Menü
+vorher („gilt bis zum nächsten Sprung …“). So endet der Stand vor dem letzten Sprung mit dem nächsten, und auch
 mit dem Beenden: Dann bleibt die Welt danach. Und wer nach `F9` oder „Zurück“ in derselben Welt weiterbaut, lässt mit
 dem nächsten Sprung oder Wechsel den Versuch davor hinter sich: Nach mehreren Versuchen mit je einem `F9` liegt nur noch
 der letzte da.
@@ -262,16 +262,18 @@ jedem belegten führt eine Zeile im Menü, außer zu dem mit der Welt im Bild. D
   und nach dem Schreiben einen Platz. Ist keiner frei, fragt das Spiel. Auf FAT und exFAT geht ein zweiter Name nicht,
   dort kopiert es die Datei, rund 100 MB, und solange steht das Bild. Auf einem langsamen Stick kann das einige
   Sekunden dauern, gemessen ist es nicht.
-- Mit dem Spielstand liegen höchstens acht Dateien da, rund 870 MB, während des Schreibens eine neunte: Die alte Fassung
-  weicht erst, wenn die neue ganz dasteht. Dazu kommen höchstens neun `welt-davor…`, wenn ein zweites Spiel dort
-  speichert. Der nächste Start gibt ihnen einen Platz, sobald einer frei ist.
+- Mit dem Spielstand liegen höchstens acht Dateien da, rund 870 MB, ohne die weggelegten (nächster Punkt), während des
+  Schreibens eine neunte: Die alte Fassung weicht erst, wenn die neue ganz dasteht. Dazu kommen höchstens neun
+  `welt-davor…`, wenn ein zweites Spiel dort speichert. Der nächste Start gibt ihnen einen Platz, sobald einer frei ist.
 - **Netz unter allen Regeln** (`Worlds::spare`): Bevor das Spiel eine geformte Welt ersetzt oder löscht, zählt nur, ob eine
-  andere Datei dieselbe mindestens so neu hat (`Worlds::versions`). Wenn nicht, bekommt sie einen zweiten Namen,
-  `weggelegt-1.rsworld` bis `-3`, die jüngste mit der 1. Drei bleiben, höchstens 324 MB, die nächste verdrängt die älteste.
-  So liegt dort, was der Spieler hergab, und was eine Lücke in den Regeln sonst gelöscht hätte. Nach einem Absturz gilt
-  auch als geformt, was nach seinem Datum nichts zählt. Ins Menü kommen sie nicht von selbst: `riversim
-  weggelegt-1.rsworld` öffnet eine, oder sie bekommt bei beendetem Spiel den Namen `welt.rsworld`. FAT und exFAT kennen
-  keinen zweiten Namen, dort gibt es das Netz nicht.
+  andere Datei dieselbe mindestens so neu hat (`Worlds::versions`). Wenn nicht, oder wenn der Spieler sie hergab, bekommt
+  sie einen zweiten Namen, `weggelegt-1.rsworld` bis `-3`, die jüngste mit der 1. Drei bleiben, höchstens 324 MB, die
+  nächste verdrängt die älteste. Wovon es nie eine Datei gab, das kann auch das Netz nicht halten. Ein neuer Versuch
+  derselben Welt gilt als neuere Fassung: Endet der Weg zum alten, ist er fort, wie es das Menü sagt. Nach einem Absturz
+  gilt auch als geformt, was nach seinem Datum nichts zählt. Das Netz fehlt im zweiten Spiel und auf FAT und exFAT, die
+  keinen zweiten Namen kennen.
+- Ins Menü kommen weggelegte Welten nicht von selbst. `riversim <Ordner>/weggelegt-1.rsworld` öffnet eine, und beim Beenden
+  bekommt sie wieder einen Platz neben dem Spielstand. `F5` macht sie zum Spielstand, der davor kommt ins Menü.
 - Beim Beenden schreibt das Spiel, was noch in keiner Datei steht. Mitten in Sprung oder Tausch genügt die Sicherung
   davor, außer danach fiel noch ein Strich, oder es gab keine. Dann bricht der Sprung ab, und gesichert wird der Stand
   mitten daraus.

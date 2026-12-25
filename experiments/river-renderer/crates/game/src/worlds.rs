@@ -364,6 +364,8 @@ pub struct Worlds<D> {
     seed: u32,
     /// Ist die gezeigte Welt ein Spielstand?
     from_file: bool,
+    /// Begann die Sitzung mit einer weggelegten ([`crate::saves::laid`])? Die Datei weicht vielleicht bald.
+    pub from_laid: bool,
     here: Option<Stamp>,
     dabs: u32,
     /// Die Nummer der Welt im Bild ([`Left::line`]), und die höchste, die schon vergeben ist.
@@ -443,6 +445,7 @@ impl<D: Disk> Worlds<D> {
             closing: false,
             seed: 0,
             from_file: false,
+            from_laid: false,
             here: None,
             dabs: 0,
             line: 0,
@@ -771,6 +774,8 @@ impl<D: Disk> Worlds<D> {
     fn wrote_own(&mut self, own: Own) {
         let version = (own.worth == Worth::Built).then(|| self.version(own.at));
         self.wrote_to(own.slot);
+        // Vielleicht nahm sie schon jemand fort.
+        let version = version.filter(|_| self.mine[own.slot].is_some());
         (self.own, self.versions[own.slot]) = (Some(own), version);
     }
 
@@ -782,15 +787,24 @@ impl<D: Disk> Worlds<D> {
     }
 
     /// Das Netz unter allen Regeln: Gleich ersetzt oder löscht das Spiel diese Datei. Hat keine andere dieselbe Welt mindestens
-    /// so neu, legt es sie weg. Welche weichen darf, entscheidet es hier nicht. Die Fassung bleibt stehen, bis es geschehen
-    /// ist: Scheitert das Schreiben, liegt die Datei noch da.
+    /// so neu, legt es sie weg. Was der Spieler hergab, ersetzt auch eine neuere Fassung nicht: Die ist vielleicht ein
+    /// anderer Versuch. Welche weichen darf, entscheidet es hier nicht. Die Fassung bleibt stehen, bis es geschehen ist:
+    /// Scheitert das Schreiben, liegt die Datei noch da.
     fn spare(&mut self, spot: Spot) {
         let of = |k: usize| if k < PLACES { Spot::Place(k) } else { Spot::Save };
         let Some(old) = (0..=PLACES).find(|k| of(*k) == spot).and_then(|k| self.versions[k]) else { return };
         // Auf eine, die gerade selbst ersetzt wird, ist kein Verlass.
         let stays = |k: &usize| of(*k) != spot && !self.writes(of(*k));
-        let has = |other: Version| other.line == old.line && other.count >= old.count;
-        if self.disk.owned().is_ok() && !(0..=PLACES).filter(stays).filter_map(|k| self.versions[k]).any(has) {
+        let given = self.given.and_then(|way| self.left(way)).is_some_and(|l| Spot::Place(l.slot) == spot);
+        let has = |new: Version| new == old || !given && new.line == old.line && new.count > old.count;
+        if !(0..=PLACES).filter(stays).filter_map(|k| self.versions[k]).any(has) {
+            self.lay_by(spot);
+        }
+    }
+
+    fn lay_by(&mut self, spot: Spot) {
+        if self.disk.owned().is_ok() {
+            self.todo.push(Do::Event("Welt weglegen"));
             self.disk.lay_by(spot);
         }
     }
@@ -931,11 +945,17 @@ impl<D: Disk> Worlds<D> {
     /// Es kann losgehen, und nichts schreibt mehr. Erst sichern, sonst bleibt die Welt im Bild.
     fn depart(&mut self, wish: Wish, said: Said, v: &View) {
         self.look();
-        if wish.to().is_some_and(|way| self.left(way).is_none()) {
-            return self.tell("Zu dieser Welt führt kein Weg mehr. Die im Bild bleibt", true);
-        }
-        if wish == Wish::Load && self.disk.head(Spot::Save).is_none() {
-            return self.tell("Noch kein Spielstand. Erst speichern (F5)", false);
+        let missing = if wish.to().is_some_and(|way| self.left(way).is_none()) {
+            Some(("Zu dieser Welt führt kein Weg mehr. Die im Bild bleibt", true))
+        } else if wish == Wish::Load && self.disk.head(Spot::Save).is_none() {
+            Some(("Noch kein Spielstand. Erst speichern (F5)", false))
+        } else {
+            None
+        };
+        if let Some((why, error)) = missing {
+            // Was er dafür hergab, behält er.
+            self.given = None;
+            return self.tell(why, error);
         }
         let (worth, trusts) = (self.worth(), self.reloads());
         let guarded = self.disk.owned().and_then(|()| self.disk.prepare());
@@ -1060,12 +1080,13 @@ impl<D: Disk> Worlds<D> {
         match ready.and_then(|()| if strange && !forgoes { self.disk.set_aside() } else { Ok(None) }) {
             Ok(stash) => self.stash = stash.or(self.stash.take()),
             Err(e) => {
+                self.given = None;
                 self.tell(e, true);
                 return false;
             }
         }
-        if strange && forgoes && self.disk.owned().is_ok() {
-            self.disk.lay_by(Spot::Save);
+        if strange && forgoes {
+            self.lay_by(Spot::Save);
         }
         // Dieselbe Welt bekommt nur ihre neue Fassung.
         if !unknown && !self.writes(Spot::Save) && self.save_line != Some(self.line) {
@@ -1300,7 +1321,8 @@ impl<D: Disk> Worlds<D> {
             }
         }
         self.own = from.map(|l| Own { slot: l.slot, worth, at });
-        self.filed = (loads || from.is_some_and(|l| l.filed)).then_some(at);
+        let stays = loads && !(wish.is_none() && self.from_laid);
+        self.filed = (stays || from.is_some_and(|l| l.filed)).then_some(at);
         self.seeded = (worth == Worth::Fresh).then_some(at);
         self.built = worth == Worth::Built;
         (self.shaped, self.stirred, self.declined, self.warned, self.since) = (false, false, false, false, now);
@@ -1391,7 +1413,7 @@ impl<D: Disk> Worlds<D> {
                 let worth = if state == at.state { worth } else { worth.max(Worth::Aged) };
                 let at = Moment { state, ..at };
                 self.wrote_own(Own { slot, worth, at });
-                self.since = v.now;
+                (self.since, self.told) = (v.now, false);
                 let world = World {
                     island: v.island,
                     year: self.year(),
@@ -1424,15 +1446,15 @@ impl<D: Disk> Worlds<D> {
     }
 
     fn game_saved(&mut self, at: Moment) {
-        let version = Some(self.version(at));
+        let version = self.version(at);
         (self.head, self.save_line, self.doubt) = (self.disk.head(Spot::Save), Some(self.line), false);
-        (self.filed, self.versions[PLACES]) = (Some(at), version);
+        (self.filed, self.versions[PLACES]) = (Some(at), self.head.is_some().then_some(version));
         self.all.iter_mut().for_each(|l| l.heir = false);
         self.heir = true;
         // Eine ältere Fassung braucht niemand mehr. Dieselbe wird wieder wichtig, falls der Spielstand verschwindet.
         self.own.take_if(|own| own.at != at);
         if let Some(own) = &mut self.own {
-            (own.worth, self.versions[own.slot]) = (Worth::Built, version);
+            (own.worth, self.versions[own.slot]) = (Worth::Built, Some(version));
         }
     }
 
@@ -1491,6 +1513,7 @@ impl<D: Disk> Worlds<D> {
                 (self.filed, self.seeded) = (None, None);
                 self.own.iter_mut().for_each(|own| own.at = NEVER);
                 if what == Failed::Step {
+                    self.going.iter_mut().for_each(|going| going.running = false);
                     self.todo.push(Do::Run(false));
                 }
                 self.tell(e, true);
@@ -1514,6 +1537,12 @@ impl<D: Disk> Worlds<D> {
         let going = self.going.as_ref().map(|going| (going.stage, going.wish));
         match (saving, going) {
             (Saving::Game { .. }, _) => {
+                // Darauf wartete „Beenden“. Der Spieler las noch nicht, dass nichts daraus wurde.
+                let quits = self.leaving == Leaving::Waiting(false);
+                if quits {
+                    self.leaving = Leaving::No;
+                }
+                let e = if quits { format!("{}. Das Spiel bleibt offen", e.trim_end_matches('.')) } else { e };
                 self.settle(false);
                 self.spare_given();
                 // Darauf wartete ein Sprung oder Wechsel. Ein späteres F5 kann es noch gutmachen. Sonst brächte F9 einen
