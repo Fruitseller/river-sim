@@ -144,8 +144,8 @@ Kamera (shot, path, bench, flicker):
   --size BxH                       auch film, glide, steady
   --orbit x,z,abstand,yaw,pitch    auch glide, steady
   --eye x,y,z --look x,y,z
-  --after <export>[,<export>...]   frühere Stände derselben Welt: ihr Wald wächst weiter; auch film
-  --brush x,z,radius,höhe[/...]    Pinselstriche, die der Stand noch nicht kennt; auch film
+  --after <export>[,<export>...]   frühere Stände derselben Welt: ihr Wald wächst weiter; auch film, nicht flicker
+  --brush x,z,radius,höhe[/...]    Pinselstriche, die der Stand noch nicht kennt; auch film, nicht flicker
 Fahrt (path, bench, flicker, steady):
   --path name|datei.json|kamera    paths/*.json, Vorgabe `fluss`; `kamera` steht `--to` Sekunden lang still.
                                    `bench` ohne --path: stehende Kamera
@@ -162,23 +162,25 @@ type Run = fn(&Args) -> anyhow::Result<()>;
 /// Was ein Befehl ausführt, wie viele Positionsargumente er höchstens nimmt und welche Schalter er liest.
 fn command(name: &str) -> Option<(Run, usize, Vec<&'static str>)> {
     const PICTURE: &[&str] = &["set", "mood", "look", "quality", "shaders"];
-    const CAMERA: &[&str] = &["size", "orbit", "eye", "after", "brush"];
+    const CAMERA: &[&str] = &["size", "orbit", "eye"];
+    const WORLD: &[&str] = &["after", "brush"];
     const PATH: &[&str] = &["path", "fps", "from", "to"];
     let (run, most, switches): (Run, usize, &[&[&str]]) = match name {
-        "shot" => (shot, 1, &[PICTURE, CAMERA, &["out", "accumulate", "time"]]),
+        "shot" => (shot, 1, &[PICTURE, CAMERA, WORLD, &["out", "accumulate", "time"]]),
         "path" => {
             const OWN: &[&str] = &["out", "big", "mp4", "mp4-width", "crf", "accumulate", "time", "sun"];
-            (path::run, 1, &[PICTURE, CAMERA, PATH, OWN])
+            (path::run, 1, &[PICTURE, CAMERA, WORLD, PATH, OWN])
         }
         "bench" => {
             const OWN: &[&str] = &["seconds", "warmup", "sun", "wall", "window", "vsync", "json"];
-            (bench::run, 1, &[PICTURE, CAMERA, PATH, OWN])
+            (bench::run, 1, &[PICTURE, CAMERA, WORLD, PATH, OWN])
         }
+        // Ohne `WORLD`: Der Vergleichs-Renderer zeigt den Export selbst, jeder Unterschied zählte als Flimmern.
         "flicker" => (flicker::run, 1, &[PICTURE, CAMERA, PATH, &["reference", "json", "map"]]),
         // Die Kamera steht in der Drehliste.
         "film" => {
-            const OWN: &[&str] = &["size", "after", "brush", "list", "out", "samples", "only", "stills", "crf"];
-            (film::run, 1, &[PICTURE, OWN])
+            const OWN: &[&str] = &["size", "list", "out", "samples", "only", "stills", "crf"];
+            (film::run, 1, &[PICTURE, WORLD, OWN])
         }
         "glide" => {
             const OWN: &[&str] = &["size", "orbit", "to", "gap", "fps", "mp4", "crf", "curve", "timings", "stills"];
@@ -374,6 +376,8 @@ mod tests {
             ("shot synth --out a.png --timings", "--timings gibt es hier nicht"),
             ("glide a --to b --eye 1,2,3", "--eye gibt es hier nicht"),
             ("film a --list b.json --out c --orbit 1,2,3,4,5", "--orbit gibt es hier nicht"),
+            ("flicker a --reference 8 --after b", "--after gibt es hier nicht"),
+            ("flicker a --reference 8 --brush 1,2,3,0.1", "--brush gibt es hier nicht"),
             ("shot synth --out --size 8x8", "--out braucht einen Wert"),
             ("shot synth --out", "--out braucht einen Wert"),
             ("shot synth b --out a.png", "überzählig: b"),
