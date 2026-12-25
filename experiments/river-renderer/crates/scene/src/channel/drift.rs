@@ -287,9 +287,9 @@ pub(super) fn field(input: &Input, now: &[Vec<Station>], moves: &[Vec<Move>]) ->
 }
 
 /// `field` an einem Ort (Zellen), bilinear.
-pub(super) fn sample(field: &[[f32; 5]], n: usize, x: f32, z: f32) -> [f32; 5] {
+pub(super) fn sample<const N: usize>(field: &[[f32; N]], n: usize, x: f32, z: f32) -> [f32; N] {
     if field.is_empty() {
-        return [0.0; 5];
+        return [0.0; N];
     }
     let [(i, u), (j, v)] = [x, z].map(|a| {
         let a = a.clamp(0.0, n as f32 - 1.001);
@@ -297,10 +297,10 @@ pub(super) fn sample(field: &[[f32; 5]], n: usize, x: f32, z: f32) -> [f32; 5] {
     });
     let k = j * n + i;
     let four = [field[k], field[k + 1], field[k + n], field[k + n + 1]];
-    if four == [[0.0; 5]; 4] {
-        return [0.0; 5];
+    if four == [[0.0; N]; 4] {
+        return [0.0; N];
     }
-    [0, 1, 2, 3, 4].map(|c| {
+    std::array::from_fn(|c| {
         let row = |a: usize| four[a][c] + u * (four[a + 1][c] - four[a][c]);
         row(0) + v * (row(2) - row(0))
     })
@@ -308,7 +308,7 @@ pub(super) fn sample(field: &[[f32; 5]], n: usize, x: f32, z: f32) -> [f32; 5] {
 
 /// Kern 1 4 6 4 1 längs einer Achse, `stride` 1 oder `size`: Knicke zwischen zwei Läufen mit
 /// verschiedenem Versatz falteten das Land dazwischen.
-fn blur(field: &mut Vec<[f32; 5]>, size: usize, stride: usize) {
+pub(super) fn blur<const N: usize>(field: &mut Vec<[f32; N]>, size: usize, stride: usize) {
     let from = std::mem::take(field);
     let at = |k: usize, off: isize| {
         let i = if stride == 1 { k % size } else { k / size } as isize;
@@ -316,11 +316,12 @@ fn blur(field: &mut Vec<[f32; 5]>, size: usize, stride: usize) {
     };
     *field = par_map(from.len(), |k| {
         // Weit weg von jedem Lauf ist nichts zu tun.
-        if (-2..=2).all(|off| at(k, off) == [0.0; 5]) {
-            return [0.0; 5];
+        if (-2..=2).all(|off| at(k, off) == [0.0; N]) {
+            return [0.0; N];
         }
-        [0, 1, 2, 3, 4]
-            .map(|c| (at(k, -2)[c] + 4.0 * at(k, -1)[c] + 6.0 * from[k][c] + 4.0 * at(k, 1)[c] + at(k, 2)[c]) / 16.0)
+        std::array::from_fn(|c| {
+            (at(k, -2)[c] + 4.0 * at(k, -1)[c] + 6.0 * from[k][c] + 4.0 * at(k, 1)[c] + at(k, 2)[c]) / 16.0
+        })
     });
 }
 

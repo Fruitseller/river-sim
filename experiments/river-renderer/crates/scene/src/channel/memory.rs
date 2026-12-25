@@ -57,6 +57,8 @@ pub struct Memory {
     /// Jahr des letzten Stands, `None` = leer.
     year: Option<f64>,
     shown: Vec<Run>,
+    /// Seine Höhen (Welt-Y).
+    ground: Vec<f32>,
     /// Wen sein Wasser verlassen hat.
     pub(super) left: super::station::Left,
 }
@@ -213,6 +215,12 @@ impl Memory {
         self.year.filter(|&y| y <= year).map(|_| self.shown.iter().map(|r| &r.stations[..]))
     }
 
+    /// Höhen des vorigen Stands, leer ohne vergangene Zeit; behalten werden nun die von `input`. Vor `step`.
+    pub(super) fn trade_ground(&mut self, input: &Input, year: f64) -> Vec<f32> {
+        let was = std::mem::replace(&mut self.ground, input.h.clone());
+        if self.year.is_some_and(|y| y < year) { was } else { Vec::new() }
+    }
+
     /// Größe: Läufe, davon versiegend, Stützpunkte aller Läufe, belegte Bytes.
     pub fn size(&self) -> [usize; 4] {
         let points = |r: &Run| r.stations.len();
@@ -225,7 +233,10 @@ impl Memory {
             self.shown.len(),
             self.shown.iter().filter(|r| r.dry).count(),
             self.shown.iter().map(points).sum(),
-            self.shown.capacity() * size_of::<Run>() + self.shown.iter().map(bytes).sum::<usize>() + self.left.bytes(),
+            self.shown.capacity() * size_of::<Run>()
+                + self.shown.iter().map(bytes).sum::<usize>()
+                + self.ground.capacity() * size_of::<f32>()
+                + self.left.bytes(),
         ]
     }
 

@@ -25,6 +25,7 @@ mod spray;
 pub(crate) mod station;
 mod still;
 mod tiles;
+mod wall;
 
 pub use memory::Memory;
 pub(crate) use raster::half_bits;
@@ -306,6 +307,7 @@ pub fn fields_with_floodplain(
         add_arms(&mut water, &quality, &mut shown, &arms);
         let wet = memory.shown(year).map(|runs| opening::Wet::new(&water, runs));
         let was = memory.shown(year).map(|runs| drift::Before::new(&water, runs));
+        let ground_was = memory.trade_ground(&water, year);
         let (still, opened) = std::thread::scope(|scope| {
             let still = scope.spawn(|| {
                 crate::step_back();
@@ -323,7 +325,7 @@ pub fn fields_with_floodplain(
                 let silt = cut.map_or(Vec::new(), |cut| silt::source(&water, &cut, &opened));
                 let opening = wet.zip(was).map(|(wet, was)| {
                     let moves = drift::moves(&was, &shown);
-                    opening::field(&water, &wet, &was, &shown, &moves)
+                    opening::field(&water, &ground_was, &wet, &was, &shown, &moves)
                 });
                 (silt, opening.unwrap_or_default())
             });

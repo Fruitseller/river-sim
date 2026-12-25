@@ -13,7 +13,7 @@ use std::ops::Range;
 use super::drift::{self, Before, Move};
 use super::raster::{by_strips, half_bits, parallel};
 use super::station::Station;
-use super::{Input, lerp, smoothstep};
+use super::{Input, lerp, smoothstep, wall};
 use crate::floodplain::par_map;
 
 /// So lange (Anteil des Übergangs) öffnet sich ein Querschnitt an einem Punkt.
@@ -151,7 +151,14 @@ impl Texel {
     }
 
     /// Was von ihm in `Opening` steht, wenn er alles gesammelt hat; `k`: seine Nummer im ganzen Feld.
-    fn clock(mut self, input: &Input, before: &Wet, drift: &[[f32; 5]], k: usize) -> ([u16; 2], [u16; 4]) {
+    fn clock(
+        mut self,
+        input: &Input,
+        before: &Wet,
+        drift: &[[f32; 5]],
+        walls: &[[f32; 2]],
+        k: usize,
+    ) -> ([u16; 2], [u16; 4]) {
         let size = input.n * FINE;
         let calm = ([0.0, 1.0].map(half_bits), [0; 4]);
         let [i, j] = [k % size, k / size].map(|t| (t as f32 + 0.5) / FINE as f32 - 0.5);
@@ -200,13 +207,18 @@ impl Texel {
         let slides = 1.0 - smoothstep(0.0, 0.15, (self.opens * beyond).max(shuts));
         // Unmerklich wenig Versatz ist keiner: Wo auch kein Bett aufgeht, spart sich der Shader alles Weitere.
         let seen = smoothstep(0.5 * drift::LEAST, 1.5 * drift::LEAST, x.hypot(z));
-        let bed = [w * start, 1.0 - w * (1.0 - takes)].map(half_bits);
+        let bed = [w * start, 1.0 - w * (1.0 - takes)];
+        // Eine weichende Wand rutscht trotzdem, nur nicht in einem Bett, das gerade hier auf- oder zugeht: Sein weiter Saum
+        // allein ließe die Kante absacken, ehe der Fluss sie erreicht.
+        let [reached, holds] = drift::sample(walls, input.n, i, j);
+        let holds = (1.3 * holds).min(1.0) * (1.0 - smoothstep(0.1, 0.5, (1.0 - bed[1]) / (1.0 - DURATION)));
+        let bed = [bed[0] * (1.0 - holds), lerp(bed[1], 1.0, holds)].map(half_bits);
         if seen == 0.0 && bed == calm.0 {
             return calm;
         }
         // `+ 0.0` macht aus −0 eine 0: Das Feld ruht dort Bit für Bit.
-        let [x, z] = [x, z].map(|v| v * slides * seen + 0.0);
-        (bed, [x, z, arrives.max(TOUCHED), leaves].map(half_bits))
+        let [x, z] = [x, z].map(|v| v * lerp(slides, 1.0, holds) * seen + 0.0);
+        (bed, [x, z, lerp(arrives, reached, holds).max(TOUCHED), leaves].map(half_bits))
     }
 }
 
@@ -222,9 +234,17 @@ pub struct Opening {
 }
 
 /// Leer, wenn sich zwischen den gezeigten Läufen `before` (`old`) und `now` weder ein neues Bett öffnet noch ein
-/// Lauf wandert. Wandernde Läufe öffnen kein Bett.
-pub(super) fn field(input: &Input, before: &Wet, old: &Before, now: &[Vec<Station>], moves: &[Vec<Move>]) -> Opening {
+/// Lauf wandert. Wandernde Läufe öffnen kein Bett. `was`: Höhen des vorigen Stands, leer ohne vergangene Zeit.
+pub(super) fn field(
+    input: &Input,
+    was: &[f32],
+    before: &Wet,
+    old: &Before,
+    now: &[Vec<Station>],
+    moves: &[Vec<Move>],
+) -> Opening {
     let drift = drift::field(input, now, moves);
+    let walls = wall::field(input, was, &drift);
     let fresh = par_map(now.len(), |r| stretches(input, before, old, &drift, &now[r], &moves[r]));
     let fresh: Vec<Fresh> = fresh.into_iter().flatten().collect();
     if fresh.is_empty() && drift.is_empty() {
@@ -311,7 +331,7 @@ pub(super) fn field(input: &Input, before: &Wet, old: &Before, now: &[Vec<Statio
                 }
             }
             for (k, (t, (bed, slide))) in at.into_iter().zip(beds.iter_mut().zip(slides)).enumerate() {
-                (*bed, *slide) = t.clock(input, before, &drift, rows.start * size + k);
+                (*bed, *slide) = t.clock(input, before, &drift, &walls, rows.start * size + k);
             }
         },
     );
@@ -504,8 +524,23 @@ mod tests {
     }
 
     fn field(input: &Input, old: &[Station], now: &[Vec<Station>], moves: &[Vec<Move>]) -> Opening {
-        let (wet, was) = (Wet::new(input, [old].into_iter()), Before::new(input, [old].into_iter()));
-        super::field(input, &wet, &was, now, moves)
+        field_from(input, &[], old, now, moves)
+    }
+
+    fn field_from(input: &Input, was: &[f32], old: &[Station], now: &[Vec<Station>], moves: &[Vec<Move>]) -> Opening {
+        let (wet, before) = (Wet::new(input, [old].into_iter()), Before::new(input, [old].into_iter()));
+        super::field(input, was, &wet, &before, now, moves)
+    }
+
+    /// Hang, der bei Zelle `z` über zwei Zellen auf `high` ansteigt.
+    fn slope(z: f32, high: f32) -> Vec<f32> {
+        (0..128 * 128).map(|k| high * smoothstep(z, z + 2.0, (k / 128) as f32)).collect()
+    }
+
+    fn near(o: &Opening, x: f32, z: f32) -> ([f32; 2], [f32; 4]) {
+        let t = |v: f32| ((v + 0.5) * FINE as f32) as usize;
+        let k = t(z) * o.size + t(x);
+        (o.beds[k].map(from_half), o.drift[k].map(from_half))
     }
 
     /// Ein Lauf aus `run`, der im alten Stand keinen Vorgänger hat.
@@ -549,9 +584,18 @@ mod tests {
         })
     }
 
-    /// `field`, wie es ein Faden der Reihe nach über das ganze Raster sammelt. Den Versatz prüft `drift.rs` für sich.
-    fn serial(input: &Input, before: &Wet, old: &Before, now: &[Vec<Station>], moves: &[Vec<Move>]) -> Opening {
+    /// `field`, wie es ein Faden der Reihe nach über das ganze Raster sammelt. Den Versatz prüft `drift.rs` für sich, in
+    /// `wall.rs` rechnet jede Zelle für sich.
+    fn serial(
+        input: &Input,
+        was: &[f32],
+        before: &Wet,
+        old: &Before,
+        now: &[Vec<Station>],
+        moves: &[Vec<Move>],
+    ) -> Opening {
         let drift = drift::field(input, now, moves);
+        let walls = wall::field(input, was, &drift);
         let size = input.n * FINE;
         let mut at = vec![Texel::BARE; size * size];
         for f in now.iter().zip(moves).flat_map(|(run, moves)| stretches(input, before, old, &drift, run, moves)) {
@@ -598,7 +642,7 @@ mod tests {
                 }
             }
         }
-        let (beds, drift) = at.into_iter().enumerate().map(|(k, t)| t.clock(input, before, &drift, k)).unzip();
+        let (beds, drift) = at.into_iter().enumerate().map(|(k, t)| t.clock(input, before, &drift, &walls, k)).unzip();
         Opening { size, beds, drift }
     }
 
@@ -608,7 +652,10 @@ mod tests {
     fn strips_give_the_same_bits_as_one_thread() {
         // 130 Zellen lassen dem letzten Streifen zwei Zeilen.
         for n in [128, 130] {
-            let input = sized(n);
+            // Der Hang neben dem wandernden Lauf weicht mit ihm.
+            let slope =
+                |z: f32| -> Vec<f32> { (0..n * n).map(|k| 2.0 * smoothstep(z, z + 2.0, (k / n) as f32)).collect() };
+            let (input, high) = (Input { h: slope(93.0), ..sized(n) }, slope(89.0));
             let aside = |off: f32, z: f32| -> Vec<Station> {
                 run(off).into_iter().map(|s| Station { pos: [s.pos[0], s.pos[1] + z * 0.16], ..s }).collect()
             };
@@ -618,13 +665,16 @@ mod tests {
             let runs = || old.iter().map(|r| &r[..]);
             let (wet, was) = (Wet::new(&input, runs()), Before::new(&input, runs()));
             let moves = drift::moves(&was, &now);
-            let whole = serial(&input, &wet, &was, &now, &moves);
+            let whole = serial(&input, &high, &wet, &was, &now, &moves);
+            let level = serial(&input, &[], &wet, &was, &now, &moves);
+            let walls = whole.drift.iter().zip(&level.drift).filter(|(a, b)| a != b).count();
+            assert!(walls > 1000, "zu wenig Wand: {walls}");
             let calm = [0.0, 1.0].map(half_bits);
             assert!(whole.beds.iter().filter(|b| **b != calm).count() > 1000, "zu wenig Bett");
             assert!(whole.drift.iter().filter(|d| **d != [0; 4]).count() > 1000, "zu wenig Versatz");
             let last = &whole.beds[(n - 2) * FINE * whole.size..];
             assert!(last.iter().any(|b| *b != calm), "n = {n}: in den letzten Zeilen ruht alles");
-            let strips = super::field(&input, &wet, &was, &now, &moves);
+            let strips = super::field(&input, &high, &wet, &was, &now, &moves);
             assert!(strips.beds == whole.beds && strips.drift == whole.drift, "n = {n}");
             // Der Abstand zum alten Wasser, Stützpunkt für Stützpunkt über das ganze Raster.
             let mut beside = vec![NEAR; n * n];
@@ -700,11 +750,7 @@ mod tests {
             .collect();
         let moves = [vec![([0.0, 1.6], 1.0); 200], still()[..80].to_vec()];
         let field = field(&input, &old, &[now, tributary], &moves);
-        let near = |x: f32, z: f32| {
-            let t = |v: f32| ((v + 0.5) * FINE as f32) as usize;
-            let k = t(z) * field.size + t(x);
-            (field.beds[k].map(from_half), field.drift[k].map(from_half))
-        };
+        let near = |x, z| near(&field, x, z);
         let at = |z: f32| near(75.0, z);
         for (x, z) in [(75.0, 40.0), (75.0, 45.0), (68.0, 45.0), (68.0, 50.0), (82.0, 50.0)] {
             let (bed, drift) = near(x, z);
@@ -751,11 +797,7 @@ mod tests {
             (0..25).map(|i| Station { pos: [75.0 * 0.16, (28.0 + 0.5 * i as f32) * 0.16], tan: [0.0, 1.0], ..first });
         old.extend(spur);
         let field = field(&input, &old, &[now], &[vec![([0.0, 1.6], 1.0); 200]]);
-        let near = |x: f32, z: f32| {
-            let t = |v: f32| ((v + 0.5) * FINE as f32) as usize;
-            let k = t(z) * field.size + t(x);
-            (field.beds[k].map(from_half), field.drift[k].map(from_half))
-        };
+        let near = |x, z| near(&field, x, z);
         for z in [30.0, 33.0, 35.0] {
             let ([start, takes], drift) = near(75.0, z);
             // Bis dahin steht jedes neue Bett samt seinen Ufern offen.
@@ -827,7 +869,7 @@ mod tests {
         let (old, now) = ([&river[..], &arm[..]], [river.clone(), bed]);
         let before = Before::new(&input, old.into_iter());
         let moves = drift::moves(&before, &now);
-        let field = super::field(&input, &Wet::new(&input, old.into_iter()), &before, &now, &moves);
+        let field = super::field(&input, &[], &Wet::new(&input, old.into_iter()), &before, &now, &moves);
         for z in [44.0, 46.0, 50.0] {
             assert!(progress(&field, 75.0, z, 0.5) < 0.1, "z = {z}: {}", progress(&field, 75.0, z, 0.5));
         }
@@ -891,6 +933,54 @@ mod tests {
             let open = progress(&field, 75.0, z, (z - 44.0) / 5.0 + 0.1);
             assert!(open > 0.99, "z = {z}: {open}");
         }
+    }
+
+    /// Untergräbt ein wandernder Fluss einen Hang, steht jeder Ort davor still, bis die Kante ihn erreicht, und rückt
+    /// dann mit: Auch das letzte Stück der Wand, wohin das Ufer selbst nie kommt, sinkt nicht an Ort und Stelle.
+    #[test]
+    fn an_undercut_wall_retreats_as_a_whole() {
+        // Der Fluss rückt um zehn Zellen von z = 40 nach z = 50, sein Hang von 44 nach 54.
+        let (input, was) = (Input { h: slope(54.0, 2.0), ..input() }, slope(44.0, 2.0));
+        let old = run(0.0);
+        let now = [old.iter().map(|s| Station { pos: [s.pos[0], s.pos[1] + 1.6], ..*s }).collect::<Vec<_>>()];
+        let moves = [vec![([0.0, 1.6], 1.0); 200]];
+        let field = field_from(&input, &was, &old, &now, &moves);
+        for z in (92..=110).map(|z| 0.5 * z as f32) {
+            let ([start, takes], [_, drift, arrives, _]) = near(&field, 75.0, z);
+            assert!(start < 0.01 && takes > 0.99, "eigene Uhr bei z = {z}: {start} {takes}");
+            assert!(drift > 1.3, "z = {z} rückt nur um {drift}");
+            let edge = (z - 45.0) / 10.0;
+            assert!((arrives - edge).abs() < 0.12, "z = {z}: Kante bei {arrives} statt {edge}");
+        }
+        // Ohne die Höhen des vorigen Stands zählt das Ufer: Zuletzt käme es hier nie an.
+        let blind = field_from(&input, &[], &old, &now, &moves);
+        assert!(near(&blind, 75.0, 55.0).1[2] > 1.2);
+    }
+
+    /// Mündet im Hang ein neues Bett, behält es seine eigene Uhr.
+    #[test]
+    fn a_new_bed_in_a_retreating_wall_keeps_its_clock() {
+        let (input, was) = (Input { h: slope(54.0, 2.0), ..input() }, slope(44.0, 2.0));
+        let old = run(0.0);
+        let now = old.iter().map(|s| Station { pos: [s.pos[0], s.pos[1] + 1.6], ..*s }).collect::<Vec<_>>();
+        let tributary: Vec<_> = (old[..80].iter().enumerate())
+            .map(|(i, s)| Station { pos: [75.0 * 0.16, (75.0 - 0.32 * i as f32) * 0.16], tan: [0.0, -1.0], ..*s })
+            .collect();
+        let (now, moves) = ([now, tributary], [vec![([0.0, 1.6], 1.0); 200], still()[..80].to_vec()]);
+        let [with, without] = [&was[..], &[]].map(|was| field_from(&input, was, &old, &now, &moves));
+        for z in [51.0, 53.0, 55.0, 58.0] {
+            assert_eq!(near(&with, 75.0, z).0, near(&without, 75.0, z).0, "z = {z}");
+        }
+    }
+
+    /// Verliert das Land auf dem Weg des Flusses keine Höhe, ändert der vorige Stand nichts.
+    #[test]
+    fn a_floodplain_has_no_wall() {
+        let input = input();
+        let (old, now) = (run(0.0), [run(6.0)]);
+        let moves = drift::moves(&Before::new(&input, [&old[..]].into_iter()), &now);
+        let [with, without] = [&vec![0.2; 128 * 128][..], &[]].map(|was| field_from(&input, was, &old, &now, &moves));
+        assert!(with.beds == without.beds && with.drift == without.drift);
     }
 
     /// Wo ein Lauf nur wandert, bleibt die Uhr die aller; allein der Versatz sagt, dass er rückt.
