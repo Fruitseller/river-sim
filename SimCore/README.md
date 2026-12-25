@@ -9,15 +9,18 @@ zum Spiel, deshalb headless mit `swift test` prüfbar.
 | `SimRender` | Abgeleitete Felder fürs Bild (Farben, Bodenbedeckung, Wasser, Wald, Schutzmaske) und die Welt-Sitzung (`WorldSession`). Enthält keine Physik |
 | `SimPerf` | `simperf`: Laufzeit je Pass und Fingerabdruck des Weltstands (`--hash`) |
 
-Das Spiel bindet das Paket über die C-Schnittstelle in
-[`experiments/river-renderer/simbridge`](../experiments/river-renderer/crates/simbridge/README.md) ein.
+Das Spiel bindet das Paket über die C-Schnittstelle in `experiments/river-renderer/simbridge` ein
+(Header [`river_sim_bridge.h`](../experiments/river-renderer/simbridge/include/river_sim_bridge.h)),
+in Rust über die Hülle [`crates/simbridge`](../experiments/river-renderer/crates/simbridge/README.md).
 
 ## Modell
 
 Landschaftsentwicklung als Kombination aus:
 
 - **Entwässerung** — Priority-Flood (Barnes et al.) füllt Senken, D8-Routing auf der
-  gefüllten Oberfläche, O(n)-Einzugsgebiets-Akkumulation. Seen = Füllhöhe > Gelände.
+  gefüllten Oberfläche, O(n)-Einzugsgebiets-Akkumulation. Seen = Füllhöhe > Gelände;
+  in trockenen Becken ohne Abfluss begrenzt die Verdunstung den Spiegel, zurück bleibt
+  eine Salzkruste (`capEndorheicBasins`, `updateSaltCrust`).
   Zusätzlich ein Multi-Flow-Netz (Freeman/Quinn, `areaMFD`) — das speist **nur**
   Bild und Braiding, nie die Erosion.
 - **Fluviale Makro-Inzision** — `outletIncision`: flächenbasierte Stream-Power
@@ -25,17 +28,23 @@ Landschaftsentwicklung als Kombination aus:
   den Auslässen — der Name ist historisch), impliziter Solver in Empfänger-Reihenfolge
   → **unbedingt stabil**, auch bei 100k-Jahr-Schritten. Trägt damit das kohärente
   Talnetz und schneidet nebenbei die Becken-Sillen durch, sodass Seen zum Meer
-  entwässern. Erodierbarkeit hängt von der Sedimentdecke ab (Cover-Effekt: Sediment
-  weicher als Fels).
+  entwässern. Die Rate hängt von Gestein und Bewuchs ab.
+- **Gestein** — geneigte harte und weiche Bänke (`updateLithology`) bremsen oder
+  beschleunigen Abtrag und Hangkriechen; daraus entstehen Schichtstufen und Knickpunkte.
+- **Gerinnebett** — `channelCarve` räumt die Betten des Abflussnetzes auf eine
+  Gleichgewichtstiefe aus.
 - **Droplet-Erosion** — partikelbasierte Hydraulik (`Hydraulic.erode`) legt die feine
   dendritische Textur in die Makro-Täler.
 - **Stream-Map** — zeitgemittelte Tropfen-Pfade (EWMA der Besuchs-RATE, dt-invariant):
-  wo Wasser wirklich fließt. Koppelt in die Droplets zurück (River Sharpening) und ist
-  die Render-Maske für Flüsse.
-- **Mäander** — Lagrange-Zentrumslinien, die mit Krümmung × Abfluss lateral wandern,
-  ins Höhenfeld carven und sich zu Altarmen abschnüren (Cutoff).
+  wo Wasser wirklich fließt. Koppelt in die Droplets zurück (River Sharpening) und
+  entscheidet in SimRender mit, welche Läufe das Wasserfeld als Fluss führt.
+- **Mäander** — Lagrange-Zentrumslinien, die nach Howard–Knutson aus der örtlichen und
+  der stromauf aufsummierten Krümmung seitlich wandern (`meanderBeltStep`), ihr Bett
+  samt Gleithang-Bank ins Höhenfeld stempeln und sich zu Altarmen abschnüren (Cutoff).
 - **Braiding** — super-linearer Bedload-Transport auf dem MFD-Netz (Murray & Paola)
   baut Mittelbänke/Inseln, um die sich der Lauf teilt und wiedervereint.
+- **Deltas** — `deltaDeposit` legt den fluvialen Abtrag des Einzugsgebiets vor großen
+  Mündungen als Barren ab; was sie nicht fassen, geht ins offene Meer.
 - **Hangprozesse** — **lineare** Hangdiffusion `dh/dt = D·∇²h` (Bodenkriechen) mit
   räumlich variablem kappa: soil-mantled Hänge runden aus, hoher steiler Kahlfels
   bleibt scharf. Konvexe Kuppen statt der planaren Facetten der Talus-Methode.
@@ -46,8 +55,8 @@ Landschaftsentwicklung als Kombination aus:
   Höhe, Schneedecke und Schmelzwasser, Gletscher mit eigener Erosion, Vegetation als
   Erosionsschutz.
 
-Die Reihenfolge der Pässe pro Zeitschritt ist LEM-Konvention und nicht beliebig — sie
-steht im Klassenkopf von `Terrain` und in `AGENTS.md` (§ SimCore-Aufbau).
+Die Reihenfolge der Pässe pro Zeitschritt ist LEM-Konvention und nicht beliebig. Sie
+steht vollständig in `AGENTS.md` (§ SimCore-Aufbau), kurz im Klassenkopf von `Terrain`.
 
 ## Verwendung
 
