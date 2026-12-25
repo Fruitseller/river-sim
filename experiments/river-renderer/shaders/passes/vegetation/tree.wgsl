@@ -323,8 +323,7 @@ fn vs_main(in: VsIn, @builtin(instance_index) index: u32) -> VsOut {
 
 @fragment
 fn fs_main(in: VsOut) -> GBufferOut {
-    let albedo = clamp(in.color_ao.rgb, vec3<f32>(0.0), vec3<f32>(1.0));
-    var s = geo_surface(vec3<f32>(0.0), in.normal, albedo, 0.75, CLASS_VEGETATION);
+    var s = geo_surface(vec3<f32>(0.0), in.normal, in.color_ao.rgb, 0.75, CLASS_VEGETATION);
     s.flags = in.id >> 24u;
     s.instance = (u32(round(clamp(in.color_ao.a, 0.0, 1.0) * 255.0)) << 16u) | (in.id & 255u);
     if (sw_on(SW_VEG_DEBUG)) {

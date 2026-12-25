@@ -34,7 +34,7 @@ fn sand_detail(xz: vec2<f32>, over_sea: f32, wet: f32, grain: f32, px: f32, base
     let level = over_sea + tongue;
     let sea = 1.0 - smoothstep(0.20, 0.40, over_sea);
     let damp = sea * (1.0 - smoothstep(0.004, 0.030, level)) * (1.0 - wet);
-    let dry = (1.0 - max(damp, wet)) * smoothstep(0.0, 0.03, over_sea + 1.0 - sea);
+    let dry = (1.0 - max(damp, wet)) * smoothstep(0.0, 0.03, over_sea);
     o.albedo *= mix(vec3<f32>(1.0), vec3<f32>(0.56, 0.52, 0.49), damp);
     o.rough = mix(o.rough, 0.38, 0.8 * damp);
     // Sanfte Buckel, darauf Rippeln in zwei Größen, in Feldern.
