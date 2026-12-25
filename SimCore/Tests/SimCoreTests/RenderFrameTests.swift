@@ -245,7 +245,8 @@ final class RenderFrameTests: XCTestCase {
         XCTAssertEqual(settled.waterBlend, 1.0, "Endstand blendet nicht")
     }
 
-    /// GPU-Pfad: die CPU liefert das rohe Feld, der Blend reist zur GPU.
+    /// `deferWaterTail`: die CPU liefert das rohe Feld, der Blend reist im Frame
+    /// mit. Im Spiel schaltet das niemand ein (`ROADMAP.md` § Toter/geparkter Code).
     /// Die Referenz entsteht direkt an den Renderern (Issue #214) — dieselben
     /// Bänder, dasselbe Wasser ohne Schwanzstufen.
     func testDeferredWaterTailHandsTheBlendToTheGPU() throws {

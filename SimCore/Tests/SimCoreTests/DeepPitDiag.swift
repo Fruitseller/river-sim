@@ -18,7 +18,7 @@ final class DeepPitDiag: XCTestCase {
     }
 
     /// Anzahl der Zellen mit NEU entstandener tiefer Wassersäule (hf−h): ab 0.13
-    /// rendert der Shader volles Dunkelblau — das sind die „dunklen Stellen".
+    /// war ein See im Godot-Bild volles Dunkelblau: die „dunklen Stellen".
     private func newDeepPonds(_ t: Terrain, _ pond0: [Double]) -> Int {
         var count = 0
         for k in 0..<t.cfg.count where t.hf[k] > t.cfg.sea

@@ -58,7 +58,7 @@ final class WorldSessionTests: XCTestCase {
             let world = session()
             prepare(world)
             // Overlays MUSS der Frame liefern: ein Ersatzwert (`?? []`) ließe
-            // einen ausgebliebenen Material-Upload als grünen Test durchgehen.
+            // fehlende Materialien als grünen Test durchgehen.
             let stale = try XCTUnwrap(
                 world.renderFrame(.settled, now: 0).frame.overlays,
                 "\(name): der erste .settled-Frame muss Overlays liefern").colors

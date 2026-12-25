@@ -8,10 +8,11 @@ final class WaterTailPlanTests: XCTestCase {
 
     // MARK: Werte (Vertrag)
 
-    /// Die Werte sind bewusst gepinnt wie die übrigen Render-Kalibrierungen:
-    /// wer sie ändert, ändert CPU-Pfad und GPU-Kette bewusst ZUSAMMEN, und
-    /// `WaterRender.protectSeamCells` (Saum der Schutzmaske) hängt an
-    /// `lakeBlurPasses`.
+    /// Die Pass-Zahlen sind bewusst gepinnt wie die übrigen Render-
+    /// Kalibrierungen: `WaterRender.protectSeamCells` (Saum der Schutzmaske)
+    /// hängt an `lakeBlurPasses`. `blurPassCount`, `blurMasks()` und
+    /// `primeBlend` galten einer GPU-Kette, die es nicht mehr gibt; nur dieser
+    /// Test liest sie noch (`ROADMAP.md` § Toter/geparkter Code).
     func testPlanValues() {
         // Ein Pass für den Fluss-Kanal: mehr verbreiterte auch den Kern
         // (Begründung am Plan).
@@ -22,7 +23,7 @@ final class WaterTailPlanTests: XCTestCase {
         XCTAssertEqual(WaterTailPlan.lakeBlurPasses, 2)
         XCTAssertEqual(WaterTailPlan.blurPassCount, 2)
         // Masken je Pass (R, G): erster Pass beide Kanäle, danach nur der
-        // See-Kanal — flach für die Brücke.
+        // See-Kanal.
         XCTAssertEqual(WaterTailPlan.blurMasks(), [1.0, 1.0, 0.0, 1.0])
         // 1.0 = erstes Feld sofort übernehmen; die CPU erreicht dieselbe Regel
         // über den Aufrufer (blend 1.0 bei nicht-timelapse Auslösern).

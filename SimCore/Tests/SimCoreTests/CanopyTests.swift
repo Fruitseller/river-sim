@@ -92,8 +92,9 @@ final class CanopyTests: XCTestCase {
         // kaum Luft. n²/40 verlangt weiter über 900 geschlossene Waldzellen.
         XCTAssertGreaterThan(forest.filter { $0 == 255 }.count, n * n / 40,
                              "Testwelt braucht geschlossenen Wald, sonst prüft der Test nichts")
-        // Bänder: gegen die tatsächlich GEMALTE Wasserfläche, nicht gegen den
-        // Bandkern, aus dem die Maske selbst entsteht (Review Neon Nr. 1).
+        // Bänder: gegen die Wasserfläche des Band-Meshes samt ihrer Wasserlinie,
+        // nicht gegen den Bandkern, aus dem die Maske selbst entsteht (Review
+        // Neon Nr. 1).
         let s = CanopyWaterline.measure(terrain, mesh: render.riverRibbonMesh, forest: forest)
         print(CanopyWaterline.report(s))
         XCTAssertGreaterThan(s.points, 2000, "Testwelt trägt zu wenig Bandwasser für eine Aussage")
@@ -214,7 +215,7 @@ final class CanopyTests: XCTestCase {
     }
 
     /// Der Wald folgt beiden Quellen der Schutzmaske: dem Band-Bau ebenso wie
-    /// dem Wasser-Upload. Seit Issue #214 über den Frame: der Zustand MIT
+    /// dem Wasserfeld. Seit Issue #214 über den Frame: der Zustand MIT
     /// Bändern (`geometryMode` wahr) gegen denselben Stand im Raster-Stempel-
     /// Modus (`RS_WATER_STAMP`, keine Bänder) — zwei Frames, derselbe Takt.
     func testForestFollowsTheProtectMask() {
@@ -573,19 +574,16 @@ final class CanopyTests: XCTestCase {
     }
 }
 
-/// Wald im sichtbaren Bandwasser (Review Neon Nr. 1): misst die Waldmaske,
-/// wie der Terrain-Shader sie an jedem Punkt der GEMALTEN Wasserfläche eines
-/// Bands sieht.
+/// Waldmaske gegen die Wasserfläche der Bänder, beides aus SimRender (Review
+/// Neon Nr. 1). Das Spiel baut seine Wasserfläche selbst
+/// (`crates/scene/src/channel`); ob dort Wald im Wasser steht, sagt dieser
+/// Test nicht (`ROADMAP.md` § Offene Punkte).
 ///
-/// Sichtbares Wasser: gemalt wird es für
-/// |2u − 1| ≤ (1 − `ribbonWaterline` + `ribbonWaterlineJitter`) ·
-/// visible(alpha) — die äußerste Lage der verrauschten Wasserlinie. Die
-/// Waldmaske liest der Terrain-Vertex-Shader je Gitterpunkt (`forest_tex`
-/// an der Texelmitte, Gitterpunkt = Sim-Zelle bei `renderGrid == n`), über
-/// das Dreieck interpoliert: Wald an einem Punkt heißt, die interpolierte
-/// Maske übersteigt die Schwelle, ab der `canopy()` überhaupt etwas tut
-/// (0,002). Dreiecke an der Anti-Diagonale geteilt (s.
-/// `renderSurfaceHeight`).
+/// Wasser ist im Band-Mesh, was |2u − 1| ≤ (1 − `ribbonWaterline` +
+/// `ribbonWaterlineJitter`) · visible(alpha) erfüllt, die äußerste Lage der
+/// verrauschten Wasserlinie. Die Waldmaske steht je Sim-Zelle und wird über
+/// das Dreieck interpoliert, Dreiecke an der Anti-Diagonale geteilt (s.
+/// `renderSurfaceHeight`). Als Wald zählt ein Wert über 0,002.
 enum CanopyWaterline {
     struct Summary {
         var points = 0

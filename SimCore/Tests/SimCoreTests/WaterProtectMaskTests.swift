@@ -196,7 +196,7 @@ final class WaterProtectMaskTests: XCTestCase {
 
     // MARK: - Invalidierung
 
-    /// Die Maske folgt beiden Quellen: jedem Wasser-Upload und jedem Band-Bau
+    /// Die Maske folgt beiden Quellen: jedem Wasserfeld und jedem Band-Bau
     /// — seit Issue #214 über den Frame beobachtet: JEDE Maske ist aus dem
     /// Wasser und den Bändern IHRES Frames abgeleitet (die Folge stand vorher
     /// hier von Hand). Die Bänder des Frames werden nur beobachtet
@@ -264,7 +264,7 @@ final class WaterProtectMaskTests: XCTestCase {
     }
 
     /// Neugenerieren: keine Wasser-Reste der alten Welt, danach frisch.
-    /// Der erste Teil (Maske VOR dem ersten Wasser-Upload der neuen Welt)
+    /// Der erste Teil (Maske VOR dem ersten Wasserfeld der neuen Welt)
     /// beobachtet eine interne Zusicherung über `@testable`: `.replaced`
     /// verwirft `visibleWater` — durch den Frame ist der Zustand nicht
     /// erreichbar, dort kommt die Maske immer NACH dem frischen Wasser.

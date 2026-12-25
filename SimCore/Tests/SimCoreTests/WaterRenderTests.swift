@@ -7,6 +7,12 @@ import XCTest
 /// Komponenten-Fade ↔ Sichtbarkeits-Fenster ↔ Altarm-Stempel. Diese Tests
 /// pinnen die Kalibrierung; `WaterRendererTests` führt ihre Anwendung in
 /// `SimRender` aus und prüft insbesondere die Band↔Raster-Übergabe.
+///
+/// „Sichtbar", „malt" und „Shader" meinen hier die Fenster in `WaterRender`,
+/// die für den Godot-Shader kalibriert wurden und an denen Wasserfeld,
+/// Schutz- und Waldmaske zum Teil weiter hängen. Das Spiel zeichnet sein
+/// Wasser aus `crates/scene/src/channel`; vom Wasserfeld liest es nur den
+/// See-Kanal.
 final class WaterRenderTests: XCTestCase {
 
     // MARK: Kohärenz-Fade: reine Funktion der Komponentengröße
@@ -149,7 +155,7 @@ final class WaterRenderTests: XCTestCase {
         XCTAssertEqual(WaterRender.protectLakeThreshold, WaterRender.lakeGateLo)
         XCTAssertEqual(WaterRender.protectBandThreshold, 0.01)
         // Der Saum muss die zwei Blur-Pässe des See-Kanals decken, die der
-        // RS_WATER_GPU-Pfad CPU-seitig auslässt (Begründung am Wert).
+        // `deferWaterTail`-Pfad auslässt (Begründung am Wert).
         XCTAssertEqual(WaterRender.protectSeamCells, 2)
     }
 
@@ -576,7 +582,7 @@ final class WaterRenderTests: XCTestCase {
                        WaterRender.stampIntensityBase)
         XCTAssertEqual(WaterRender.stampIntensity(dischargeCells: Double.infinity, creekCells: creek), 1.0)
 
-        // Shader-Detail-Intensität
+        // Abfluss-Dichte (Feld `flow`)
         XCTAssertEqual(WaterRender.flowDetailIntensity(dischargeCells: Double.nan, creekCells: creek), 0.0)
         XCTAssertEqual(WaterRender.flowDetailIntensity(dischargeCells: 1.0, creekCells: creek), 0.0)
         XCTAssertGreaterThan(WaterRender.flowDetailIntensity(dischargeCells: 10.0, creekCells: Double.nan), 0.0)

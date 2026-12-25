@@ -125,6 +125,10 @@ fest, die Bildvorlagen liegen in `docs/references/zielbild/`.
   rund 340 bis 430 Jahre. Ein Strich kann deshalb neben dem sichtbaren Fluss landen.
 - **Flüsse im Übergang zweier Weltstände:** letzte Abrisse an Seitenarmen und Bächen (#364).
 - **Zurückgestellte Review-Befunde:** #359.
+- **Wächter „kein Wald im sichtbaren Wasser" fehlt in Rust.** `CanopyWaterline`
+  (`CanopyTests`) misst die Waldmaske gegen die Bänder aus SimRender. Das Spiel zeichnet sein
+  Wasser aus `crates/scene/src/channel` und hält Bäume in `site.wgsl` davon ab; geprüft ist nur
+  das Meer (`plants_follow_the_lift`), Flüsse und Seen nicht.
 - **Es fehlen** Diagnose-Kennzahlen, Warnung bei ungültigen Höhen, Δ-Karte mit Referenzpunkt,
   wählbare Qualitätsstufen, die Eingabe eines Seeds und die freie Wahl der
   Spielstand-Datei (`experiments/river-renderer/docs/LIVE_PLAN.md` § 4). Den Seed setzt
@@ -560,7 +564,14 @@ Messreihen `docs/dt-invariance-measurements.md`):
   hinausging: `ReliefRender` ganz, `WaterRender` (z. B. `fresnelExponent`, `oceanSurfDepth`),
   `CanopyRender`, `MaterialRender` und `SprayRender` zum Teil. Nur noch Tests lesen
   `WaterRender.ribbonFadeOpacity` und den GPU-Schwanz in `WaterTailPlan` (`blurMasks()`,
-  `primeBlend`, `blurPassCount`). Im selben Zug gehen die Kommentare in `SimCore/Sources`, die
+  `primeBlend`, `blurPassCount`). Ohne Abnehmer im Spiel sind auch der GPU-Weg in `RenderState`
+  (`deferWaterTail`, `waterBlend`), alle Auslöser in `FrameTrigger` außer `.settled`, der Regler
+  `renderGrid` und `TerrainDiagnostics`. **Weiter gerechnet, aber vom Spiel nicht gelesen:** jeder
+  Band-Bau bestimmt die Gischt-Quellen (`RiverSpray.emitters`, `mesh.spray`), den Korridor
+  (`RiverCorridor`, `mesh.corridor`, `mesh.profile`) sowie Farben, UVs und Lauf-Größen des
+  Band-Meshes (`colors`, `uvs`, `uv2s`, `flows`; davon lebt nur noch die Gischt-Auswahl).
+  Die Band-Deckung aus demselben Bau wird weiter gebraucht (Wasserfeld, Schutz- und Waldmaske).
+  Was der Ausbau spart, ist ungemessen; die Zahlen kommen mit dem Aufräum-PR. Im selben Zug gehen die Kommentare in `SimCore/Sources`, die
   gelöschte Dateien und Typen nennen (`SimNode`, `Main.apply_calibration`, `game/…`, `*.gdshader`).
   Bedingung: `simperf --hash` und alle Felder, die die Brücke liefert, bleiben bit-gleich.
 - ERLEDIGT (Aug 2026): `streamPower` (detachment-limitierte Grid-Inzision) und

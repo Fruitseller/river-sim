@@ -3,7 +3,8 @@ import XCTest
 @testable import SimRender
 
 /// Gischt-Quellen an Stufen der Fluss-Bänder (Issue #293): Auswahl aus dem
-/// Band-Mesh (`RiverSpray.emitters`), headless.
+/// Band-Mesh (`RiverSpray.emitters`), headless. Das Spiel liest sie nicht
+/// (`ROADMAP.md` § Toter/geparkter Code).
 final class RiverSprayTests: XCTestCase {
 
     private let cs = 0.156
@@ -251,7 +252,7 @@ final class RiverSprayTests: XCTestCase {
     }
 
     /// Auf einer gealterten Welt: der Band-Bau liefert die Quellen im Mesh
-    /// (Frame-Schlüssel `spray`), sie sitzen auf Fluss-Bändern, erfüllen die
+    /// (`RibbonMesh.spray`), sie sitzen auf Fluss-Bändern, erfüllen die
     /// Schwellen, und die Sim bleibt unberührt (nur Darstellung).
     func testBuiltRibbonsCarryTheirSprayEmitters() {
         let t = agedWorld(renderConfig(n: 192), years: 4000)
@@ -266,7 +267,7 @@ final class RiverSprayTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(Double(e.drop), SprayRender.dropMin - 1e-6)
             XCTAssert((0...SprayRender.rateMax).contains(Double(e.rate)))
             XCTAssertEqual(Double((e.direction * e.direction).sum()), 1, accuracy: 1e-4)
-            // Die Gischt fällt mit der Strömung (COLOR.rg des Bands).
+            // Die Gischt fällt mit der Strömung (`colors.xy` des Bands).
             if let v = stride(from: 0, to: mesh.vertices.count, by: 2).first(where: {
                 (mesh.vertices[$0] + mesh.vertices[$0 + 1]) * 0.5 == e.position }) {
                 let flow = SIMD2(mesh.colors[v].x, mesh.colors[v].y) * 2 - 1

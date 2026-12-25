@@ -137,9 +137,9 @@ final class RiverFadeTests: XCTestCase {
     /// nächsten des vorigen Baus (Zellen); „> Halbbreite" = die neue Bandmitte
     /// liegt außerhalb des alten Bands, „neu"/„weg" = kein Gegenstück binnen
     /// 8 Zellen. Raster-Wasser: Sprung der SICHTBARKEIT (Fluss-Fenster
-    /// `riverMask*`, See-Gate `lakeGate*`) je Overlay-Upload über den nassen
+    /// `riverMask*`, See-Gate `lakeGate*`) je Frame mit Overlays über den nassen
     /// Zellen. Bank-Sand (A der Makrofarbe), Schutzmaske, Fahne: Änderung je
-    /// Overlay-Upload.
+    /// Frame mit Overlays.
     func testRiverJumpsPerUploadDiagnostic() throws {
         try skipUnlessMeasuring()
         let terrain = Terrain(config: SimConfig.production, seed: 1337,
@@ -203,8 +203,8 @@ final class RiverFadeTests: XCTestCase {
                     if sa > 0 || sb > 0 { sandJumps.append(abs(sb - sa) / 255) }
                     if last.protectMask[k] != o.protectMask[k] { protectFlips += 1 }
                 }
-                // Fahne so, wie der Shader sie frühestens sieht: Mip-Stufe
-                // `oceanPlumeLod` mittelt 2^lod × 2^lod Zellen.
+                // Fahne in der Mip-Stufe `oceanPlumeLod`: mittelt
+                // 2^lod × 2^lod Zellen.
                 let block = 1 << Int(WaterRender.oceanPlumeLod)
                 func blocks(_ f: [Float]) -> [Double] {
                     let m = n / block

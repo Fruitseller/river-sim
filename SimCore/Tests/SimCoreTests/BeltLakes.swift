@@ -5,7 +5,7 @@ import XCTest
 @testable import SimRender
 
 /// Messreihe zu Issue #174 (Befund „Seen in den Mäanderschlingen"): welche
-/// Raster-Seen malt der Shader innerhalb und außerhalb des
+/// Raster-Seen führt das Wasserfeld innerhalb und außerhalb des
 /// Mäandergürtels, wie tief sind sie (in Bankfull-Tiefen) und woher kommen
 /// sie? Tabellen: `docs/zielbild-measurements.md`
 /// § Geister-Seen im Mäandergürtel.
@@ -42,7 +42,7 @@ final class BeltLakeTests: XCTestCase {
     struct Lake {
         var cells = 0, rawWet = 0, rawWetHf = 0, lag = 0, inBelt = 0, bar = 0, channel = 0, oxbow = 0
         var sumPond = 0.0, maxPond = 0.0, sumHf = 0.0, maxHf = 0.0
-        /// Zellen, deren Tiefen-Rampe im Shader unter 0,5 liegt (halbdurchsichtig).
+        /// Zellen, deren Tiefen-Rampe (`lakeDepth*`) unter 0,5 liegt (halbdurchsichtig).
         var thin = 0
         var sumI = 0, sumJ = 0
         var depthRef = 0.0

@@ -62,7 +62,7 @@ final class RiverWideningTests: XCTestCase {
         bytes[(j * n + i) * 4] >= byte01(WaterRender.riverMaskLo)
     }
 
-    /// Deckend sichtbar: Fluss-Maske des Shaders ab der Hälfte (Mitte des Fensters
+    /// Deckend sichtbar: Fluss-Maske ab der Hälfte (Mitte des Fensters
     /// `riverMaskLo…riverMaskHi`), nicht erst am Fuß.
     private func solid(_ bytes: [UInt8], _ i: Int, _ j: Int) -> Bool {
         bytes[(j * n + i) * 4] >= byte01(0.5 * (WaterRender.riverMaskLo + WaterRender.riverMaskHi))

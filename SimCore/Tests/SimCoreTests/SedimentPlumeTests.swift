@@ -4,8 +4,8 @@ import XCTest
 @testable import SimRender
 
 /// Wächter für die Quellen der Sedimentfahnen (Issue #174, Paket C):
-/// `SedimentPlume` und ihr Weg durch das Frame-Protokoll. Die Weichzeichnung
-/// selbst ist Sache des Shaders.
+/// `SedimentPlume` und ihr Weg durch den Frame. Was das Bild daraus macht,
+/// steht in `water.wgsl` des Renderers.
 final class SedimentPlumeTests: XCTestCase {
 
     /// Spalten `i < 6` Meer, rechts Land. In Zeile 10 läuft ein Fluss von

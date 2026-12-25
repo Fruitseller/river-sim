@@ -3,8 +3,9 @@ import XCTest
 @testable import SimRender
 
 /// Fluss als Korridor (Look E, Issue #239): Querprofil und Korridor-Mesh unter
-/// den Flussbändern. Die Verträge mit dem Zeichnen: Bett unter der Uferkante, Wasser nie über dem Ufer, und
-/// der Deckel (`lid`, Tiefe des Korridors im Bild) liegt über dem Korridor und
+/// den Flussbändern. Das Spiel liest beides nicht (`ROADMAP.md`
+/// § Toter/geparkter Code). Die Verträge des Meshes: Bett unter der
+/// Uferkante, Wasser nie über dem Ufer, und der Deckel (`lid`, Tiefe des Korridors im Bild) liegt über dem Korridor und
 /// über dem Gelände im Querschnitt, gekappt auf Wasserspiegel +
 /// `lidMaxAboveWater` (Schluchtwände ragen darüber und verdecken den Korridor;
 /// durch das Wasser selbst nur selten, in der Flussmitte (Thalweg) höchstens in

@@ -170,7 +170,7 @@ final class RiverBeltRenderDiagnostics: XCTestCase {
                 print(String(format: "  Band-Zellen %d, davon ohne D8-Lauf ≥ renderMinCells in 3 Zellen: %d (%.1f%%)",
                              bandCells, ghost, 100 * Double(ghost) / Double(max(1, bandCells))))
                 // Doppelwasser direkt (Review #181): Raster-Fluss sichtbar
-                // (Schwelle des Shaders) unter einem kräftigen Band.
+                // (`riverMaskLo`) unter einem kräftigen Band.
                 let riverT = byte01(WaterRender.riverMaskLo)
                 var strong = 0, doubled = 0
                 for k in 0..<(n * n) where cov[k] >= 0.7 {
@@ -367,7 +367,7 @@ final class RiverBeltRenderDiagnostics: XCTestCase {
     /// unter `renderMinCells` fällt (ab dort gibt es kein Band mehr). Gezählt
     /// wird, ob eine Zelle als Wasser sichtbar ist: Band-Deckung ab
     /// `protectBandThreshold`, Raster-Fluss/See ab den Schutz-Schwellen (=
-    /// Sichtbarkeit im Shader, s. `testProtectMaskReadsVisibilityFromTheShaderWindows`)
+    /// Fuß der Sichtbarkeits-Fenster, s. `testProtectMaskReadsVisibilityFromTheShaderWindows`)
     /// — je 3×3, weil D8-Pfad und Zentrumslinie nicht zellgenau
     /// übereinanderliegen.
     static func mainStem(_ t: Terrain, render: RenderState, water: [UInt8]) -> StemStats {

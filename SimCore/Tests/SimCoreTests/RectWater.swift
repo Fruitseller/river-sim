@@ -117,7 +117,7 @@ final class RectWaterTests: XCTestCase {
         let ppm = header + Data(rgb)
         try? ppm.write(to: URL(fileURLWithPath: "/tmp/rw_map_\(seed)_\(legacy ? "alt" : "neu").ppm"))
 
-        // Sichtbares Rasterwasser nach den Shader-Formeln (ohne Wandschwelle):
+        // Sichtbares Rasterwasser nach den Fenstern in `WaterRender` (ohne Wandschwelle):
         // Fluss-Maske (R) bzw. See-Maske (Kontur x Gate), außerhalb der Bänder.
         func window(_ lo: Double, _ hi: Double, _ x: Double) -> Double {
             let u = min(1, max(0, (x - lo) / max(hi - lo, 1e-9))); return u * u * (3 - 2 * u)

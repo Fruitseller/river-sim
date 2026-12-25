@@ -139,8 +139,9 @@ final class CoastMaterialTests: XCTestCase {
                                                          noise: Double($0) / 10).width }
         XCTAssertLessThan(exposed.max() ?? 0, 0.5 * WaterRender.beachMaxWidthCells,
                           "offene Küstenebene wird auch bei bestem Rauschen kein breiter Strand")
-        // Die Mip-Kette der Fahnen-Textur ist bei n = 720 (2^4 · 45) nur bis
-        // Stufe 4 gleichmäßig; der Shader liest nur eine niedrige Stufe.
+        // Eine Mip-Kette der Fahnen-Textur ist bei n = 720 (2^4 · 45) nur bis
+        // Stufe 4 gleichmäßig. Im Spiel liest den Wert niemand (`ROADMAP.md`
+        // § Toter/geparkter Code).
         XCTAssertLessThanOrEqual(WaterRender.oceanPlumeLod, 4)
     }
 
@@ -215,7 +216,7 @@ final class CoastMaterialTests: XCTestCase {
 
     /// Review zu #174 C: die Felsküste füllte den Rest `1 − Vegetation − Halde −
     /// Rohboden` und ließ dabei die Kälte aus. Unter teilweiser Schneedeckung
-    /// summierten sich die Gewichte über 1 (Shader: Gewichtssumme).
+    /// summierten sich die Gewichte über 1.
     func testCliffCoastUnderPartialSnowKeepsWeightsWithinOne() {
         let sea = SimConfig().sea
         let terrain = coastWorld { i in sea + 0.02 * Double(i - 7) }

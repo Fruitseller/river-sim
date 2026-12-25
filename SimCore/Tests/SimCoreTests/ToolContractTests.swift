@@ -12,11 +12,19 @@ import XCTest
 /// (`crates/simbridge/tests/world.rs`) über die Brücke.
 final class ToolContractTests: XCTestCase {
 
-    /// Der Pinsel-Ausblick des Spiels zeigt die Form der Wirkung: (1 − d²)^p.
-    /// Die Exponenten kommen aus seiner Quelle, die Vorgabe aus `const fn spec`
+    /// Die Exponenten p im Pinsel-Ausblick des Spiels passen zur Wirkung
+    /// (1 − d²)^p. Sie kommen aus seiner Quelle, die Vorgabe aus `const fn spec`
     /// und der Wert der Spitzhacke aus `TOOLS`. Gemessen wird Δh je Zelle
     /// geteilt durch Δh im Zentrum (`Terrain.forEachBrushCell`,
-    /// `Terrain.pickaxe`). Ändert sich nur eine Seite, wird der Test rot.
+    /// `Terrain.pickaxe`). Rot wird der Test, wenn sich p nur auf einer Seite
+    /// ändert oder die Simulation ihre Form. Ob der Ausblick mit p dieselbe Form
+    /// rechnet (`Spec::weight`), prüft `the_outlook_is_what_the_simulation_does`
+    /// im selben Rust-Modul (CI: `rust-sim`).
+    ///
+    /// `SourceProbe` liest Swift, `tools.rs` ist Rust: Ein `'"'` öffnet dort bis
+    /// zum Zeilenende eine Zeichenkette, ein mehrzeiliger Rohstring bringt die
+    /// Zeilen danach durcheinander. Verschluckt das einen Exponenten oder zählt
+    /// einen aus einem Kommentar mit, wird der Test rot.
     func testBrushProfileFollowsTheFalloff() throws {
         let tools = try RepoSource.probe("experiments/river-renderer/crates/game/src/tools.rs")
         func falloff(_ pattern: String) throws -> Double {

@@ -283,7 +283,7 @@ final class CoastShapeTests: XCTestCase {
     /// Sichtbar = Anteil der Trübungsfarbe an der Wasserfarbe ab 10 %.
     private static let visibleMix = 0.1
 
-    /// Alte Fahne, wie der Shader sie zeichnet: sechs Abgriffe stromauf, jeder
+    /// Alte Fahne, wie der Shader sie zeichnete: sechs Abgriffe stromauf, jeder
     /// über die Mip-Stufe gemittelt (Kastenmittel um den Abgriff).
     private func legacyDensity(_ t: Terrain) -> (density: [Double], sources: [Int]) {
         let n = t.cfg.n, sea = t.cfg.sea, cellArea = t.cfg.cellSize * t.cfg.cellSize

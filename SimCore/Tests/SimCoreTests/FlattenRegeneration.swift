@@ -355,8 +355,8 @@ final class FlattenRegeneration: XCTestCase {
 
     /// Kriterium 2: stark veränderte Zellen verlieren Vegetation und
     /// Stream-Map-Gedächtnis der ALTEN Topografie, unveränderte Bereiche nicht.
-    /// (Das Kronendach des Frontends leitet sich aus `veg` ab — mit dem
-    /// Bestand fällt auch der Wald.)
+    /// (Die Waldmaske `SimRender.ForestCanopyMask` leitet sich aus `veg` ab —
+    /// mit dem Bestand fällt auch der Wald.)
     func testDisturbedCellsDropInheritedStateAndStayLocal() {
         let c = flatCfg()
         let t = Terrain(config: c, seed: 1337)

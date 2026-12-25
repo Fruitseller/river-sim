@@ -9,8 +9,7 @@ import XCTest
 /// WO Fels, Schutthalde, Gletschereis, Rohboden und Talboden-Wiese liegen,
 /// rechnet `SimRender.TerrainColorRenderer` auf der CPU; das ist hier
 /// ausführbar geprüft:
-///  - die Gewichte summieren sich auf höchstens 1 (der Shader mischt sie als
-///    Gewichtssumme, der Rest ist Grund),
+///  - die Gewichte summieren sich auf höchstens 1 (der Rest ist Grund),
 ///  - Fels sitzt auf steilen, konvexen Formen, Halden in Hohlformen unter Fels,
 ///  - blankes Eis nur im Zehrgebiet, darüber Firn (liest sich als Schnee),
 ///  - brauner Rohboden nur, wo der Pinsel gestört hat,

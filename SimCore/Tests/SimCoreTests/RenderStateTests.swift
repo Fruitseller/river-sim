@@ -180,9 +180,9 @@ final class RenderStateTests: XCTestCase {
     /// Der Randfall, an dem der frühere Sentinel scheiterte: `maxDelta`
     /// verglich Längen, und „kein Vergleichspunkt" war dasselbe leere Array wie
     /// „Welt ohne Kanäle". Beides zusammen ergab „0 = unverändert" — der
-    /// Rebuild blieb aus, obwohl erst er das alte Mesh leert. Sichtbar wären die Bänder der
-    /// VORIGEN Welt geblieben, und `bandCoverage` hätte das Raster-Wasserfeld
-    /// weiter entlang ihrer Korridore gedeckelt. Der Frame beweidet beides:
+    /// Rebuild blieb aus, obwohl erst er das alte Mesh leert. `bandCoverage` der
+    /// VORIGEN Welt hätte das Raster-Wasserfeld weiter entlang ihrer Korridore
+    /// gedeckelt. Der Frame beweidet beides:
     /// er baut neu UND das Mesh ist danach leer.
     ///
     /// `Terrain(allocating:seed:)` ist hier genau richtig: es legt die Puffer

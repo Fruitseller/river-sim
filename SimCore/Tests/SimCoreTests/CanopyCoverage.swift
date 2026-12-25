@@ -32,8 +32,8 @@ final class CanopyCoverageTests: XCTestCase {
     ]
 
     /// Ab hier zählt eine Zelle als bewachsen: die Wald-Schwelle vor #168,
-    /// damit die Spalten mit der Ticket-Tabelle vergleichbar bleiben. Der
-    /// Shader tönt Wiese schon ab `CanopyRender.meadowLo` (0,08) leicht grün.
+    /// damit die Spalten mit der Ticket-Tabelle vergleichbar bleiben. Die
+    /// Wiese beginnt schon bei `CanopyRender.meadowLo` (0,08).
     private let vegetatedFloor = 0.14
 
     func testCanopyCoverageDiagnostic() throws {

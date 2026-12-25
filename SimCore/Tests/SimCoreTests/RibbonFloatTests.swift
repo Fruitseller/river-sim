@@ -4,10 +4,11 @@ import XCTest
 
 /// „Flussbänder schweben über dem Gelände" (Issue #233, Look-Hill-Climber
 /// Nr. 13): misst je Band-Dreieck die Höhe der Bandfläche gegen die
-/// GERENDERTE Geländehöhe darunter.
+/// Geländehöhe darunter, beides aus SimRender. Das Spiel baut Wasserfläche und
+/// Bett selbst (`crates/scene/src/channel`), darüber sagt die Messung nichts.
 ///
-/// Gerenderte Höhe = `renderSurfaceHeight` der Sim-Höhe × `heightScale`, über
-/// Seen so weit zum Spiegel gehoben wie im Terrain-Vertex-Shader. Die
+/// Geländehöhe = `renderSurfaceHeight` der Sim-Höhe × `heightScale`, über
+/// Seen um `geometryLift*` zum Spiegel gehoben. Die
 /// Relief-Verschiebung fehlt bewusst: sie ist mit `1 − Schutzmaske`
 /// gewichtet, und die Schutzmaske deckt jedes Band
 /// samt `WaterRender.protectSeamCells` Saum — unter einem Band ist sie null.
@@ -47,18 +48,18 @@ enum RibbonFloat {
     static let bins = [0.02, 0.05, 0.08, 0.15, 0.25, 0.35]
 
     /// `water` = RGBA8-Wasserfeld desselben Frames (G = See-Kanal): daraus
-    /// das See-Gate wie im Terrain-Shader (`lake_gate_at`). Leer = ohne Gate;
-    /// dann hebt die Fläche hier über kleinen Tümpeln mehr als im Bild, und
-    /// Schweben darüber bliebe unsichtbar (Review Neon Nr. 6) — die
+    /// das See-Gate (`WaterRender.lakeGate*`). Leer = ohne Gate; dann hebt die
+    /// Fläche auch über kleinen Tümpeln, die nicht als See zählen, und Schweben
+    /// darüber bliebe unentdeckt (Review Neon Nr. 6) — die
     /// Pflicht-Wächter geben es deshalb mit.
     static func measure(_ t: Terrain, mesh: RibbonMesh, water: [UInt8] = [],
                         hscale: Double = RenderContract.heightScale) -> Summary {
         let n = t.cfg.n, cs = t.cfg.cellSize, half = t.cfg.world / 2
         let sea = t.cfg.sea
         let gated = water.count == n * n * 4
-        // Gerenderte Oberfläche wie im Terrain-Vertex-Shader: Seen heben das
-        // Gelände über `geometryLift*` (smoothstep auf die Spiegeltiefe) auf
-        // ihren Spiegel, mal dem See-Gate des Rasterwassers.
+        // Oberfläche: Seen heben das Gelände über
+        // `geometryLift*` (smoothstep auf die Spiegeltiefe) auf ihren Spiegel,
+        // mal dem See-Gate des Rasterwassers.
         var surface = t.h
         for k in 0..<surface.count where t.waterLevel[k] > sea && t.h[k] > sea {
             let pond = t.waterLevel[k] - t.h[k]

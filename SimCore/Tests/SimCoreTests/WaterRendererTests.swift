@@ -290,8 +290,8 @@ final class WaterRendererTests: XCTestCase {
         }
         func landEdgeExcess(_ x: Double, _ z: Double, _ y: Double) -> Double {
           let ground = bilinear(terrain.h, x, z, n: n) * hscale
-          // Über seichtem See hebt das Band nur anteilig zum Spiegel (wie der
-          // Terrain-Shader, `geometryLift*`): höchstens bis Spiegel + Hauch.
+          // Über seichtem See hebt das Band nur anteilig zum Spiegel
+          // (`geometryLift*`): höchstens bis Spiegel + Hauch.
           let ci = min(max(Int(centerX.rounded()), 0), n - 1)
           let cj = min(max(Int(centerZ.rounded()), 0), n - 1)
           let lake = terrain.waterLevel[cj * n + ci] * hscale + WaterRender.ribbonLakeSurfaceLift
@@ -664,10 +664,9 @@ final class WaterRendererTests: XCTestCase {
     return 0
   }
 
-  /// Abfluss-Feld fürs Shader-Detail (PR #106): die kosmetischen Rinnen des
-  /// Terrain-Shaders bündeln sich in ECHTEN Abflussbahnen; ohne die Bindung
-  /// degenerierte der Layer auf der gealterten Welt zu einem uniformen
-  /// Tapeten-Muster. Hier das Kalibrier-Verhalten plus die Feld-Eigenschaften.
+  /// Abfluss-Feld `flow` (PR #106): log-normierte Abfluss-Dichte. Im Spiel
+  /// lichtet es den Wald auf steilen Abflussbahnen (`site.wgsl`). Hier das
+  /// Kalibrier-Verhalten plus die Feld-Eigenschaften.
   func testFlowDetailFieldFollowsRealDischarge() {
     let creek = SimConfig().renderMinCells
     let floor = WaterRender.flowDetailFloorCells
@@ -678,7 +677,7 @@ final class WaterRendererTests: XCTestCase {
     let mid = WaterRender.flowDetailIntensity(dischargeCells: 30, creekCells: creek)
     XCTAssertGreaterThan(mid, 0)
     XCTAssertLessThan(mid, WaterRender.flowDetailIntensity(dischargeCells: 100, creekCells: creek))
-    // … und gesättigt ab der Render-Schwelle (dort malt das sichtbare Wasser).
+    // … und gesättigt ab der Render-Schwelle (dort beginnt das Wasserfeld).
     XCTAssertEqual(WaterRender.flowDetailIntensity(dischargeCells: creek, creekCells: creek), 1)
     XCTAssertEqual(WaterRender.flowDetailIntensity(dischargeCells: creek * 50, creekCells: creek), 1)
 
