@@ -94,7 +94,7 @@ FastScape-Lösung (Braun & Willett 2013) hebt die Stabilitätsgrenze des
 Stream-Power-Schritts auf; das Abflussnetz bestimmt sie aber auch nur einmal je Schritt,
 ist also genauso gesplittet. Der benannte Rest „Operator-Splitting-Drift" (Issue #275)
 ist, dass die Tropfen `dt·Rate`-fach gegen ein veraltetes Abflussfeld laufen; ein
-impliziter Solver hilft dagegen nicht. Abhilfe bleibt der im ROADMAP genannte Weg:
+impliziter Solver hilft dagegen nicht. Abhilfe bleibt (`dt-invariance-measurements.md` § 5):
 Tropfen eines großen Schritts in Teilchargen mit zwischenzeitlichem `computeFlow`.
 
 ## 5. Abgeleitete Vorschläge

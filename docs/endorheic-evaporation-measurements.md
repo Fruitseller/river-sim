@@ -84,7 +84,7 @@ Der Sprung zwischen 1.25 und 1.5 ist die Ratio-Verteilung aus §A: ab 1.5 kippen
 **alle tiefen Becken gleichzeitig** — sichtbare Seefläche 10.4 → 0.5 %, ein
 Viertel des Landes Salzpfanne. Das wäre nicht „endorheische Becken sind
 möglich", sondern „es gibt keine Seen mehr", und widerspricht dem Ziel-Look
-(ROADMAP: diskrete blaue Seen auf verschiedenen Ebenen). κ = 1.25 trifft die
+(diskrete blaue Seen auf verschiedenen Ebenen). κ = 1.25 trifft die
 überfüllten Becken und lässt die gespeisten stehen: sichtbare Seefläche
 10.04 gegen 10.36 % (−3 %), dabei 2 abflusslose Becken mit 3625 Salzpfannen-
 Zellen (~1 % des Landes). Relief 0.1704 gegen 0.1831 (−7 %), also weit über der

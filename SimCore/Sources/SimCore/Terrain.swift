@@ -2565,7 +2565,9 @@ public final class Terrain {
     /// `testBraidingBuildsBars` zählte im Arm OHNE Braiding-Pass 19 → 31 Inseln
     /// über 12 Seeds, obwohl dort nie ein Bänke-Pass lief; der Braiding-Arm
     /// blieb bei 36 → 37). Gras (Faktor 1.0) heißt: auf dem Gerinne gilt exakt
-    /// die Vor-Merge-Dämpfung 1 − 0.6·veg.
+    /// die Vor-Merge-Dämpfung 1 − 0.6·veg. Verworfen: die Klassen-Dämpfung nur im
+    /// `braidPass` zurückzunehmen. Der Kontrast wurde schlechter (Inseln an 7 → 5
+    /// bei aus 14), und Ufer-Vegetation stabilisiert Bänke wirklich (Tal & Paola 2007).
     /// Alle Eingangsgrößen
     /// sind glatt (veg relaxiert über τ=250a, riparian fällt über Ringe ab,
     /// Steigung ±2 Zellen) → weiche Klassen-Übergänge statt Flickenteppich.

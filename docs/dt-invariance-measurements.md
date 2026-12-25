@@ -285,7 +285,7 @@ einmal reißt, bleibt See. Isoliert (ohne Tropfen, zeitgemittelt, Seed 1337):
 
 Die RELAXATION ist also invariant (letzte Zeile); die Schwelle ist es nicht.
 Das Gate selbst bleibt unangetastet: es ist die Antwort auf „wachsender Boden
-ohne Wasser" (ROADMAP/Politur), und seine Alternativen sind dort als gemessene
+ohne Wasser", und seine Alternativen sind an `Terrain.fillShallowPonds` als gemessene
 Sackgassen dokumentiert.
 
 **Offen (Folge-Arbeit, nicht #2):** (a) das Abflussfeld innerhalb eines großen
@@ -294,8 +294,7 @@ Schritts nachführen (Tropfen-Charge in Teilchargen mit zwischenzeitlichem
 die Schritt-Struktur mit Laufzeit-Folgen (`computeFlow` ist der teuerste Pass);
 (b) die See/Pfütze-Klassifikation zeitlich glätten statt sie je Schritt neu zu
 würfeln; (c) die beiden Deckel in `braidPass` — Scour (0.5 je Schritt) und
-Überfüll-Zugabe (0.005 je Schritt), beide in §2.4/§6 mit Messtabelle. Vermerkt
-in `ROADMAP.md`.
+Überfüll-Zugabe (0.005 je Schritt), beide in §2.4/§6 mit Messtabelle. Issue #275.
 
 ## 6. Kalibrier-Kaskade: was die Fixes an bestehenden Wächtern verschoben haben
 

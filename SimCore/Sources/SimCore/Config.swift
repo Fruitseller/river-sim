@@ -490,7 +490,7 @@ public struct SimConfig: Sendable, Codable, Equatable {
     // der Rest der Lücke ist die Operator-Splitting-Drift des Tropfen-Passes,
     // s. docs/dt-invariance-measurements.md.
     public var puddleFillYears = 800.0
-    public var puddleLakeCoreCells = 48     // See-Kern-Schwelle der Pfützen-Verlandung (s. fillShallowPonds): eine Wasser-Komponente mit ≥ so vielen TIEFEN Zellen (Tiefe > puddleFillDepth) ist ein SEE — ihr Ufersaum verlandet nicht mehr pauschal (die Säume hoben sich sonst als Ganzes sichtbar an: „wachsender Boden ohne Wasser", 90% der Tiefland-Hebung), sondern nur physisch über Droplet-Deltas. Braid-/Auen-Pfützennetze (Einzelpools ≪ 48 tiefe Zellen) verlanden unverändert — Komponentengrößen-Schwellen (64/400 Zellen) und „berührt einen Pool" kippten dagegen den Braid-Insel-Guard, ein relativer Kern-Anteil (20%) ließ den Problemfall (riesiger Saum, kompakter Kern) durch.
+    public var puddleLakeCoreCells = 48     // See-Kern-Schwelle der Pfützen-Verlandung (s. fillShallowPonds): eine Wasser-Komponente mit ≥ so vielen TIEFEN Zellen (Tiefe > puddleFillDepth) ist ein SEE — ihr Ufersaum verlandet nicht mehr pauschal (die Säume hoben sich sonst als Ganzes sichtbar an: „wachsender Boden ohne Wasser", 90% der Tiefland-Hebung; das Gate halbierte ΔVol über 20k J. von +131 auf +68), sondern nur physisch über Droplet-Deltas. Braid-/Auen-Pfützennetze (Einzelpools ≪ 48 tiefe Zellen) verlanden unverändert — Komponentengrößen-Schwellen (64/400 Zellen) und „berührt einen Pool" kippten dagegen den Braid-Insel-Guard, ein relativer Kern-Anteil (20%) ließ den Problemfall (riesiger Saum, kompakter Kern) durch.
     // ---- Verdunstung in abflusslosen Becken (endorheische Seen, Issue #11) ----
     // Der Priority-Flood füllt jedes geschlossene Becken bis zur SILL, ohne
     // Zufluss oder Verdunstung zu kennen — endorheische Becken, Playas und
@@ -545,8 +545,8 @@ public struct SimConfig: Sendable, Codable, Equatable {
     // ALLE tiefen Becken gleichzeitig — Seeanteil 13.9 → 2.4 %, sichtbare
     // Seefläche 10.4 → 0.5 %, ein Viertel des Landes Salzpfanne. Das wäre nicht
     // „endorheische Becken sind möglich", sondern „es gibt keine Seen mehr", und
-    // widerspricht dem Ziel-Look (ROADMAP: diskrete blaue Seen auf verschiedenen
-    // Ebenen, nickmcd-Referenz).
+    // widerspricht dem Ziel-Look (diskrete blaue Seen auf verschiedenen Ebenen,
+    // nickmcd-Referenz).
     // κ=1.25 trifft genau die überfüllten Becken (Ratio < 1.25) und lässt die
     // gespeisten stehen: sichtbare Seefläche 10.04 gegen 10.36 % (−3 %), dabei 2
     // abflusslose Becken mit 3625 Salzpfannen-Zellen (~1 % des Landes).
@@ -623,7 +623,7 @@ public struct SimConfig: Sendable, Codable, Equatable {
     // Nicht-Droplet-Testpfad diffusionPass) — die Schwellen-Talus-Variante
     // (`thermalPass` mit talus/thermalRelax/rockCrumble) ist entfernt: sie
     // erzeugte planare Facetten statt konvexer Kuppen und war seit dem Wechsel
-    // auf lineare Diffusion nirgends mehr aufgerufen (s. ROADMAP „Toter Code").
+    // auf lineare Diffusion nirgends mehr aufgerufen.
     // Küsten-Talus ist davon unberührt (waveTalus, wavePass).
 
     // ---- Relief-Servo — seit Issue #13 nur noch UNTERGRENZE ----

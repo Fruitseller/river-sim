@@ -132,11 +132,11 @@ Hand als Array fester Länge, so wie früher die Tupel, die dort standen (Issue
 
 Dateigröße gemessen (`testConstantFieldsAreStoredCompactly` gibt den Wert aus):
 n = 128 (16 384 Zellen) = 2 979 301 Byte, also **181,8 Byte je Zelle** → n = 832
-ergibt **≈ 120 MB**. (Vor der Klima-Vertikalen, Version 2: 165,8 Byte/Zelle ≈
+ergibt **≈ 120 MB**, bei n = 720 sind es gemessen 107,6 MB. (Vor der Klima-Vertikalen, Version 2: 165,8 Byte/Zelle ≈
 109 MB — `temperature` und `snow` kommen roh dazu, `ice` ist konstant 0 und
-kostet 5 Byte.) Das ist der Preis der Vollständigkeit; Kompression wäre
-möglich (zlib), würde aber eine System-Abhängigkeit ins reine Swift-Package
-holen — bewusst nicht getan, in der ROADMAP notiert.
+kostet 5 Byte.) Das ist der Preis der Vollständigkeit; zlib würde sie grob
+halbieren, aber eine System-Abhängigkeit ins reine Swift-Package holen —
+bewusst nicht getan, bis die Dateigröße real stört.
 
 ### Aufbau
 

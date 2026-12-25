@@ -80,7 +80,7 @@ Fakten aus dem Repo:
 | Transzendente im Kern: 14× `exp`, 12× `pow`, 4× `sin`, 4× `cos`, 4× `log`, 2× `atan2` | `grep` über `SimCore/Sources/SimCore` |
 | Determinismus-Tests: 9 Stück, alle **intra-Maschine** (gleicher Seed → bit-gleiches Ergebnis, bzw. parallel == sequenziell) | `SimCoreTests.swift:58`, `RiverDynamicsTests.swift:31`, u. a. |
 | Save/Load-Abnahme-Invariante: geladen weiterlaufen == durchgehend simuliert, bit-identisch | `WorldSnapshotTests`, `docs/world-save-format.md` |
-| Grid n = 832, ~25 Felder à n² Float ≈ **69 MB** Zustand | `ROADMAP.md`, `WorldSnapshot.swift` |
+| Grid n = 832, ~25 Felder à n² Float ≈ **69 MB** Zustand | `WorldSnapshot.swift` |
 | Rendering: Godot Forward+/Vulkan, 2 Shader, Datenfluss CPU-Felder → Texturen pro Frame | `Main.gd`, `game/shaders/` |
 
 Zwei Punkte daraus sind für die Bewertung entscheidend:
