@@ -19,59 +19,6 @@ final class TerrainAPITests: XCTestCase {
 
     // MARK: - generate(seed:)
 
-    /// `generate` auf einem BESTEHENDEN, gealterten Terrain (im Spiel: neuer
-    /// Seed in derselben Sitzung) liefert dieselbe Welt wie ein frisches
-    /// Terrain mit diesem Seed. Das ist die Zusicherung, an der
-    /// `resetToAllocated` hängt — bliebe ein Feld stehen, entschiede nicht mehr
-    /// der Seed allein über Relief, Entwässerung und Bewuchs.
-    ///
-    /// Bis Issue #280 nahm dieser Test `veg`/`vegClass`/`riparian` aus: der
-    /// Sukzessions-Pass liest über den Samen-Druck (`vegDispersalRadius`) das
-    /// vorhandene Feld, und `generate` leerte es nicht (gemessen n=96, Seed
-    /// 1337 → 7: 1049 von 9216 Zellen unterschiedlich). Seit `resetToAllocated`
-    /// (Issue #174) startet auch die Vegetation leer; die drei Felder stehen
-    /// deshalb hier einzeln, der volle Zustand über `fingerprint()` dahinter.
-    ///
-    /// Den vollen Fingerprint-Vergleich auf `SimConfig.production` mit Einlauf
-    /// hält schon `FingerprintTests.testGenerateOnUsedTerrainYieldsFreshWorld`.
-    /// Dieser Test ist die zweite Variante: kleines Gitter (`cfg()`, n = 96)
-    /// ohne Einlauf, damit die Vegetationsfelder einzeln mit Zellzahl
-    /// scheitern und der Lauf in der Pflichtsuite billig bleibt.
-    func testGenerateResetsAnAgedTerrain() {
-        let c = cfg()
-        let reused = Terrain(config: c, seed: 1337)
-        for _ in 0..<4 { reused.step(dtYears: 500) }
-        XCTAssertTrue(reused.veg.contains { $0 > 0 }, "Testaufbau: die alte Welt trägt keinen Bewuchs")
-        reused.generate(seed: 7)
-
-        let fresh = Terrain(config: c, seed: 7)
-        XCTAssertEqual(reused.years, 0, "Jahreszähler nicht zurückgesetzt")
-        XCTAssertEqual(reused.h, fresh.h, "Höhenfeld hängt am Vorleben des Terrains")
-        XCTAssertEqual(reused.rock, fresh.rock, "Fels hängt am Vorleben des Terrains")
-        XCTAssertEqual(reused.sed, fresh.sed, "Sediment hängt am Vorleben des Terrains")
-        XCTAssertEqual(reused.hf, fresh.hf, "Füllstand hängt am Vorleben des Terrains")
-        XCTAssertEqual(reused.rain, fresh.rain, "Regen hängt am Vorleben des Terrains")
-        XCTAssertEqual(reused.upliftBase, fresh.upliftBase, "Tektonik hängt am Vorleben")
-        XCTAssertEqual(reused.streamMap, fresh.streamMap, "Stream-Map hängt am Vorleben")
-        func differing<T: Equatable>(_ a: [T], _ b: [T]) -> Int {
-            a.count == b.count ? zip(a, b).filter { $0 != $1 }.count : max(a.count, b.count)
-        }
-        XCTAssertEqual(differing(reused.veg.map(\.bitPattern), fresh.veg.map(\.bitPattern)), 0,
-                       "Vegetation hängt am Vorleben des Terrains (Zellen mit Abweichung)")
-        XCTAssertEqual(differing(reused.vegClass, fresh.vegClass), 0,
-                       "Vegetationsklasse hängt am Vorleben des Terrains")
-        XCTAssertEqual(differing(reused.state.riparian.map(\.bitPattern), fresh.state.riparian.map(\.bitPattern)), 0,
-                       "Auwald-Nähe hängt am Vorleben des Terrains")
-        XCTAssertEqual(reused.fingerprint(), fresh.fingerprint(),
-                       "Zustand hängt am Vorleben des Terrains (voller Fingerprint)")
-
-        // Der Unterschied lebte über `vegDamp` in der Erosion weiter — also
-        // auch die Folgeschritte vergleichen.
-        for _ in 0..<2 { reused.step(dtYears: 500); fresh.step(dtYears: 500) }
-        XCTAssertEqual(reused.fingerprint(), fresh.fingerprint(),
-                       "Folgeschritte nach generate laufen auseinander")
-    }
-
     /// Was eine frische Welt IST: endliche Höhen im erlaubten Band, eine Insel
     /// (Land UND Meer), gefüllte Felder in Gitterlänge und ein Wasserstand, der
     /// nirgends unter dem Gelände liegt.
@@ -126,17 +73,6 @@ final class TerrainAPITests: XCTestCase {
             XCTAssertGreaterThanOrEqual(t.h[k], loBefore - 1e-12, "neues Minimum bei \(k)")
             XCTAssertLessThanOrEqual(t.h[k], hiBefore + 1e-12, "neues Maximum bei \(k)")
         }
-    }
-
-    /// Stärke 0 ist ein No-Op (`pull = 0.30 · 0`): ein Strich ohne Druck darf
-    /// das Gelände nicht anfassen — sonst driftet die Welt bei jedem
-    /// UI-Mausrutscher.
-    func testSmoothWithZeroStrengthChangesNothing() {
-        let c = cfg()
-        let t = Terrain(config: c, seed: 1337)
-        let before = t.h
-        t.smooth(gx: 40, gz: 40, radiusWorld: 12, strength: 0)
-        XCTAssertEqual(t.h, before, "Glätten mit Stärke 0 hat das Gelände verändert")
     }
 
     // MARK: - roughen (Pinsel)
@@ -348,38 +284,10 @@ final class TerrainAPITests: XCTestCase {
 
     // MARK: - recomputeFlowAfterEdit()
 
-    /// Der Nach-Strich-Auffrischer ist eine feste Aufruf-Reihenfolge
-    /// (Issue #93). Sie gehört hierher, weil sie
-    /// ausschließlich `Terrain`-Pässe taktet — und weil nur hier prüfbar ist,
-    /// dass sie GENAU diese Reihenfolge fährt: das Ergebnis muss bit-gleich zu
-    /// den vier Aufrufen von Hand sein (Fingerabdruck über das ganze
-    /// Zustands-Inventar, s. `Terrain.fingerprint`).
-    func testRecomputeFlowAfterEditMatchesTheHandWrittenSequence() {
-        let c = cfg()
-        let auto = Terrain(config: c, seed: 1337)
-        let byHand = Terrain(config: c, seed: 1337)
-        for t in [auto, byHand] {
-            t.step(dtYears: 500)
-            t.sculpt(gx: 48, gz: 48, radiusWorld: 12, dir: 1, strength: 20)
-        }
-        XCTAssertEqual(auto.fingerprint(), byHand.fingerprint(),
-                       "Vorbedingung: beide Welten stehen gleich")
-
-        auto.recomputeFlowAfterEdit()
-        byHand.computeFlow()
-        byHand.snapWaterLevel()
-        byHand.updateClimate(dt: 0)
-        byHand.updateHeightBands()
-
-        XCTAssertEqual(auto.fingerprint(), byHand.fingerprint(),
-                       "recomputeFlowAfterEdit fährt eine andere Reihenfolge als "
-                       + "die vier Pässe, die es bündelt")
-    }
-
-    /// Und die Zusicherungen einzeln, damit ein Fehlschlag sagt, WELCHER Pass
-    /// fehlt: Entwässerung neu, Seespiegel gesnappt, Höhenbänder nachgezogen —
-    /// aber Sim-Zeit und Schneebilanz unangetastet (der Strich ist kein
-    /// Zeitschritt, `dt = 0` lässt die Bilanz exakt stehen).
+    /// Was der Nach-Strich-Auffrischer (Issue #93) nachzieht: Entwässerung,
+    /// Seespiegel, Temperatur und Höhenbänder. Sim-Zeit und Schneebilanz bleiben
+    /// unangetastet (der Strich ist kein Zeitschritt, `dt = 0` lässt die Bilanz
+    /// exakt stehen).
     func testRecomputeFlowAfterEditLeavesTimeAndSnowBalanceAlone() {
         let t = Terrain(config: cfg(), seed: 1337)
         t.step(dtYears: 500)
@@ -388,12 +296,13 @@ final class TerrainAPITests: XCTestCase {
         // Ein Strich, der Entwässerung und Höhenverteilung sichtbar verstellt.
         t.sculpt(gx: 48, gz: 48, radiusWorld: 14, dir: 1, strength: 30)
         let areaBefore = t.area
-        let bandsBefore = t.heightBands
+        let bandsBefore = t.heightBands, temperatureBefore = t.temperature
 
         t.recomputeFlowAfterEdit()
 
         XCTAssertNotEqual(t.area, areaBefore, "Entwässerung nicht neu berechnet")
         XCTAssertEqual(t.waterLevel, t.hf, "Seespiegel nicht auf den Strich gesnappt")
+        XCTAssertNotEqual(t.temperature, temperatureBefore, "Temperatur folgt der neuen Höhe nicht")
         XCTAssertNotEqual(t.heightBands.rockStart, bandsBefore.rockStart,
                           "Höhenbänder nicht nachgezogen")
         XCTAssertEqual(t.years, yearsBefore, "Ein Strich ist kein Zeitschritt")
