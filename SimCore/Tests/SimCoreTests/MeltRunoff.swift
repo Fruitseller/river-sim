@@ -174,7 +174,7 @@ final class MeltRunoff: XCTestCase {
         let env = ProcessInfo.processInfo.environment
         let n = Int(env["RS_MEAS_N"] ?? "") ?? 192
         let years = Int(env["RS_MEAS_YEARS"] ?? "") ?? 20_000
-        let seed = UInt32(env["RS_MEAS_SEED"] ?? "") ?? 1337
+        let seed: UInt32 = 1337
         let marks = [0, 5_000, 20_000, 50_000, 100_000].filter { $0 <= years }
         for arm in Arm.allCases {
             let t = Terrain(config: cfg(n: n, arm: arm), seed: seed)
@@ -263,7 +263,6 @@ final class MeltRunoff: XCTestCase {
             let t = Terrain(config: cfg(n: 192, arm: arm), seed: 1337)
             run(t, to: 20_000)
             let m = measure(t)
-            print(line(arm, 1337, 20_000, m))
             XCTAssertGreaterThan(m.snowFedCells, 20, "zu wenige schneegespeiste Läufe")
             XCTAssertGreaterThan(m.snowFreeCells, 20, "zu wenige schneefreie Läufe")
             ratios[arm] = m.qSnowFed / m.qSnowFree
@@ -313,7 +312,6 @@ final class MeltRunoff: XCTestCase {
         let t = Terrain(config: cfg(n: 128, arm: .extra), seed: 1337)
         for _ in 0..<5 { t.step(dtYears: 1000) }
         let ratio = t.totalOutletArea() / Double(t.cfg.count)
-        print(String(format: "[#36] Zusatzwasser-Arm: ΣAbfluss/Zellzahl=%.5f", ratio))
         XCTAssertGreaterThan(ratio, 1.0 + 1e-6,
                             "der Zusatzwasser-Arm muss die Summe anheben (sonst ist er sinnlos)")
     }
@@ -376,9 +374,6 @@ final class MeltRunoff: XCTestCase {
             return Double(hits) / Double(draws)
         }
         let withMelt = share(t.runoffWeight), rainOnly = share(t.rainWeight)
-        print(String(format: "[#36] Tropfen-Starts in der Schmelzzone: mit Schmelze=%.5f "
-                             + "nur Regen=%.5f (×%.3f)",
-                     withMelt, rainOnly, withMelt / rainOnly))
         XCTAssertGreaterThan(withMelt, rainOnly * 1.05,
                              "die Tropfen-Starts folgen der Schmelze nicht")
     }
@@ -454,9 +449,8 @@ final class MeltRunoff: XCTestCase {
     /// Der Ernstfall, für den der Deckel existiert (s.
     /// `SimConfig.meltRunoffCapPerRain`): der Spieler trägt die schneereichste
     /// Kuppe ab, die Temperatur springt auf Tieflandwert, der Schneevorrat steht
-    /// noch. Liefert das Terrain nach dem Sculpt-Pfad und die
-    /// abgetragene Zelle.
-    private func sculptedSnowyPeak(_ arm: Arm) -> (t: Terrain, peak: Int) {
+    /// noch. Liefert das Terrain nach dem Sculpt-Pfad.
+    private func sculptedSnowyPeak(_ arm: Arm) -> Terrain {
         let t = Terrain(config: cfg(n: 192, arm: arm), seed: 1337)
         t.step(dtYears: 1000)
         // Höchste beschneite Zelle suchen und großflächig auf Küstenniveau
@@ -478,7 +472,7 @@ final class MeltRunoff: XCTestCase {
         XCTAssertGreaterThan(t.temperature[peak], 5,
                              "Testaufbau: die Kuppe ist nicht im Warmen angekommen")
         XCTAssertGreaterThan(t.snow[peak], 0.1, "Testaufbau: der Vorrat ist schon weg")
-        return (t, peak)
+        return t
     }
 
     /// Größtes Verhältnis `runoffWeight/rainWeight` über Land — die Größe, die der
@@ -495,13 +489,8 @@ final class MeltRunoff: XCTestCase {
     /// das Gewicht einer Zelle kann sich also höchstens verdoppeln. Geprüft am
     /// Sculpt-Ernstfall im Produktions-Arm.
     func testMeltContributionIsCappedAtTheLocalRain() {
-        let (t, peak) = sculptedSnowyPeak(.renorm)
+        let t = sculptedSnowyPeak(.renorm)
         let maxRatio = maxWeightRatio(t)
-        print(String(format: "[#36] Deckel-Test: max runoffWeight/rainWeight=%.4f "
-                             + "(ungedeckelt wäre der Schmelzterm ×%.0f des Regens)",
-                     maxRatio,
-                     t.cfg.snowMeltPerKYear * t.temperature[peak] * t.snow[peak]
-                        / t.cfg.snowAccumPerYear / t.rain[peak]))
         XCTAssertLessThanOrEqual(maxRatio, 1 + t.cfg.meltRunoffCapPerRain + 1e-9,
                                  "der Schmelzbeitrag muss gedeckelt bleiben")
     }
@@ -513,7 +502,7 @@ final class MeltRunoff: XCTestCase {
     /// der Normierung trotzdem über `(1 + Deckel)·rainWeight`. Deshalb greift der
     /// Deckel NACH der Normierung (s. `Terrain.updateRunoffWeight`).
     func testMeltContributionStaysCappedWithSolidWithholding() {
-        let (t, _) = sculptedSnowyPeak(.withhold)
+        let t = sculptedSnowyPeak(.withhold)
         XCTAssertGreaterThan(t.cfg.meltRunoffWithholdSolid, 0, "Testaufbau: keine Einlagerung")
         // Die Skew der Normierung wird an einer UNBERÜHRTEN Zelle abgelesen: warm
         // genug für reinen Flüssigniederschlag (keine Einlagerung) und ohne
@@ -528,8 +517,6 @@ final class MeltRunoff: XCTestCase {
             break
         }
         let maxRatio = maxWeightRatio(t)
-        print(String(format: "[#36] Deckel-Test mit Einlagerung: max runoffWeight/"
-                             + "rainWeight=%.4f · Normierungs-Skew=%.4f", maxRatio, skew))
         XCTAssertGreaterThan(skew, 1.0,
                              "Testaufbau: keine unberührte Zelle gefunden oder die "
                              + "Einlagerung hebt den Normierungsfaktor nicht")
@@ -578,7 +565,7 @@ final class MeltRunoff: XCTestCase {
             "Schmelzwasser kostet Salzpfannen-Seeds (an \(playaOn) gegen aus \(playaOff))")
     }
 
-    // MARK: - Invarianten: Determinismus, dt
+    // MARK: - Invarianten: Determinismus, dt, Kosten
 
     func testMeltRunoffIsDeterministic() {
         let a = Terrain(config: cfg(n: 96, arm: .renorm), seed: 4242)

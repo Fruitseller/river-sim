@@ -82,18 +82,16 @@ final class RainWeightedFlowTests: XCTestCase {
     func testRainWeightIsNormalizedToLandMean() {
         for n in [96, 192, 320] {
             let t = Terrain(config: cfg(n: n, rainWeighted: true), seed: 1337)
-            var wLand = 0.0, rawLand = 0.0, land = 0
+            var wLand = 0.0, land = 0
             for k in 0..<t.cfg.count {
                 if t.h[k] > t.cfg.sea {
-                    wLand += t.rainWeight[k]; rawLand += t.rain[k]; land += 1
+                    wLand += t.rainWeight[k]; land += 1
                 } else {
                     XCTAssertEqual(t.rainWeight[k], 1.0,
                                    "über See muss das Gewicht neutral 1.0 sein")
                 }
             }
             XCTAssertGreaterThan(land, 0)
-            print(String(format: "[RAIN] n=%d Landmittel Gewicht=%.6f roh=%.4f",
-                         n, wLand / Double(land), rawLand / Double(land)))
             XCTAssertEqual(wLand / Double(land), 1.0, accuracy: 1e-9,
                            "Σ Gewicht über Land muss = Zahl der Landzellen sein (n=\(n))")
         }
@@ -142,8 +140,6 @@ final class RainWeightedFlowTests: XCTestCase {
             if t.h[Int(s.y) * c.n + Int(s.x)] > c.sea { onLand += 1 }
         }
         let share = Double(onLand) / Double(draws)
-        print(String(format: "[RAIN] Starts auf Land=%.4f, erwartet (Gewichtsanteil)=%.4f",
-                     share, landShare))
         // 3 σ der Stichprobe (p ≈ 0.7, N = 40000) sind ~0.007.
         XCTAssertEqual(share, landShare, accuracy: 0.01,
                        "gewichtete Starts dürfen den Land-Etat nicht verschieben")
@@ -209,8 +205,6 @@ final class RainWeightedFlowTests: XCTestCase {
         }
         XCTAssertGreaterThan(luvN, 0); XCTAssertGreaterThan(leeN, 0)
         luv /= luvN; lee /= leeN
-        print(String(format: "[RAIN] Abfluss je Einzugsgebiets-Zelle: Luv=%.4f Lee=%.4f (×%.2f)",
-                     luv, lee, luv / lee))
         XCTAssertGreaterThan(luv, lee * 1.10,
                              "Luv muss bei gleichem Einzugsgebiet spürbar mehr Abfluss tragen")
         // Gegenprobe: ohne Schalter ist der Wert überall exakt 1 (reine Fläche),
@@ -258,7 +252,6 @@ final class RainWeightedFlowTests: XCTestCase {
             if Int(s.x) < n / 2 { west += 1 } else { east += 1 }
         }
         let ratio = Double(west) / Double(east)
-        print(String(format: "[RAIN] Tropfen-Starts West/Ost = %d/%d (×%.2f)", west, east, ratio))
         XCTAssertGreaterThan(ratio, 1.85, "Startpunkte folgen dem Regen nicht (erwartet ≈ 2.0)")
         XCTAssertLessThan(ratio, 2.15, "Startpunkte übergewichten den Regen")
         // Ohne Gewichtsfeld bleibt es gleichverteilt.

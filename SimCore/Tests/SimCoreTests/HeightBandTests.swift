@@ -66,9 +66,6 @@ final class HeightBandTests: XCTestCase {
         while t.years < 30_000 { t.step(dtYears: 500) }
         let at30k = snowFractions(t)
         let start30k = t.heightBands.snowStart
-        print(String(format: "[#33] n=832 Rampe %.4f → %.4f · snowStart %.4f → %.4f "
-                     + "· maxH %.4f", atGen.ramp, at30k.ramp, startGen, start30k,
-                     t.maxHeight()))
 
         // 1) Die Grenze ist eine Temperatur, also eine Höhe: sie darf über 30k
         //    Jahre praktisch nicht wandern (die Rest-Bewegung ist die
@@ -115,9 +112,6 @@ final class HeightBandTests: XCTestCase {
         let max0 = t.maxHeight()
         while t.years < 60_000 { t.step(dtYears: 500) }
         let b1 = t.heightBands
-        print(String(format: "[#33] n=160 60k: vegFull %.4f → %.4f · snowStart %.4f → %.4f "
-                     + "· maxH %.4f → %.4f", b0.vegFull, b1.vegFull,
-                     b0.snowStart, b1.snowStart, max0, t.maxHeight()))
         XCTAssertLessThan(t.maxHeight(), max0, "Vorbedingung: Terrain flacht ab")
         XCTAssertLessThan(b1.vegFull, b0.vegFull,
             "Vegetationsgrenze folgt nicht (\(b0.vegFull) → \(b1.vegFull))")

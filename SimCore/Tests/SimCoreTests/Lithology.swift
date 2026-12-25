@@ -120,22 +120,6 @@ final class Lithology: XCTestCase {
         return (exp(acc / wsum), nHard, nSoft)
     }
 
-    /// Zweite, unabhängige Lesart derselben Physik: mittlere ABTRAGSTIEFE
-    /// (h₀ − h) auf Zellen, die bei t₀ hart bzw. weich waren. < 1 heißt: das
-    /// harte Gestein wurde weniger abgetragen. Diagnose-Kennzahl für die
-    /// Messreihe (der Wächter hängt am Hangknick-Signal).
-    private func lowering(_ t: Terrain, h0: [Double], hard0: [Double]) -> Double {
-        var dHard = 0.0, dSoft = 0.0
-        var nHard = 0, nSoft = 0
-        for k in 0..<t.cfg.count where h0[k] > t.cfg.sea {
-            let d = h0[k] - t.h[k]
-            if hard0[k] > 0.33 { dHard += d; nHard += 1 }
-            else if hard0[k] < -0.33 { dSoft += d; nSoft += 1 }
-        }
-        guard nHard > 100, nSoft > 100, dSoft > 0 else { return 1 }
-        return (dHard / Double(nHard)) / (dSoft / Double(nSoft))
-    }
-
     private func fractionInBasins(_ t: Terrain) -> Double {
         var wet = 0, land = 0
         for k in 0..<t.cfg.count where t.hf[k] > t.cfg.sea {
@@ -247,19 +231,9 @@ final class Lithology: XCTestCase {
         var offCfg = uniformCfg(); offCfg.meltRunoffEnabled = false; offCfg.iceEnabled = false
         let on = Terrain(config: onCfg, seed: 1337)
         let off = Terrain(config: offCfg, seed: 1337)
-        let s0On = slopeBreakSignal(on).signal
-        let s0Off = slopeBreakSignal(off).signal
-        let h0On = on.h, hard0On = on.lithHardness
-        let h0Off = off.h, hard0Off = off.lithHardness
-
         run(on, to: 20_000); run(off, to: 20_000)
         let sOn = slopeBreakSignal(on)
         let sOff = slopeBreakSignal(off)
-        print("[#12] Hangknick-Signal n=\(on.cfg.n) Seed 1337 — an: J0 \(s0On) → J20k \(sOn.signal) "
-              + "(hart \(sOn.hardCells) / weich \(sOn.softCells) Zellen); "
-              + "aus: J0 \(s0Off) → J20k \(sOff.signal)")
-        print("[#12] Abtragstiefe hart/weich über 20k — an: \(lowering(on, h0: h0On, hard0: hard0On)), "
-              + "aus: \(lowering(off, h0: h0Off, hard0: hard0Off))")
 
         XCTAssertGreaterThan(sOn.signal, 1.10,
             "kein Hangknick nach 20k Jahren (Signal \(sOn.signal)) — Härtekontrast wirkungslos")
@@ -288,8 +262,6 @@ final class Lithology: XCTestCase {
         run(on, to: 20_000); run(off, to: 20_000)
         let sOn = slopeBreakSignal(on).signal, sOff = slopeBreakSignal(off).signal
         let glaciated = on.underIce.isEmpty ? 0 : on.underIce.filter { $0 }.count
-        print("[#12] Hangknick-Signal MIT Schmelze (#36) UND Eis (#35) — an: \(sOn), "
-              + "aus: \(sOff), vergletscherte Zellen: \(glaciated)")
         XCTAssertGreaterThan(glaciated, 100,
             "Testaufbau: nur \(glaciated) vergletscherte Zellen — die Gegenprobe prüft kein Eis")
         XCTAssertGreaterThan(sOn, 1.10,
@@ -409,20 +381,10 @@ final class Lithology: XCTestCase {
         // danach auf dem Ziel. Je Beckenzelle ist deshalb
         //     (L_τ − P) / (L_0 − P) = λ = 1 − e^(−20/500) = 0.0392,
         // und zwar exakt, solange das Becken seinen Vorstand behält. Das ist die
-        // Ratenbegrenzung selbst, keine Folge von ihr.
-        //
-        // Davor stand hier der größte Einzelsprung des mittleren Beckenspiegels
-        // über 200 Schritte, relativ zur durchwanderten Spanne (Schranke 0.6),
-        // und noch davor der Vergleich mit einem zweiten, unbegrenzten Langlauf.
-        // Beide hingen daran, ob im Lauf eine Sill bricht (dann pegelt der
-        // Priority-Flood das Becken in einem Schritt um): gemessen 0.206 und
-        // 0.474 auf zwei Ständen, und zwei Physik-Änderungen ohne Bezug zum
-        // Becken (Lawinen-Abgang des Firns, Schwellen-Kappung des Gürtelbetts)
-        // kippten die Probe und wurden per Pin abgefangen (Issue #277,
-        // docs/dt-invariance-measurements.md §6). Die abgeschaltete
-        // Ratenbegrenzung fing sie dagegen nicht: mit τ = 0 las sie 0.293 (mit
-        // den Pins) bzw. 0.313 (ohne), mit τ = 500 0.333 bzw. 0.295. Ein Schritt
-        // aus gemeinsamem Zustand hat kein Sill-Ereignis im Weg.
+        // Ratenbegrenzung selbst, keine Folge von ihr. EIN Schritt statt eines
+        // Langlaufs, weil dort eine brechende Sill den Spiegel in einem Schritt
+        // umpegelt und die Probe kippt (Issue #277,
+        // docs/dt-invariance-measurements.md §6).
         //
         // Zwei Zahlen, gepoolt über alle Zellen, die in beiden Armen gedeckelt
         // sind:
@@ -477,20 +439,11 @@ final class Lithology: XCTestCase {
                 seedCells += 1
                 if abs(part - lam * full) <= 0.01 * lam * abs(full) { seedOnLambda += 1 }
             }
-            print(String(format: "[#12] Lithologie × #11 Stufenantwort Seed %u — %d Zellen, "
-                         + "auf λ %.3f, Weg τ=500 %.5f / τ=0 %.5f = %.4f",
-                         seed, seedCells, Double(seedOnLambda) / Double(max(1, seedCells)),
-                         seedLimited / Double(max(1, seedCells)),
-                         seedInstant / Double(max(1, seedCells)),
-                         seedLimited / max(1e-12, seedInstant)))
             cells += seedCells; onLambda += seedOnLambda
             limitedPath += seedLimited; instantPath += seedInstant
         }
         let share = Double(onLambda) / Double(max(1, cells))
         let pathRatio = limitedPath / max(1e-12, instantPath)
-        print(String(format: "[#12] Lithologie × #11 Stufenantwort gepoolt — %d Zellen, auf λ %.3f "
-                     + "(λ = %.4f), Weg-Verhältnis %.4f, unbegrenzter Weg %.5f",
-                     cells, share, lam, pathRatio, instantPath / Double(max(1, cells))))
         XCTAssertGreaterThan(cells, 2000,
             "kaum gedeckelte Beckenfläche (\(cells) Zellen) — die Stufenantwort wäre leer")
         XCTAssertGreaterThan(instantPath / Double(max(1, cells)), 0.003,

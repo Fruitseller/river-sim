@@ -95,7 +95,6 @@ final class CanopyTests: XCTestCase {
         // Bänder: gegen ihre Wasserfläche samt Wasserlinie, nicht gegen den
         // Bandkern, aus dem die Maske selbst entsteht (Review Neon Nr. 1).
         let s = CanopyWaterline.measure(terrain, bands: render.riverBands, forest: forest)
-        print(CanopyWaterline.report(s))
         XCTAssertGreaterThan(s.points, 2000, "Testwelt trägt zu wenig Bandwasser für eine Aussage")
         XCTAssertEqual(s.forested, 0,
                        "Wald im sichtbaren Bandwasser (inkl. Wasserlinien-Rauschen); erster Punkt \(s.first.map { "(\($0.0), \($0.1))" } ?? "-")")
@@ -586,7 +585,6 @@ enum CanopyWaterline {
     struct Summary {
         var points = 0
         var forested = 0
-        var maxForest = 0.0
         var first: (Double, Double)?
     }
 
@@ -624,10 +622,8 @@ enum CanopyWaterline {
                         let gx = mix(p[a - 1].x + s * across[a - 1].x, p[a].x + s * across[a].x)
                         let gz = mix(p[a - 1].z + s * across[a - 1].z, p[a].z + s * across[a].z)
                         guard gx >= 0, gz >= 0, gx <= Double(n - 1), gz <= Double(n - 1) else { continue }
-                        let f = forestAt(forest, gx, gz, n: n)
                         out.points += 1
-                        out.maxForest = max(out.maxForest, f)
-                        if f > 0.002 {
+                        if forestAt(forest, gx, gz, n: n) > 0.002 {
                             out.forested += 1
                             if out.first == nil { out.first = (gx, gz) }
                         }
@@ -636,10 +632,5 @@ enum CanopyWaterline {
             }
         }
         return out
-    }
-
-    static func report(_ s: Summary) -> String {
-        String(format: "Bandwasser: %d Punkte, mit Wald %d = %.2f %%, max Maske %.2f",
-               s.points, s.forested, 100 * Double(s.forested) / Double(max(1, s.points)), s.maxForest)
     }
 }

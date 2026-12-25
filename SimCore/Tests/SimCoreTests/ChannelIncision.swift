@@ -19,8 +19,6 @@ enum ChannelIncision {
     struct Sample {
         var cells: Int
         var incision: Double
-        var channelH: Double
-        var neighbourH: Double
     }
 
     /// Misst die Kennzahl auf dem aktuellen Zustand von `t`.
@@ -30,7 +28,7 @@ enum ChannelIncision {
         let n = t.cfg.n
         let cs = t.cfg.cellSize
         let cellArea = cs * cs
-        var sum = 0.0, chSum = 0.0, nbSum = 0.0, count = 0
+        var sum = 0.0, count = 0
         for k in 0..<t.cfg.count {
             if t.h[k] <= t.cfg.sea { continue }
             if t.area[k] / cellArea < 1000 { continue }
@@ -49,12 +47,9 @@ enum ChannelIncision {
             }
             if m < 2 { continue }
             sum += acc / Double(m) - t.h[k]
-            chSum += t.h[k]
-            nbSum += acc / Double(m)
             count += 1
         }
-        let d = Double(max(count, 1))
-        return Sample(cells: count, incision: sum / d, channelH: chSum / d, neighbourH: nbSum / d)
+        return Sample(cells: count, incision: sum / Double(max(count, 1)))
     }
 }
 
@@ -147,8 +142,6 @@ final class ChannelIncisionTests: XCTestCase {
                 samples += 1
             }
             on /= samples; off /= samples
-            print(String(format: "[INCISION] Wächter n=256 seed=%d: an=%.5f aus=%.5f (×%.2f)",
-                         seed, on, off, on / max(off, 1e-12)))
             sumOn += on; sumOff += off
             // Terrain bleibt gesund (dieselben Schwellen wie LongRunCollapse).
             XCTAssertLessThan(tOn.maxHeight(), 1.0, "Terrain-Runaway unter den Kanal-Hebeln")

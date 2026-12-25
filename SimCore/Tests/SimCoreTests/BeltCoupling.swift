@@ -154,7 +154,6 @@ final class BeltCouplingTests: XCTestCase {
             }
             let main = t.meander.channels.max { $0.length < $1.length }!
             values.append(main.sinuosity)
-            print("[BELT-DT] feste Entwässerung dt \(dt): sinu \(main.sinuosity), ersetzt \(t.meander.coupledInserted)")
         }
         XCTAssertLessThan((values.max()! - values.min()!) / values.max()!, 0.02,
                           "Kopplung glättet die Bögen mit jeder Prüfung: \(values)")
@@ -230,7 +229,6 @@ final class BeltCouplingTests: XCTestCase {
             }
             means.append(sum / Double(count))
             replacements.append(inserted)
-            print("[BELT-DT] dt \(dt): Sechser-Mittel \(means.last!), ersetzt \(inserted)")
         }
         XCTAssertLessThan(means.max()! - means.min()!, 0.1,
                           "Gürtel-Statistik hängt am Aufruftakt: \(means)")
@@ -263,8 +261,6 @@ final class BeltCouplingTests: XCTestCase {
         let zeroShare = Double(big.filter { $0 == 0 }.count) / Double(big.count)
         let meanBig = big.reduce(0, +) / Double(big.count)
         let meanSmall = small.reduce(0, +) / Double(max(1, small.count))
-        print(String(format: "[BELT-ALTER] junge Bänke dt 1000: %d (Alter 0: %.0f%%, Mittel %.0f J.) | dt 100: %d (Mittel %.0f J.)",
-                     big.count, 100 * zeroShare, meanBig, small.count, meanSmall))
         XCTAssertLessThan(zeroShare, 0.5, "Bänke eines großen Schritts tragen alle Alter 0")
         XCTAssertGreaterThan(meanBig, 0.5 * meanSmall, "Altersverteilung hängt an der Schrittweite")
         XCTAssertLessThan(meanBig, 2.0 * meanSmall, "Altersverteilung hängt an der Schrittweite")

@@ -109,8 +109,6 @@ final class ClimateSnow: XCTestCase {
 
         var worst = 0.0
         for k in 0..<c.count { worst = max(worst, abs(a.snow[k] - b.snow[k])) }
-        print(String(format: "[#33] dt-Invarianz Bilanz: größte Abweichung %.3e "
-                     + "(Smax %.4f)", worst, a.snow.max() ?? 0))
         // Rein Gleitkomma-Rundung der 400 Teilschritte, keine Modell-Abweichung.
         XCTAssertLessThan(worst, 1e-12,
             "Schneebilanz ist nicht dt-invariant (Abweichung \(worst))")
@@ -173,10 +171,6 @@ final class ClimateSnow: XCTestCase {
             for k in 0..<conf.count where t.h[k] > conf.sea { sum += t.snow[k]; land += 1 }
             arms.append((dt, sum / Double(max(1, land)), fractions(t).ramp,
                          t.heightBands.snowStart))
-        }
-        for a in arms {
-            print(String(format: "[#33] dt %6.0f: mittlerer Vorrat %.5f · Rampe %.4f "
-                         + "· snowStart %.4f", a.dt, a.mean, a.frac, a.start))
         }
         for a in arms {
             for b in arms where b.dt > a.dt {
@@ -291,8 +285,6 @@ final class ClimateSnow: XCTestCase {
         }
         XCTAssertGreaterThanOrEqual(pairs, 4, "Testaufbau: zu wenige gepaarte Höhen-Bins")
         let signal = exp(acc / wsum)
-        print(String(format: "[#33] Luv/Lee-Signal im Band %.3f…%.3f: %.3f (%d Bins)",
-                     lo, lo + Double(bins) * binWidth, signal, pairs))
         XCTAssertGreaterThan(signal, 1.15,
             "die Akkumulation trägt kein Orographie-Signal (Verhältnis \(signal))")
     }
