@@ -755,7 +755,10 @@ impl State {
     fn request(&mut self, what: Request) {
         match what {
             Request::Act(action) => self.game.act(action),
-            Request::Quit => self.quit = true,
+            Request::Quit => {
+                self.game.forgo_save();
+                self.quit = true;
+            }
         }
     }
 

@@ -562,6 +562,11 @@ impl Game {
         exit == Exit::Quit
     }
 
+    /// Beenden ohne Speichern gilt auch nach „Speichern und beenden“, solange das noch wartet.
+    pub fn forgo_save(&mut self) {
+        self.tasks.stay();
+    }
+
     /// Bis zu diesem Jahr läuft das Bild nach, was die Simulation bisher schickte. Kommt kein Weltstand
     /// mehr, zählt nur noch das Jahr.
     fn until(&self) -> Option<f64> {
@@ -1424,6 +1429,13 @@ impl Game {
 
     /// Zusammenfassung der Sitzung nach stderr und ins Protokoll.
     pub fn finish(&mut self) {
+        // Das Dock und das Abmelden warten nicht, bis „Speichern und beenden“ nach einem Sprung an die Reihe kommt.
+        if self.tasks.owes_save() {
+            match crate::saves::prepare(&self.saves) {
+                Ok(()) => self.source.send(Command::Save(self.saves.clone())),
+                Err(e) => self.fail(e),
+            }
+        }
         // Ein eben gedrücktes F5 schreibt noch zu Ende.
         for e in self.source.quit() {
             eprintln!("Fehler: {e}");
@@ -1900,6 +1912,29 @@ mod tests {
         game.begin_stroke();
         assert!(game.stroking(), "der nächste Druck wirkt nicht");
         let _ = std::fs::remove_file(log);
+    }
+
+    /// Endet das Programm von außen, während „Speichern und beenden“ noch auf den Sprung wartet, geht sein
+    /// Speichern trotzdem hinaus. Wer danach doch ohne Speichern beendet, behält den alten Spielstand.
+    #[test]
+    fn an_end_from_outside_still_saves() {
+        let Some(_turn) = crate::gpu_turn() else { return };
+        for forgone in [false, true] {
+            let (mut game, _, log) = playing(island("abmelden"), "abmelden");
+            let sent = Arc::new(std::sync::Mutex::new(Vec::new()));
+            game.source = Box::new(Noted(Fed(std::sync::mpsc::channel().1), sent.clone()));
+            game.saves = std::env::temp_dir().join("riversim-abmelden.rsworld");
+            game.act(Action::Jump(1000.0));
+            game.act(Action::Leave);
+            assert!(!game.leave());
+            if forgone {
+                game.forgo_save();
+            }
+            game.finish();
+            let saves = sent.lock().unwrap().iter().filter(|c| matches!(c, Command::Save(_))).count();
+            assert_eq!(saves, usize::from(!forgone), "verzichtet: {forgone}");
+            let _ = std::fs::remove_file(log);
+        }
     }
 
     /// Ein gehaltener Strich trifft in jedem Bild den Boden, den der Spieler sieht, auch wo der gerade

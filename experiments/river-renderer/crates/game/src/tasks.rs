@@ -177,7 +177,13 @@ impl Tasks {
         self.leaving != Leaving::No
     }
 
-    /// Das Speichern kam gar nicht erst in Gang.
+    /// „Speichern und beenden“ ist bestätigt, sein Befehl aber noch nicht unterwegs: Er wartet auf das Ende
+    /// eines Sprungs oder Tauschs.
+    pub fn owes_save(&self) -> bool {
+        self.leaving == Leaving::Waiting
+    }
+
+    /// Das Speichern kam gar nicht erst in Gang, oder der Spieler verzichtet darauf.
     pub fn stay(&mut self) {
         self.leaving = Leaving::No;
     }
@@ -282,11 +288,14 @@ mod tests {
         let mut t = Tasks::default();
         assert_eq!(t.exit(), Exit::Stay);
         t.begin_jump(0.0, 1000.0);
+        assert!(!t.owes_save());
         t.leave();
         t.cancel_jump();
         assert_eq!(t.exit(), Exit::Stay);
+        assert!(t.owes_save(), "endet das Programm jetzt, fehlt der Spielstand");
         t.end_jump();
         assert_eq!(t.exit(), Exit::Save);
+        assert!(!t.owes_save(), "speichert zweimal");
         t.begin_save(0.0);
         // Fremde Fehler ändern nichts daran.
         t.lost(Failed::Part);
