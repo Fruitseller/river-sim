@@ -340,6 +340,8 @@ pub struct PassInit<'a> {
     pub output_format: wgpu::TextureFormat,
     /// GPU-Zustand des vorigen Stands derselben Welt; ohne ihn beginnt alles von vorn.
     pub carry: Option<&'a crate::Carry>,
+    /// Sprung der Sim-Höhe gegen dessen Boden (`GroundCarry::step`); ohne Vorgänger keiner.
+    pub step: Option<Vec<f32>>,
 }
 
 /// Was ein Modul beim Aufzeichnen eines Bilds sieht.

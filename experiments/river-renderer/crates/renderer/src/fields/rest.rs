@@ -15,6 +15,7 @@
 //! GB Gefälle · A ganze Differenz. Gelesen über `common/lift.wgsl` (Gruppe 1, Bindung 13).
 
 use std::cell::RefCell;
+use std::sync::{Arc, Weak};
 
 use super::{Field, world_rect};
 use crate::frame::{self, FrameCtx, PassInit, storage_entry};
@@ -31,6 +32,8 @@ const PASS: &str = "fields/rest";
 pub struct GroundCarry {
     pub(super) height: wgpu::TextureView,
     heights: wgpu::TextureView,
+    /// Dieselben Sim-Höhen auf der CPU (`Lift::base`).
+    base: Arc<Vec<f32>>,
     /// Für den Bergschatten, den er zeigte (`fields::light`): oberste Fläche samt Fels,
     /// Schattenhöhen und die Sonne, für die sie gelten.
     pub(super) top: wgpu::TextureView,
@@ -39,11 +42,12 @@ pub struct GroundCarry {
 }
 
 impl GroundCarry {
-    pub fn of(fields: &super::FieldStore, sun: glam::Vec3) -> anyhow::Result<GroundCarry> {
+    pub fn of(fields: &super::FieldStore, base: &Arc<Vec<f32>>, sun: glam::Vec3) -> anyhow::Result<GroundCarry> {
         let view = |name| fields.get(name).map(|f| f.view);
         Ok(GroundCarry {
             height: view("height")?,
             heights: view("heights")?,
+            base: base.clone(),
             top: view("surface_top")?,
             sun_h: view("sun_h")?,
             sun,
@@ -53,6 +57,12 @@ impl GroundCarry {
     pub fn height(&self) -> &wgpu::TextureView {
         &self.height
     }
+
+    /// Sim-Höhe von `scene` minus die dieses Vorgängers (Welt-Y, n²): So viel liegt sein `V` über dem eigenen.
+    pub fn step(&self, scene: &scene::Scene) -> anyhow::Result<Vec<f32>> {
+        let (new, scale) = (scene.buffer("heights")?.f32s()?, scene.manifest.world.height_scale);
+        Ok(new.iter().zip(&*self.base).map(|(new, old)| (new - old) * scale).collect())
+    }
 }
 
 /// `generated/rest.wgsl`
@@ -60,12 +70,15 @@ pub fn wgsl() -> String {
     format!("const REST_MOST: f32 = {MOST:?};\n")
 }
 
-/// Legt die Textur an und trägt sie ein, vor allen, die Gruppe 1 binden. Ohne Vorgänger ein
-/// Texel, das niemand liest.
-pub fn register(init: &PassInit) {
+/// Legt die Textur an und trägt sie ein, vor allen, die Gruppe 1 binden, dazu `sim_step`
+/// (`PassInit::step`, R32Float) für das Licht. Ohne Vorgänger je ein Texel, das niemand liest.
+pub fn register(init: &PassInit) -> anyhow::Result<()> {
     if init.fields.registered("rest") {
-        return;
+        return Ok(());
     }
+    let rect = world_rect(&init.scene.manifest.world);
+    let (n, step) = init.step.as_ref().map_or((1, &[0.0][..]), |step| (init.scene.manifest.world.n, step));
+    init.fields.create("sim_step", [n; 2], 1, wgpu::TextureFormat::R32Float, bytemuck::cast_slice(step), rect);
     let height = (init.switches.get("height_res").clamp(256.0, 8192.0) as u32).next_power_of_two();
     let size = if init.carry.is_some_and(|c| c.ground.is_some()) { (height / 2).min(2048) } else { 1 };
     // Nie geteilt: Der Vorgänger gleitet vielleicht noch, während hier schon gerechnet wird.
@@ -80,21 +93,22 @@ pub fn register(init: &PassInit) {
         view_formats: &[],
         texture_binding_view_dimension: None,
     });
-    init.fields.register("rest", Field::new(texture, world_rect(&init.scene.manifest.world)));
+    init.fields.register("rest", Field::new(texture, rect));
+    Ok(())
 }
 
 pub struct Rest {
     /// Offen, bis gerechnet; hält so lange die Höhe des Vorgängers.
     step: RefCell<Option<(wgpu::ComputePipeline, wgpu::BindGroup, u32)>>,
-    /// Gab es einen Vorgänger?
-    followed: bool,
+    /// Bezugshöhe des Vorgängers, nur um ihn wiederzuerkennen.
+    from: Option<Weak<Vec<f32>>>,
 }
 
 impl Rest {
     /// Nach `height`.
     pub fn new(init: &PassInit) -> anyhow::Result<Rest> {
         let Some(old) = init.carry.and_then(|c| c.ground.as_ref()) else {
-            return Ok(Rest { step: None.into(), followed: false });
+            return Ok(Rest { step: None.into(), from: None });
         };
         let (height, heights, rest) =
             (init.fields.get("height")?, init.fields.get("heights")?, init.fields.get("rest")?);
@@ -122,7 +136,8 @@ impl Rest {
             immediate_size: 0,
         });
         let pipeline = frame::compute_pipeline(init.device, &module, &layout, "cs_rest");
-        Ok(Rest { step: Some((pipeline, group, rest.texture.width())).into(), followed: true })
+        let from = Some(Arc::downgrade(&old.base));
+        Ok(Rest { step: Some((pipeline, group, rest.texture.width())).into(), from })
     }
 
     /// Einmal je Stand, sobald seine Höhe steht; danach ist die alte frei.
@@ -138,8 +153,9 @@ impl Rest {
         pass.dispatch_workgroups(size.div_ceil(8), size.div_ceil(8), 1);
     }
 
-    /// Mit Vorgänger gebaut? Spätestens das erste Bild rechnet den Unterschied, bevor es zeichnet.
-    pub fn followed(&self) -> bool {
-        self.followed
+    /// Mit dem Stand zur Bezugshöhe `base` als Vorgänger gebaut? Spätestens das erste Bild rechnet den
+    /// Unterschied, bevor es zeichnet.
+    pub fn follows(&self, base: &Arc<Vec<f32>>) -> bool {
+        self.from.as_ref().is_some_and(|from| std::ptr::eq(from.as_ptr(), Arc::as_ptr(base)))
     }
 }

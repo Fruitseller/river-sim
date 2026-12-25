@@ -662,8 +662,6 @@ pub struct LightField {
     sun_ahead: Cell<Option<Vec3>>,
     /// Sonne, für die das `sun_h` des Vorgängers gilt.
     then_sun: Option<Vec3>,
-    /// Seine Bezugshöhe gegen die eigene, geschrieben beim Tausch (`glide_from`).
-    then_step: wgpu::Texture,
     gliding: Cell<bool>,
     /// Stufen ohne Weltbezug und ob ihr Ziel schon gefüllt ist (vom vorigen Renderer).
     timeless: [(&'static str, Arc<AtomicU32>); 3],
@@ -759,18 +757,6 @@ impl LightField {
         let fog_pool = tex("fog_pool", [BANK_RES; 2], 1, half);
         let cloud_bank = tex("cloud_bank", [BANK_RES; 2], 1, half);
         let ground = init.carry.and_then(|c| c.ground.as_ref());
-        let n = if ground.is_some() { init.scene.manifest.world.n as u32 } else { 1 };
-        let then_step = device.texture_own(&wgpu::TextureDescriptor {
-            label: Some("light step"),
-            size: wgpu::Extent3d { width: n, height: n, depth_or_array_layers: 1 },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: single,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-            texture_binding_view_dimension: None,
-        });
         let wrap = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("wrap"),
             address_mode_u: wgpu::AddressMode::Repeat,
@@ -832,7 +818,7 @@ impl LightField {
                 crown_then.view.clone(),
                 of_then(|g| &g.height),
                 of_then(|g| &g.top),
-                whole(&then_step),
+                init.fields.get("sim_step")?.view,
                 whole(&tower_shape),
                 whole(&tower_od[1]),
             ],
@@ -1150,7 +1136,6 @@ impl LightField {
             trees,
             sun_ahead: Cell::new(None),
             then_sun: ground.map(|g| g.sun),
-            then_step,
             gliding: Cell::new(false),
         })
     }
@@ -1167,18 +1152,7 @@ impl LightField {
     }
 
     /// Beim Tausch: Von hier an geht der Bergschatten des Vorgängers in den eigenen über.
-    /// `step`: eigene Bezugshöhe minus seine (Sim-Raster, Welt-Y).
-    pub fn glide_from(&self, step: &[f32]) {
-        let size = self.then_step.size();
-        if step.len() != (size.width * size.height) as usize {
-            return;
-        }
-        self.queue.write_texture(
-            self.then_step.as_image_copy(),
-            bytemuck::cast_slice(step),
-            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(size.width * 4), rows_per_image: None },
-            size,
-        );
+    pub fn glide_from(&self) {
         self.gliding.set(true);
     }
 

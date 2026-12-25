@@ -112,7 +112,7 @@ impl Passes {
                 lap("Aue");
                 crate::fields::wind::register(init)?;
                 crate::fields::lift::register(init);
-                crate::fields::rest::register(init);
+                crate::fields::rest::register(init)?;
                 crate::fields::live::register(init);
                 crate::fields::past_water::register(init)?;
                 lap("Wind");
@@ -195,16 +195,16 @@ impl Passes {
         [self.water.fresh(), self.vegetation.fresh(), self.boulders.fresh(), cells].concat()
     }
 
-    /// Kann der Stand mit der Form seines Vorgängers beginnen?
-    pub fn can_glide(&self) -> bool {
-        self.rest.followed()
+    /// Kann der Stand mit der Form dessen beginnen, der aus `base` gerechnet ist?
+    pub fn can_glide(&self, base: &std::sync::Arc<Vec<f32>>) -> bool {
+        self.rest.follows(base)
     }
 
-    /// Der nächste Stand löst `old` ab, Gelände. `step`: Bezugshöhe des
-    /// eigenen minus die des alten Stands (Sim-Raster, Welt-Y).
-    pub fn glide_from(&mut self, old: &Passes, step: &[f32]) {
-        self.terrain.glide_from(self.fields.relief(), &self.fields.drawn(), &old.fields.drawn(), step);
-        self.fields.light().glide_from(step);
+    /// Der nächste Stand löst `old` ab, Gelände. Nur mit `can_glide`: Wie weit beide Bezugshöhen
+    /// auseinander liegen, steht seit dem Bau auf der GPU.
+    pub fn glide_from(&mut self, old: &Passes) {
+        self.terrain.glide_from(self.fields.relief(), &self.fields.drawn(), &old.fields.drawn());
+        self.fields.light().glide_from();
     }
 
     /// Übernimmt, was über Bilder hinweg sammelt, s. `Renderer::continue_from`.

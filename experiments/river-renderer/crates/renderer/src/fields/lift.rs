@@ -124,10 +124,10 @@ pub struct Lift {
     cell: f32,
     origin: glam::Vec2,
     scale: f32,
-    /// Bezugshöhe: Sim-Höhen, aus denen das Gezeigte gerechnet ist. Wer einen Teil des
-    /// Geländes neu rechnet, zieht sie dort im selben Bild nach.
-    pub base: Vec<f32>,
-    /// Dieselbe in Welt-Y, erst ab dem Tausch und nur für `local`.
+    /// Bezugshöhe: Sim-Höhen, aus denen das Gezeigte gerechnet ist. Bleibt, wie sie ist: Der Nachfolger
+    /// rechnet schon beim Bau mit ihr (`GroundCarry::step`).
+    base: Arc<Vec<f32>>,
+    /// Dieselbe in Welt-Y, für `local`. Leer ohne Vorgänger.
     ground: Arc<Vec<f32>>,
     /// Sim-Höhen jetzt.
     now: Vec<f32>,
@@ -182,19 +182,21 @@ pub fn register(init: &PassInit) {
 }
 
 impl Lift {
-    pub fn new(fields: &FieldStore, scene: &scene::Scene) -> anyhow::Result<Lift> {
+    /// `followed`: Der Stand hat einen Vorgänger, aus dem er hervorgehen kann.
+    pub fn new(fields: &FieldStore, scene: &scene::Scene, followed: bool) -> anyhow::Result<Lift> {
         let w = &scene.manifest.world;
         let texture = fields.get("lift")?.texture;
         let base = scene.buffer("heights")?.f32s()?;
         let (now, scale) = (base.clone(), w.height_scale);
+        let ground: Vec<f32> = if followed { base.iter().map(|h| h * scale).collect() } else { Vec::new() };
         Ok(Lift {
             texture,
             n: w.n,
             cell: w.cell,
             origin: w.grid_origin.into(),
             scale,
-            base,
-            ground: Default::default(),
+            base: base.into(),
+            ground: ground.into(),
             now,
             beds: Vec::new(),
             inherited: 0,
@@ -218,6 +220,10 @@ impl Lift {
                 open: Vec::new(),
             },
         })
+    }
+
+    pub fn base(&self) -> &Arc<Vec<f32>> {
+        &self.base
     }
 
     /// Größtes |V|, 0 = nirgends verschoben.
@@ -321,7 +327,7 @@ impl Lift {
     }
 
     /// Rechnet `V` für das nächste Bild und lädt die geänderten Zeilen hoch. Vor JEDEM Bild
-    /// rufen; `changed` = Höhen oder Bezugshöhe sind neu. Danach ruht die Fläche wieder.
+    /// rufen; `changed` = die Höhen sind neu. Danach ruht die Fläche wieder.
     /// `left` = Anteil, zu dem die Betten des vorigen Stands noch gelten.
     pub fn update(&mut self, queue: &wgpu::Queue, changed: bool, time: f32, left: f32) {
         let n = self.n;
@@ -378,7 +384,6 @@ impl Lift {
             }
             self.struck.swap = Arc::new(self.texels.iter().map(|t| t[0]).collect());
             self.struck.swapped = true;
-            self.ground = Arc::new(self.base.iter().map(|h| h * self.scale).collect());
         }
     }
 
@@ -397,16 +402,6 @@ impl Lift {
             opening,
             t,
         })
-    }
-
-    /// Größter Abstand des Bodens beim Tausch zu diesem Stand (Welt-Y).
-    pub fn swap_most(&self) -> f32 {
-        self.struck.swap.iter().fold(0.0, |most, v| v.abs().max(most))
-    }
-
-    /// Bezugshöhe dieses Stands minus die von `old` (Welt-Y): `V_alt` = `V` + dieser Sprung.
-    pub fn step_from(&self, old: &Lift) -> Vec<f32> {
-        self.base.iter().zip(&old.base).map(|(new, old)| (new - old) * self.scale).collect()
     }
 
     /// Wie tief die Betten jetzt sind; ihre Zeilen. `left` wie bei `update`.

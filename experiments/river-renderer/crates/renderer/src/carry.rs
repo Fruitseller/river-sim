@@ -1,9 +1,10 @@
 //! Was auf der GPU von einem Weltstand zum nächsten reist. Der alte Renderer gibt es heraus
 //! (`Renderer::carry`), der neue bekommt es beim Bau (`Renderer::following`). Je Teil ein Feld,
-//! das sein Modul füllt und liest; es hält nur Griffe auf Texturen und Puffer des Vorgängers,
+//! das sein Modul füllt und liest; es hält vor allem Griffe auf Texturen und Puffer des Vorgängers,
 //! kopiert nichts auf die CPU und lässt sie spätestens nach dem ersten Bild des neuen los.
 //!
-//! CPU-Zustand gehört nicht hierher, der reist im Worker mit der Szene.
+//! Großer CPU-Zustand reist im Worker mit der Szene. Hier liegen nur die Bezugshöhe (`GroundCarry`) und die Eingänge
+//! der Form (`ShapeCarry`), beide geteilt und unveränderlich, dazu die Quellen der Gischt und das laufende Wasser (`live`).
 
 use crate::fields::past_water::WaterCarry;
 use crate::fields::relief::BoulderCarry;

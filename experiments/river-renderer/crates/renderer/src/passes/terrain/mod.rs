@@ -64,18 +64,23 @@ const STEP: u32 = 30;
 pub struct TerrainPass {
     pipeline: wgpu::RenderPipeline,
     device: wgpu::Device,
-    queue: wgpu::Queue,
     layout: wgpu::BindGroupLayout,
     /// Gruppe 3. Statt eines alten Stands steht dort noch einmal der eigene.
     settled: wgpu::BindGroup,
+    /// Höhensprung vom Vorgänger, bis zum Tausch. Ohne Tausch (`rr shot --after`) bleibt er liegen.
+    step: RefCell<Option<Step>>,
     glide: RefCell<Option<Glide>>,
-    /// Sim-Raster: Kante, Zellgröße.
-    grid: (usize, f32),
     lod: lod::Lod,
     patch: wgpu::Buffer,
     indices: wgpu::Buffer,
     index_count: u32,
     leaves: wgpu::Buffer,
+}
+
+/// `step_texels` auf der GPU und der größte Sprung der Höhe darin (Betrag).
+struct Step {
+    view: wgpu::TextureView,
+    most: f32,
 }
 
 /// Übergang aus dem abgelösten Stand (`frame.settle`). Seine Texturen hält nur die Gruppe:
@@ -87,15 +92,18 @@ struct Glide {
 }
 
 /// Bezugshöhe des neuen minus die des alten Stands (x) und ihr Gefälle (yz), n².
-fn step_texture(device: &wgpu::Device, queue: &wgpu::Queue, n: usize, cell: f32, step: &[f32]) -> wgpu::TextureView {
-    let texels: Vec<[f32; 4]> = (0..n * n)
+fn step_texels(n: usize, cell: f32, step: &[f32]) -> Vec<[f32; 4]> {
+    (0..n * n)
         .map(|k| {
             let (i, j) = (k % n, k / n);
             let x = step[j * n + (i + 1).min(n - 1)] - step[j * n + i.saturating_sub(1)];
             let z = step[(j + 1).min(n - 1) * n + i] - step[j.saturating_sub(1) * n + i];
             [step[k], 0.5 * x / cell, 0.5 * z / cell, 0.0]
         })
-        .collect();
+        .collect()
+}
+
+fn step_texture(device: &wgpu::Device, queue: &wgpu::Queue, n: usize, cell: f32, step: &[f32]) -> wgpu::TextureView {
     let texture = device.texture_with(
         queue,
         &wgpu::TextureDescriptor {
@@ -109,7 +117,7 @@ fn step_texture(device: &wgpu::Device, queue: &wgpu::Queue, n: usize, cell: f32,
             view_formats: &[],
             texture_binding_view_dimension: None,
         },
-        bytemuck::cast_slice(&texels),
+        bytemuck::cast_slice(&step_texels(n, cell, step)),
     );
     texture.create_view(&Default::default())
 }
@@ -162,16 +170,20 @@ impl TerrainPass {
         .build(device);
 
         let w = &init.scene.manifest.world;
+        // Schon hier, beim Bau im Hintergrund: Im Tausch-Bild hielte es den Hauptthread auf.
+        let step = init.step.as_ref().map(|s| Step {
+            view: step_texture(device, init.queue, w.n, w.cell, s),
+            most: s.iter().fold(0.0f32, |m, s| m.max(s.abs())),
+        });
         let heights: Vec<f32> = init.scene.buffer("heights")?.f32s()?.into_iter().map(|h| h * w.height_scale).collect();
         let (verts, idx) = lod::patch();
         Ok(TerrainPass {
             pipeline,
             device: device.clone(),
-            queue: init.queue.clone(),
             layout,
             settled,
+            step: RefCell::new(step),
             glide: RefCell::default(),
-            grid: (w.n, w.cell),
             lod: lod::Lod::new(w, &heights),
             patch: frame::vertex_buffer(device, "terrain patch", bytemuck::cast_slice(&verts)),
             index_count: idx.len() as u32,
@@ -186,15 +198,13 @@ impl TerrainPass {
     }
 
     /// Gleitet aus dem Gelände `old` des abgelösten Stands hervor, solange `frame.settle` läuft.
-    /// `step`: eigene Bezugshöhe minus dessen (Welt-Y, n²).
-    pub fn glide_from(&self, relief: &Relief, own: &Drawn, old: &Drawn, step: &[f32]) {
-        let (n, cell) = self.grid;
-        let fits = own.matches(old) && step.len() == n * n;
-        *self.glide.borrow_mut() = fits.then(|| {
-            let texture = step_texture(&self.device, &self.queue, n, cell, step);
-            let most = step.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+    /// Er muss der Vorgänger sein, mit dem dieser gebaut ist.
+    pub fn glide_from(&self, relief: &Relief, own: &Drawn, old: &Drawn) {
+        let step = self.step.take().filter(|_| own.matches(old));
+        *self.glide.borrow_mut() = step.map(|s| Glide {
+            group: group(&self.device, &self.layout, relief, old, &s.view),
             // Dazu das Detail: auch der alte Stand weicht um `MARGIN` von SEINEN Höhen ab.
-            Glide { group: group(&self.device, &self.layout, relief, old, &texture), reach: most + MARGIN }
+            reach: s.most + MARGIN,
         });
     }
 
@@ -219,5 +229,21 @@ impl TerrainPass {
         pass.set_vertex_buffer(1, self.leaves.slice(..));
         pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
         pass.draw_indexed(0..self.index_count, 0, 0..leaves.len() as u32);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Höhe unverändert, Gefälle über zwei Zellen, am Rand nur über eine und deshalb halb.
+    #[test]
+    fn the_step_carries_its_slope() {
+        // Steigt je Zelle um 2 nach x und um 6 nach z.
+        let step: Vec<f32> = (0..16).map(|k| (2 * (k % 4) + 6 * (k / 4)) as f32 - 5.0).collect();
+        let half = |c: usize| if c == 0 || c == 3 { 0.5 } else { 1.0 };
+        for (k, texel) in step_texels(4, 0.25, &step).into_iter().enumerate() {
+            assert_eq!(texel, [step[k], 8.0 * half(k % 4), 24.0 * half(k / 4), 0.0], "Zelle {k}");
+        }
     }
 }

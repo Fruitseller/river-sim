@@ -572,6 +572,48 @@ fn a_successor_uploads_the_ground_of_the_swap() {
     check(&t, &[&known, &late], "später");
 }
 
+/// Wie weit sein Boden über dem des Vorgängers liegt, bringt der Nachfolger vom Bau mit, Zelle für Zelle. Es gilt
+/// nur gegen diesen einen: Aus einem fremden Stand geht er nicht hervor, sondern wechselt hart.
+#[test]
+fn a_successor_is_built_with_the_step_from_its_predecessor() {
+    let sets = ["vegetation=0", "clouds=0", "water=0"];
+    let Some(mut t) = rig("hoehensprung", &sets) else { return };
+    let camera = t.camera;
+    t.frame(&camera);
+    let (n, scale) = (t.r.scene().manifest.world.n, t.r.scene().manifest.world.height_scale);
+    let base = t.r.scene().buffer("heights").unwrap().f32s().unwrap();
+    let heights: Vec<f32> = base
+        .iter()
+        .enumerate()
+        .map(|(k, h)| h + 0.05 * ((k % n) as f32 * 0.3).sin() + 0.001 * (k / n) as f32)
+        .collect();
+    let scene = |heights: &[f32]| {
+        let dir = std::env::temp_dir().join(format!("rr-gpu-test-hoehensprung-next-{}", std::process::id()));
+        scene::synth::write(&dir, n).unwrap();
+        let mut scene = scene::Scene::load(&dir).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        scene.buffers.get_mut("heights").unwrap().bytes = bytemuck::cast_slice(heights).to_vec();
+        scene
+    };
+    let build = |t: &Rig| {
+        let (switches, shaders, carry) = (t.r.switches.clone(), renderer::resources::shaders(), Some(t.r.carry()));
+        let memory = &mut Default::default();
+        Renderer::following(&t.gpu, scene(&heights), switches, &shaders, Offscreen::FORMAT, SIZE, carry, memory)
+            .unwrap()
+    };
+    let (mut next, mut astray) = (build(&t), build(&t));
+    let step = read_f32(&t.gpu, &next.fields().get("sim_step").unwrap().texture, 0, 1);
+    let expected: Vec<f32> = heights.iter().zip(&base).map(|(new, old)| (new - old) * scale).collect();
+    assert!(step == expected, "eigene Höhe minus die des Vorgängers");
+    let mut stranger = small_rig_on(t.gpu.clone(), scene(&base), &sets);
+    stranger.frame(&camera);
+    astray.continue_from(&stranger.r);
+    assert!(astray.settled(), "gleitet aus einem fremden Stand");
+    next.continue_from(&t.r);
+    assert!(!next.settled(), "gleitet nicht aus dem eigenen Vorgänger");
+    renderer::gpu::check_errors().unwrap();
+}
+
 /// Ob neues Bett, wandernder Lauf oder Land davor: Am Ende des Übergangs steht überall genau der neue
 /// Stand, und niemand holt ihn erst in den letzten Bildern ein. Sonst spränge das Bild beim Tausch.
 #[test]

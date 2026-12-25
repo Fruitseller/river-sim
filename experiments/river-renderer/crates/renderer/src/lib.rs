@@ -254,7 +254,8 @@ impl Renderer {
         );
         *memory = shared.into_inner();
         let passes = passes?;
-        let lift = fields::lift::Lift::new(&fields, &scene)?;
+        let followed = carry.as_ref().is_some_and(|c| c.ground.is_some());
+        let lift = fields::lift::Lift::new(&fields, &scene, followed)?;
         let live = fields::live::Live::new(&fields, &scene, carry.as_ref().and_then(|c| c.live.as_ref()))?;
         programs.keep();
         Ok(Renderer {
@@ -516,7 +517,8 @@ impl Renderer {
     pub fn carry(&self) -> Carry {
         let mut carry = Carry::of(&self.scene.manifest.world);
         carry.flora = Some(self.passes.vegetation.carry());
-        carry.ground = fields::rest::GroundCarry::of(&self.fields, self.uniforms.sun_dir.truncate()).ok();
+        let sun = self.uniforms.sun_dir.truncate();
+        carry.ground = fields::rest::GroundCarry::of(&self.fields, self.lift.base(), sun).ok();
         carry.water = fields::past_water::WaterCarry::of(&self.fields).ok();
         carry.spray = self.fields.list("spray_emitters");
         carry.live = self.live.carry(self.uniforms.time.x);
@@ -573,10 +575,10 @@ impl Renderer {
     ///   hinein. Mit `taa_swap=0` verwirft es dort sein Vorbild (`taa.wgsl`, `world_changed`).
     pub fn continue_from(&mut self, old: &Renderer) {
         self.passes.water.continue_from(&old.passes.water);
-        if self.settle_seconds > 0.0 && self.passes.can_glide() {
-            self.passes.glide_from(&old.passes, &self.lift.step_from(&old.lift));
+        if self.settle_seconds > 0.0 && self.passes.can_glide(old.lift.base()) {
+            self.passes.glide_from(&old.passes);
             self.lift.continue_from(&old.lift);
-            self.swap_most = self.lift.swap_most();
+            self.swap_most = self.lift.most();
             self.lift_changed = true;
             self.settle = [0.0; 2];
         }
@@ -894,6 +896,7 @@ fn build_passes(
             memory,
             output_format,
             carry,
+            step: carry.and_then(|c| c.ground.as_ref()).map(|old| old.step(scene)).transpose()?,
         })
     })
 }
