@@ -322,6 +322,105 @@ fn loading_makes_a_new_world_or_an_error() {
     assert_eq!((after.world, &same.buffers["heights"]), (3, &scene.buffers["heights"]));
 }
 
+/// Ein Zeitsprung mitten im Werkzeugzug, wie ihn das Spiel schickt: Der Hieb steht genau einmal in der Sicherung davor.
+/// Was die gehaltene Maus noch nachschickt, formt weder die Zukunft noch die Welt nach dem Zurückspringen.
+#[test]
+fn a_jump_in_a_drag_keeps_the_stroke_once() {
+    let backup = scratch("zug").join("zurueck-a.rsworld");
+    let dab = Command::Dab(Dab { tool: Tool::Raise, x: 1.0, z: -2.0, radius: 1.5, strength: 0.7, target: 0.0 });
+    let run = |stray: &[Command]| {
+        let mut live = small();
+        full(&mut live);
+        let drag = [Command::StrokeBegin, dab.clone(), dab.clone(), Command::StrokeEnd];
+        drag.into_iter().for_each(|c| live.send(c));
+        live.send(Command::Save(backup.clone()));
+        live.send(Command::Jump(300.0));
+        stray.iter().for_each(|c| live.send(c.clone()));
+        let mut before = None;
+        let after = loop {
+            match next(&mut live) {
+                // Das Letzte vor der Sicherung ist der Boden mit dem ganzen Zug.
+                Packet::Fast { trigger: Trigger::Settled, heights, .. } => before = Some(heights),
+                Packet::Fast { trigger: Trigger::JumpEnd, heights, .. } => break heights,
+                _ => {}
+            }
+        };
+        stray.iter().for_each(|c| live.send(c.clone()));
+        live.send(Command::Load(backup.clone()));
+        stray.iter().for_each(|c| live.send(c.clone()));
+        let back = full(&mut live).1.buffer("heights").unwrap().f32s().unwrap();
+        (before.expect("der Zug endet mit einem Paket"), after, back)
+    };
+    let clean = run(&[]);
+    assert!(clean.0 != clean.1 && clean.0[..] == clean.2[..], "die Sicherung ist nicht der Boden vor dem Sprung");
+    let held = run(&[dab.clone(), Command::StrokeEnd]);
+    assert!(held == clean, "die gehaltene Maus hat geformt");
+}
+
+/// Hin und zurück über zwei Dateien, wie es das Spiel macht: Jede Welt wird geschrieben, bevor die andere kommt, und
+/// steht bei jeder Rückkehr bitgleich da, samt allen Feldern der Simulation. Fehlt die Datei, ist sie beschädigt oder
+/// lässt sich keine schreiben, bleibt die Welt, wie sie ist.
+#[test]
+fn two_files_lead_there_and_back() {
+    let dir = scratch("zurueck");
+    let files = [dir.join("a.rsworld"), dir.join("b.rsworld")];
+    let build = |live: &mut LiveWorld, x: f32| {
+        live.send(Command::StrokeBegin);
+        live.send(Command::Dab(Dab { tool: Tool::Raise, x, z: -2.0, radius: 1.5, strength: 0.7, target: 0.0 }));
+        live.send(Command::StrokeEnd);
+    };
+    let look = |live: &mut LiveWorld| {
+        live.send(Command::RequestFull);
+        let (stamp, scene) = full(live);
+        let fields = scene.buffers.into_iter().filter(|(name, _)| name == "heights" || name.starts_with("sim_"));
+        (stamp.year, fields.map(|(name, b)| (name, b.bytes)).collect::<Vec<_>>())
+    };
+    let mut live = small();
+    full(&mut live);
+    build(&mut live, 1.0);
+    let before = look(&mut live);
+    live.send(Command::Save(files[0].clone()));
+    live.send(Command::Jump(300.0));
+    // Auch was nach dem Sprung gebaut ist, gehört zur Welt.
+    while !matches!(next(&mut live), Packet::Fast { trigger: Trigger::JumpEnd, .. }) {}
+    build(&mut live, 3.0);
+    let after = look(&mut live);
+    assert!(before.1.len() > 20 && before != after, "die Welten sind gleich, der Test sieht nichts");
+
+    for k in 0..4 {
+        let (to, other) = (&files[1 - k % 2], &files[k % 2]);
+        live.send(Command::Save(to.clone()));
+        while !matches!(next(&mut live), Packet::Saved { .. }) {}
+        live.send(Command::Load(other.clone()));
+        full(&mut live);
+        let expected = if k % 2 == 0 { &before } else { &after };
+        assert!(look(&mut live) == *expected, "Rückkehr {k} bringt eine andere Welt");
+    }
+
+    let mut broken = std::fs::read(&files[0]).unwrap();
+    let middle = broken.len() / 2;
+    broken[middle] ^= 1;
+    std::fs::write(&files[0], broken).unwrap();
+    std::fs::remove_file(&files[1]).unwrap();
+    let no_folder = files[0].join("c.rsworld");
+    for (command, what) in [
+        (Command::Load(files[0].clone()), Failed::World),
+        (Command::Load(files[1].clone()), Failed::World),
+        (Command::Save(no_folder), Failed::Save),
+    ] {
+        live.send(command.clone());
+        let failed = loop {
+            match live.try_recv() {
+                Some(Packet::Error(failed, _)) => break failed,
+                Some(packet) => assert!(!matches!(packet, Packet::Saved { .. } | Packet::Full { .. }), "{command:?}"),
+                None => std::thread::yield_now(),
+            }
+        };
+        assert_eq!(failed, what, "{command:?}");
+        assert!(look(&mut live) == after, "{command:?}: die Welt ist nicht mehr dieselbe");
+    }
+}
+
 /// Start mit Spielstand: Schon die erste Welt ist die der Datei, samt Gitter. Eine
 /// Datei, die nicht lädt, gibt gar keine Welt.
 #[test]
