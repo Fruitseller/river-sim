@@ -669,7 +669,6 @@ impl State {
     /// `scripted`: Ein Ablauf spielt, der Mensch darf nur schließen.
     fn input(&mut self, event: WindowEvent, scripted: bool) {
         let g = &mut self.game;
-        let free = g.cursor.is_none_or(|c| !self.ui.over(c));
         match event {
             WindowEvent::Resized(size) => {
                 self.screen.resize(g.gpu(), size.into());
@@ -707,28 +706,27 @@ impl State {
                 g.lift_stroke();
                 self.hover();
             }
-            WindowEvent::MouseInput { state, button, .. }
-                if self.control_click.turns(button, state, self.modifiers.control_key(), free) =>
-            {
-                self.turning = state == ElementState::Pressed && free;
-                self.hover();
-            }
-            WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => {
+            WindowEvent::MouseInput { state, button, .. } => {
                 if state == ElementState::Pressed {
                     self.settle();
                 }
-                let fetched = state == ElementState::Pressed && self.front.fetched();
                 let g = &mut self.game;
-                // Auch wer blind klickt, sieht danach, wo.
-                g.moved = Instant::now();
-                match state {
-                    ElementState::Pressed if !self.ui.press(g.cursor.unwrap_or_default()) => {
-                        if !fetched {
-                            g.press()
+                let free = g.cursor.is_none_or(|c| !self.ui.over(c));
+                if self.control_click.turns(button, state, self.modifiers.control_key(), free) {
+                    self.turning = state == ElementState::Pressed && free;
+                } else if button == MouseButton::Left {
+                    let fetched = state == ElementState::Pressed && self.front.fetched();
+                    // Auch wer blind klickt, sieht danach, wo.
+                    g.moved = Instant::now();
+                    match state {
+                        ElementState::Pressed if !self.ui.press(g.cursor.unwrap_or_default()) => {
+                            if !fetched {
+                                g.press()
+                            }
                         }
+                        ElementState::Released if !self.ui.release(g.cursor) => g.end_stroke(),
+                        _ => {}
                     }
-                    ElementState::Released if !self.ui.release(g.cursor) => g.end_stroke(),
-                    _ => {}
                 }
                 self.hover();
             }
