@@ -1869,7 +1869,7 @@ mod tests {
     }
 
     fn island(name: &str) -> scene::Scene {
-        let dir = std::env::temp_dir().join(format!("riversim-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("riversim-insel-{name}-{}", std::process::id()));
         scene::synth::write(&dir, 64).unwrap();
         let scene = scene::Scene::load(&dir).unwrap();
         std::fs::remove_dir_all(dir).unwrap();
