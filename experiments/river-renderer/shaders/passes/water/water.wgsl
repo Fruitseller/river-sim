@@ -987,10 +987,11 @@ fn fs_main(in: FullscreenOut) -> Out {
     var dist = distance(cam, p);
     let pixel = 2.0 * tan(0.5 * frame.camera.y) * frame.viewport.w * dist;
     let steep = max(-ray.y, 0.08);
-    // Durchs Kronendach schimmert ein Bach noch, also dort nur, wo es weit und breit keinen gibt.
+    let coarse = pixel / sqrt(steep);
+    // Durchs Kronendach schimmert ab 0,016 ein Bach, also dort nur, wo es weit und breit keinen gibt.
     let lean_land = sw_on(SW_WATER_LEAN) && raw_depth > 0.0;
-    if (lean_land && (cls != CLASS_VEGETATION || pixel < 0.006 || shown_flow(p.xz, 6.0).w < 1e-4)
-        && is_dry(p, pixel / sqrt(steep))) {
+    if (lean_land && (cls != CLASS_VEGETATION || coarse < 0.016 || shown_flow(p.xz, 6.0).w < 1e-4)
+        && is_dry(p, coarse)) {
         discard;
     }
     // Ein Fall steht dem Blick entgegen: sein Muster ist nicht verkürzt wie eine Ebene.
@@ -1357,8 +1358,9 @@ fn fs_main(in: FullscreenOut) -> Out {
             }
             tails += 1.1 * carried.x * se.on;
             // Vor der Mündung staut das Meer den Lauf, sein Schaum reißt auf. Sonst endete das Weiß an der Küste wie
-            // abgeschnitten. Gestaut ist er, wo sein Spiegel weniger als 0,15 über dem Meer steht (ab 0,04 voll), und
-            // nur auf den letzten 0,9 Einheiten (90 m) an Land. Wo es steil hinabgeht, bleibt es weiß.
+            // abgeschnitten. Gestaut ist er, wo sein Spiegel weniger als 0,15 über dem Meer steht (ab 0,04 voll),
+            // zunehmend auf den letzten 0,9 Einheiten (90 m) vor der Küste, seewärts ganz. Wo es steil hinabgeht,
+            // bleibt es weiß.
             dammed = 0.9 * smoothstep(0.15, 0.04, arrival.level - sea_y) * smoothstep(-0.9, 0.0, coast.x)
                 * (1.0 - max(smoothstep(0.2, 0.5, fall), plunge));
             tails *= 1.0 - dammed;
