@@ -19,25 +19,25 @@ import SimCore
 /// Zustandslos, liest das Terrain und ändert es nie. Den Cache hält
 /// `RenderState`. Kalibrierung und Begründung (Fracht-Stellvertreter):
 /// `WaterRender` § Sedimentfahne. Wächter: `SimCoreTests/SedimentPlumeTests.swift`.
-public enum SedimentPlume {
+enum SedimentPlume {
 
     /// Eine Mündung ins Meer.
-    public struct Mouth: Equatable {
+    struct Mouth: Equatable {
         /// Letzte Landzelle des Laufs.
-        public let landCell: Int
+        let landCell: Int
         /// Erste Meereszelle hinter der Mündung (D8-Empfänger der Landzelle):
         /// dort beginnt die Fahne.
-        public let seaCell: Int
+        let seaCell: Int
         /// Einzugsgebiet der Mündung in Zellen (D8, wie die Erosion).
-        public let dischargeCells: Double
+        let dischargeCells: Double
         /// Höchster Punkt des Einzugsgebiets über dem Meer (Sim-Höhe).
-        public let relief: Double
+        let relief: Double
     }
 
     /// Alle Mündungen ins Meer ab `WaterRender.plumeMinDischargeCells`:
     /// Landzellen, deren D8-Empfänger eine Meereszelle ist (`h ≤ sea`). Jeder
     /// D8-Lauf erreicht das Meer in genau einer solchen Zelle.
-    public static func mouths(_ terrain: Terrain) -> [Mouth] {
+    static func mouths(_ terrain: Terrain) -> [Mouth] {
         let n = terrain.cfg.n, cnt = n * n
         let h = terrain.h, rec = terrain.receiver, area = terrain.area
         let cellArea = terrain.cfg.cellSize * terrain.cfg.cellSize
@@ -89,7 +89,7 @@ public enum SedimentPlume {
     /// Stärke 0…1 einer Fahne: Abfluss-Gewicht (log-Rampe) × Fracht-Gewicht
     /// (Relief, mit Boden).
     @inline(__always)
-    public static func strength(_ mouth: Mouth) -> Double {
+    static func strength(_ mouth: Mouth) -> Double {
         let lo = WaterRender.plumeMinDischargeCells, hi = WaterRender.plumeFullDischargeCells
         let discharge = clamp01(log(max(mouth.dischargeCells, lo) / lo) / log(hi / lo))
         let floor = WaterRender.plumeReliefFloor
@@ -99,7 +99,7 @@ public enum SedimentPlume {
 
     /// n×n-Dichtefeld (row-major):
     /// 0 außerhalb der Fahnen. Überlappen zwei Fahnen, zählt die dichtere.
-    public static func field(_ terrain: Terrain) -> [Float] {
+    static func field(_ terrain: Terrain) -> [Float] {
         let n = terrain.cfg.n
         guard n > 0 else { return [] }
         var out = [Float](repeating: 0, count: n * n)

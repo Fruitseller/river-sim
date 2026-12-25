@@ -24,16 +24,16 @@ import SimCore
 /// `WaterRender`, GEMEINSAM mit dem Raster-Pfad: das Wasserfeld deckelt
 /// seinen Fluss-Kanal dort auf den Saum, wo die Bänder decken — driften die Filter,
 /// entsteht entweder doppeltes Wasser oder ein Loch.
-public struct RiverBands: Equatable {
+struct RiverBands: Equatable {
     /// Je Kanal-Index: hat der Build tatsächlich ein Band emittiert?
-    public var bandChannelFlags: [Bool] = []
+    var bandChannelFlags: [Bool] = []
     /// Je Rasterzelle die vom gebauten Band gemalte Deckkraft.
-    public var bandCoverage: [Double] = []
+    var bandCoverage: [Double] = []
     /// Je Rasterzelle der Kanal-Index des Fluss-Bands, das dort am stärksten
     /// deckt (−1 = keins, Delta, Altarm oder versiegender Arm). Das Wasserfeld
     /// unterscheidet damit die Abkürzung über die Bank (zurück zum SELBEN
     /// Band) vom Abzweig (`WaterRender.departureMaxCells`).
-    public var bandOwner: [Int32] = []
+    var bandOwner: [Int32] = []
     /// Die Bänder, aus denen die Deckung entstand: Messfühler der Wächter.
     var strips: [Strip] = []
 
@@ -56,8 +56,7 @@ public struct RiverBands: Equatable {
     }
 }
 
-public final class RiverRibbonRenderer {
-    public init() {}
+final class RiverRibbonRenderer {
 
     /// Zentrumslinien-Stand beim letzten Ribbon-Build (Dirty-Vertrag):
     /// Knotenzahlen + Positionen, flach. Abfluss ändert
@@ -73,7 +72,7 @@ public final class RiverRibbonRenderer {
     /// s. `WaterFieldRenderer`).
     private var riverSnapshot: [Double]?
     /// Letztes Bau-Ergebnis.
-    public private(set) var bands = RiverBands()
+    private(set) var bands = RiverBands()
     /// Je Kanal-Index in `terrain.meander.channels`: hat der letzte Build für
     /// diesen Kanal ein Fluss-Band emittiert? `WaterFieldRenderer` liest das:
     /// nur unter echten Bändern stempelt er den Saum-Korridor und deckelt das
@@ -85,7 +84,7 @@ public final class RiverRibbonRenderer {
     /// OHNE Wasser darin. Die Einigkeit der beiden Pfade entsteht bewusst über
     /// das ECHTE Bau-Ergebnis statt über eine duplizierte Gate-Formel, die
     /// wegdriften könnte.
-    public var bandChannelFlags: [Bool] { bands.bandChannelFlags }
+    var bandChannelFlags: [Bool] { bands.bandChannelFlags }
 
     // MARK: Einwachsen und Versiegen (Befund Punkt 50, #174)
 
@@ -118,19 +117,19 @@ public final class RiverRibbonRenderer {
     private var lastBuildYear: Double?
     /// Wächst noch ein Band ein oder versiegt eines? Dann baut `RenderState`
     /// auch ohne Knoten-Bewegung neu, sonst blieben die Übergänge stehen.
-    public private(set) var inTransition = false
+    private(set) var inTransition = false
     /// Zahl der versiegenden Band-Stände (Diagnose und Wächter).
-    public var ghostCount: Int { ghosts.count }
+    var ghostCount: Int { ghosts.count }
     /// Diagnose des letzten Baus: Stützpunkte mit jungem Geburtsjahr, davon
     /// als ausgewachsen gewertet (lag im ausgewachsenen Band des Vorbaus).
-    public private(set) var growthStats = (young: 0, exempt: 0)
+    private(set) var growthStats = (young: 0, exempt: 0)
     /// Diagnose: Deckung des letzten Baus nur durch ausgewachsene Stücke.
-    public var matureCoverageForDiagnostics: [Double] { matureCoverage }
+    var matureCoverageForDiagnostics: [Double] { matureCoverage }
 
     /// Beendet laufende Übergänge (Pinsel, Laden, Neugenerieren): der nächste
     /// Bau zeigt den Stand ohne versiegende Arme. `otherWorld` verwirft auch
     /// die ausgewachsene Deckung, die zu einer anderen Welt gehört.
-    public func endTransitions(otherWorld: Bool) {
+    func endTransitions(otherWorld: Bool) {
         ghosts = []
         lastRiverBands = []
         lastBuildYear = nil
@@ -157,7 +156,7 @@ public final class RiverRibbonRenderer {
     /// gegen 10 307 Zellen, die als Fluss übrig blieben. Sichtbar war das als
     /// abreißende Läufe („keine durchgehenden Adern"): erst Band, dann eine
     /// trockene Rinne, wo weder Band noch Raster malte.
-    public var bandCoverage: [Double] { bands.bandCoverage }
+    var bandCoverage: [Double] { bands.bandCoverage }
     /// Je Zelle die Deckkraft der Bänder, deren WASSERKÖRPER sie deckt
     /// (Look-Iteration 12, Auwald): bis zur äußersten Lage der verrauschten
     /// Wasserlinie (`WaterRender.ribbonWaterlineReach`), mindestens die Zelle
@@ -169,9 +168,9 @@ public final class RiverRibbonRenderer {
     /// damit bis an den Wasserkörper, nie darin (Wächter
     /// `CanopyTests.testNoForestOverRiversLakesOrBands`, gegen die gemalte
     /// Wasserfläche).
-    public private(set) var bandVisibleCoverage: [Double] = []
+    private(set) var bandVisibleCoverage: [Double] = []
     /// Fluss-Band je Zelle des letzten Baus (s. `RiverBands.bandOwner`).
-    public var bandOwner: [Int32] { bands.bandOwner }
+    var bandOwner: [Int32] { bands.bandOwner }
 
     /// Mess-Schalter für `fadeUphill` (nur Diagnose: `RiverUphill.swift`
     /// misst die Rohhöhen der Bänder ohne das Sicherheitsnetz).
@@ -224,7 +223,7 @@ public final class RiverRibbonRenderer {
     ///
     /// Vergleicht die Zentrumslinien direkt gegen den Snapshot ohne
     /// Zwischen-Allokation eines flachen Arrays.
-    public func maxDelta(_ terrain: Terrain) -> Double {
+    func maxDelta(_ terrain: Terrain) -> Double {
         guard let snapshot = riverSnapshot else { return Self.rebuildSentinel }
         var idx = 0
         var maxD = 0.0
@@ -250,18 +249,18 @@ public final class RiverRibbonRenderer {
     static let rebuildSentinel = 1e9
 
     /// Setzt den Rebuild-Vergleichspunkt auf die aktuellen Zentrumslinien.
-    public func markBuilt(_ terrain: Terrain) { riverSnapshot = flattenedChannelPositions(terrain) }
+    func markBuilt(_ terrain: Terrain) { riverSnapshot = flattenedChannelPositions(terrain) }
 
     /// Verwirft den Vergleichspunkt (geladene Welt) → `maxDelta` meldet „riesig"
     /// und der nächste Frame baut die Bänder neu.
-    public func invalidateSnapshot() { riverSnapshot = nil }
+    func invalidateSnapshot() { riverSnapshot = nil }
 
     // MARK: Bau
 
     /// Baut die Bänder aus den Mäander-Zentrumslinien: Catmull-Rom-geglättet,
     /// Breite ∝ √Abfluss, Deckkraft = Abfluss-Rampe × Kanal-Kohärenz × Taper.
     @discardableResult
-    public func build(_ terrain: Terrain) -> RiverBands {
+    func build(_ terrain: Terrain) -> RiverBands {
         bands.strips.removeAll(keepingCapacity: true)
         let n = terrain.cfg.n
         bands.bandChannelFlags = [Bool](repeating: false,

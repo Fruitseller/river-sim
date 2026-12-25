@@ -28,23 +28,23 @@ import SimCore
 ///     Sand, auch an steilerer Küste; dort öffnet das Tal das Rückland.
 ///  4. **Rauschen** entlang der Küste bricht den Verlauf auf: die Breite
 ///     schwankt, Strände enden und setzen neu an.
-public enum CoastMaterial {
+enum CoastMaterial {
 
     /// Küstenfeld einer Welt, je Zelle.
-    public struct Shore {
+    struct Shore {
         /// Strandbreite landeinwärts in Zellen (0 = kein Strand), von der
         /// Küstenzelle geerbt, von der die Zelle ausgeht.
-        public let beachWidth: [Float]
+        let beachWidth: [Float]
         /// Sandreichweite 0…1, als Vereinigung euklidischer Küstensäume.
         /// Anders als die diskrete Brandungsdistanz ohne Schachbrett-Kontur.
-        public let beachReach: [Float]
+        let beachReach: [Float]
         /// Kontinuierlicher Brandungssaum für Fels. Dicke Sedimentkörper
         /// bleiben ohne Fels, auch wenn ihre Unterwasserflanke steil ist.
-        public let cliffReach: [Float]
+        let cliffReach: [Float]
         /// Steilküsten-Anteil 0…1 aus der Kliffhöhe hinter der Küstenzelle
         /// (`WaterRender.cliffRiseRadiusCells`), ebenfalls geerbt; als Fels
         /// nur auf der Kliffwand (`cliff(reach:slope:relief:)`).
-        public let cliff: [Float]
+        let cliff: [Float]
     }
 
     /// Deckel des Abstandsfelds: so weit reicht jede Küsten-Ableitung
@@ -120,7 +120,7 @@ public enum CoastMaterial {
     }
 
     /// Küstenfeld der Welt: Strandbreite und Steilküste je Zelle.
-    public static func shore(_ terrain: Terrain) -> Shore {
+    static func shore(_ terrain: Terrain) -> Shore {
         let n = terrain.cfg.n
         let (dist, origin, seeds) = shoreSeeds(terrain)
         guard n > 2, !dist.isEmpty else { return Shore(beachWidth: [], beachReach: [], cliffReach: [], cliff: []) }
@@ -402,7 +402,7 @@ public enum CoastMaterial {
     /// Sandgewicht 0…1 einer Landzelle: im Strandsaum (`reach` 0…1), flach
     /// und knapp über dem Meer. `height` = Höhe über dem Meeresspiegel.
     @inline(__always)
-    public static func sand(reach: Float, slope: Double, height: Double) -> Double {
+    static func sand(reach: Float, slope: Double, height: Double) -> Double {
         guard height > 0, reach > 0 else { return 0 }
         // Die Wasserlinie selbst (Küstenrampe des Wellen-Talus) ist steiler als
         // das Steigungsfenster; ohne Ausnahme lag der Sand als abgesetzte
@@ -421,7 +421,7 @@ public enum CoastMaterial {
     /// Steilküsten-Anteil) — dieser aber nur auf der Kliffwand selbst
     /// (`cliffFaceSlopeLo/Hi`), nicht auf der flachen Terrasse davor.
     @inline(__always)
-    public static func cliff(reach: Float, slope: Double, relief: Float) -> Double {
+    static func cliff(reach: Float, slope: Double, relief: Float) -> Double {
         let face = smoothstep(WaterRender.cliffFaceSlopeLo, WaterRender.cliffFaceSlopeHi, slope)
         return Double(reach) * max(smoothstep(WaterRender.cliffCoastSlopeLo, WaterRender.cliffCoastSlopeHi, slope),
                                    Double(relief) * face)

@@ -12,20 +12,20 @@ import SimCore
 /// `SimCore.MaterialRender`: Fels auf steil-konvexen Formen, Schutthalden
 /// darunter, blankes Gletschereis getrennt vom Schnee, Rohboden nur auf
 /// gestörten Flächen, helle Talboden-Wiese.
-public enum TerrainColorRenderer {
-    public struct Buffers {
+enum TerrainColorRenderer {
+    struct Buffers {
         /// RGB = Makrofarbe, A = Sandgewicht als `max(Strand, Bank)`: Strand
         /// aus `CoastMaterial` (Issue #174 C), frische Gleithang-Bank aus
         /// `BarMaterial` (Issue #174 C2); 0 = kein Sand.
-        public let colors: [UInt8]
+        let colors: [UInt8]
         /// R = Vegetation, G = freier Fels, B = Schnee/Eis,
         /// A = Lithologie-Härte von −1 ... +1 auf 0 ... 1 abgebildet.
-        public let surfaces: [UInt8]
+        let surfaces: [UInt8]
         /// Bodenbedeckung (Issue #174 D): R = Schutthalde, G = blankes
         /// Gletschereis als Anteil an der Kältedeckung (B von `surfaces`),
         /// B = Rohboden (frisch gestört), A = Talboden-Wiese (Tönung, kein
         /// eigenes Gewicht).
-        public let covers: [UInt8]
+        let covers: [UInt8]
     }
 
     /// Konvexität einer Zelle in Sim-Höhe: eigene Höhe minus Mittel der vier
@@ -71,14 +71,14 @@ public enum TerrainColorRenderer {
     /// verbreitert (separierbarer Maximum-Filter, Quelle der Halden), (3) Farbe
     /// und Gewichte. Jeder Durchgang schreibt nur seine eigene Zelle, parallel
     /// also bit-identisch zur sequenziellen Schleife.
-    public static func buffers(_ terrain: Terrain) -> Buffers {
+    static func buffers(_ terrain: Terrain) -> Buffers {
         buffers(terrain, bars: BarMaterial.field(terrain))
     }
 
     /// Wie oben, mit dem Gürtel-Material von außen (`RenderState` rechnet es
     /// einmal und gibt es auch der Schutzmaske). Passt `bars` nicht zum
     /// Gitter, bleibt der Gürtel unsichtbar statt falsch.
-    public static func buffers(_ terrain: Terrain, bars: BarMaterial.Field) -> Buffers {
+    static func buffers(_ terrain: Terrain, bars: BarMaterial.Field) -> Buffers {
         let n = terrain.cfg.n
         let h = terrain.h
         let rain = terrain.rain, veg = terrain.veg

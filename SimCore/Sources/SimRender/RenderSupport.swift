@@ -22,7 +22,7 @@ import SimCore
 /// von den Bit-Identitäts-Wächtern der Renderer geprüft. Die Signatur bleibt
 /// nicht-`@Sendable`, damit die Aufrufstellen unverändert bleiben.
 private let hostCoreCount = ProcessInfo.processInfo.activeProcessorCount
-@inline(__always) public func parallelChunks(_ count: Int, _ body: (Int, Int) -> Void) {
+@inline(__always) func parallelChunks(_ count: Int, _ body: (Int, Int) -> Void) {
     let chunks = min(count, max(1, hostCoreCount * 4))
     if chunks <= 1 { body(0, count); return }
     nonisolated(unsafe) let unsafeBody = body

@@ -12,13 +12,13 @@ import SimCore
 ///     Seen und Flussbändern samt Saum.
 ///
 /// Zustandslos; den Cache hält `RenderState`. Kalibrierung: `SimCore.CanopyRender`.
-public enum ForestCanopyMask {
+enum ForestCanopyMask {
 
     /// Lichtungs-Rauschen je Zelle, um 0 (Lichtungen ziehen es weit ins
     /// Negative, `CanopyRender.clearing*`). Hängt nur an Gittergröße
     /// und Weltbreite, nicht am Zustand (und bewusst nicht am Welt-Seed: kein
     /// Weltwechsel muss es neu rechnen); `RenderState` rechnet es einmal.
-    public static func clumpField(n: Int, world: Double) -> [Float] {
+    static func clumpField(n: Int, world: Double) -> [Float] {
         let scale = CanopyRender.clumpFrequency * world / Double(n)
         let clearScale = CanopyRender.clearingFrequency * world / Double(n)
         return noiseField(n: n) { x, y in
@@ -36,7 +36,7 @@ public enum ForestCanopyMask {
     /// steuert Breite und Lücken des Galeriewalds
     /// (`CanopyRender.riparian*`). Wie `clumpField` nur von Gittergröße und
     /// Weltbreite abhängig; `RenderState` rechnet es einmal.
-    public static func riparianField(n: Int, world: Double) -> [Float] {
+    static func riparianField(n: Int, world: Double) -> [Float] {
         let scale = CanopyRender.riparianFrequency * world / Double(n)
         return noiseField(n: n) { x, y in clumpNoise(x * scale + 113.7, y * scale + 61.2) }
     }
@@ -59,23 +59,16 @@ public enum ForestCanopyMask {
     /// Eingaben des Galeriewalds: Abstand zum Wasser
     /// (`WaterProtectMask.canopyGuard`), Auwald-Rauschen (`riparianField`)
     /// und die Makrofarbe (A-Kanal = Sand von Strand und Bank).
-    public struct Riparian {
-        public let distance: [UInt8]
-        public let noise: [Float]
-        public let colors: [UInt8]
+    struct Riparian {
+        let distance: [UInt8]
+        let noise: [Float]
+        let colors: [UInt8]
         /// Sperre für den GRUNDWALD (n×n, leer = keine; Look-Iteration 14):
         /// die volle Schutzmaske. Der Galeriewald darf bis an den
         /// Wasserkörper, der übrige Wald bleibt wie vor Iteration 12 hinter
         /// dem Saum der Schutzmaske — sonst wuchs der Talboden zwischen eng
         /// liegenden Läufen zu.
-        public let baseBlock: [UInt8]
-
-        public init(distance: [UInt8], noise: [Float], colors: [UInt8], baseBlock: [UInt8] = []) {
-            self.distance = distance
-            self.noise = noise
-            self.colors = colors
-            self.baseBlock = baseBlock
-        }
+        var baseBlock: [UInt8] = []
 
         func fits(_ count: Int) -> Bool {
             distance.count == count && noise.count == count && colors.count == count * 4
@@ -106,10 +99,10 @@ public enum ForestCanopyMask {
     /// den `RenderState` fährt; die Wächter rechnen damit nach. `protect`
     /// (die Schutzmaske, leer = keine) sperrt den Grundwald wie vor
     /// Look-Iteration 12 (`Riparian.baseBlock`).
-    public static func target(_ terrain: Terrain, surfaces: [UInt8], colors: [UInt8],
-                              bandCore: [Double], waterBytes: [UInt8], wetMeadow: [Bool],
-                              barSand: [Float], clump: [Float], riparianNoise: [Float],
-                              protect: [UInt8] = [])
+    static func target(_ terrain: Terrain, surfaces: [UInt8], colors: [UInt8],
+                       bandCore: [Double], waterBytes: [UInt8], wetMeadow: [Bool],
+                       barSand: [Float], clump: [Float], riparianNoise: [Float],
+                       protect: [UInt8] = [])
         -> (mask: [UInt8], distance: [UInt8]) {
         let water = WaterProtectMask.canopyGuard(n: terrain.cfg.n, bandCoverage: bandCore,
                                                  waterBytes: waterBytes, wetMeadow: wetMeadow,
@@ -161,16 +154,16 @@ public enum ForestCanopyMask {
     /// bei `world <= 0` oder nicht-endlich), bleibt die Maske leer statt falsch.
     /// `riparian` (Look-Iteration 12) setzt entlang des Wassers den
     /// Galeriewald dazu; ohne (oder passt es nicht) gibt es keinen.
-    public static func bytes(_ terrain: Terrain, surfaces: [UInt8], protect: [UInt8],
-                             clump: [Float], riparian: Riparian? = nil) -> [UInt8] {
+    static func bytes(_ terrain: Terrain, surfaces: [UInt8], protect: [UInt8],
+                      clump: [Float], riparian: Riparian? = nil) -> [UInt8] {
         bytes(terrain, surfaces: surfaces, protect: protect, clump: clump,
               vegetationLo: CanopyRender.vegetationLo, vegetationHi: CanopyRender.vegetationHi,
               clumpGain: CanopyRender.clumpGain, riparian: riparian)
     }
 
     /// Dieselbe Maske mit anderen Vegetations-Schwellen, nur für den
-    /// Kalibrier-Sweep (`testCanopyCoverageDiagnostic`, Issue #168); bewusst
-    /// nicht öffentlich, die Produktion liest allein `CanopyRender`.
+    /// Kalibrier-Sweep (`testCanopyCoverageDiagnostic`, Issue #168); die
+    /// Produktion liest allein `CanopyRender`.
     static func bytes(_ terrain: Terrain, surfaces: [UInt8], protect: [UInt8],
                       clump: [Float], vegetationLo: Double, vegetationHi: Double,
                       clumpGain: Double, riparian: Riparian? = nil) -> [UInt8] {
@@ -257,10 +250,10 @@ public enum ForestCanopyMask {
     /// mit `retreatTau <= 0` oder ohne vergangene Sim-Zeit wie bisher sofort.
     /// `fast` (n×n, leer = keine) markiert Zellen, die über `fastTau` statt
     /// `tau` nachwachsen (Auwald, `CanopyRender.riparianRegrowYears`).
-    public static func regrow(_ memory: inout [Float], toward target: [UInt8],
-                              dtYears: Double, tau: Double,
-                              wet: WetNow? = nil, retreatTau: Double = 0,
-                              fast: [Bool] = [], fastTau: Double = 0) -> [UInt8] {
+    static func regrow(_ memory: inout [Float], toward target: [UInt8],
+                       dtYears: Double, tau: Double,
+                       wet: WetNow? = nil, retreatTau: Double = 0,
+                       fast: [Bool] = [], fastTau: Double = 0) -> [UInt8] {
         guard !target.isEmpty else {
             memory = []
             return []
@@ -325,18 +318,12 @@ public enum ForestCanopyMask {
 /// Schutzmaske, ohne Saum, Wiese und Bänke. Davor weicht der Wald sofort, im
 /// übrigen geschützten Bereich über `CanopyRender.retreatYears`. Leere Felder
 /// zählen nicht (vor dem ersten Band-Bau bzw. Wasserfeld).
-public struct WetNow {
-    public let bandCoverage: [Double]
-    public let waterBytes: [UInt8]
-    public let bandThreshold: Double
+struct WetNow {
+    let bandCoverage: [Double]
+    let waterBytes: [UInt8]
+    let bandThreshold: Double
     let riverThreshold = byte01(WaterRender.protectRiverThreshold)
     let lakeThreshold = byte01(WaterRender.protectLakeThreshold)
-
-    public init(bandCoverage: [Double], waterBytes: [UInt8], bandThreshold: Double) {
-        self.bandCoverage = bandCoverage
-        self.waterBytes = waterBytes
-        self.bandThreshold = bandThreshold
-    }
 
     /// Passen die Felder zu `count` Zellen (oder sind leer)?
     func fits(_ count: Int) -> Bool {

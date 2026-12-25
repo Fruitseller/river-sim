@@ -9,12 +9,12 @@ import SimCore
 /// und wendet sie hier an. Kalibrierung: `WaterRender.wetMeadow*`. Wald und
 /// Gelände-Synthese hält die Schutzmaske von der nassen Wiese fern
 /// (`WaterProtectMask`), sonst stünde auf dem hohen Vegetationsgewicht Wald.
-public enum WetMeadow {
+enum WetMeadow {
 
     /// Die Materialpuffer mit nasser Wiese auf `mask` (n×n). Passt die Maske
     /// nicht oder ist sie leer, bleiben die Puffer unverändert.
-    public static func apply(_ buffers: TerrainColorRenderer.Buffers,
-                             mask: [Bool]) -> TerrainColorRenderer.Buffers {
+    static func apply(_ buffers: TerrainColorRenderer.Buffers,
+                      mask: [Bool]) -> TerrainColorRenderer.Buffers {
         let cnt = buffers.surfaces.count / 4
         guard mask.count == cnt, buffers.colors.count == cnt * 4,
               mask.contains(true) else { return buffers }

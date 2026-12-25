@@ -28,32 +28,29 @@ import SimCore
 /// frischen Bänken). Den Cache hält `RenderState`. Kalibrierung:
 /// `SimCore.WaterRender` § Mäandergürtel im Render; Wächter:
 /// `SimCoreTests/BarMaterialTests.swift`.
-public enum BarMaterial {
+enum BarMaterial {
 
-    /// `Sendable` (Issue #201): reiner Wert-Puffer (nur `[Float]`-Felder), die
-    /// `empty`-Konstante ist globales `let`. Öffentliche Structs bekommen keine
-    /// implizite Konformität, hier ist sie vollständig geprüft.
-    public struct Field: Equatable, Sendable {
+    struct Field: Equatable {
         /// Sandgewicht 0 … 1 (junge Bank am Gerinne).
-        public var sand: [Float]
+        var sand: [Float]
         /// Verschiebung des Vegetationsgewichts (−1 … +1): Pionier-Grün auf
         /// junger Bank, Rippen-Senken und alte Altarm-Bögen grüner,
         /// Rippen-Rücken magerer.
-        public var vegShift: [Float]
+        var vegShift: [Float]
         /// Ried-Gewicht 0 … 1 (verlandender Altarm): Makrofarbe olivbraun.
-        public var reed: [Float]
+        var reed: [Float]
 
-        public static let empty = Field(sand: [], vegShift: [], reed: [])
+        static let empty = Field(sand: [], vegShift: [], reed: [])
 
         /// Passt das Feld zu einem n×n-Gitter?
-        public func fits(_ count: Int) -> Bool {
+        func fits(_ count: Int) -> Bool {
             sand.count == count && vegShift.count == count && reed.count == count
         }
     }
 
     /// Feld für das ganze Gitter. Ohne Bank-Zustand (`barAge` leer oder
     /// falsch lang) bleiben Sand und Rippen 0; Altarme wirken trotzdem.
-    public static func field(_ terrain: Terrain) -> Field {
+    static func field(_ terrain: Terrain) -> Field {
         let n = terrain.cfg.n
         let cnt = n * n
         guard n > 2 else { return .empty }
