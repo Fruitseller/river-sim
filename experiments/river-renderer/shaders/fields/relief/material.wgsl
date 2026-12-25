@@ -243,10 +243,6 @@ fn forest_floor(g: GroundPoint, meadow_: Layer) -> Layer {
     return l;
 }
 
-// Gesteinston am Ort. Die Härte-Provinz der Sim ordnet die Insel: dunkler Mergel
-// und Schiefer im Becken, heller Kalk dazwischen, graues Massiv im Batholith.
-// Die Grenzen folgen verbogenen Kontakten, nicht dem weichen Verlauf des Felds;
-// innerhalb der Schichtgesteine wechseln Pakete hell und dunkel.
 // Eisen im Schichtpaket `up` Pakete über dem Punkt, 0…1. Etwa jedes dritte Paket führt es,
 // an den Rändern reißt ein Fleck das Band auf.
 fn packet_iron(p: vec3<f32>, site: RockSite, up: i32) -> f32 {
@@ -259,6 +255,10 @@ fn packet_at(p: vec3<f32>, site: RockSite) -> f32 {
     return strata_layer(p.y + 0.6 * (cloud(p.xz * 0.5 + 61.0, 0.5) - 0.5) + 0.10 * (cloud(p.xz * 3.0 + p.y, 3.0) - 0.5), site.bed);
 }
 
+// Gesteinston am Ort. Die Härte-Provinz der Sim ordnet die Insel: dunkler Mergel
+// und Schiefer im Becken, heller Kalk dazwischen, graues Massiv im Batholith.
+// Die Grenzen folgen verbogenen Kontakten, nicht dem weichen Verlauf des Felds;
+// innerhalb der Schichtgesteine wechseln Pakete hell und dunkel.
 fn rock_tone(p: vec3<f32>, site: RockSite, bed_id: f32) -> vec3<f32> {
     let bend = cloud(p.xz * 0.45 + p.y * 0.35, 0.45) - 0.5;
     let prov = site.province + 0.9 * bend;

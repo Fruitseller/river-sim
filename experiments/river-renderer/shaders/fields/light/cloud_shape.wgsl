@@ -38,7 +38,7 @@ fn clouds(p: vec3<f32>, cells: i32, chance: f32, r0: f32, r1: f32, puffs: i32, s
             best = min(best, far);
             continue;
         }
-        // Schönwetterwolken sind flach: ein Viertel bis halb so hoch wie breit.
+        // Schönwetterwolken sind flach: die Höhe ist ein gutes Viertel bis die Hälfte des Radius.
         let height = min(radius * mix(0.28, 0.55, e.x * e.x), CLOUD_THICK - 1.6);
         // Kern: hält die Wolke zusammen, auch wenn sie über der Insel schrumpft.
         let core = vec3<f32>(0.62 * radius, 0.5 * height, 0.62 * radius);

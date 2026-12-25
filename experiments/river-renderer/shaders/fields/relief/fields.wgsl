@@ -1,5 +1,5 @@
-// Gruppe 3 des Geländes: Felder der Sim und Scans (Reihenfolge: `FIELDS` in
-// renderer/src/passes/terrain/mod.rs) samt der Zugriffe darauf.
+// Gruppe 3 des Reliefs: Felder der Sim und Scans (Reihenfolge: `FIELDS` in
+// renderer/src/fields/relief/mod.rs) samt der Zugriffe darauf.
 #import "common/surface.wgsl"
 #import "common/geology.wgsl"
 #import "common/channel.wgsl"
@@ -52,7 +52,7 @@ fn ground_lod(xz: vec2<f32>, lod: f32) -> f32 {
     return surface_height_lod(xz, lod) + raised_at(xz).x;
 }
 
-// Bildpunkt in Welt; 0 im Vertex-Shader (dann Mip 0).
+// Texel in Welt, setzt der Einsprung; 0 heißt Mip 0.
 var<private> cloud_px: f32 = 0.0;
 
 // Fraktales Rauschen aus der Textur, Mittel 0,5. `q` = Ort · freq + Versatz; `freq`

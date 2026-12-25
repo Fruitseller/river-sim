@@ -10,7 +10,6 @@ fn table_index(azimuth: i32, bin: i32) -> i32 {
     return (azimuth * (SKY_BINS + 1) + bin) * 3;
 }
 
-// Dicht am Horizont, grob zum Zenit.
 fn table_elevation(bin: f32) -> f32 {
     return SKY_EL0 + SKY_EL_RANGE * bin / f32(SKY_BINS);
 }
