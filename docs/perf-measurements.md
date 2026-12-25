@@ -449,6 +449,19 @@ solange ein Lauf keinen jungen Knoten hat.
 
 ---
 
+## XXII. Render-Code, den nur Godot las, entfernt (Dezember 2026, #408)
+
+`rsb_prepare_frame` fiel auf dem M4 Max von 76,5 auf 46,2 ms (in allen 192 Paaren schneller, gepaart −30,5),
+zusammen mit einem Schritt von 15 Jahren und dem Lesen der Felder von 119,9 auf 90,2 ms. Gemessen ist über die
+C-ABI der Brücke, n = 720, Seed 1337 im Jahr 20.000, `14281392` gegen denselben Stand mit #408: 8 Durchgänge im
+Wechsel zu je 24 Runden, Median. Alle Felder der Brücke sind in 143 Weltzuständen bit-gleich.
+
+Die Arbeit liegt auf dem Sim-Thread. Ein volles Paket ist also früher fertig, die Bildzeit ist nicht gemessen,
+und `Scene::from_parts` in Rust fehlt in der Summe. Der Schritt selbst war in 7 von 8 Durchgängen etwas langsamer
+(37,6 → 38,4 ms), obwohl sich an seinem Code nur Kommentare änderten. Die Ursache ist nicht untersucht.
+
+---
+
 ## Aus der Godot-Fassung
 
 Godot ist seit #398 (`74958359`) entfernt. Die Messungen gelten für den alten Renderer auf dem M4 Max, die
@@ -466,7 +479,7 @@ schwacher CPU und freier GPU.
 ### L. Zeitraffer im Hintergrund (Oktober 2026)
 
 Bei n = 720 im Jahr 20.000 kosten der Sim-Schritt 47–57 ms und die Frame-Aufbereitung 31–37 ms. Seit der Schritt
-auf einem eigenen Thread läuft (`BackgroundJob`), fiel das 95. Perzentil der Bildzeit an der Kamera `detail` von
+auf einem eigenen Thread läuft (`BackgroundJob`, mit #408 entfernt), fiel das 95. Perzentil der Bildzeit an der Kamera `detail` von
 157,9 auf 34,8 ms, das Mittel von 69,6 auf 27,3 ms (3456×2104, Median aus sechs Läufen im Wechsel, mit Fremdlast).
 Der Hauptthread wartete in keinem Lauf auf einen Schritt. Einzelläufe ohne fremdes Godot, nicht im Wechsel: 95.
 Perzentil 97,9 gegen 24,6–25,0 ms.
