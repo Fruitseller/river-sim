@@ -310,8 +310,8 @@ fn vs_main(in: VsIn, @builtin(instance_index) index: u32) -> VsOut {
         + vec3<f32>(WIND_DIR.x, 0.0, WIND_DIR.y) * sheen * select(0.35, 0.0, ground));
     o.pos = veg_view_proj() * vec4<f32>(world, 1.0);
     ao = mix(1.0, ao, sw(SW_VEG_AO));
-    // Himmelslicht dämpft der Licht-Pass (`surface_ao`); in die Albedo nur zum Vergleich.
-    o.color_ao = vec4<f32>(albedo * select(1.0, ao, sw_on(SW_VEG_AO_BAKED)), ao);
+    // Himmelslicht dämpft der Licht-Pass (`surface_ao`).
+    o.color_ao = vec4<f32>(albedo, ao);
     // Weg seit dem Vorbild: Wind, Boden, Wachsen.
     let shift = unpack_moved(inst.copy);
     let way = moved - moved_before + vec3<f32>(0.0, shift.x, 0.0) + inst.size * (1.0 - shift.y) * offset;

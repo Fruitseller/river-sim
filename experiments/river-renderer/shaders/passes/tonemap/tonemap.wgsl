@@ -79,11 +79,6 @@ fn hold_lights(c: vec3<f32>) -> vec3<f32> {
     return c * kept * mix(vec3<f32>(1.0), vec3<f32>(1.10, 0.70, 0.40), warm * sw(SW_GOLD_LIGHTS));
 }
 
-// ACES-Näherung nach Narkowicz (2015), zum Vergleich.
-fn aces(x: vec3<f32>) -> vec3<f32> {
-    return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), vec3<f32>(0.0), vec3<f32>(1.0));
-}
-
 // Belichtung nach dem Licht, das einfällt (Graukarte, `light_globals.meter`):
 // unabhängig von Kamera und Motiv, flackert nicht. Bei tiefer Sonne wird das
 // Bild trotzdem dunkler (Exponent < 1), wie das Auge es kennt.
@@ -130,10 +125,8 @@ fn shown(in: FullscreenOut, kind: u32) -> vec4<f32> {
         c *= local_exposure(c, in.uv);
     }
     c = hold_lights(c * exposure() * light_globals.balance.rgb);
-    switch (u32(sw(SW_TONEMAP))) {
-        case 0u: {}
-        case 1u: { c = agx(c, sw(SW_AGX_CONTRAST), sw(SW_AGX_SATURATION)); }
-        default: { c = aces(c); }
+    if (sw_on(SW_TONEMAP)) {
+        c = agx(c, sw(SW_AGX_CONTRAST), sw(SW_AGX_SATURATION));
     }
     if (sw_on(SW_WIND_DEBUG)) {
         let at = vec2<i32>(in.uv * frame.viewport.xy);

@@ -80,11 +80,6 @@ pub const SWITCHES: &[Switch] = &[
     Switch { name: "veg_wind", default: 1.0, doc: "Wie weit der Wind Pflanzen biegt, 0 still … 2" },
     Switch { name: "veg_ao", default: 0.9, doc: "Stärke der Kronen-Eigenverschattung (ao, reist in gb_id)" },
     Switch {
-        name: "veg_ao_baked",
-        default: 0.0,
-        doc: "ao zusätzlich in die Albedo (Vergleich mit dem Stand vor `surface_ao`)",
-    },
-    Switch {
         name: "veg_settle",
         default: 1.0,
         doc: "Bestand gleitet in den neuen Stand (`frame.settle`), 0 = springt",
