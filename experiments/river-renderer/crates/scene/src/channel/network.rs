@@ -67,8 +67,17 @@ const FED_AGAIN: usize = 24;
 const BEACH: f32 = 16.0;
 
 pub(super) fn lines(scene: &Scene, input: &Input, params: &Params, past: &mut Left) -> Result<Vec<Line>, SceneError> {
-    let mut out = meanders(scene, input, params)?;
+    let (mut out, folds) = meanders(scene, input, params)?;
     if !input.area.is_empty() && !input.receiver.is_empty() {
+        // Bäche, die in eine herausgeschnittene Falte mündeten und dort keinen Lauf mehr finden, gehen weiter bis in den
+        // Fluss. Endet dort ein Fluss, führt ihn `close_gaps` weiter.
+        for k in 0..out.len() {
+            let end = *out[k].pts.last().unwrap();
+            let apart = |(o, l): (usize, &Line)| o == k || l.pts.iter().all(|&p| dist(p, end) > COVER);
+            if lies_dry(&folds, end) && out[k].peak() < BRANCH_MIN_Q && out.iter().enumerate().all(apart) {
+                follow(input, &mut out, k);
+            }
+        }
         let (runs, breaches) = captured(input, out, past);
         out = runs;
         let extra = branches(input, &out, &breaches);
@@ -78,13 +87,14 @@ pub(super) fn lines(scene: &Scene, input: &Input, params: &Params, past: &mut Le
     Ok(out)
 }
 
-fn meanders(scene: &Scene, input: &Input, params: &Params) -> Result<Vec<Line>, SceneError> {
+/// Zweites Ergebnis: Punkte der herausgeschnittenen Falten (`unfold`) und wie weit das Wasser dort um sich reichte.
+fn meanders(scene: &Scene, input: &Input, params: &Params) -> Result<(Vec<Line>, Dry), SceneError> {
     let (Some(cells), Some(starts), Some(q)) = (
         scene.buffers.get("sim_meander_cell"),
         scene.buffers.get("sim_meander_strip_starts"),
         scene.buffers.get("sim_meander_discharge"),
     ) else {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), Dry::new()));
     };
     let (cells, starts, q) = (cells.f32s()?, starts.indices()?, q.f32s()?);
     let nodes = q.len();
@@ -98,7 +108,7 @@ fn meanders(scene: &Scene, input: &Input, params: &Params) -> Result<Vec<Line>, 
             ),
         });
     }
-    let mut out = Vec::new();
+    let (mut out, mut folds) = (Vec::new(), Dry::new());
     for w in starts.windows(2) {
         let (a, b) = (w[0] as usize, w[1] as usize);
         if b < a + 3 {
@@ -118,15 +128,19 @@ fn meanders(scene: &Scene, input: &Input, params: &Params) -> Result<Vec<Line>, 
         // Ein Lauf im Meer ist keiner: am ersten Meerespunkt enden.
         let end = pts.iter().position(|p| input.sample(&input.h, p[0], p[1]) < input.sea).map_or(pts.len(), |e| e + 1);
         q.truncate(end);
-        let (pts, q) = unfold(&pts[..end], &q);
-        if pts.len() < 4 {
+        let (kept, flows) = unfold(&pts[..end], &q);
+        if kept.len() < end {
+            let cut = pts[..end].iter().zip(&q).filter(|(p, _)| !kept.contains(p));
+            folds.extend(cut.map(|(&p, &q)| (p, 0.5 * width_cells(q) + 1.0)));
+        }
+        if kept.len() < 4 {
             continue;
         }
-        let mut line = resample(&pts, &q, 3);
-        loosen(input, &mut line, pts[0]);
+        let mut line = resample(&kept, &flows, 3);
+        loosen(input, &mut line, kept[0]);
         out.push(line);
     }
-    Ok(out)
+    Ok((out, folds))
 }
 
 /// Schneidet Falten aus der Mäanderlinie der Sim: Stellen, an denen sie näher als eine Flussbreite zu sich zurückkehrt
@@ -284,6 +298,12 @@ fn leave_bed(input: &Input, runs: &mut Vec<Line>, k: usize, leaves: usize, back:
     if let Some((_, i)) = joins.filter(|&(run, _)| run == rest_at) {
         // Davor bringt höchstens ein Zubringer noch Wasser, sonst ist es ein Stummel.
         split(runs, rest_at, i);
+        // Das Stück danach, jetzt der letzte Lauf, ist oft zu kurz für einen eigenen. Ein Fluss findet trotzdem weiter
+        // (`close_gaps`), ein Bach endete kurz vor dem Meer: Er nimmt es mit.
+        let brook = *runs[k].q.last().unwrap() < BRANCH_MIN_Q;
+        if let Some(tail) = runs.pop_if(|tail| brook && length(&tail.pts) < MIN_LENGTH + COVER) {
+            ahead.extend(&tail.pts[1..]);
+        }
     }
     dry.extend(turn_sooner(input, &mut runs[k], &mut ahead).into_iter().map(|p| (p, reach)));
     lead_on(input, &mut runs[k], ahead);
