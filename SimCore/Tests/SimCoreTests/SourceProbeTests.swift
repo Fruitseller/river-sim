@@ -56,31 +56,15 @@ final class SourceProbeTests: XCTestCase {
 
     // MARK: Abfragen laufen auf der Code-Sicht
 
-    func testProbeQueriesIgnoreCommentedOutSource() throws {
+    func testProbeQueriesIgnoreCommentedOutSource() {
         let probe = SourceProbe("// let alt = 0\nlet min = 0\n/* let weg = 2 */\nlet max = 1")
-        XCTAssertEqual(try probe.captures(pattern: "let ([a-z]+) ="), ["min", "max"],
-                       "eine auskommentierte Zeile ist kein Vertrag; die Reihenfolge bleibt")
-        XCTAssertFalse(probe.contains("let alt"))
-        XCTAssertEqual(probe.count(of: "let "), 2)
-    }
-
-    func testProbeCapturesRejectsPatternWithoutGroup() {
-        XCTAssertThrowsError(try SourceProbe("let min = 0").captures(pattern: "let [a-z]+")) {
-            XCTAssertTrue($0 is SourceProbe.MissingCaptureGroup, "\($0)")
-        }
-    }
-
-    func testProbeCountIsNonOverlapping() {
-        let probe = SourceProbe("aaa")
-        XCTAssertEqual(probe.count(of: "aa"), 1)
-        XCTAssertEqual(probe.count(of: ""), 0)
+        XCTAssertFalse(probe.contains("let alt"), "eine auskommentierte Zeile ist kein Vertrag")
+        XCTAssertTrue(probe.contains("let max"))
+        XCTAssertEqual(probe.count(ofIdentifier: "let"), 2)
     }
 
     func testProbeIdentifierCountIgnoresPrefixHits() {
-        // Review zu #105: `count(of:)` zählt Substrings — ein längerer Name
-        // mit gleichem Präfix erfüllte damit still den Vertrag des kürzeren.
         let probe = SourceProbe("Terrain TerrainState myTerrain Terrain")
-        XCTAssertEqual(probe.count(of: "Terrain"), 4)
         XCTAssertEqual(probe.count(ofIdentifier: "Terrain"), 2)
         XCTAssertEqual(probe.count(ofIdentifier: ""), 0)
     }

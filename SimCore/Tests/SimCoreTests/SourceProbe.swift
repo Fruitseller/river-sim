@@ -17,14 +17,12 @@ import Foundation
 /// zeilen-verankerte Abfragen (`^…$`) funktionieren.
 struct SourceProbe {
 
-    let raw: String
     /// Kommentare entfernt, Zeichenketten erhalten.
     let code: String
     /// Kommentare UND Zeichenketten (samt Anführungszeichen) entfernt.
     let codeWithoutStrings: String
 
     init(_ source: String) {
-        raw = source
         (code, codeWithoutStrings) = Self.strip(source)
     }
 
@@ -32,23 +30,10 @@ struct SourceProbe {
 
     func contains(_ needle: String) -> Bool { code.contains(needle) }
 
-    /// Zählt nicht überlappende Vorkommen in der Code-Sicht.
-    func count(of needle: String) -> Int {
-        guard !needle.isEmpty else { return 0 }
-        var count = 0
-        var remainder = code[...]
-        while let range = remainder.firstRange(of: needle) {
-            count += 1
-            remainder = remainder[range.upperBound...]
-        }
-        return count
-    }
-
     /// Zählt Vorkommen als GANZER Bezeichner in der Code-Sicht: ein Treffer,
     /// an dem links oder rechts ein Bezeichner-Zeichen anschließt, zählt
-    /// nicht. Für Namens-Verträge statt `count(of:)` nehmen (Review zu #105):
-    /// dort erfüllte sonst ein längerer Name mit gleichem Präfix
-    /// (`settleYearsMax`) den Vertrag des kürzeren still mit.
+    /// nicht. Sonst erfüllte ein längerer Name mit gleichem Präfix
+    /// (`settleYearsMax`) den Vertrag des kürzeren still mit (Review zu #105).
     func count(ofIdentifier name: String) -> Int {
         guard !name.isEmpty else { return 0 }
         func isIdentChar(_ c: Character) -> Bool {
@@ -65,19 +50,6 @@ struct SourceProbe {
             searchStart = range.upperBound
         }
         return count
-    }
-
-    struct MissingCaptureGroup: Error { let pattern: String }
-
-    /// Alle Treffer der ersten Capture-Gruppe, in Vorkommens-Reihenfolge. Ein
-    /// Muster ohne Gruppe wirft: `range(at: 1)` bräche sonst den Testprozess ab.
-    func captures(pattern: String) throws -> [String] {
-        let regex = try NSRegularExpression(pattern: pattern)
-        guard regex.numberOfCaptureGroups > 0 else { throw MissingCaptureGroup(pattern: pattern) }
-        let range = NSRange(code.startIndex..<code.endIndex, in: code)
-        return regex.matches(in: code, range: range).compactMap { match in
-            Range(match.range(at: 1), in: code).map { String(code[$0]) }
-        }
     }
 
     /// Zeilen der String-losen Sicht — für zeilen-verankerte Anweisungs-Suchen

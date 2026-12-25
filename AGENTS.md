@@ -270,8 +270,8 @@ Wasserfläche samt Bett und Strömung baut der Renderer aus einer eigenen Quelle
 **Render-Kalibrierung** steht in `SimCore` neben der Physik, aber nicht in `SimConfig`:
 `WaterRender`, `CanopyRender`, `MaterialRender`, `RenderContract` (`heightScale`). Das sind keine
 Physik-Regler. Was SimRender davon liest, prüfen Verhaltenstests, die seine Renderer ausführen. Nur
-Tests lesen `streamGateCells`, `riverMask` und `lakeMask`: Sie sind dort die Messlatte dafür, ob eine
-Zelle als Wasser gilt.
+Tests lesen `streamGateCells`, `riverMask`, `lakeGateHi` und `pondContourHi`: Sie sind dort die
+Messlatte dafür, ob eine Zelle als Wasser gilt.
 
 ### SimCore-Aufbau
 

@@ -1088,39 +1088,6 @@ public final class Terrain {
         }
     }
 
-    /// Diagnostik zum Becken-Wasserhaushalt (Issue #11): Zahl der verdunstungs-
-    /// limitierten (abflusslosen) Becken sowie ihre Wasser- und Trockenfläche in
-    /// Zellen. `basins` zählt zusammenhängende Komponenten (8er, wie die
-    /// Becken-Erkennung selbst) von `endorheicBasin != .none` — ein Becken mit
-    /// Restsee UND trockenem Saum ist EINS.
-    public func endorheicStats() -> (basins: Int, water: Int, dryBed: Int) {
-        var water = 0, dryBed = 0
-        for k in 0..<cfg.count {
-            if endorheicBasin[k] == .water { water += 1 }
-            else if endorheicBasin[k] == .dryBed { dryBed += 1 }
-        }
-        guard water + dryBed > 0 else { return (0, 0, 0) }
-        var seen = [Bool](repeating: false, count: cfg.count)
-        var stack = [Int]()
-        var basins = 0
-        for start in 0..<cfg.count where endorheicBasin[start] != .none && !seen[start] {
-            basins += 1
-            stack.removeAll(keepingCapacity: true); stack.append(start); seen[start] = true
-            while let k = stack.popLast() {
-                let i = k % n, j = k / n
-                for dj in -1...1 {
-                    for di in -1...1 {
-                        let ni = i + di, nj = j + dj
-                        if ni < 0 || ni >= n || nj < 0 || nj >= n { continue }
-                        let nb = nj * n + ni
-                        if endorheicBasin[nb] != .none && !seen[nb] { seen[nb] = true; stack.append(nb) }
-                    }
-                }
-            }
-        }
-        return (basins, water, dryBed)
-    }
-
     /// See-Diagnostik: Anteil der Landzellen mit stehendem Wasser (hf−h > `depth`)
     /// und größte zusammenhängende Seefläche (4er-Nachbarschaft, in Zellen).
     /// depth 0.01 = jedes Ponding; 0.03 = nur Seen, die der Renderer auch zeigt.
@@ -5541,13 +5508,6 @@ public final class Terrain {
 
     /// Halbbreite des Ufer-Streifens in Zellen (s. `riparianVeg`).
     private var bankRadius: Int { max(1, Int(cfg.meanderBankWidth.rounded())) }
-
-    func riparianVegAt(_ gx: Double, _ gz: Double) -> Double {
-        veg.withUnsafeBufferPointer { vb in
-        vegClass.withUnsafeBufferPointer { cb in
-            Terrain.riparianVeg(vb.baseAddress!, cb.baseAddress!, n, bankRadius, gx, gz)
-        }}
-    }
 
     /// Frischt den Abfluss entlang der Läufe aus dem aktuellen Einzugsgebiet auf
     /// und migriert sie einen Zeitschritt. Mobilität aus der lokalen Steigung:

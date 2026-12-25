@@ -50,7 +50,7 @@ public enum WaterRender {
 
     /// See-Gate: smoothstep über den G-Kanal.
     public static let lakeGateLo = 0.04
-    /// s. `lakeGateLo`.
+    /// s. `lakeGateLo`; nur Tests lesen ihn.
     public static let lakeGateHi = 0.35
     /// Fluss-Deckung: smoothstep über den R-Kanal.
     public static let riverMaskLo = 0.16
@@ -72,7 +72,7 @@ public enum WaterRender {
 
     /// Fluss sichtbar ab der Unterkante von `riverMask` (R-Kanal).
     public static let protectRiverThreshold = riverMaskLo
-    /// See sichtbar ab der Unterkante von `lakeGate` (G-Kanal).
+    /// See sichtbar ab der Unterkante des See-Gates (G-Kanal).
     public static let protectLakeThreshold = lakeGateLo
     /// Band gilt als gebaut, sobald es an der Zelle überhaupt deckt. Nicht 0:
     /// `bandCoverage` ist ein Maximum über Alpha-Verläufe, und die
@@ -131,16 +131,6 @@ public enum WaterRender {
         smoothstep(riverMaskLo, riverMaskHi, stream)
     }
 
-    /// Sichtbarkeits-Gate aus dem G-Kanal.
-    public static func lakeGate(channel: Double) -> Double {
-        smoothstep(lakeGateLo, lakeGateHi, channel)
-    }
-
-    /// `lakeMask` — Gate × Per-Pixel-Uferkontur der Wassersäule.
-    public static func lakeMask(channel: Double, pond: Double) -> Double {
-        smoothstep(pondContourLo, pondContourHi, pond) * lakeGate(channel: channel)
-    }
-
     // MARK: Per-Pixel-Uferkontur (Issue #32)
 
     // Die FORM der Uferlinie folgt aus der Wassersäule `pond = waterLevel − h`
@@ -151,7 +141,7 @@ public enum WaterRender {
     // (`SimRender.WaterFieldRenderer`) und der Bänder an offenem Wasser. Wer
     // ihn verschiebt, verschiebt alles.
     public static let pondContourLo = 0.003
-    /// Wassersäule, ab der die Farb-Kontur voll deckt.
+    /// Wassersäule, ab der die Farb-Kontur voll deckte; nur noch Messlatte in Tests.
     public static let pondContourHi = 0.02
 
     // MARK: Geometrie-Wasser (Issue #34): Mündungen, Deltas, Altarme

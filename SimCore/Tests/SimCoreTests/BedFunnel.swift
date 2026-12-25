@@ -68,10 +68,9 @@ final class BedFunnelTests: XCTestCase {
 
     /// Synthetisches Bett: die Zellen decken die Fälle ab, an denen sich die
     /// beiden Wege unterscheiden können — kein Sediment, weniger Sediment als
-    /// abgetragen wird, mehr Sediment als abgetragen wird. `withIce` legt Eis
-    /// auf jede dritte Zelle; ohne Eis bleibt die Maske LEER, weil genau das im
-    /// Funnel „aus" heißt.
-    private func fillSyntheticBed(_ t: Terrain, withIce: Bool) {
+    /// abgetragen wird, mehr Sediment als abgetragen wird. Auf jeder dritten
+    /// Zelle liegt Eis.
+    private func fillSyntheticBed(_ t: Terrain) {
         let count = n * n
         var sed = [Double](repeating: 0, count: count)
         var rock = [Double](repeating: 0, count: count)
@@ -81,8 +80,7 @@ final class BedFunnelTests: XCTestCase {
             rock[k] = 1 + Double(k % 7) * 0.11
             h[k] = rock[k] + sed[k]
         }
-        let ice = withIce ? (0..<count).map { $0 % 3 == 0 } : []
-        t.setBedForTests(h: h, sed: sed, rock: rock, underIce: ice)
+        t.setBedForTests(h: h, sed: sed, rock: rock, underIce: (0..<count).map { $0 % 3 == 0 })
     }
 
     /// Beträge quer über die Fallunterscheidung: nichts, negativ (der Funnel
@@ -97,7 +95,7 @@ final class BedFunnelTests: XCTestCase {
         for shape in [Self.viaProperty, Self.viaBed] {
             let c = cfg()
             let t = Terrain(config: c, seed: 4711)
-            fillSyntheticBed(t, withIce: true)
+            fillSyntheticBed(t)
             let ice = t.underIce
             let sed0 = t.sed, rock0 = t.rock
 
@@ -154,7 +152,7 @@ final class BedFunnelTests: XCTestCase {
     func testTargetFasciaSetsTargetExactly() {
         let c = cfg()
         let t = Terrain(config: c, seed: 4711)
-        fillSyntheticBed(t, withIce: true)
+        fillSyntheticBed(t)
         let ice = t.underIce
         // Hier weicht der Rundtrip um 1 ulp ab: 1,3 − fl(1,3 − 0,3) ≠ 0,3. An
         // den übrigen Zellen des Testbetts trifft er das Ziel, dort fiele eine
@@ -209,7 +207,7 @@ final class BedFunnelTests: XCTestCase {
     func testRaiseRockLiftsRockUnderTheFunnelGate() {
         let c = cfg()
         let t = Terrain(config: c, seed: 4711)
-        fillSyntheticBed(t, withIce: true)
+        fillSyntheticBed(t)
         let ice = t.underIce
         let sed0 = t.sed, rock0 = t.rock
         var raised = 0
@@ -246,7 +244,7 @@ final class BedFunnelTests: XCTestCase {
         for tool in BrushTool.allCases {
             let c = cfg()
             let t = Terrain(config: c, seed: 4711)
-            fillSyntheticBed(t, withIce: true)
+            fillSyntheticBed(t)
             let h0 = t.h, sed0 = t.sed, rock0 = t.rock
             let ice = t.underIce
             // Strich über den Ursprung: Radius 4 Zellen deckt eisfreie UND

@@ -140,7 +140,7 @@ public final class MeanderState {
     /// Querneigung, die an eingetieften Kanälen immer steil ist). Default 0 →
     /// überall voll mobil (entkoppelte Kernel-Tests).
     /// `riparianAt` liefert das mittlere Auwald-veg (0..1) im Ufer-Streifen um
-    /// einen Knoten (Terrain.riparianVegAt): bewachsene Ufer sind kohäsiv und
+    /// einen Knoten (`Terrain.riparianVeg`): bewachsene Ufer sind kohäsiv und
     /// migrieren langsamer — Faktor (1 − meanderCohesion·riparianAt). Default 0
     /// → keine Kohäsion (entkoppelte Kernel-Tests bleiben unverändert).
     public func migrate(dt: Double, config: SimConfig,
