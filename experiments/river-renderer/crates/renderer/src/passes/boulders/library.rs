@@ -68,7 +68,7 @@ pub fn wgsl() -> String {
 }
 
 struct Data {
-    vertices: Vec<u8>,
+    vertices: Vec<PackedVertex>,
     indices: Vec<u32>,
     templates: Vec<Template>,
 }
@@ -86,18 +86,10 @@ fn build() -> Data {
                 extent: ext(m.extent),
                 index_count: m.indices.len() as u32,
                 first_index: d.indices.len() as u32,
-                base_vertex: (d.vertices.len() / size_of::<PackedVertex>()) as i32,
+                base_vertex: d.vertices.len() as i32,
                 pad: 0,
             });
-            for v in &m.vertices {
-                for c in v.position_ao.into_iter().chain(v.normal) {
-                    d.vertices.extend(c.to_le_bytes());
-                }
-                d.vertices.extend(v.color_face);
-                for c in v.up_edge {
-                    d.vertices.extend(c.to_le_bytes());
-                }
-            }
+            d.vertices.extend_from_slice(&m.vertices);
             d.indices.extend(m.indices.iter().map(|&i| u32::from(i)));
         }
     }
@@ -116,13 +108,10 @@ impl Library {
         static DATA: OnceLock<Data> = OnceLock::new();
         let d = DATA.get_or_init(build);
         let buffer = |label, contents: &'static [u8], usage| device.buffer_shared(label, usage, contents);
-        crate::memory::cpu(
-            "Bibliothek lithos",
-            d.vertices.len() * size_of_val(&d.vertices[0]) + size_of_val(&d.indices[..]),
-        );
+        crate::memory::cpu("Bibliothek lithos", size_of_val(&d.vertices[..]) + size_of_val(&d.indices[..]));
         use wgpu::BufferUsages as U;
         Library {
-            vertices: buffer("lithos vertices", &d.vertices, U::VERTEX),
+            vertices: buffer("lithos vertices", bytemuck::cast_slice(&d.vertices), U::VERTEX),
             indices: buffer("lithos indices", bytemuck::cast_slice(&d.indices), U::INDEX),
             templates: buffer("lithos templates", bytemuck::cast_slice(&d.templates), U::STORAGE),
         }
@@ -139,10 +128,8 @@ mod tests {
         assert_eq!(size_of::<PackedVertex>(), 20);
         let d = build();
         assert_eq!(d.templates.len(), BUCKETS);
-        assert_eq!(d.vertices.len() % 20, 0);
-        let total = d.vertices.len() / 20;
         for (k, t) in d.templates.iter().enumerate() {
-            let end = d.templates.get(k + 1).map_or(total, |n| n.base_vertex as usize);
+            let end = d.templates.get(k + 1).map_or(d.vertices.len(), |n| n.base_vertex as usize);
             let range = t.first_index as usize..(t.first_index + t.index_count) as usize;
             assert!(d.indices[range].iter().all(|&i| t.base_vertex as usize + (i as usize) < end), "Mesh {k}");
         }
