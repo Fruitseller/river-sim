@@ -45,32 +45,6 @@ final class RainWeightedFlowTests: XCTestCase {
         return c
     }
 
-    /// Ungewichtete D8-Referenz-Akkumulation auf DEMSELBEN Netz: Zahl der Zellen,
-    /// die über `receiver` in `k` entwässern (inkl. der Zelle selbst).
-    ///
-    /// Topologisch über die Eingangsgrade (Kahn) statt über `hf`: das Empfänger-Netz
-    /// ist ein Wald (jede Zelle hat höchstens einen Empfänger), auf flachen
-    /// Seespiegel-Flächen sind die Füllhöhen aber GLEICH — nach `hf` sortiert wäre
-    /// die Reihenfolge dort willkürlich und die Zählung zu klein.
-    private func upstreamCells(_ t: Terrain) -> [Double] {
-        let cnt = t.cfg.count
-        var count = [Double](repeating: 1, count: cnt)
-        var indeg = [Int](repeating: 0, count: cnt)
-        for k in 0..<cnt where t.receiver[k] >= 0 { indeg[Int(t.receiver[k])] += 1 }
-        var queue = (0..<cnt).filter { indeg[$0] == 0 }
-        var head = 0, done = 0
-        while head < queue.count {
-            let k = queue[head]; head += 1; done += 1
-            let r = t.receiver[k]
-            guard r >= 0 else { continue }
-            count[Int(r)] += count[k]
-            indeg[Int(r)] -= 1
-            if indeg[Int(r)] == 0 { queue.append(Int(r)) }
-        }
-        XCTAssertEqual(done, cnt, "Empfänger-Netz muss zyklenfrei sein")
-        return count
-    }
-
     // MARK: - 1) Die Normierung aus #10 (Basis der Rekalibrierung)
 
     /// Das Gewicht ist `rain / Landmittel(rain)` auf Land und 1.0 über See.
@@ -150,7 +124,7 @@ final class RainWeightedFlowTests: XCTestCase {
     func testUnweightedAccumulationIsPureCellArea() {
         let t = Terrain(config: cfg(n: 96, rainWeighted: false), seed: 4242)
         let cellArea = t.cfg.cellSize * t.cfg.cellSize
-        let cells = upstreamCells(t)
+        let cells = upstreamSum(t)
         var maxRelErr = 0.0
         for k in 0..<t.cfg.count {
             let expect = cells[k] * cellArea
@@ -192,7 +166,7 @@ final class RainWeightedFlowTests: XCTestCase {
     func testRainWeightedFlowFavorsLuv() {
         let t = Terrain(config: cfg(n: 128, rainWeighted: true), seed: 1337)
         let cellArea = t.cfg.cellSize * t.cfg.cellSize
-        let cells = upstreamCells(t)
+        let cells = upstreamSum(t)
         let n = t.cfg.n
         var luv = 0.0, luvN = 0.0, lee = 0.0, leeN = 0.0
         for k in 0..<t.cfg.count where t.hf[k] > t.cfg.sea {
@@ -210,7 +184,7 @@ final class RainWeightedFlowTests: XCTestCase {
         // Gegenprobe: ohne Schalter ist der Wert überall exakt 1 (reine Fläche),
         // die Richtung kommt also wirklich aus dem Regen.
         let flat = Terrain(config: cfg(n: 128, rainWeighted: false), seed: 1337)
-        let flatCells = upstreamCells(flat)
+        let flatCells = upstreamSum(flat)
         for k in 0..<flat.cfg.count where flat.hf[k] > flat.cfg.sea && flatCells[k] >= 30 {
             XCTAssertEqual(flat.area[k] / (flatCells[k] * cellArea), 1.0, accuracy: 1e-9)
         }
@@ -242,4 +216,30 @@ final class RainWeightedFlowTests: XCTestCase {
         XCTAssertEqual(Double(uw) / Double(ue), 1.0, accuracy: 0.06,
                        "ohne Gewicht müssen die Starts gleichverteilt bleiben")
     }
+}
+
+/// Topologische Summe von `field` über alle Zellen, die über `receiver` in `k`
+/// entwässern (inkl. `k`); ohne `field` ihre Zahl.
+///
+/// Kahn über die Eingangsgrade statt über `hf`: das Empfänger-Netz ist ein Wald
+/// (jede Zelle hat höchstens einen Empfänger), auf flachen Seespiegel-Flächen
+/// sind die Füllhöhen aber GLEICH — nach `hf` sortiert wäre die Reihenfolge dort
+/// willkürlich und die Summe zu klein.
+func upstreamSum(_ t: Terrain, of field: [Double]? = nil) -> [Double] {
+    let cnt = t.cfg.count
+    var sum = field ?? [Double](repeating: 1, count: cnt)
+    var indeg = [Int](repeating: 0, count: cnt)
+    for k in 0..<cnt where t.receiver[k] >= 0 { indeg[Int(t.receiver[k])] += 1 }
+    var queue = (0..<cnt).filter { indeg[$0] == 0 }
+    var head = 0
+    while head < queue.count {
+        let k = queue[head]; head += 1
+        let r = Int(t.receiver[k])
+        guard r >= 0 else { continue }
+        sum[r] += sum[k]
+        indeg[r] -= 1
+        if indeg[r] == 0 { queue.append(r) }
+    }
+    XCTAssertEqual(head, cnt, "Empfänger-Netz muss zyklenfrei sein")
+    return sum
 }

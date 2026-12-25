@@ -58,30 +58,6 @@ final class MeltRunoff: XCTestCase {
 
     // MARK: - Kennzahlen
 
-    /// Zahl der Zellen, die über `receiver` in `k` entwässern (inkl. `k`), und
-    /// dieselbe topologische Summe über ein beliebiges Feld. Kahn über die
-    /// Eingangsgrade — nach `hf` sortiert wäre die Reihenfolge auf Seespiegel-
-    /// Flächen willkürlich (dieselbe Begründung wie in `RainWeightedFlow`).
-    private func upstream(_ t: Terrain, of field: [Double]) -> (cells: [Double], sum: [Double]) {
-        let cnt = t.cfg.count
-        var cells = [Double](repeating: 1, count: cnt)
-        var sum = field
-        var indeg = [Int](repeating: 0, count: cnt)
-        for k in 0..<cnt where t.receiver[k] >= 0 { indeg[Int(t.receiver[k])] += 1 }
-        var queue = (0..<cnt).filter { indeg[$0] == 0 }
-        var head = 0
-        while head < queue.count {
-            let k = queue[head]; head += 1
-            let r = t.receiver[k]
-            guard r >= 0 else { continue }
-            cells[Int(r)] += cells[k]
-            sum[Int(r)] += sum[k]
-            indeg[Int(r)] -= 1
-            if indeg[Int(r)] == 0 { queue.append(Int(r)) }
-        }
-        return (cells, sum)
-    }
-
     /// Schneedeckung je Zelle (0 über See) — die Klassifikation der Einzugsgebiete
     /// muss in ALLEN Armen dieselbe Größe lesen, sonst vergleicht die Messung
     /// zwei verschiedene Fragen. `snowCover` ist arm-unabhängig (das Schneefeld
@@ -118,7 +94,7 @@ final class MeltRunoff: XCTestCase {
         let c = t.cfg
         let cellArea = c.cellSize * c.cellSize
         let cover = coverField(t)
-        let up = upstream(t, of: cover)
+        let cells = upstreamSum(t), coverSum = upstreamSum(t, of: cover)
         let w = t.flowWeight
         var m = Metrics()
         var wSum = 0.0, visible = 0
@@ -130,9 +106,9 @@ final class MeltRunoff: XCTestCase {
             wSum += wk
             m.maxWeight = max(m.maxWeight, wk)
             if t.areaMFD[k] / cellArea >= c.renderMinCells { m.channels += 1 }
-            guard up.cells[k] >= minCatchment else { continue }
-            let q = t.area[k] / (up.cells[k] * cellArea)
-            let s = up.sum[k] / up.cells[k]
+            guard cells[k] >= minCatchment else { continue }
+            let q = t.area[k] / (cells[k] * cellArea)
+            let s = coverSum[k] / cells[k]
             if s >= snowFedThreshold { m.snowFedCells += 1; m.qSnowFed += q }
             else if s <= snowFreeThreshold { m.snowFreeCells += 1; m.qSnowFree += q }
         }
@@ -332,20 +308,20 @@ final class MeltRunoff: XCTestCase {
         XCTAssertFalse(t.runoffWeight.isEmpty, "Testaufbau: keine Schmelze im Spiel")
         let cellArea = t.cfg.cellSize * t.cfg.cellSize
         let w = t.flowWeight
-        let up = upstream(t, of: w)
+        let up = upstreamSum(t, of: w)
         var maxRelErr = 0.0
         for k in 0..<t.cfg.count {
-            let expect = up.sum[k] * cellArea
+            let expect = up[k] * cellArea
             maxRelErr = max(maxRelErr, abs(t.area[k] - expect) / max(1e-12, expect))
         }
         XCTAssertLessThan(maxRelErr, 1e-9,
                           "area muss die topologische Summe von flowWeight sein")
         // Gegenprobe: mit dem REINEN Regen-Gewicht ginge die Rechnung nicht auf.
-        let upRain = upstream(t, of: t.rainWeight)
+        let upRain = upstreamSum(t, of: t.rainWeight)
         var maxRelErrRain = 0.0
-        for k in 0..<t.cfg.count where upRain.sum[k] > 0 {
+        for k in 0..<t.cfg.count where upRain[k] > 0 {
             maxRelErrRain = max(maxRelErrRain,
-                                abs(t.area[k] - upRain.sum[k] * cellArea) / (upRain.sum[k] * cellArea))
+                                abs(t.area[k] - upRain[k] * cellArea) / (upRain[k] * cellArea))
         }
         XCTAssertGreaterThan(maxRelErrRain, 1e-6,
                              "Testaufbau: Schmelz- und Regen-Gewicht unterscheiden sich nicht")
@@ -437,11 +413,10 @@ final class MeltRunoff: XCTestCase {
         XCTAssertTrue(t.rainWeight.isEmpty && t.runoffWeight.isEmpty,
                       "ohne Regen-Gewichtung darf es kein Abfluss-Gewicht geben")
         let cellArea = t.cfg.cellSize * t.cfg.cellSize
-        let up = upstream(t, of: [Double](repeating: 1, count: t.cfg.count))
+        let cells = upstreamSum(t)
         var maxRelErr = 0.0
         for k in 0..<t.cfg.count {
-            maxRelErr = max(maxRelErr, abs(t.area[k] - up.cells[k] * cellArea)
-                                        / (up.cells[k] * cellArea))
+            maxRelErr = max(maxRelErr, abs(t.area[k] - cells[k] * cellArea) / (cells[k] * cellArea))
         }
         XCTAssertLessThan(maxRelErr, 1e-9, "area muss reine Zellzahl bleiben")
     }
