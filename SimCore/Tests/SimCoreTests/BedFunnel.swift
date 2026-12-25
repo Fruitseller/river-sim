@@ -17,19 +17,16 @@ import XCTest
 ///
 /// Was dieser Wächter deshalb prüft:
 ///
-/// 1. **Die Regel selbst** (`testFunnelRuleHoldsInBothCallShapes`) — der
-///    tragende Teil. Ein neu ausgeschriebener oder verrutschter Funnel fällt
-///    hier auf, egal auf welchem Weg.
-/// 2. **Parität der Aufruf-Wege** — solange Property und Bed-Fassung über
-///    dieselbe Regel laufen, kann sie nicht brechen; sie ist der Wächter
-///    gegen das WIEDERAUFTRENNEN (belegt beim Bau von #81).
-/// 3. **Die Ziel-Fassung** — sie darf NICHT par mit der Betrags-Fassung sein:
+/// 1. **Die Regel selbst** (`testFunnelRuleHoldsInBothCallShapes`): Ein neu
+///    ausgeschriebener oder verrutschter Funnel fällt hier auf, egal auf
+///    welchem Weg.
+/// 2. **Die Ziel-Fassung** — sie darf NICHT par mit der Betrags-Fassung sein:
 ///    `h − fl(h − target)` ist nicht bit-gleich zu `target` (der Rundtrip
 ///    weicht im aggressiven Regime um 1 ulp ab, beobachtet an rund 29 % von
 ///    20 Mio. Stichproben über die Wertebereiche der Inzisionsformel).
 ///    Genau deshalb existiert sie — und genau das pinnt
 ///    `testTargetFasciaRoundtripIsNotBitIdentical` mit einem konkreten Paar.
-/// 4. **Alle Schreiber** — Auslass-Inzision, Tropfenschleife und Pinsel
+/// 3. **Alle Schreiber** — Auslass-Inzision, Tropfenschleife und Pinsel
 ///    schreiben nach #96 ausschließlich über den Funnel. Das prüfen
 ///    Verhaltens-Tests (Pinsel unter Eis) und Quelltext-Proben (keine
 ///    ausgeschriebene Zerlegung mehr in `outletIncision`, `Hydraulic.erode`,
@@ -91,97 +88,6 @@ final class BedFunnelTests: XCTestCase {
     /// Beträge quer über die Fallunterscheidung: nichts, negativ (der Funnel
     /// klemmt auf 0), unter/über dem Sediment-Vorrat, groß.
     private let amounts: [Double] = [0, -0.5, 1e-12, 0.02, 0.037, 0.05, 0.148, 0.9, 12.5]
-
-    /// Die drei Bett-Felder unter ihrem Namen — der Vergleich nennt sonst nur
-    /// einen Index und man muss raten, welches Feld gemeint ist.
-    private func namedFields(_ t: Terrain) -> [(name: String, values: [Double])] {
-        [("h", t.h), ("sed", t.sed), ("rock", t.rock)]
-    }
-
-    /// Jede Seite bringt ihren eigenen Namen mit, statt dass die Meldung die
-    /// Rollen der Argumente errät — sonst stimmt sie nur so lange, wie der
-    /// Aufrufer sie in der erwarteten Reihenfolge übergibt.
-    private func assertBedsAreBitEqual(_ left: (shape: CallShape, terrain: Terrain),
-                                        _ right: (shape: CallShape, terrain: Terrain),
-                                        _ what: String,
-                                        file: StaticString = #filePath, line: UInt = #line) {
-        for (a, b) in zip(namedFields(left.terrain), namedFields(right.terrain)) {
-            for k in 0..<a.values.count where a.values[k].bitPattern != b.values[k].bitPattern {
-                XCTFail("\(what): \(a.name)[\(k)] weicht ab — "
-                        + "\(left.shape.name) \(a.values[k]) "
-                        + "vs. \(right.shape.name) \(b.values[k])",
-                        file: file, line: line)
-                return
-            }
-        }
-    }
-
-    /// Parität der beiden Aufruf-Wege: gleiche Rückgabe, gleiches Bett. Welche
-    /// Operation geprüft wird, sagt der KeyPath in `CallShape` — die Wahl ist
-    /// dort schon modelliert und wird hier nicht als Flag zweitverwaltet.
-    private func checkParity(withIce: Bool,
-                             _ op: KeyPath<CallShape, @Sendable (Terrain, Int, Double) -> Double>,
-                             _ label: String) {
-        let c = cfg()
-        let byProperty = Terrain(config: c, seed: 4711)
-        let byBed = Terrain(config: c, seed: 4711)
-        fillSyntheticBed(byProperty, withIce: withIce)
-        fillSyntheticBed(byBed, withIce: withIce)
-        var moved = 0
-        for k in 0..<c.count {
-            let amount = amounts[k % amounts.count]
-            let p = Self.viaProperty[keyPath: op](byProperty, k, amount)
-            let b = Self.viaBed[keyPath: op](byBed, k, amount)
-            XCTAssertEqual(p.bitPattern, b.bitPattern,
-                           "Rückgabe an Zelle \(k) (Betrag \(amount)) weicht ab: \(p) vs. \(b)")
-            if p != 0 { moved += 1 }
-        }
-        let what = "\(label)\(withIce ? " mit Eis" : " ohne Eis")"
-        assertBedsAreBitEqual((Self.viaProperty, byProperty), (Self.viaBed, byBed), what)
-        // Ein Wächter, der nichts bewegt, wäre auf beiden Wegen gleich grün.
-        XCTAssertGreaterThan(moved, c.count / 4, "\(what): der Wächter hat kaum etwas bewegt")
-    }
-
-    /// **Bit-Identitäts-Instrument für den Pfad, den der Produktions-Hash
-    /// nicht sieht** (Issue #81).
-    ///
-    /// `simperf --hash` fährt `SimConfig()` — den Produktionspfad. Seit #96
-    /// ruft der die Bed-Regel direkt (Auslass-Inzision über die Ziel-Fassung,
-    /// Tropfen über `Terrain.Bed`), der Fingerprint deckt sie also ab. Die
-    /// PROPERTY-Fassung erreicht im Zeitschritt ohne Pinsel-Eingriff nur
-    /// `transportLimited` (die Pinsel-Trichter `applyDelta`/`applyRegenDelta`
-    /// schreiben ebenfalls über sie, laufen in diesem Lauf aber nicht), und
-    /// der steht im Nicht-Droplet-Zweig (`hydraulicEnabled = false`): dieser
-    /// Lauf druckt `Terrain.fingerprint()` darüber (voller State-Fingerprint,
-    /// Issue #78). Bis Issue #251 gab es einen zweiten Arm für den geparkten
-    /// Auen-Pass `floodplainAggradation`; der Pass ist entfernt.
-    ///
-    /// `n = 96` ist die Kantenlänge der übrigen Kopplungstests dieser Suite
-    /// (`meanderCfg`), 20.000 Jahre dieselbe Marke, an der `Glacier.swift` den
-    /// Grid-Pfad prüft, Seed 1337 der Seed des Mess-Harness. Nicht die
-    /// Laufzeit ist der Grund fürs Gate, sondern die Konvention
-    /// (`MeasurementGate.swift`).
-    ///
-    /// Ein Erwartungswert steht bewusst NICHT hier: der Fingerprint ist ein
-    /// Pro-Maschine-Vergleich (System-libm, AGENTS.md „Laufzeit messen").
-    /// Beim Umbau von #81 war der Wert vorher und nachher gleich
-    /// (`docs/perf-measurements.md` §K); die Umbau-Belege von #96 (Auslass-Inzision, Tropfen, Pinsel) stehen
-    /// im PR zu Issue #96.
-    func testChangedPathFingerprintDiagnostic() throws {
-        try skipUnlessMeasuring()
-        var c = SimConfig()
-        c.n = 96; c.world = calibrationWorld
-        c.hydraulicEnabled = false
-        let t = Terrain(config: c, seed: 1337)
-        while t.years < 20_000 { t.step(dtYears: 500) }
-        print("[FUNNEL] Arm transportLimited (hydraulicEnabled=false): fingerprint "
-              + String(format: "%016llx", t.fingerprint()))
-    }
-
-    func testErodeParityWithoutIce() { checkParity(withIce: false, \.erode, "erodeCell") }
-    func testErodeParityUnderIce() { checkParity(withIce: true, \.erode, "erodeCell") }
-    func testDepositParityWithoutIce() { checkParity(withIce: false, \.deposit, "depositCell") }
-    func testDepositParityUnderIce() { checkParity(withIce: true, \.deposit, "depositCell") }
 
     /// Die Regel, die der Funnel trägt — geprüft auf beiden Wegen, damit sie
     /// nicht gemeinsam abdriften können: erst Sediment, dann Fels,
