@@ -13,45 +13,12 @@ final class TimelapseTransitionTests: XCTestCase {
 
     // MARK: Geburtsjahr der Knoten (Sim-Seite, nur Metadaten)
 
-    /// Kunstwelt aus `BeltCoupling`: ein V-Tal entlang Zeile 30.
-    private func valleyWorld(year: Double) -> Terrain {
-        var c = renderConfig(n: 64)
-        c.meanderBeltMinCells = 100
-        c.meanderBeltAvulsionYears = 0
-        let t = Terrain(allocating: c, seed: 1)
-        var s = t.state
-        let n = c.n
-        for j in 0..<n {
-            for i in 0..<n {
-                s.h[j * n + i] = 0.6 - 0.002 * Double(i) + 0.003 * abs(Double(j) - 30)
-            }
-        }
-        s.hf = s.h
-        s.waterLevel = s.h
-        s.years = year
-        t.restore(s)
-        t.computeFlow()
-        return t
-    }
-
-    /// Eine Linie mit Umweg über Zeile 40 (springt bei der Kopplung zurück ins Tal).
-    private func detourLine(_ t: Terrain) -> RiverChannel {
-        var pts: [MeanderNode] = []
-        for x in 4...20 { pts.append(MeanderNode(x: Double(x), z: 30)) }
-        for z in 31...40 { pts.append(MeanderNode(x: 20.5, z: Double(z))) }
-        for x in 21...50 { pts.append(MeanderNode(x: Double(x), z: 40)) }
-        for z in stride(from: 39, through: 31, by: -1) { pts.append(MeanderNode(x: 50.5, z: Double(z))) }
-        for x in 51...60 { pts.append(MeanderNode(x: Double(x), z: 30)) }
-        return t.meander.resampled(RiverChannel(nodes: pts, discharge: Array(repeating: 50_000, count: pts.count)),
-                                   config: t.cfg)
-    }
-
     /// Die Kopplung setzt das Geburtsjahr NUR an eingesetzten D8-Knoten
     /// (hier: die Avulsion ins Tal); der übernommene Oberlauf bleibt „schon
     /// immer da".
     func testCouplingStampsTheBirthYearOnInsertedNodesOnly() {
-        let t = valleyWorld(year: 5000)
-        t.meander.channels = [detourLine(t)]
+        let t = beltValleyWorld(year: 5000) { $0.meanderBeltAvulsionYears = 0 }
+        t.meander.channels = [beltDetourLine(t)]
         t.coupleBeltForTests(dt: 100)
         XCTAssertEqual(t.meander.avulsions, 1)
         guard let main = t.meander.channels.max(by: { ($0.discharge.last ?? 0) < ($1.discharge.last ?? 0) }) else {

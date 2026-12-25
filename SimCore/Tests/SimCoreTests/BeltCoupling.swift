@@ -59,48 +59,12 @@ final class BeltCouplingTests: XCTestCase {
         }
     }
 
-    /// Kunstwelt: ein V-Tal entlang Zeile 30, nach Osten fallend. Jede Zelle
-    /// entwässert ins Tal, das Tal nach Osten an den Rand — EIN Fluss.
-    private func valleyWorld(_ configure: (inout SimConfig) -> Void = { _ in }) -> Terrain {
-        var c = renderConfig(n: 64)
-        c.meanderBeltMinCells = 100
-        configure(&c)
-        let t = Terrain(allocating: c, seed: 1)
-        var s = t.state
-        let n = c.n
-        for j in 0..<n {
-            for i in 0..<n {
-                s.h[j * n + i] = 0.6 - 0.002 * Double(i) + 0.003 * abs(Double(j) - 30)
-            }
-        }
-        s.hf = s.h
-        s.waterLevel = s.h
-        t.restore(s)
-        t.computeFlow()
-        return t
-    }
-
-    /// Eine Linie, die dem Tal bis x = 20 folgt, dann bis x = 50 auf Zeile 40
-    /// ausweicht (zehn Zellen neben dem Fluss, länger als
-    /// `meanderBeltAbandonMinWidths`) und danach zurückkehrt — mit einem
-    /// geerbten, viel zu großen Abfluss.
-    private func detourLine(_ t: Terrain) -> RiverChannel {
-        var pts: [MeanderNode] = []
-        for x in 4...20 { pts.append(MeanderNode(x: Double(x), z: 30)) }
-        for z in 31...40 { pts.append(MeanderNode(x: 20.5, z: Double(z))) }
-        for x in 21...50 { pts.append(MeanderNode(x: Double(x), z: 40)) }
-        for z in stride(from: 39, through: 31, by: -1) { pts.append(MeanderNode(x: 50.5, z: Double(z))) }
-        for x in 51...60 { pts.append(MeanderNode(x: Double(x), z: 30)) }
-        return t.meander.resampled(RiverChannel(nodes: pts, discharge: Array(repeating: 50_000, count: pts.count)),
-                                   config: t.cfg)
-    }
-
     /// Avulsion: das abgekoppelte Stück wird durch den D8-Weg ersetzt, das
     /// verlassene Gerinne wird Altarm, und der Abfluss kommt aus dem D8-Netz,
     /// nicht aus dem geerbten Wert. Der gekoppelte Oberlauf bleibt, wo er war.
     func testDetachedStretchAvulsesIntoTheDrainage() {
-        let t = valleyWorld { $0.meanderBeltAvulsionYears = 0 }
-        let line = detourLine(t)
+        let t = beltValleyWorld { $0.meanderBeltAvulsionYears = 0 }
+        let line = beltDetourLine(t)
         t.meander.channels = [line]
         t.coupleBeltForTests(dt: 100)
         let cellArea = t.cfg.cellSize * t.cfg.cellSize
@@ -131,8 +95,8 @@ final class BeltCouplingTests: XCTestCase {
     /// großem τ nicht — die Linie behält ihren Umweg, ihr Abfluss kommt
     /// trotzdem aus D8 und nicht aus dem geerbten Wert.
     func testAvulsionIsARateNotATrigger() {
-        let t = valleyWorld { $0.meanderBeltAvulsionYears = 1e12 }
-        t.meander.channels = [detourLine(t)]
+        let t = beltValleyWorld { $0.meanderBeltAvulsionYears = 1e12 }
+        t.meander.channels = [beltDetourLine(t)]
         t.coupleBeltForTests(dt: 100)
         XCTAssertEqual(t.meander.avulsions, 0)
         let cellArea = t.cfg.cellSize * t.cfg.cellSize
@@ -144,8 +108,8 @@ final class BeltCouplingTests: XCTestCase {
     func testCouplingPreservesBendsAcrossStepSizes() {
         var values: [Double] = []
         for dt in [15.0, 100, 1000] {
-            let t = valleyWorld { $0.meanderBeltAvulsionYears = 1e12 }
-            t.meander.channels = [detourLine(t)]
+            let t = beltValleyWorld { $0.meanderBeltAvulsionYears = 1e12 }
+            t.meander.channels = [beltDetourLine(t)]
             var elapsed = 0.0
             while elapsed < 1000 {
                 let sub = min(dt, 1000 - elapsed)
@@ -163,7 +127,7 @@ final class BeltCouplingTests: XCTestCase {
     /// seine Linie aus dem D8-Netz (auch nach einem Pinselstrich, der die alte
     /// Linie löscht, Review #187).
     func testRiverWithoutLineIsRetraced() {
-        let t = valleyWorld()
+        let t = beltValleyWorld()
         t.meander.channels = [RiverChannel(nodes: (4...60).map { MeanderNode(x: Double($0), z: 50) },
                                            discharge: Array(repeating: 50_000, count: 57))]
         t.coupleBeltForTests(dt: 100)
@@ -178,7 +142,7 @@ final class BeltCouplingTests: XCTestCase {
     /// 1000-Jahr-Termin verzögern. Der echte Schritt muss nach dem Verwerfen
     /// gestörter Linien noch im selben Aufruf neu koppeln.
     func testDisturbedLineForcesCouplingBeforeTheNextTick() {
-        let t = valleyWorld()
+        let t = beltValleyWorld()
         t.coupleBeltForTests(dt: 1000)
         var s = t.state
         s.rock = s.h
