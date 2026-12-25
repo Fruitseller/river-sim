@@ -84,7 +84,7 @@ Bedienung (im Spiel: H)
   linke Maustaste   formen                            1 bis 6    Anheben, Absenken, Glätten,
   Shift             Anheben <-> Absenken                         Einebnen, Aufrauen, Spitzhacke
   [ ] Alt+Mausrad   Pinselradius                      Leertaste  Zeitraffer an/aus
-  rechte Maustaste  drehen und neigen                 , .        langsamer / schneller
+  rechte Maustaste  drehen, neigen (auch Strg+Klick)  , .        langsamer / schneller
   Mausrad, + -      Abstand                           F1 F2 F3   Diorama, Tal, Nah
   W A S D           schwenken                         F          freier Flug (dazu Q E, Shift)
   F5 F9             speichern, laden (auch Cmd/Strg   Tab        zuschauen (ohne Oberfläche)
@@ -815,9 +815,8 @@ impl State {
     fn key(&mut self, event: KeyEvent) {
         let g = &mut self.game;
         let pressed = event.state == ElementState::Pressed;
-        // Cmd (macOS) oder Strg: Befehle. Das Loslassen eines Buchstabens kommt mit Cmd nicht an,
-        // er bliebe als gehaltene Richtung liegen.
-        let command = self.modifiers.super_key() || self.modifiers.control_key();
+        // Das Loslassen eines Buchstabens kommt mit Cmd nicht an, er bliebe als gehaltene Richtung liegen.
+        let command = commands(self.modifiers, self.turning);
         if let PhysicalKey::Code(code) = event.physical_key {
             if pressed && !command {
                 self.keys.insert(code)
@@ -915,6 +914,12 @@ impl State {
     }
 }
 
+/// Macht Cmd (macOS) oder Strg aus dem Buchstaben einen Befehl? Beim Drehen gehört Strg zur Maus: S fährt dann rückwärts
+/// und überschreibt nicht den Spielstand.
+fn commands(held: ModifiersState, turning: bool) -> bool {
+    held.super_key() || held.control_key() && !turning
+}
+
 /// Strg+Klick ist auf dem Mac der Klick mit der rechten Taste. winit meldet ihn als linken, anders als Godot: Ohne das
 /// hier formt, wer so drehen will. Auf anderen Systemen hat Strg im Spiel mit der Maus keine Bedeutung.
 #[derive(Default)]
@@ -995,6 +1000,15 @@ mod tests {
         assert!(Options::parse(["--timings".to_string()].into_iter()).is_err(), "ohne --still wirkt es nicht");
         let budget = |text: &str| parse(text).get("water_sim_budget");
         assert_eq!((budget("--still aus"), budget("--set water_sim_budget=9 --still aus")), (0.0, 9.0));
+    }
+
+    /// Wer mit Strg+Klick dreht und dabei mit S rückwärts fährt, speichert nicht.
+    #[test]
+    fn a_letter_moves_while_control_turns_the_view() {
+        let (none, control, cmd) = (ModifiersState::empty(), ModifiersState::CONTROL, ModifiersState::SUPER);
+        assert!(commands(control, false) && commands(cmd, false) && !commands(none, false));
+        assert!(!commands(control, true), "Strg+S speichert beim Drehen");
+        assert!(commands(cmd, true), "Cmd+S speichert immer");
     }
 
     /// Wer mit Strg klickt, dreht vom Druck bis zum Loslassen, egal wann Strg hochgeht. Drücken und Loslassen

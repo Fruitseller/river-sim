@@ -28,7 +28,7 @@ neue Insel und kein Spielstand.
 | Leertaste | Zeitraffer an, aus |
 | `,` `.` | langsamer, schneller: 10, 30, 60 Jahre je Sekunde |
 | Rechte Maustaste oder Strg+Klick, Mausrad, `+` `-` | drehen und neigen, Abstand |
-| `W` `A` `S` `D` | bewegen |
+| `W` `A` `S` `D` | bewegen, auch beim Drehen mit Strg+Klick (`S` speichert dann nicht) |
 | `F1` `F2` `F3` | Diorama, Tal, Nah. Beendet wie `F` den laufenden Strich |
 | `F` | freier Flug, dazu `Q` `E` für die Höhe und Shift für schnell |
 | `F5` `F9`, Cmd oder Strg mit `S` und `O` | speichern, laden |

@@ -474,7 +474,7 @@ const KEYS: [(&str, &str); 16] = [
     ("[  ]  Alt+Mausrad", "Radius"),
     ("Leertaste", "Zeitraffer an, aus"),
     (",  .", "langsamer, schneller"),
-    ("Rechte Maustaste", "drehen und neigen"),
+    ("Rechte Maustaste", "drehen (auch Strg+Klick)"),
     ("Mausrad  +  −", "Abstand"),
     ("W A S D", "bewegen"),
     ("F1  F2  F3", "Diorama, Tal, Nah"),
