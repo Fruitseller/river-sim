@@ -14,7 +14,7 @@ cargo run --release -p sim --features bridge --example record -- target/record
 
 `record` schreibt sechs Weltstände (Seed 1337, Jahr 20.000, dann +15, +60, +120, +240,
 +480) als Ordner für `Scene::load`, zusammen rund 490 MB, dazu `folge.json` (Seed, Jahr,
-Fingerabdruck) und `deltas.md` (Unterschiede je Feld). Gerechnet im Takt des
+Fingerabdruck). Gerechnet im Takt des
 Zeitraffers. `water`, `color`, `surface`, `cover`, `protect` und `forest` hängen an der
 Vorgeschichte der Frames (`crates/simbridge/README.md`): dieselbe Folge entsteht nur mit
 denselben Schaltern. Schalter im Kopf von `examples/record.rs`.
@@ -67,7 +67,7 @@ cargo run --release -p sim --features bridge --example record -- target/record \
     --year 19955 --settle 955 --gaps 15,15,15,15,60,240
 ```
 
-`deltas.md` stellt den Schritt neben die ruhigen davor. Seed 1337, Linux (2026-12-22): Rund 12 % der
+Der Schritt neben den ruhigen davor, Seed 1337, Linux (2026-12-22): Rund 12 % der
 Mäanderlinien liegen danach woanders, auch an den größten Flüssen (2036 neue und 1544 verlassene
 Zellen von rund 17.000, sonst höchstens 20 und 10). Alles, was der Renderer aus `sim_meander_*`
 baut (Gerinne, Aue), springt mit. `water` R springt um mehr als 64 (von 255)
