@@ -15,8 +15,12 @@
 /// in `ForestCanopyMask`; damit sind die Winkel unten dieselben, die man im
 /// Bild sieht.
 ///
-/// Wächter: `SimCoreTests/MaterialTests.swift`; Flächenanteile auf den
-/// Matrix-Welten: `docs/graphics-quality.md` § Material, Schnee, Wolken.
+/// Flächenanteile auf den Seeds 1337, 42 und 20 in den Jahren 2000, 20.000 und
+/// 100.000 (Gewicht ≥ 0,5, % des Landes, bei Einführung in #174 gemessen):
+/// Fels 7,5–23,5, Halde 2,1–10,6, Talboden 5,3–15,6, Wald 7,8–22,1 (davor
+/// Fels 0,4–1,6, Wald 8,5–22,6). Verworfene Werte stehen bei den Konstanten.
+///
+/// Wächter: `SimCoreTests/MaterialTests.swift`.
 public enum MaterialRender {
 
     // MARK: Fels (G-Kanal von `surfaces`)
@@ -125,6 +129,7 @@ public enum MaterialRender {
     /// Fels. Gemessen (Seed 1337, Jahr 20.000, Zellen über 0,5): Eis liegt mit
     /// einer mittleren Weltsteigung von 1,31, 42 % davon über 1,5 — ohne diese
     /// Abstufung blieben die Wände weiß, auch wenn der Schnee abglitt.
+    /// Verworfen: 1,4/2,4 zusammen mit Schnee 1,2/2,0 (Grate zu grau, s. oben).
     public static let iceShedSlopeLo = 1.6
     public static let iceShedSlopeHi = 2.6
 

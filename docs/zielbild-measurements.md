@@ -1984,7 +1984,7 @@ Schritt. Ein großer Aufruf behält seine gesamte Avulsions-Exposition.
 Fingerabdruck, Neu-Generierung und Weiterlauf nach dem Laden sind bewacht.
 
 Die Kopplung allein stellt die Formen wieder her (dt 100: 219/240), lässt
-aber eine Profil-Drift. `testBeltProfilePassesDiagnostic` misst deshalb dieselben
+aber eine Profil-Drift. `testBeltProfilePassesDiagnostic` maß deshalb dieselben
 sechs Stützstellen von 10k–20k je Pass, Seed 1337, mit festem Tiefland-Ausschnitt:
 
 | Ende des Passes | Asymmetrie dt 100 | dt 1000 |

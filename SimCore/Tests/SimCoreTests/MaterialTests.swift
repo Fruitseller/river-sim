@@ -14,7 +14,7 @@ import XCTest
 ///  - blankes Eis nur im Zehrgebiet, darüber Firn (liest sich als Schnee),
 ///  - brauner Rohboden nur, wo der Pinsel gestört hat,
 ///  - Talboden-Wiese auf flachem Tiefland, nicht am Hang.
-/// Flächenanteile auf den Matrix-Welten: `docs/graphics-quality.md` § Material.
+/// Gemessene Flächenanteile: `MaterialRender`.
 final class MaterialTests: XCTestCase {
 
     private func aged(years: Double = 2000, seed: UInt32 = 1337) -> Terrain {

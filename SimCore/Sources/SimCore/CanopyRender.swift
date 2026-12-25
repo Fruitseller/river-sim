@@ -6,7 +6,7 @@
 /// Terrain-Update.
 ///
 /// Herkunft: Flusstal-Studie #116, Hebel `canopy`, vom Projekteigner mit
-/// PR #121 abgenommen (`docs/graphics-quality.md`).
+/// PR #121 abgenommen.
 ///
 /// Wächter: `SimCoreTests/CanopyTests.swift`.
 public enum CanopyRender {
@@ -24,7 +24,6 @@ public enum CanopyRender {
     /// mehr weg; der Ticket-Vorschlag reichte nach den Matrix-Bildern, Bestände
     /// stehen als Gruppen zwischen Wiesen. `clumpGain` 0,60 statt
     /// 0,45 änderte den Anteil um höchstens 0,6 Punkte und bleibt deshalb.
-    /// Tabelle: `docs/graphics-quality.md` § Wald und Wiese (#168).
     ///
     /// Issue #174 (Großform): Kamm, Hügelland und Ebene statt einer Gratfläche
     /// bieten mehr bewachsbaren Boden; mit 0,35/0,55 stieg der Wald auf bis zu
@@ -185,7 +184,7 @@ public enum CanopyRender {
     /// Zeitkonstante in Sim-Jahren, mit der der Wald nachwächst, wo Wasser
     /// sich zurückgezogen hat. Kommt Wasser, ist er sofort weg.
     ///
-    /// Gemessen (`docs/graphics-quality.md`; Seed 1337, Jahr 100.000,
+    /// Gemessen (#167; Seed 1337, Jahr 100.000,
     /// Schwellen nach #168, Maske alle 25 J., Bänder im Produktionsdeckel,
     /// Umkippen über 0,5 je 100-Jahr-Takt in % Land): τ = 0 (vor #167)
     /// 0,64 %, 300 J. 0,38 %, 500 J. 0,32 %, 800 J. 0,26 %, 1200 J. 0,23 %;
@@ -195,6 +194,14 @@ public enum CanopyRender {
     /// darüber wird es kaum ruhiger, der Auengürtel nur breiter. Zielwert des
     /// Tickets: höchstens die Hälfte von heute (≤ 0,32 %). Bei 60 J/s sind
     /// 800 J. gut 13 s Zeitraffer. (Vor #168, mit mehr Wald: 0,91 % → 0,40 %.)
+    ///
+    /// Nachgemessen am echten Zeitraffer-Frame mit Galeriewald und Rückzug
+    /// (#273, 2026-12-19, Seed 1337): 100 J. 2,81 %, 300 J. 2,68 %, 800 J.
+    /// 2,58 % (Waldanteil 16,8 %), 1200 J. 2,55 %. Der Wert ist damit kaum
+    /// noch ein Hebel. Das meiste Umkippen kommt vom Auwald, der über
+    /// `riparianRegrowYears` nachwächst; ohne ihn sind es 1,03 %. Das Ziel
+    /// aus #167, auf der damaligen Welt bestimmt, ist verfehlt. Ob das so
+    /// bleibt, ist offen.
     public static let regrowYears = 800.0
     /// Nachwachsen des Auwalds (Look-Iteration 12): innerhalb der
     /// Galeriewald-Reichweite (`riparianWidthHi` + 1 Zellen vom Wasser)
