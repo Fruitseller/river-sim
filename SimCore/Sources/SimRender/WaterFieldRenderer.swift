@@ -14,18 +14,6 @@ final class WaterFieldRenderer {
     /// die Wassersäule 0.
     static let lakeBlurPasses = 2
 
-    /// Prüft die Längen der Felder, die `flowDetailField` und `bytes` über rohe Zeiger
-    /// lesen: nil = alle stimmig, sonst die Meldung. Bei einem Fehler bricht der
-    /// Debug-Build ab (`assertionFailure`), der Release-Build liefert ein leeres Feld:
-    /// ein Absturz mitten im Frame wäre der größere Schaden. Die Prüfung selbst trappt
-    /// nicht, damit ein Test sie fahren kann.
-    static func fieldSizeMismatchDetail(n: Int, cnt: Int,
-                                        fieldCounts: [(name: String, count: Int)]) -> String? {
-        guard fieldCounts.contains(where: { $0.count != cnt }) else { return nil }
-        let fields = fieldCounts.map { "\($0.name)=\($0.count)" }.joined(separator: ", ")
-        return "Feldgrößen-Mismatch: n=\(n), cnt=\(cnt), \(fields)"
-    }
-
     // Arbeitspuffer der Vollbild-Pässe, über die Frames wiederverwendet.
     private var waterStream: [Double] = []
     private var waterWiden: [Double] = []
@@ -71,11 +59,7 @@ final class WaterFieldRenderer {
         guard n > 0 else { return [] }
         let cnt = n * n
         let h = terrain.h, area = terrain.areaMFD
-        if let mismatch = Self.fieldSizeMismatchDetail(
-            n: n, cnt: cnt, fieldCounts: [("h", h.count), ("areaMFD", area.count)]) {
-            assertionFailure(mismatch)
-            return []
-        }
+        precondition(h.count == cnt && area.count == cnt, "Feldgröße passt nicht zum Gitter")
         let sea = terrain.cfg.sea
         let cellArea = terrain.cfg.cellSize * terrain.cfg.cellSize
         let creek = terrain.cfg.renderMinCells
@@ -121,14 +105,8 @@ final class WaterFieldRenderer {
         guard n > 0 else { return [] }
         let cnt = n * n
         let h = terrain.h, hf = terrain.waterLevel, area = terrain.areaMFD, rec = terrain.receiver
-        if let mismatch = Self.fieldSizeMismatchDetail(
-            n: n, cnt: cnt,
-            fieldCounts: [("h", h.count), ("waterLevel", hf.count),
-                     ("areaMFD", area.count), ("receiver", rec.count),
-                     ("streamMap", terrain.streamMap.count)]) {
-            assertionFailure(mismatch)
-            return []
-        }
+        precondition(h.count == cnt && hf.count == cnt && area.count == cnt && rec.count == cnt
+                     && terrain.streamMap.count == cnt, "Feldgröße passt nicht zum Gitter")
         let sea = terrain.cfg.sea
         let cellArea = terrain.cfg.cellSize * terrain.cfg.cellSize
         let creek = terrain.cfg.renderMinCells // Render-Schwelle sichtbarer Läufe — ENTKOPPELT vom Braid-Physik-Gate (`braidMinCells`), Werte und Grund stehen an `renderMinCells`. Die Mäander-Hauptläufe kommen ohnehin direkt aus den Zentrumslinien.
