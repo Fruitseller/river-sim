@@ -18,6 +18,8 @@
 //!
 //! Aufruf: `rr steady <export> --path fluss alt=<ordner|mp4> neu=<ordner|mp4>`.
 //! `--sections 0,5,9` Abschnittsgrenzen in Sekunden, `--every N` jedes N-te Bildpaar.
+//! Eine Folge muss genau diese Fahrt zeigen, sonst bricht der Lauf ab: Größe (`--size`), Länge (nur `--to`
+//! darf eine längere kürzen) und bei Videos die Bildrate.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -50,18 +52,19 @@ enum Source {
 }
 
 impl Source {
-    fn open(path: &Path, size: [u32; 2]) -> anyhow::Result<Source> {
+    fn open(path: &Path, size: [u32; 2], fps: u32) -> anyhow::Result<Source> {
         if path.is_dir() {
             return Ok(Source::Folder(path.into()));
         }
         let probe = std::process::Command::new("ffprobe")
-            .args(["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height"])
+            .args(["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height,r_frame_rate"])
             .args(["-of", "csv=p=0"])
             .arg(path)
             .output()
             .context("ffprobe nicht startbar")?;
         let found = String::from_utf8_lossy(&probe.stdout).trim().to_string();
-        anyhow::ensure!(found == format!("{},{}", size[0], size[1]), "{}: {found} statt {size:?}", path.display());
+        let wanted = format!("{},{},{fps}/1", size[0], size[1]);
+        anyhow::ensure!(found == wanted, "{}: Breite, Höhe, Bilder/s {found} statt {wanted}", path.display());
         let child = std::process::Command::new("ffmpeg")
             .args(["-loglevel", "error", "-xerror", "-i"])
             .arg(path)
@@ -72,27 +75,31 @@ impl Source {
         Ok(Source::Video(child))
     }
 
-    /// Luminanz von Bild `f`, `None`, wenn der Ordner es nicht enthält. Videos liefern der
-    /// Reihe nach und müssen bis zum Ende der Fahrt reichen: Ein abgebrochener Clip sähe
-    /// sonst wie ein kürzerer aus. Für einen Ausschnitt gibt es `--to`.
-    fn frame(&mut self, f: usize, size: [u32; 2]) -> anyhow::Result<Option<Vec<f32>>> {
+    /// Luminanz von Bild `f`, Videos liefern der Reihe nach. Ein fehlendes ist ein Fehler: Eine
+    /// abgebrochene Folge sähe sonst wie eine kürzere aus. Für einen Ausschnitt gibt es `--to`.
+    fn frame(&mut self, f: usize, size: [u32; 2]) -> anyhow::Result<Vec<f32>> {
         match self {
             Source::Folder(dir) => {
                 let file = dir.join(format!("{f:04}.png"));
-                if !file.exists() {
-                    return Ok(None);
-                }
                 let img = image::open(&file).with_context(|| file.display().to_string())?.to_rgba8();
                 anyhow::ensure!(img.dimensions() == (size[0], size[1]), "{}: {:?}", file.display(), img.dimensions());
-                Ok(Some(luma(&img)))
+                Ok(luma(&img))
             }
             Source::Video(child) => {
                 let mut raw = vec![0u8; (size[0] * size[1]) as usize];
                 match child.stdout.as_mut().context("Pipe")?.read_exact(&mut raw) {
-                    Ok(()) => Ok(Some(raw.into_iter().map(f32::from).collect())),
+                    Ok(()) => Ok(raw.into_iter().map(f32::from).collect()),
                     Err(_) => bail!("Clip endet vor Bild {f}"),
                 }
             }
+        }
+    }
+
+    /// Gibt es ein Bild `f`? Ein Video erst fragen, wenn alle davor gelesen sind.
+    fn goes_on(&mut self, f: usize) -> bool {
+        match self {
+            Source::Folder(dir) => dir.join(format!("{f:04}.png")).exists(),
+            Source::Video(child) => child.stdout.as_mut().is_some_and(|pipe| pipe.read_exact(&mut [0]).is_ok()),
         }
     }
 }
@@ -340,6 +347,12 @@ struct Sums {
     pops: f64,
 }
 
+/// Darf eine Folge über das Ende der Fahrt hinausgehen? Nur, wenn `--to` sie kürzt. Mit `--from` läge das erste
+/// Bild eines Clips der ganzen Fahrt an der falschen Stelle, dort muss er denselben Ausschnitt zeigen.
+fn may_go_on(args: &Args) -> anyhow::Result<bool> {
+    Ok(args.on("to") && args.num("from", 0.0f32)? <= 0.0)
+}
+
 pub fn run(args: &Args) -> anyhow::Result<()> {
     let _lock = crate::lock::heavy()?; // alle CPU-Kerne
     let scene = args.scene()?;
@@ -349,6 +362,7 @@ pub fn run(args: &Args) -> anyhow::Result<()> {
     let size = args.size(scene.manifest.camera.viewport)?;
     let dims = size.map(|v| v as usize);
     let every: usize = args.num("every", 4)?;
+    let may_go_on = may_go_on(args)?;
     let end = fahrt.seconds();
     let mut cuts: Vec<f32> = match args.opt("sections") {
         Some(s) => s.split(',').map(str::parse).collect::<Result<_, _>>().context("--sections")?,
@@ -376,19 +390,15 @@ pub fn run(args: &Args) -> anyhow::Result<()> {
     );
     let (mut report, mut series) = (Vec::new(), Vec::new());
     for (name, path) in &sources {
-        let mut source = Source::open(path, size)?;
+        let mut source = Source::open(path, size, fahrt.fps)?;
         let mut sums = vec![[Sums::default(); REGIONS.len()]; cuts.len() - 1];
         let mut pairs: Vec<(usize, Sums)> = Vec::new();
-        let mut before: Option<(usize, Vec<f32>)> = None;
+        let mut before: Option<Vec<f32>> = None;
         for f in 0..fahrt.frames.len() {
             // Nur Paare (k·every, k·every + 1) werden gebraucht.
-            let Some(now) = source.frame(f, size)? else {
-                before = None;
-                continue;
-            };
+            let now = source.frame(f, size)?;
             if f % every == 1 % every
-                && let Some((k, old)) = &before
-                && *k + 1 == f
+                && let Some(old) = &before
             {
                 let starts = starts(&ground, &camera(f), &camera(f - 1), lens.far, dims);
                 let mut whole = Sums::default();
@@ -410,8 +420,14 @@ pub fn run(args: &Args) -> anyhow::Result<()> {
                 }
                 pairs.push((f, whole));
             }
-            before = Some((f, now));
+            before = Some(now);
         }
+        let count = fahrt.frames.len();
+        anyhow::ensure!(
+            may_go_on || !source.goes_on(count),
+            "{name}: geht nach den {count} Bildern der Fahrt weiter, zeigt also nicht genau diesen Ausschnitt"
+        );
+        anyhow::ensure!(!pairs.is_empty(), "{name}: kein Bildpaar gefunden");
         // Einzelne Ausreißer: springende Details (LOD-Wechsel) treffen ein Bild, Flimmern alle.
         let share = |s: &Sums| 100.0 * s.pops / s.count.max(1.0);
         let mut worst: Vec<_> = pairs.iter().collect();
@@ -506,17 +522,49 @@ mod tests {
         (b.iter().map(|b| b.rest).sum::<f32>() / b.len() as f32, b.iter().map(|b| b.jump).sum::<f32>() / b.len() as f32)
     }
 
-    /// Ein abgebrochener Clip ergab sonst eine Tabelle aus dem Anfang der Fahrt.
-    #[test]
-    fn a_clip_that_ends_early_is_an_error() {
+    /// Schwarzer Clip aus so vielen Pixeln, ohne ffmpeg.
+    fn clip(pixels: &str) -> Source {
         let child = std::process::Command::new("head")
-            .args(["-c", "100", "/dev/zero"])
+            .args(["-c", pixels, "/dev/zero"])
             .stdout(std::process::Stdio::piped())
             .spawn()
             .expect("head");
-        let mut clip = Source::Video(child);
-        assert_eq!(clip.frame(0, [8, 8]).unwrap(), Some(vec![0.0; 64]));
+        Source::Video(child)
+    }
+
+    /// Ein abgebrochener Clip ergab sonst eine Tabelle aus dem Anfang der Fahrt.
+    #[test]
+    fn a_clip_that_ends_early_is_an_error() {
+        let mut clip = clip("100");
+        assert_eq!(clip.frame(0, [8, 8]).unwrap(), vec![0.0; 64]);
         assert!(clip.frame(1, [8, 8]).is_err());
+    }
+
+    #[test]
+    fn a_folder_that_ends_early_is_an_error() {
+        let dir = std::env::temp_dir().join(format!("rr-steady-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        image::RgbImage::new(8, 8).save(dir.join("0000.png")).unwrap();
+        let mut folder = Source::open(&dir, [8, 8], 60).unwrap();
+        let (first, second) = (folder.frame(0, [8, 8]), folder.frame(1, [8, 8]));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(first.unwrap().len(), 64);
+        assert!(second.unwrap_err().to_string().contains("0001.png"));
+    }
+
+    /// Ein zu langer Clip zeigt etwas anderes als die Fahrt, außer `--to` kürzt ihn von hinten.
+    #[test]
+    fn a_clip_that_goes_on_is_noticed() {
+        for (pixels, more) in [("64", false), ("128", true)] {
+            let mut clip = clip(pixels);
+            clip.frame(0, [8, 8]).unwrap();
+            assert_eq!(clip.goes_on(1), more, "{pixels}");
+        }
+        for (line, may) in [("", false), ("--to 5", true), ("--from 2 --to 5", false), ("--from 0 --to 5", true)] {
+            let words = line.split_whitespace().map(String::from);
+            let args = Args::parse(words, "steady", 0, &["from", "to"]).unwrap();
+            assert_eq!(may_go_on(&args).unwrap(), may, "{line}");
+        }
     }
 
     /// Unbekannte Verschiebung innerhalb der Suche ist keine Unruhe, Rauschen

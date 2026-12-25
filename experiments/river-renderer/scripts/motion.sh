@@ -5,7 +5,7 @@
 #
 #   scripts/motion.sh <export …-nah> <ausgabe-ordner> [rr-Argumente…]    # z. B. --set stress=1
 #
-# Die Argumente gehen an `rr path`, `shot` und `flicker`, erlaubt ist also nur, was alle drei lesen.
+# Die Argumente gehen an `rr path`, `shot` und `flicker`, erlaubt ist also nur, was alle drei lesen (s. `case`).
 #
 # Zeitmessung getrennt: scripts/bench-quiet.sh. Jeder Aufruf geht einzeln durch die
 # Schleuse (`gate.sh`: RR_GATE, RR_RESUME). Clips sind 1728 breit (RR_CLIP_WIDTH),
@@ -15,6 +15,13 @@ set -euo pipefail
 [ $# -ge 2 ] || { echo "Aufruf: $0 <export> <ausgabe-ordner> [rr-Argumente…]" >&2; exit 2; }
 export_dir=$1 out=$2
 shift 2
+# Vorab: `rr flicker` lehnte den Rest erst nach allen Clips und Bildern ab.
+for ((k = 1; k <= $#; k += 2)); do
+    case ${!k} in
+        --set | --mood | --look | --quality | --size | --shaders) ;;
+        *) echo "$0: ${!k} geht hier nicht, nur --set, --mood, --look, --quality, --size und --shaders, je mit Wert" >&2; exit 2 ;;
+    esac
+done
 root=$(cd "$(dirname "$0")/.." && pwd)
 rr=${RR:-$root/target/release/rr}
 . "$root/scripts/gate.sh"
