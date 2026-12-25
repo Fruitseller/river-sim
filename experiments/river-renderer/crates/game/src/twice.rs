@@ -139,7 +139,7 @@ pub struct Twice {
 impl Twice {
     pub fn new(game: &Game, format: wgpu::TextureFormat) -> anyhow::Result<Twice> {
         Ok(Twice {
-            flow: Flow::new(game.gpu(), format, game.between() < 3.0)?,
+            flow: Flow::new(game.gpu(), format, game.between() == 2.0)?,
             round: Round::default(),
             pending: None,
             images: [Image { kind: Kind::Real, content: 0.0, input: None }; 2],
@@ -301,7 +301,7 @@ impl Twice {
         if !self.starts() {
             return;
         }
-        let forced = game.between() == 4.0;
+        let forced = game.between() == 3.0;
         if let Some(pace) = &mut game.pace {
             // Solange nichts rechnen kann, soll der Regler auch keinen Platz dafür freihalten.
             pace.between(if self.flow.built() == Some(true) { MOST } else { 0 });
@@ -365,10 +365,10 @@ impl Tally {
         if let Some(ms) = later {
             line += &format!(", echte rund {ms:.0} ms später als ohne");
         }
-        let [round, inputs, middle, show] = [costs.round, costs.inputs, costs.middle, costs.show]
-            .map(|c| c.map_or("?".into(), |ms| format!("{ms:.2}")));
-        line +=
-            &format!(" | GPU (ms) je Runde {round}: Vorarbeit {inputs}, MetalFX {middle}, je gezeigtem Bild {show}");
+        let [round, inputs, show] =
+            [costs.round, costs.inputs, costs.show].map(|c| c.map_or("?".into(), |ms| format!("{ms:.2}")));
+        let metal = costs.middle.map_or(String::new(), |ms| format!(", MetalFX {ms:.2}"));
+        line += &format!(" | GPU (ms) je Runde {round}: Vorarbeit {inputs}{metal}, je gezeigtem Bild {show}");
         let mut listed = |title: &str, parts: Vec<(u32, &str)>| {
             let parts: Vec<_> = parts.iter().filter(|p| p.0 > 0).map(|(n, what)| format!("{n}× {what}")).collect();
             if !parts.is_empty() {

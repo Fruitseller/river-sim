@@ -158,12 +158,11 @@ Gemalt wird nach dem Renderer in voller Auflösung, ohne Eingriff in `crates/ren
 (`renderer/src/between/`). Auf einem Schirm mit 120 Hz sind das 60 echte und 120 gezeigte Bilder/s oder 40 echte und
 120 gezeigte. Ohne den Schalter läuft alles wie bisher.
 
-- **Zwei Interpolatoren:** Der eigene (`renderer/src/between/own.rs`) kann jede Phase und läuft überall. MetalFX kann
-  nur die Mitte und braucht macOS 26: Es rechnet bei einem Zwischenbild, solange es da ist und nicht ausfällt.
-  Am Anfang jeder Folge braucht es drei Bilder Anlauf, so lange springt der eigene ein.
-  `between=3` nimmt immer den eigenen, zum Vergleichen an derselben Stelle.
+- **Interpolator:** Es rechnet der eigene (`renderer/src/between/own.rs`). Er kann jede Phase und läuft überall.
+  `between=2` nimmt zum Vergleichen MetalFX, wo ein einzelnes Bild dazwischen liegt. Es kann nur die Mitte, braucht
+  macOS 26 und am Anfang jeder Folge drei Bilder Anlauf; so lange und bei einem Ausfall rechnet der eigene.
 - **Latenz:** Ein echtes Bild erscheint später als ohne, denn die Zwischenbilder gehen ihm voraus: im Modell je nach
-  Ansicht rund 7 bis 16 ms, mit `between=4` 18 bis 22 (`Pace::later`). Der Wert steht in der Hilfe, im Protokoll und in
+  Ansicht rund 7 bis 16 ms, mit `between=3` 18 bis 22 (`Pace::later`). Der Wert steht in der Hilfe, im Protokoll und in
   der Meldung, wenn Zwischenbilder angehen oder die Stufe wechselt. Ein Teil der Bewegung ist dafür schon da zu sehen,
   wo sonst die ganze käme. Wie die Bilder aufeinander folgen, steht im Kopf von `twice.rs` und von
   `renderer/src/pace.rs`.
@@ -173,8 +172,8 @@ Gemalt wird nach dem Renderer in voller Auflösung, ohne Eingriff in `crates/ren
 - **Platz:** Echte Bilder/s kommen so viele wie ohne den Schalter. Laufen 60, werden 120 daraus oder es bleibt bei 60,
   laufen 40, werden 120 daraus. Das entscheidet je Runde der Takt (`renderer/src/pace.rs`): Die GPU-Zeit der
   Zwischenbilder geht von der des Bilds ab, dafür sinkt die interne Auflösung. Im Zeitraffer müssen sie auch neben die
-  Scheiben des nächsten Weltstands passen, sonst pausieren sie so lange. `between=4` erzwingt 40 → 120 auch da, wo 60
-  liefen, zum Vergleichen; dabei rechnet nur der eigene Interpolator. Passt es nicht oder verpasst der Schirm zu viele
+  Scheiben des nächsten Weltstands passen, sonst pausieren sie so lange. `between=3` erzwingt 40 → 120 auch da, wo 60
+  liefen, zum Vergleichen. Passt es nicht oder verpasst der Schirm zu viele
   Wechsel, bleibt es bei echten Bildern, und warum, steht in der Hilfe und nach anderthalb Sekunden einmal als Meldung
   (`notice.rs`). Nötig ist der geregelte Takt (`dyn_scale`).
 - **Ring und Oberfläche** zeichnet das Spiel auf jedes gezeigte Bild neu, mit Eingaben, die es kurz davor holt. Ein

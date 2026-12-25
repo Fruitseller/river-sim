@@ -560,7 +560,7 @@ impl Pace {
         (self.middles.most, self.middles.known) = (most, self.time.flip().is_some());
     }
 
-    /// 40 → 120 auch da, wo sonst 60 echte liefen, zum Vergleichen am Schirm (`between=4`).
+    /// 40 → 120 auch da, wo sonst 60 echte liefen, zum Vergleichen am Schirm (`between=3`).
     pub fn force(&mut self, on: bool) {
         self.middles.forced = on;
     }

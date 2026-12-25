@@ -94,10 +94,10 @@ fn whole(b: &[u8]) -> f32 {
     if bits & 0x7c00 == 0 { 0.0 } else { f32::from_bits((bits << 13) + (112 << 23)) }
 }
 
-/// Bewegung im Balken, wie `gb_motion`: uv jetzt − uv im Vorbild. `sign` −1 = absichtlich falsch.
-fn motion(gpu: &Gpu, size: [u32; 2], axis: Axis, from: u32, sign: f32) -> wgpu::Texture {
+/// Bewegung im Balken, wie `gb_motion`: uv jetzt − uv im Vorbild.
+fn motion(gpu: &Gpu, size: [u32; 2], axis: Axis, from: u32) -> wgpu::Texture {
     bar(gpu, size, F::Rg16Float, axis, from, |inside| {
-        let d = if inside { sign * STEP as f32 / SIZE[0] as f32 } else { 0.0 };
+        let d = if inside { STEP as f32 / SIZE[0] as f32 } else { 0.0 };
         let v = match axis {
             Axis::X => [d, 0.0],
             Axis::Y => [0.0, d],
@@ -106,9 +106,8 @@ fn motion(gpu: &Gpu, size: [u32; 2], axis: Axis, from: u32, sign: f32) -> wgpu::
     })
 }
 
-/// Falsche Pixel auf der Mittellinie quer zum Balken, gegen einen Balken ab `from`. `texel` = Bytes
-/// je Pixel, `light` liest eins davon (0…1).
-fn wrong(gpu: &Gpu, t: &wgpu::Texture, axis: Axis, from: u32, texel: usize, light: impl Fn(&[u8]) -> f32) -> usize {
+/// Alle Bytes eines Bilds in `SIZE`, `texel` je Pixel.
+fn read(gpu: &Gpu, t: &wgpu::Texture, texel: usize) -> Vec<u8> {
     let row = SIZE[0] as usize * texel;
     let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
         label: None,
@@ -128,7 +127,13 @@ fn wrong(gpu: &Gpu, t: &wgpu::Texture, axis: Axis, from: u32, texel: usize, ligh
     gpu.queue.submit([encoder.finish()]);
     buffer.map_async(wgpu::MapMode::Read, .., |r| r.unwrap());
     gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
-    let data = buffer.get_mapped_range(..).unwrap();
+    buffer.get_mapped_range(..).unwrap().to_vec()
+}
+
+/// Falsche Pixel auf der Mittellinie quer zum Balken, gegen einen Balken ab `from`. `texel` = Bytes
+/// je Pixel, `light` liest eins davon (0…1).
+fn wrong(gpu: &Gpu, t: &wgpu::Texture, axis: Axis, from: u32, texel: usize, light: impl Fn(&[u8]) -> f32) -> usize {
+    let (data, row) = (read(gpu, t, texel), SIZE[0] as usize * texel);
     let mid = SIZE[0] as usize / 2;
     let line: Vec<f32> = (0..SIZE[0] as usize)
         .map(|k| {
@@ -152,12 +157,14 @@ fn half_precision_survives_the_round_trip() {
     assert_eq!(half(-1.0), 0xbc00u16.to_le_bytes());
 }
 
-/// Falsche Pixel im Zwischenbild, Tiefe und Bewegung in `small`.
-fn between(gpu: &Gpu, small: [u32; 2], axis: Axis, sign: f32) -> usize {
-    let color = |from| {
-        let px = |inside| [[0, 0, 0, 255], [255; 4]][inside as usize].to_vec();
-        bar(gpu, SIZE, F::Rgba8UnormSrgb, axis, from, px)
-    };
+/// Zwischenbild in der Mitte zweier Bilder, Tiefe und Bewegung in `small`. `color(from)` zeichnet ein Bild, `motion(from)`
+/// seine Bewegung; `from` wächst je Bild um `STEP`. Dazu das letzte `from`.
+fn between(
+    gpu: &Gpu,
+    small: [u32; 2],
+    color: impl Fn(u32) -> wgpu::Texture,
+    motion: impl Fn(u32) -> wgpu::Texture,
+) -> (wgpu::Texture, u32) {
     let output = texture(gpu, SIZE, F::Rgba8UnormSrgb, U::RENDER_ATTACHMENT);
     // wgpu sieht nicht, wer hineinschreibt, und nullte sie sonst beim ersten Lesen.
     unsafe { output.mark_externally_initialized() };
@@ -168,8 +175,7 @@ fn between(gpu: &Gpu, small: [u32; 2], axis: Axis, sign: f32) -> usize {
     let mut last = (0, color(100));
     for k in 1..5 {
         let from = 100 + k * STEP;
-        let now = color(from);
-        let motion = motion(gpu, small, axis, from, sign);
+        let (now, motion) = (color(from), motion(from));
         gpu.queue.submit([]);
         assert!(interpolator.encode(
             &gpu.queue,
@@ -187,14 +193,54 @@ fn between(gpu: &Gpu, small: [u32; 2], axis: Axis, sign: f32) -> usize {
         ));
         last = (from, now);
     }
-    let wrong = wrong(gpu, &output, axis, last.0 - STEP / 2, 4, |px| px[0] as f32 / 255.0);
+    // Erst fertige Aufträge melden ihre Zeit und ihre Fehler.
+    gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
     assert!(!interpolator.take_times().is_empty());
     renderer::gpu::check_errors().unwrap();
-    wrong
+    (output, last.0)
+}
+
+/// Schwarz und weiß in Kacheln von 4 Pixeln, die mit `from` ziehen.
+fn tile(axis: Axis, from: u32, x: u32, y: u32) -> bool {
+    let (x, y) = match axis {
+        Axis::X => (x + SIZE[0] - from, y),
+        Axis::Y => (x, y + SIZE[1] - from),
+    };
+    ((x / 4).wrapping_mul(73_856_093) ^ (y / 4).wrapping_mul(19_349_663)).wrapping_mul(2_654_435_761) >> 31 == 1
+}
+
+/// Anteil falscher Pixel im Zwischenbild eines Musters, das als Ganzes zieht. Der Rand zählt nicht mit.
+fn wrong_tiles(gpu: &Gpu, small: [u32; 2], axis: Axis, sign: f32) -> f32 {
+    let color = |from| {
+        let t = texture(gpu, SIZE, F::Rgba8UnormSrgb, U::empty());
+        let px = |x, y| if tile(axis, from, x, y) { [255; 4] } else { [0, 0, 0, 255] };
+        let data: Vec<u8> = (0..SIZE[1]).flat_map(|y| (0..SIZE[0]).flat_map(move |x| px(x, y))).collect();
+        let layout = wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(SIZE[0] * 4), rows_per_image: None };
+        gpu.queue.write_texture(t.as_image_copy(), &data, layout, t.size());
+        t
+    };
+    let d = sign * STEP as f32 / SIZE[0] as f32;
+    let way = match axis {
+        Axis::X => [half(d), half(0.0)],
+        Axis::Y => [half(0.0), half(d)],
+    };
+    let motion = |_| bar(gpu, small, F::Rg16Float, axis, 0, |_| way.concat());
+    let (output, from) = between(gpu, small, color, motion);
+    let data = read(gpu, &output, 4);
+    let inner = 2 * STEP..SIZE[0] - 2 * STEP;
+    let (mut wrong, mut all) = (0, 0);
+    assert!(data.chunks(4).any(|px| px[0] > 127), "schwarzes Bild");
+    for (x, y) in inner.clone().flat_map(|y| inner.clone().map(move |x| (x, y))) {
+        let white = data[((y * SIZE[0] + x) * 4) as usize] > 127;
+        wrong += (white != tile(axis, from - STEP / 2, x, y)) as u32;
+        all += 1;
+    }
+    wrong as f32 / all as f32
 }
 
 /// Überblenden der beiden Bilder ergäbe `2 * STEP` falsche Pixel. Halbe Auflösung zeigt, in wessen
-/// Pixeln MetalFX die Bewegung will; das falsche Vorzeichen zeigt, dass die Messung es merkt.
+/// Pixeln MetalFX die Bewegung will. Einen glatten Balken zeigt es auch mit umgedrehter Bewegung richtig (gemessen, M4
+/// Max), erst ein feines Muster verrät das Vorzeichen.
 #[test]
 fn the_picture_between_shows_the_bar_halfway() {
     let Some(gpu) = gpu() else { return };
@@ -202,13 +248,22 @@ fn the_picture_between_shows_the_bar_halfway() {
     let mut found = Vec::new();
     for axis in [Axis::X, Axis::Y] {
         for small in [SIZE, HALF] {
-            let [right, flipped] = [1.0, -1.0].map(|sign| between(&gpu, small, axis, sign));
-            eprintln!("Zwischenbild {axis:?}, Bewegung {small:?}: {right} Pixel falsch, umgedreht {flipped}");
-            found.push((right, flipped));
+            let color = |from| {
+                let px = |inside| [[0, 0, 0, 255], [255; 4]][inside as usize].to_vec();
+                bar(&gpu, SIZE, F::Rgba8UnormSrgb, axis, from, px)
+            };
+            let (output, from) = between(&gpu, small, color, |from| motion(&gpu, small, axis, from));
+            let smooth = wrong(&gpu, &output, axis, from - STEP / 2, 4, |px| px[0] as f32 / 255.0);
+            let [right, flipped] = [1.0, -1.0].map(|sign| wrong_tiles(&gpu, small, axis, sign));
+            eprintln!(
+                "Zwischenbild {axis:?}, Bewegung {small:?}: {smooth} Pixel falsch | Muster {right:.3}, umgedreht {flipped:.3}"
+            );
+            found.push((smooth, right, flipped));
         }
     }
-    assert!(found.iter().all(|(right, _)| *right < STEP as usize / 2), "{found:?}");
-    assert!(found.iter().all(|(right, flipped)| *flipped >= right + STEP as usize / 2), "{found:?}");
+    assert!(found.iter().all(|(smooth, ..)| *smooth < STEP as usize / 2), "{found:?}");
+    // Zufällige Kacheln wären zur Hälfte falsch.
+    assert!(found.iter().all(|(_, right, flipped)| *right < 0.1 && *flipped > 0.3), "{found:?}");
 }
 
 #[test]
@@ -226,7 +281,7 @@ fn the_upscaler_follows_the_bar() {
         let mut from = 100;
         for k in 0..6 {
             from = 100 + k * STEP;
-            let (color, motion) = (color(from), motion(&gpu, SIZE, axis, from, 1.0));
+            let (color, motion) = (color(from), motion(&gpu, SIZE, axis, from));
             gpu.queue.submit([]);
             assert!(upscaler.encode(
                 &gpu.queue,

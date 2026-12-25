@@ -5,7 +5,10 @@
 use super::*;
 
 /// GPU-Zeit (ms) je Runde für ein und für zwei Zwischenbilder samt allem, was sie kosten, solange sie niemand gemessen
-/// hat. Eines rechnet MetalFX: rund 3,4 ms bei 2592×1578 → 3456×2104 (M4 Max, leere Texturen), dazu zwei Kopien.
+/// hat. Zwei kosten 1,5 ms bei 2316×1410 → 3456×2104 (M4 Max), dazu Kopien und Reserve. Eines trägt auch MetalFX
+/// (`between=2`): rund 3,4 ms bei 2592×1578 → 3456×2104 (M4 Max, leere Texturen), dazu zwei Kopien. Der eigene kostet
+/// weniger. Mit 3,0 liefen seine aber auch knapp unter der Grenze: Im Zeitraffer wechselten dort 40 und 60 echte je
+/// Weltstand, und einzelne Bilder rutschten (`slices_of_the_next_state_do_not_flip_the_rate`, 14 ms).
 const BETWEEN_MS: [f64; 2] = [4.0, 3.0];
 /// Zwischenbilder gehen nur mit so viel Luft (ms) an.
 const ENTER_MS: f64 = 0.3;

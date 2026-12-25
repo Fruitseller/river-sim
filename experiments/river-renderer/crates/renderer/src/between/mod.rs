@@ -9,8 +9,8 @@
 //! jetzt die Zwischenbilder ([`Picture::Middle`]) an der Reihe und am Ende der Runde das echte. Ob es welche gibt,
 //! entscheidet allein [`judge()`].
 //!
-//! Es gibt zwei Interpolatoren. Der eigene ([`Own`]) kann jede Phase und läuft überall. MetalFX kann nur die Mitte: Es
-//! kommt bei einem Zwischenbild je Paar zum Zug, wenn es da ist, sonst rechnet auch dort der eigene.
+//! Es rechnet der eigene Interpolator ([`Own`]): Er kann jede Phase und läuft überall. MetalFX gibt es zum Vergleichen
+//! (`between=2`). Es kann nur die Mitte und kommt bei einem Zwischenbild je Paar zum Zug, wenn es da ist.
 
 mod judge;
 

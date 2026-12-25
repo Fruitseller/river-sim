@@ -81,7 +81,7 @@ const USAGE: &str =
                     Szene steht davor: riversim <szene> --still <ziel>. Dazu --size 1728x1052, --time s,
                     --orbit, --timings
   --between ziel    feste Folge mit Zwischenbildern in den Ordner ziel, ohne Fenster: jedes gezeigte Bild als PNG,
-                    dazu folge.txt. Auch mit --size und --set between=3. Im Fenster: --set between=1 oder Taste I
+                    dazu folge.txt. Auch mit --size. Im Fenster: --set between=1 oder Taste I
   --mood name       Lichtstimmung nachmittag (Vorgabe), abend, morgen, sturm, tag, gegenlicht oder schauer; --set gilt darüber
   --quality film    Filmqualität für Standbilder und Clips: langsam, dafür volle Auflösung, alle Pflanzen, mehr Gischt
   --orbit x,z,abstand,gier,neigung   mit --still oder mit --lapse, --rate und --out: diese Kamera statt einer Ansicht

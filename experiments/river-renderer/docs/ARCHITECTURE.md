@@ -72,7 +72,7 @@ nächsten Bilds schläft im Spiel die Ereignisschleife (`Pace::spare`, `about_to
 dieser Zeit noch ins Bild kommen.
 
 Mit `between=1` (Versuch, Vorgabe 0) zeigt das Spiel zwischen zwei echten Bildern ein oder zwei gerechnete:
-`renderer/src/between/` hält die Bilder, entscheidet und rechnet (MetalFX für die Mitte, sonst `own.rs`), `pace.rs`
+`renderer/src/between/` hält die Bilder, entscheidet und rechnet (`own.rs`, zum Vergleichen MetalFX), `pace.rs`
 teilt den Takt, `crates/game/src/twice.rs` ist der Ablauf (`crates/game/README.md` § Zwischenbilder). Damit das
 wartende echte Bild nicht hinter der ganzen nächsten Szene ansteht, reicht der Renderer diese dort in zwei Hälften ein
 (`Renderer::halves`, `finish`). Jedes Bild eines Fensters geht durch `Screen::present`.

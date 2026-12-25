@@ -846,8 +846,8 @@ impl Game {
         self.tell(format!("Wind: {name}"), false);
     }
 
-    /// Zwischenbilder (`crate::twice`): 0 = aus, 1 = an, 2 = auch über einen Wechsel des Weltstands hinweg, 3 = nie
-    /// über MetalFX, 4 = immer 40 echte und 120 gezeigte.
+    /// Zwischenbilder (`crate::twice`): 0 = aus, 1 = an. Nur zum Vergleichen: 2 = ein einzelnes rechnet MetalFX, auch über
+    /// einen Wechsel des Weltstands hinweg, 3 = immer 40 echte und 120 gezeigte.
     pub fn between(&self) -> f32 {
         self.between
     }
@@ -856,7 +856,7 @@ impl Game {
     pub fn toggle_between(&mut self) {
         self.between = if self.between > 0.0 { 0.0 } else { self.base.get("between").max(1.0) };
         // Neue Weltstände bringen gleich mit, was MetalFX vom Renderer braucht.
-        self.worker.switches.set("between", self.between).expect("Schalter der Zwischenbilder");
+        self.worker.switches.set("between", (self.between == 2.0).into()).expect("Schalter der Zwischenbilder");
         (self.pictures, self.without) = (Pictures::default(), Why::Building);
         let on = if self.between > 0.0 { "an, sobald sie hineinpassen" } else { "aus" };
         self.journal.event(format!("Zwischenbilder {on}"));
@@ -1915,9 +1915,9 @@ pub(crate) mod tests {
         (game, packets, log)
     }
 
-    /// Dasselbe mit Zwischenbildern vom eigenen Interpolator.
+    /// Dasselbe mit Zwischenbildern.
     pub(crate) fn playing_between(name: &str) -> (Game, std::sync::mpsc::Sender<Packet>, PathBuf) {
-        let (mut game, packets, log) = loading_with(island(name), name, &["between=3"]);
+        let (mut game, packets, log) = loading_with(island(name), name, &["between=1"]);
         game.begin_between();
         show(&mut game);
         (game, packets, log)
