@@ -67,8 +67,8 @@ pub struct Ground {
 }
 
 impl Ground {
-    pub fn new(init: &PassInit) -> anyhow::Result<Ground> {
-        Ok(Ground { height: height::HeightField::new(init)?, relief: relief::Relief::new(init)? })
+    pub fn new(init: &PassInit, prepared: synth::Prepared) -> anyhow::Result<Ground> {
+        Ok(Ground { height: height::HeightField::new(init, prepared)?, relief: relief::Relief::new(init)? })
     }
 }
 

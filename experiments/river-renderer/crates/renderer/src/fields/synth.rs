@@ -225,11 +225,10 @@ struct Level {
 }
 
 impl Synth {
-    pub fn new(init: &PassInit, res: u32) -> anyhow::Result<Synth> {
+    pub fn new(init: &PassInit, res: u32, input: Prepared) -> anyhow::Result<Synth> {
         let device = init.device;
         let module = init.shaders.module(device, "fields/synth.wgsl")?;
         let w = &init.scene.manifest.world;
-        let input = Prepared::new(init.scene, init.switches.get("river_min_q"))?;
         let old = init.carry.and_then(|c| c.shape.clone()).filter(|old| {
             init.switches.on("surface_keep")
                 && old.detail.texture().width() == res

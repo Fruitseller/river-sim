@@ -16,7 +16,7 @@ pub mod synth;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-pub use crew::{reserve_cores, step_back};
+pub use crew::{reserve_cores, seated, step_back};
 pub use error::SceneError;
 pub use manifest::{Camera, Light, Manifest, MeshDesc, World};
 pub use memory::Memory;

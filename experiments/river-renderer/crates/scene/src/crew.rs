@@ -3,7 +3,7 @@
 //! Gerinne und Aue rechnen vieles nebeneinander, und manche dieser Rechnungen verteilt sich noch
 //! einmal. Mit eigenen Fäden je Rechnung liefen zeitweise weit mehr, als es Kerne gibt, und das Bild
 //! stockte daneben. Deshalb teilen sich alle, die sich verteilen, dieselben Plätze. Was auf einem
-//! einzelnen Faden daneben läuft, braucht keinen.
+//! einzelnen Faden daneben läuft, zählt nicht mit, außer es nimmt sich einen (`seated`).
 
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
@@ -14,7 +14,7 @@ static TAKEN: Mutex<usize> = Mutex::new(0);
 static FREED: Condvar = Condvar::new();
 
 thread_local! {
-    /// Arbeitet dieser Faden für `share`?
+    /// Arbeitet dieser Faden für `share` oder in `seated`? Dann verteilt er nichts weiter.
     static WORKER: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -118,6 +118,27 @@ pub(crate) fn share<B>(most: usize, buffers: impl Fn() -> B + Sync, job: impl Fn
     });
 }
 
+/// Rechnet `run` auf dem eigenen Faden und belegt dabei einen Platz, für eine lange Rechnung neben verteilten.
+/// Für `run` gilt dasselbe wie für einen Auftrag von `share`: Was es verteilt, rechnet es allein, und auf andere
+/// Fäden darf es nicht warten.
+pub fn seated<T>(run: impl FnOnce() -> T) -> T {
+    /// Auch nach einer Panik verteilt der Faden wieder.
+    struct Working;
+    impl Drop for Working {
+        fn drop(&mut self) {
+            WORKER.set(false);
+        }
+    }
+    if WORKER.get() {
+        return run(); // hat schon einen; hielte er ihn und wartete auf einen zweiten, warteten am Ende alle
+    }
+    step_back();
+    let _seat = Seat::take(&AtomicBool::new(false));
+    WORKER.set(true);
+    let _working = Working;
+    run()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -197,6 +218,49 @@ mod tests {
         assert_eq!(done, 3 * seats());
     }
 
+    #[test]
+    fn a_seated_calculation_counts_as_one_of_them() {
+        let most = in_time(|| {
+            let _alone = ALL_SEATS.lock();
+            let [now, most] = [0; 2].map(AtomicUsize::new);
+            let busy = |ms| {
+                most.fetch_max(now.fetch_add(1, Relaxed) + 1, Relaxed);
+                std::thread::sleep(Duration::from_millis(ms));
+                now.fetch_sub(1, Relaxed);
+            };
+            std::thread::scope(|scope| {
+                scope.spawn(|| seated(|| busy(50)));
+                count_up(8 * seats(), |_| busy(1));
+            });
+            most.into_inner()
+        });
+        assert!(most <= seats(), "{most} Aufträge zugleich auf {} Plätzen", seats());
+    }
+
+    /// Alle Plätze sind besetzt, wenn jede selbst wieder verteilt oder sich noch einen nähme.
+    #[test]
+    fn a_seated_calculation_never_waits_for_a_second_seat() {
+        let done = in_time(|| {
+            let _alone = ALL_SEATS.lock();
+            let (full, done) = (Barrier::new(seats()), AtomicUsize::new(0));
+            let run = || {
+                full.wait();
+                count_up(3, |_| {
+                    done.fetch_add(1, Relaxed);
+                });
+                seated(|| done.fetch_add(1, Relaxed));
+            };
+            std::thread::scope(|scope| {
+                for _ in 0..seats() {
+                    scope.spawn(|| seated(run));
+                }
+            });
+            count_up(seats(), |_| run());
+            done.into_inner()
+        });
+        assert_eq!(done, 8 * seats());
+    }
+
     /// Sonst wartete eine fertige Rechnung, bis eine andere ihre Plätze hergibt.
     #[test]
     fn nobody_waits_for_a_seat_when_the_work_is_done() {
@@ -224,6 +288,8 @@ mod tests {
                 let broken = || count_up(seats(), |_| panic!("gewollt"));
                 assert!(std::panic::catch_unwind(broken).is_err());
             }
+            assert!(std::panic::catch_unwind(|| seated(|| panic!("gewollt"))).is_err());
+            assert!(!WORKER.get(), "der Faden verteilt nichts mehr");
             let done = AtomicUsize::new(0);
             count_up(seats(), |_| {
                 done.fetch_add(1, Relaxed);

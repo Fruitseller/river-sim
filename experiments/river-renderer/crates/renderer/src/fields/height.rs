@@ -12,7 +12,7 @@ use crate::memory::Tracked;
 use crate::programs::Reused;
 use std::cell::Cell;
 
-use crate::fields::synth::Synth;
+use crate::fields::synth::{Prepared, Synth};
 use crate::fields::{Field, world_rect};
 use crate::frame::{self, FrameCtx, PassInit, storage_entry};
 use crate::switches::Switch;
@@ -83,7 +83,7 @@ impl FromSynth {
 type Dispatch = (wgpu::ComputePipeline, wgpu::BindGroup, u32);
 
 impl HeightField {
-    pub fn new(init: &PassInit) -> anyhow::Result<HeightField> {
+    pub fn new(init: &PassInit, prepared: Prepared) -> anyhow::Result<HeightField> {
         let device = init.device;
         let res = (init.switches.get("height_res").clamp(256.0, 8192.0) as u32).next_power_of_two();
         let texture = |label, size: u32, format| {
@@ -168,7 +168,7 @@ impl HeightField {
                 frame::compute_pipeline(device, &module, &init.layouts.height_producer(device, &layout), entry);
             (pipeline, group, dst.width() >> mip)
         };
-        let synth = Synth::new(init, res)?;
+        let synth = Synth::new(init, res, prepared)?;
         let sim = init.fields.get("heights")?.view;
         let base = step("cs_base", &sim, &height.texture, 0);
         let layout = device.group_layout(&wgpu::BindGroupLayoutDescriptor {

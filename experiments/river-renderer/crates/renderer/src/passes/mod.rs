@@ -26,6 +26,7 @@ use std::cell::Cell;
 use crate::fields::FieldStage;
 use crate::fields::past_water::PastWater;
 use crate::fields::rest::Rest;
+use crate::fields::synth::Prepared;
 use crate::frame::{FrameCtx, PassInit};
 use crate::switches::Switch;
 use crate::targets::Targets;
@@ -96,18 +97,30 @@ impl Passes {
         let mut build = Vec::new();
         let mut since = std::time::Instant::now();
         let mut lap = |name| build.push((name, std::mem::replace(&mut since, std::time::Instant::now()).elapsed()));
-        // Zuerst Wasser und Aue: Bett-Einschnitt, Bewuchs und Licht lesen dessen Felder.
-        crate::fields::water::register(init)?;
-        lap("Gerinne");
-        crate::fields::aue::register(init)?;
-        lap("Aue");
-        crate::fields::wind::register(init)?;
-        crate::fields::lift::register(init);
-        crate::fields::rest::register(init);
-        crate::fields::live::register(init);
-        crate::fields::past_water::register(init)?;
-        lap("Wind");
-        let ground = crate::fields::Ground::new(init)?;
+        let (scene, min_discharge) = (init.scene, init.switches.get("river_min_q"));
+        let (prepared, registered) = std::thread::scope(|scope| {
+            // Rechnet auf einem Kern und liest nur die Szene, muss also nicht auf die Felder warten.
+            let prepared = scope.spawn(|| scene::seated(|| Prepared::new(scene, min_discharge)));
+            let registered = (|| {
+                // Zuerst Wasser und Aue: Bett-Einschnitt, Bewuchs und Licht lesen dessen Felder.
+                crate::fields::water::register(init)?;
+                lap("Gerinne");
+                crate::fields::aue::register(init)?;
+                lap("Aue");
+                crate::fields::wind::register(init)?;
+                crate::fields::lift::register(init);
+                crate::fields::rest::register(init);
+                crate::fields::live::register(init);
+                crate::fields::past_water::register(init)?;
+                lap("Wind");
+                anyhow::Ok(())
+            })();
+            // Auch nach einem Fehler abholen: Eine Panik des Fadens machte `scope` sonst zu seiner eigenen.
+            (prepared.join(), registered)
+        });
+        registered?;
+        let prepared = prepared.unwrap_or_else(|panic| std::panic::resume_unwind(panic))?;
+        let ground = crate::fields::Ground::new(init, prepared)?;
         let rest = Rest::new(init)?;
         let past_water = PastWater::new(init)?;
         lap("Boden");
