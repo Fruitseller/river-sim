@@ -3080,8 +3080,10 @@ fn the_ground_below_a_crown_is_found_on_a_slope() {
     let Some(mut t) = rig("kronenboden", &[]) else { return };
     let world = t.r.scene().manifest.world.clone();
     let n = world.n;
-    let by = (0..n * n).map(|k| 0.5 * (k % n) as f32 * world.cell / world.height_scale).collect();
-    t.r.strike(&Stroke { min: [0, 0], max: [n, n], by }, false);
+    // Das ganze Land steigt nach +x um die Hälfte.
+    let rise = |k: usize| 0.5 * ((k % n) as f32 - 0.5 * n as f32) * world.cell / world.height_scale;
+    let base = t.r.scene().buffer("heights").unwrap().f32s().unwrap();
+    t.r.set_heights(&base.iter().enumerate().map(|(k, h)| h + rise(k)).collect::<Vec<_>>());
     let camera = t.camera;
     t.frame(&camera);
     let rect: glam::Vec4 = renderer::fields::world_rect(&world).into();
@@ -3096,11 +3098,18 @@ fn the_ground_below_a_crown_is_found_on_a_slope() {
     let probe = Probe {
         fields: LIVE_FIELDS,
         import: "common/lift.wgsl",
+        // Weg, Abstand zum Boden dort (nachgemessen, nicht der Suche geglaubt), Steigung des Hangs.
         body: "let start = vec3<f32>(p.x, ground_at(p.xy) + p.z, p.y); \
-               data[id.x] = vec4<f32>(ground_along(start, vec3<f32>(cos(p.w), -sin(p.w), 0.0)), 0.0, 0.0);",
+               let ray = vec3<f32>(cos(p.w), -sin(p.w), 0.0); \
+               let way = ground_along(start, ray).x; \
+               let q = start + ray * way; \
+               let e = vec2<f32>(1.0, 0.0); \
+               data[id.x] = vec4<f32>(way, q.y - ground_at(q.xz), 0.5 * (lift_sim(p.xy + e).x - lift_sim(p.xy - e).x), 0.0);",
     };
     let found = run_points_in(&t, probe, &points, *t.r.frame_uniforms());
-    let share = found.iter().filter(|f| f[1].abs() < 0.03).count() as f32 / found.len() as f32;
+    assert!(found.iter().all(|f| (f[2] - 0.5).abs() < 0.02), "der Hang fehlt: {:?}", found[0]);
+    // Bis 0,03 Abstand malt das Wasser den Bach noch zu drei Vierteln, bei 0,05 nicht mehr.
+    let share = found.iter().filter(|f| f[0] > 0.0 && f[1].abs() < 0.03).count() as f32 / found.len() as f32;
     assert!(share > 0.95, "nur {share} der Strahlen kommen am Boden an");
 }
 
