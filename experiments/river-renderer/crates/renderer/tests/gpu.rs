@@ -4134,6 +4134,57 @@ fn land_a_stroke_lowers_below_the_sea_floods() {
     }
 }
 
+/// Zwei Striche kurz hintereinander: Der See des zweiten wächst um den des ersten herum. Das Wasser
+/// eines Strichs kommt überall zugleich, also ist die Grenze dazwischen keine Welle: An ihr schäumt nichts.
+#[test]
+fn two_quick_strokes_leave_no_foam_where_they_meet() {
+    if std::env::var_os("RR_GPU_TESTS").is_none() {
+        return;
+    }
+    let world = stirred_scene(0.0).manifest.world;
+    let (n, cell) = (world.n, world.cell);
+    // Eine Mulde, die sich mit jedem Strich fünf Zellen weiter füllt: Höhe und Spiegel nach `strokes`.
+    let state = |strokes: usize| -> [Vec<f32>; 2] {
+        let away = |k: usize| ((k % n).abs_diff(n / 2) as f32).hypot((k / n).abs_diff(n / 2) as f32);
+        let dug = |k: usize| if away(k) < 1.0 { 0.01 * strokes as f32 } else { 0.0 };
+        let heights: Vec<f32> = (0..n * n).map(|k| 1.0 + 0.02 * away(k) - dug(k)).collect();
+        let filled = heights.iter().map(|h| h.max(1.0 + 0.1 * strokes as f32)).collect();
+        [heights, filled]
+    };
+    let scene = || {
+        let mut scene = stirred_scene(0.0);
+        let mut put = |name: &str, bytes: &[u8]| scene.buffers.get_mut(name).unwrap().bytes = bytes.to_vec();
+        let [heights, filled] = state(0);
+        put("heights", bytemuck::cast_slice(&heights));
+        put("filled", bytemuck::cast_slice(&filled));
+        put("sim_receiver", bytemuck::cast_slice(&vec![-1i32; n * n]));
+        put("sim_area", bytemuck::cast_slice(&vec![cell * cell; n * n]));
+        scene
+    };
+    let [x, z] = [0, 1].map(|c| world.grid_origin[c] + (n / 2) as f32 * cell);
+    let look = glam::camera::rh::view::look_at_mat4(Vec3::new(x, 55.0, z + 12.0), Vec3::new(x, 12.0, z), Vec3::Y);
+    let camera = Camera { world_from_camera: look.inverse(), ..Camera::from_scene(&scene().manifest.camera) };
+    // Schaum eine halbe Sekunde nach dem zweiten Strich, der `gap` Sekunden nach dem ersten endete.
+    let foam = |gap: f32| {
+        let mut t = small_rig(scene(), &["mood=tag", "vegetation=0", "clouds=0", "boulders=0", "channel_res=512"]);
+        t.frame(&camera);
+        let fields = ["sim_receiver", "sim_area"].map(|b| t.r.scene().buffer(b).unwrap().clone());
+        for (strokes, time) in [(1, 50.0 - gap), (2, 50.0)] {
+            let [heights, filled] = state(strokes);
+            t.r.set_heights(&heights);
+            t.r.set_water(time, &heights, &filled, &fields).unwrap();
+        }
+        t.r.render(&t.gpu, &camera, 50.5, 0.0, &t.off.view);
+        let px = t.off.read(&t.gpu);
+        renderer::gpu::check_errors().unwrap();
+        show(&format!("zwei-striche-{gap}.png"), &px);
+        px.as_chunks::<4>().0.iter().filter(|p| p[..3].iter().all(|&c| c > 200)).count()
+    };
+    let [quick, slow] = [foam(0.35), foam(0.8)];
+    println!("Schaum: {quick} nach schnellen Strichen, {slow} nach langsamen");
+    assert!(quick < slow + 30, "Schaum zwischen zwei Strichen: {quick} statt {slow}");
+}
+
 /// Blöcke stehen auf dem verschobenen Gelände: Hebt `V` die ganze Welt und die Kamera mit
 /// ihr, decken sie dieselben Bildpunkte. In der Albedo, ohne Licht. Braucht die echte Welt, am
 /// kleinen Raster liegt keiner.

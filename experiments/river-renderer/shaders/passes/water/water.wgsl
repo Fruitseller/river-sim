@@ -1185,22 +1185,6 @@ fn fs_main(in: FullscreenOut) -> Out {
         still = select(0.0, smoothstep(0.0, -0.04, bank.riffle), fe.w > 1e-3) * (1.0 - near_sea) * (1.0 - left * (1.0 - cut));
         river *= 1.0 - still;
     }
-    // Im neuen Bett weiß noch kein Feld von der Strömung. Eine Richtung gibt es nur zwischen zwei schnellen Strichen.
-    var surge = 0.0;
-    if (arrival.fills > 0.0 && arrival.age < 4.0) {
-        let run = front_flow(e.xz);
-        let fast = length(run);
-        // Dort schäumt es kurz.
-        surge = arrival.fills * fast * smoothstep(0.0, 0.25, arrival.age) * exp(-max(arrival.age - 0.3, 0.0) / 0.9);
-    }
-    if (arrival.fresh > 0.0) {
-        let run = front_flow(e.xz);
-        let share = arrival.fresh * length(run);
-        se = Stream(mix(se.v, 0.55 * run, share), se.lift * (1.0 - share), se.on * (1.0 - share));
-        fe = mix(fe, vec4<f32>(se.v, 0.35, 0.2), share);
-        river = max(river, share * inside * (1.0 - near_sea));
-        still *= 1.0 - share;
-    }
     // Was im leerlaufenden Bett steht, hat keinen Zufluss mehr: es wird langsam und schäumt nicht.
     // Ein verlassener Arm steht erst still und dunkel da, dann sinkt er.
     // Im Meer nicht: Bis dorthin reicht das Feld eines Laufs über seine Mündung hinaus.
@@ -1476,12 +1460,6 @@ fn fs_main(in: FullscreenOut) -> Out {
     }
     foam = max(foam * fed, max(surf, caps));
     aeration *= fed;
-    if (surge > 0.01) {
-        let net = foam_net(e.xz, se.v, tile_lod(footprint, 2.7));
-        foam = max(foam, foam_cover(1.2 * surge, net, tile_lod(footprint, 2.7)));
-        aeration = max(aeration, 0.5 * surge);
-        w.variance += 0.05 * surge;
-    }
     // Totale: ein Bach unter wenigen Pixeln zeigt keine Fahnen mehr, wohl aber
     // deren Mittel. Sonst bliebe nur ein dunkler Faden.
     if (is_channel) {
