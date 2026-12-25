@@ -767,9 +767,9 @@ final class WaterRendererTests: XCTestCase {
     XCTAssertNil(openWaterSurface(terrain.h.count + 10, h: terrain.h, wl: terrain.waterLevel, sea: terrain.cfg.sea))
   }
 
-  /// Puffergrößen, Schrittweite und Lauf-Knoten prüft seit Issue #270 die
-  /// Lade-Grenze (`WorldSnapshotTests.testBrokenWorldIsRejectedOnLoad`), nicht
-  /// mehr der Band-Bau. Altarme liegen außerhalb dieser Invariante.
+  /// Puffergrößen, Schrittweite und die Knoten von Läufen und Altarmen prüft
+  /// seit Issue #270 schon die Lade-Grenze
+  /// (`WorldSnapshotTests.testBrokenWorldIsRejectedOnLoad`).
   func testRiverRibbonRendererSkipsOxbowsWithNonFiniteNodes() {
     let renderer = RiverRibbonRenderer()
     let oxbowTerrain = Terrain(allocating: renderConfig(n: 16), seed: 1337)
