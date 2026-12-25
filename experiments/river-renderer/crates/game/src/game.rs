@@ -61,13 +61,11 @@ fn light_frames(budget: f32) -> u32 {
 /// 1 s neu ein; ungekappt zöge ein Ruck damit den nächsten nach sich.
 const MAX_DT: f32 = 0.1;
 
-/// Ein Strich, der noch nicht im Bild ist: Beginn, Ende, Stand der Welt danach.
+/// Ein Strich, der noch nicht im Bild ist. Folgen Klicks schnell aufeinander, zählt der erste.
 struct Pending {
     begun: Instant,
-    ended: Option<Instant>,
     /// Kam seine erste Höhe schon an (schnelles Paket)?
     height: bool,
-    state: Option<u64>,
 }
 
 /// Ende des letzten Strichs und der Stand der Welt danach, sobald er bekannt ist.
@@ -1014,9 +1012,6 @@ impl Game {
         if let Some(end) = self.stroke.take().and_then(tools::Stroke::end) {
             self.source.send(end);
             self.last_stroke = Some(LastStroke { ended: Instant::now(), state: None });
-            if let Some(w) = &mut self.waiting {
-                w.ended = Some(Instant::now());
-            }
         }
     }
 
@@ -1045,8 +1040,7 @@ impl Game {
         for command in stroke.commands(dabs) {
             self.worlds.touch();
             if command == Command::StrokeBegin {
-                let begun = Instant::now();
-                self.waiting.get_or_insert(Pending { begun, ended: None, height: false, state: None });
+                self.waiting.get_or_insert(Pending { begun: Instant::now(), height: false });
             }
             self.source.send(command);
         }
@@ -1433,10 +1427,6 @@ impl Game {
                         w.height = true;
                         self.log.touched = Some(w.begun);
                     }
-                    if let Some(w) = self.waiting.as_mut().filter(|w| w.ended.is_some() && trigger == Trigger::Settled)
-                    {
-                        w.state.get_or_insert(stamp.state);
-                    }
                 }
                 Packet::Full { stamp, mut scene, .. } => {
                     self.latest = Some(stamp);
@@ -1633,8 +1623,9 @@ impl Game {
             b.renderer.focus = old.renderer.focus;
             self.worker.retire(old.renderer);
         }
-        let visible = |w: &mut Pending| w.state.is_some_and(|s| b.stamp.state >= s);
-        let stroke = self.waiting.take_if(visible).and_then(|w| Some((w.begun, w.ended?)));
+        let visible = self.last_stroke.filter(|l| l.state.is_some_and(|s| b.stamp.state >= s));
+        // Ein Strich, der noch gehalten wird, begann nach diesem Ende.
+        let stroke = visible.and_then(|l| Some((self.waiting.take_if(|w| w.begun <= l.ended)?.begun, l.ended)));
         self.log.installed(&b, started.elapsed(), stroke);
         self.camera.set_world(b.renderer.scene().manifest.world.world_size, other);
         // Die Grobform bleibt beim Tausch stehen: Das gezeigte Jahr läuft einfach weiter.
