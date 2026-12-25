@@ -462,7 +462,7 @@ final class RiverRibbonRenderer {
             // Stützpunkte des Laufs (Quellen-Taper über ~4 Zellen, bei einem
             // breit beginnenden Lauf über `ribbonLandTaperHalfWidths`
             // Halbbreiten). Wo die Zentrumslinie unter Wasser liegt —
-            // geflutete Senke, Mündung — blendet das Band mit der Wassersäule
+            // geflutete Senke, Seemündung — blendet das Band mit der Wassersäule
             // aus (`lakeHandoverFade`).
             var samples: [RibbonSample] = []
             samples.reserveCapacity(hi - lo + 1 + WaterRender.mouthSearchCells)
@@ -655,9 +655,9 @@ final class RiverRibbonRenderer {
         for ghost in ghosts {
             let fade = WaterRender.ribbonGhostFade(ageYears: year - ghost.year)
             for band in ghost.bands {
-                // Nur die Stücke, die kein heutiges Band verdeckt (wie in `emitRibbon`, hier
-                // vorab): Das ganze alte Netz auszugeben kostete Bau-Zeit für fast nur
-                // unsichtbare Stücke.
+                // Nur die Stücke, die kein heutiges Band verdeckt. Strenger als `emitRibbon`:
+                // Auch die Böschung verdeckt hier ganz. Das ganze alte Netz auszugeben
+                // kostete Bau-Zeit für fast nur unsichtbare Stücke.
                 var visible = [Bool](repeating: false, count: band.count)
                 for a in band.indices {
                     let occ = bilinearGrid(bands.bandCoverage, band[a].x, band[a].z, n: n)
@@ -858,8 +858,9 @@ final class RiverRibbonRenderer {
     // MARK: Band-Emission
 
     /// Weg vom Ende eines Laufs ohne Mündung ins Band eines früher gebauten
-    /// (größeren) Laufs: D8-Zellen bis einschließlich der ersten, die dieses
-    /// Band zu `WaterRender.ribbonJoinCoverage` deckt. Leer, wenn das Ende
+    /// (größeren) Laufs: D8-Zellen bis zur ersten, die dieses Band zu
+    /// `WaterRender.ribbonJoinCoverage` deckt, und noch
+    /// `WaterRender.ribbonJoinOverlapCells` weiter. Leer, wenn das Ende
     /// schon darin liegt; nil, wenn binnen `ribbonJoinSearchCells` kein Band
     /// kommt (dann läuft das Band spitz aus).
     private func bandJoinPath(fromX: Double, fromZ: Double, terrain: Terrain) -> [(x: Double, z: Double)]? {

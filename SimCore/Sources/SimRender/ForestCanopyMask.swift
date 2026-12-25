@@ -132,7 +132,7 @@ enum ForestCanopyMask {
     }
 
     /// `surfaces` = RGBA8-Materialgewichte (R Vegetation, B Schnee/Eis), `protect` =
-    /// R8-Schutzmaske, `clump` = `clumpField`. Passt eine Eingabe nicht zur Gittergröße oder
+    /// Sperre für jeden Wald (`WaterProtectMask.canopyGuard`), `clump` = `clumpField`. Passt eine Eingabe nicht zur Gittergröße oder
     /// fehlt die Schrittweite, bleibt die Maske leer statt falsch. `riparian` setzt entlang
     /// des Wassers den Galeriewald dazu.
     static func bytes(_ terrain: Terrain, surfaces: [UInt8], protect: [UInt8],

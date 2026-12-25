@@ -56,8 +56,8 @@ final class WaterFieldRenderer {
     /// Intensität dort) — für die Fortsetzung durch nasse Wiese.
     private var waterPondEntries: [(cell: Int, value: Double)] = []
     /// Nasse Wiese des letzten `bytes`-Laufs: Zellen kleiner See-Komponenten, die das Raster
-    /// NICHT als Wasser malt (`WaterRender.isWetMeadow`). Material und Schutzmaske lesen sie;
-    /// leer bis zum ersten Lauf.
+    /// NICHT als Wasser malt (`WaterRender.isWetMeadow`), und die Rest-Flecken am Band.
+    /// Material und Schutzmaske lesen sie; leer bis zum ersten Lauf.
     private(set) var wetMeadow: [Bool] = []
     // R8-Ausgabepuffer des Abfluss-Felds, wiederverwendet.
     private var flowDetail: [UInt8] = []
@@ -131,7 +131,7 @@ final class WaterFieldRenderer {
         }
         let sea = terrain.cfg.sea
         let cellArea = terrain.cfg.cellSize * terrain.cfg.cellSize
-        let creek = terrain.cfg.renderMinCells // Render-Schwelle sichtbarer Läufe — ENTKOPPELT vom Braid-Physik-Gate (braidMinCells): 30→120→280 erhöht (User: „zu viele Flüsse"), die Braiding-Physik behält ihr eigenes Gate. Die Mäander-Hauptläufe kommen ohnehin direkt aus den Zentrumslinien.
+        let creek = terrain.cfg.renderMinCells // Render-Schwelle sichtbarer Läufe — ENTKOPPELT vom Braid-Physik-Gate (`braidMinCells`), Werte und Grund stehen an `renderMinCells`. Die Mäander-Hauptläufe kommen ohnehin direkt aus den Zentrumslinien.
         // `areaMFD` ist stetig: Läufe gleiten statt zu springen und teilen sich um Bänke.
         // See-Nässe aus dem ratenbegrenzten `waterLevel` statt `hf`, sonst flackerte sie mit
         // jedem `hf`-Sprung.
@@ -393,7 +393,7 @@ final class WaterFieldRenderer {
                 let i = keep[k], i1 = keep[k + 1]
                 let ax = nodes[i].x, az = nodes[i].z, bx = nodes[i1].x, bz = nodes[i1].z
                 let q = 0.5 * (ch.discharge[i] + ch.discharge[i1])   // Abfluss (Zellen) am Segment
-                // Gemalt wird erst ab der Render-Schwelle; Mäander-Läufe gibt es schon ab
+                // Saum erst ab der Render-Schwelle; Mäander-Läufe gibt es schon ab
                 // `meanderMinCells`.
                 if q < creek { continue }
                 // Band-Halbbreite + Rand, damit der Saum das Band ganz umfasst.
@@ -493,10 +493,11 @@ final class WaterFieldRenderer {
         let reach = WaterRender.rasterBarBandReachCells
         let bandQ = waterBandQ   // lokal: die Suche liest es je Kandidat bis zu 33² Mal
         for k in 0..<cnt {
-            // Raster-Fluss auf einer Bank neben einem Band mit mindestens so großem Fluss ist
-            // die D8-Abkürzung über den Gleithang, dort nur Saum. Ein Abzweig kehrt nicht
-            // zurück und zählt nicht dazu. Gesucht wird nur für die wenigen Bank-Zellen, ein
-            // Vollbild-Maximumfilter kostete gemessen 2 ms je Aufruf.
+            // Raster-Fluss auf einer Bank neben einem Band mit mindestens halb so großem
+            // Fluss (`rasterBarBandDischargeRatio`) ist die D8-Abkürzung über den Gleithang,
+            // dort nur Saum. Ein Abzweig kehrt nicht zurück und zählt nicht dazu. Gesucht
+            // wird nur für die wenigen Bank-Zellen, ein Vollbild-Maximumfilter kostete
+            // gemessen 2 ms je Aufruf.
             if barCheck && barAge[k] >= 0 && sd[k] > haloIntensity && waterDeparture[k] == 0 {
                 let need = WaterRender.rasterBarBandDischargeRatio * area[k] / cellArea
                 let i = k % n, j = k / n
@@ -540,8 +541,8 @@ final class WaterFieldRenderer {
             // REST-FLECKEN am Band: Eine kleine Komponente NUR aus gedeckelten
             // Korridor-Zellen ist kein eigener Lauf, sondern der Raster-Rest unter einer
             // Bandkante; ab `streamGateCells` Zellen ließe das Gate ihn durch. Sie fällt auf
-            // den Saum zurück. Stehendes Wasser gehört nie dazu, ein Mündungs-Korridor reicht
-            // in den See.
+            // den Saum zurück und zählt als nasse Wiese. Stehendes Wasser gehört nie dazu,
+            // ein Mündungs-Korridor reicht in den See.
             if waterComponent.count < WaterRender.wetMeadowMaxCells
                 && waterComponent.allSatisfy({ capped[$0] && !rawWet[$0] }) {
                 for k in waterComponent {

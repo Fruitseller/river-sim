@@ -226,9 +226,9 @@ func ribbonHalfWidthCells(_ q: Double, cfg: SimConfig) -> Double {
 }
 
 /// Mündungs-Pfad: Zellzentren vom letzten Zentrumslinien-Knoten dem
-/// D8-Empfänger folgend, bis das Band `WaterRender.mouthOverlapCells` tief
-/// in der Wasserfläche liegt. Leer = binnen `WaterRender.mouthSearchCells`
-/// kein Wasser.
+/// D8-Empfänger folgend, bis das Band tief genug in der Wasserfläche liegt: im
+/// See `WaterRender.mouthOverlapCells`, im Meer `WaterRender.mouthSeaCells`.
+/// Leer = binnen `WaterRender.mouthSearchCells` kein Wasser.
 ///
 /// Beide Pfade brauchen ihn: Das Band baut daraus seine Mündung, das Wasserfeld stempelt
 /// denselben Korridor als Saum, sonst malte das D8-Raster darunter einen zweiten Fluss.
@@ -273,7 +273,7 @@ func mouthPath(_ terrain: Terrain, fromX: Double, fromZ: Double,
     // Meereszellen haben keinen D8-Empfänger, die Kette endet an der ersten. Das Band liefe
     // damit schon auf dem Strand aus. Es läuft deshalb geradeaus weiter, bis es
     // `mouthSeaCells` Zellen im Meer liegt. Ausgeblendet wird ab der Wasserlinie über
-    // `mouthOverlapCells` (`RiverRibbonRenderer`), unsichtbar unter der Meeresfläche.
+    // `mouthOverlapCells` (`RiverRibbonRenderer`).
     if let last = path.last, let surface = last.surface, surface <= sea {
         var dx = last.x - fromX, dz = last.z - fromZ
         let dl = (dx * dx + dz * dz).squareRoot()

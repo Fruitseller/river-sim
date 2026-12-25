@@ -45,8 +45,8 @@ final class RenderState {
     /// Farbe und Schutzmaske lesen DASSELBE Feld.
     private var barCache: BarMaterial.Field?
 
-    /// Schutzmaske (R8), gepuffert bis sich Wasserfeld (`visibleWater`), Band-Deckung oder
-    /// Material (Bank-Sand, nasse Wiese) ändert.
+    /// Schutzmaske (R8). Gilt bis zum nächsten Wasserfeld, Band-Bau oder `invalidate`
+    /// (`dropMasks`).
     private var protectMaskCache: [UInt8]?
     /// Das zuletzt ausgelieferte Wasserfeld. Die Masken folgen ihm; ein eigenes
     /// Nachrechnen kostete einen zweiten Wasserfeld-Lauf (~13 ms).

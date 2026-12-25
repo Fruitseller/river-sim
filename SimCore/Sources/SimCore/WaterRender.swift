@@ -175,8 +175,8 @@ public enum WaterRender {
     public static let mouthOverlapCells = 2.0
     /// So viele Zellen läuft die Mündungs-Kette ins MEER (`mouthPath`). Bis zur
     /// Wasserlinie bleibt das Band voll breit und deckend, danach blendet es über
-    /// `mouthOverlapCells` aus, unsichtbar unter der opaken Meeresfläche; der
-    /// Rest der Kette ist Vorlauf für den Enden-Taper.
+    /// `mouthOverlapCells` aus; der Rest der Kette ist Vorlauf für den
+    /// Enden-Taper.
     /// Vorher lagen Übergabe und Enden-Taper auf den letzten zwei Zellen VOR
     /// der Wasserlinie (Meereszellen haben keinen D8-Empfänger, die Kette
     /// endete an der ersten): das Band endete auf dem Strand (Befund #174,
