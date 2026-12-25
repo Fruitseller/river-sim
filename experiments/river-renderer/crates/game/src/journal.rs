@@ -11,7 +11,7 @@
 //! 146 ms), und im Bildtakt wäre das ein Hänger. Solange Bilder laufen, geht deshalb jede Zeile dieser
 //! Kiste über `write` oder `say`, nie über `eprintln!`; so bleibt auch ihre Reihenfolge. Zwei Ausnahmen
 //! gehen sofort hinaus: GPU-Fehler meldet der Renderer selbst, auch für `rr` (`renderer/src/gpu.rs`), und
-//! was das Programm beendet, schreibt [`last_words`].
+//! jede Panik und was sonst das Programm beendet, schreibt [`last_words`].
 
 use std::collections::{BTreeMap, VecDeque};
 use std::fs::File;
@@ -48,11 +48,13 @@ pub fn log_to(path: Option<PathBuf>) {
 }
 
 /// Eine Zeile sofort und am schreibenden Faden vorbei: Danach endet vielleicht das Programm. Aus dem Bundle gestartet
-/// liest niemand stderr.
+/// liest niemand stderr. Der Ordner der Bilder entsteht erst mit ihnen: Bis dahin steht sie beim Spieler.
 pub fn last_words(line: &str) {
     let Some(path) = LOG.lock().ok().and_then(|path| path.clone()) else { return };
     let line = format!("{} {}\n", utc(SystemTime::now()), line.replace('\n', " "));
-    let _ = appending(&path).and_then(|mut file| file.write_all(line.as_bytes()));
+    let file = File::options().append(true).create(true).open(path);
+    let file = file.or_else(|_| appending(&renderer::resources::log_file(None)));
+    let _ = file.and_then(|mut file| file.write_all(line.as_bytes()));
 }
 
 fn appending(path: &Path) -> std::io::Result<File> {

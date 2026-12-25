@@ -67,7 +67,9 @@ cargo run --release -p sim --features bridge --example record -- target/record \
     --year 19955 --settle 955 --gaps 15,15,15,15,60,240
 ```
 
-Der Schritt neben den ruhigen davor, Seed 1337, Linux (2026-12-22): Rund 12 % der
+Gemessen ist der Schritt mit der Kopplung neben den ruhigen davor, Seed 1337, Linux (2026-12-22).
+Den Vergleich je Feld schrieb `record` bis `ca2b7dd0` selbst (`write_deltas` in
+`git show ca2b7dd0:experiments/river-renderer/crates/sim/examples/record.rs`). Rund 12 % der
 Mäanderlinien liegen danach woanders, auch an den größten Flüssen (2036 neue und 1544 verlassene
 Zellen von rund 17.000, sonst höchstens 20 und 10). Alles, was der Renderer aus `sim_meander_*`
 baut (Gerinne, Aue), springt mit. `water` R springt um mehr als 64 (von 255)

@@ -17,6 +17,15 @@ pub fn years(year: f64) -> String {
     out
 }
 
+/// „, 1.000 Jahre später“ oder „früher“ hinter einem Satz, zwischen den Jahren, die im Bild standen. Im selben leer.
+pub fn since(then: f64, now: f64) -> String {
+    let gap = now.floor() - then.floor();
+    match years(gap.abs()).as_str() {
+        "0" => String::new(),
+        n => format!(", {n} Jahr{} {}", if n == "1" { "" } else { "e" }, if gap > 0.0 { "später" } else { "früher" }),
+    }
+}
+
 /// Name und Alter je Welt. Heißen zwei gleich und sind gleich alt, steht das Alter genauer da, und hilft auch das nicht,
 /// bekommt die spätere eine Nummer.
 pub fn worlds(all: &[Entry]) -> Vec<[String; 2]> {
@@ -94,6 +103,10 @@ mod tests {
     #[test]
     fn numbers_read_german() {
         assert_eq!([0.0, 999.9, 1000.0, 1_234_567.0].map(years), ["0", "999", "1.000", "1.234.567"]);
+        let says = ["", ", 1 Jahr später", ", 1 Jahr früher", ", 1.000 Jahre später"];
+        // 640,1 + 1000 − 640,1 ergibt knapp unter 1000.
+        let gaps = [(7.1, 7.9), (7.0, 8.9), (8.0, 7.0), (640.1, 640.1 + 1000.0)];
+        assert_eq!(gaps.map(|(then, now)| since(then, now)), says);
         assert_eq!((decimal(1.25, 2), radius(0.6), radius(12.0)), ("1,25".into(), "0,6".into(), "12".into()));
     }
 }

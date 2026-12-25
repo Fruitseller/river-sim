@@ -1038,17 +1038,16 @@ fn fs_main(in: FullscreenOut) -> Out {
     let front = front_here(p.xz);
     var level = front.level;
     // Nasser Kies: sobald das Wasser kommt und noch eine Weile, nachdem es gegangen ist.
-    var damp = (front.fills * smoothstep(-0.5, -0.1, front.age) + front.drains * (1.0 - smoothstep(1.0, 7.0, front.age)))
+    var damp = (front.fills + front.drains * (1.0 - smoothstep(1.0, 7.0, front.age)))
         * (1.0 - smoothstep(0.0, 0.03, p.y - front.top)) * select(0.0, 1.0, on_ground);
     // Ein verlassenes Bett fällt nass trocken und ist am Ende des Übergangs so trocken wie im neuen Stand.
     if (on_ground && gliding()) {
         let wet = smoothstep(0.02, 0.15, settled) * (1.0 - smoothstep(0.5, 1.0, settled));
         damp = max(damp, wet * leaving_at(p.xz) * (1.0 - smoothstep(0.0, 0.03, p.y - past_at(drifted(p.xz, shift, settled).xy).x)));
     }
-    let new_bed = front.fresh * smoothstep(-0.5, -0.1, front.age);
     if (level < NO_WATER) {
         if (damp < 0.01) { discard; }
-        return damp_bed(pix, p.xz, footprint, raw_depth, damp, new_bed);
+        return damp_bed(pix, p.xz, footprint, raw_depth, damp, front.fresh);
     }
     // Offene See, weiter draußen als Kacheln und Gerinne reichen: der Spiegel ist eine Ebene,
     // und keines der Felder am Ufer hat dort etwas zu sagen.
@@ -1121,7 +1120,7 @@ fn fs_main(in: FullscreenOut) -> Out {
     cover *= canopy;
     if (cover < 0.004) {
         if (damp < 0.01) { discard; }
-        return damp_bed(pix, p.xz, footprint, raw_depth, damp, new_bed);
+        return damp_bed(pix, p.xz, footprint, raw_depth, damp, front.fresh);
     }
 
     // Eintritt in den Spiegel, zwei Newton-Schritte (Spiegelgefälle).
@@ -1541,7 +1540,7 @@ fn fs_main(in: FullscreenOut) -> Out {
             airless = at_sea * smoothstep(0.02, 0.15, column);
             bed_color = mix(bed_color, sea_bed(e, bed_at, bed_pix, column, sun), airless);
         }
-        if (new_bed > 0.0) { bed_color = washed(bed_color, p.xz, footprint, new_bed); }
+        if (front.fresh > 0.0) { bed_color = washed(bed_color, p.xz, footprint, front.fresh); }
         if (sw_on(SW_WATER_CAUSTICS) && column > 0.0 && column < 1.0) {
             // Lichtnetz auf dem Grund: zwei gegenläufige Zellgewebe, die Wellen darüber verziehen
             // sie. Nur im klaren Flachen, und solange ein Pixel die Maschen trennt.

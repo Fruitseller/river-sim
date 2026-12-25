@@ -6,14 +6,18 @@
 fn a_broken_save_ends_the_program() {
     let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"));
     let (broken, missing) = (dir.join("kaputt.rsworld"), dir.join("fehlt.rsworld"));
-    let log = dir.join("start.log");
+    // Ohne `RR_LOG` gilt das Protokoll neben den Bildern. Die gibt es hier nie, also steht es in dem des Spielers.
+    let home = dir.join("heim");
+    let logs = if cfg!(target_os = "macos") { "Library/Logs/RiverSim" } else { "logs" };
+    let log = home.join(logs).join("frames.log");
     std::fs::write(&broken, "keine Welt").unwrap();
-    let _ = std::fs::remove_file(&log);
+    let shots = dir.join("start-bilder");
+    let _ = (std::fs::remove_file(&log), std::fs::remove_dir_all(&shots));
     for file in [broken, missing] {
-        let shots = dir.join("start-bilder");
         let run = std::process::Command::new(env!("CARGO_BIN_EXE_riversim"))
             .args([file.as_os_str(), "--out".as_ref(), shots.as_os_str()])
-            .env("RR_LOG", &log)
+            .env_remove("RR_LOG")
+            .envs([("HOME", &home), ("RR_CACHE", &home)])
             .output()
             .unwrap();
         let said = String::from_utf8_lossy(&run.stderr);

@@ -374,7 +374,7 @@ der Bilder (`RR_LOG` = andere Datei). Ab 1 MiB beginnt eine neue, die vorige ble
 eigener Thread schreibt es und auch alles, was das laufende Spiel nach stderr meldet. Bauen andere
 Programme nebenher, hielt eine einzige Zeile ihren Aufrufer bis zu 146 ms fest (M4 Max, 25.12.2026), im
 Bildtakt war das ein Hänger. Sofort und ohne diesen Thread gehen nur zwei Dinge hinaus: GPU-Fehler, die
-der Renderer selbst nach stderr meldet, und was das Programm beendet. Zeilen:
+der Renderer selbst nach stderr meldet, und jede Panik und was sonst das Programm beendet. Zeilen:
 
 - `LANGSAM`: jedes Bild über 50 ms mit CPU-Abschnitten, GPU-Pässen und Ereignissen. GPU und
   Ereignisse auch der zwei Bilder davor, weil die GPU nachläuft: Wer lange auf die
@@ -395,7 +395,9 @@ der Renderer selbst nach stderr meldet, und was das Programm beendet. Zeilen:
   dazwischen sagen nichts über das Spiel.
 - `Fenster nicht zu sehen`, `Fenster zu sehen`: s. § Unbesehen.
 - `FEHLER`: auch, wenn das Spiel wegen einer falschen Angabe, eines kaputten Spielstands oder ohne
-  Grafikgerät gar nicht erst startet. `PANIK`: ein Absturz mit Ort und Faden.
+  Grafikgerät gar nicht erst startet. Unbekannte Angaben stehen immer im Protokoll des Spielers, das
+  Übrige dann, wenn es den Ordner der Bilder noch nicht gibt. `PANIK`: ein Absturz mit Ort und Faden,
+  auch einer, nach dem das Spiel weiterläuft.
 - `PHASE`, `ENDE`.
 
 `RR_GPU_TIMES=0` schaltet die GPU-Zeitstempel ab. Ein Modul meldet ein Ereignis mit

@@ -36,7 +36,6 @@ pub fn numbers<const N: usize>(text: &str, by: char) -> anyhow::Result<[f32; N]>
 impl Still {
     pub fn run(&self, world: &Path, view: Option<usize>, switches: Switches, shaders: &Path) -> anyhow::Result<()> {
         ensure!(self.size.iter().all(|&s| (64..=8192).contains(&s)), "--size {:?}", self.size);
-        std::fs::create_dir_all(&self.out)?;
         let scene = scene::Scene::load(world).with_context(|| format!("Szene {}", world.display()))?;
         let ground = Ground::new(&scene)?;
         let aspect = self.size[0] as f32 / self.size[1] as f32;
@@ -55,6 +54,7 @@ impl Still {
             }
         }
         let gpu = Gpu::headless()?;
+        std::fs::create_dir_all(&self.out).with_context(|| format!("Ordner {}", self.out.display()))?;
         let mut renderer = Renderer::new(&gpu, scene, switches, shaders, Offscreen::FORMAT, self.size)?;
         let target = Offscreen::new(&gpu.device, self.size);
         for (name, camera) in &cameras {

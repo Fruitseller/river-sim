@@ -187,6 +187,8 @@ pub enum Recall {
     Set,
     /// Zum gemerkten Blick aus diesem Jahr.
     There(f64),
+    /// Dort steht die Kamera schon.
+    Here(f64),
     /// Zurück, woher man kam.
     Back,
 }
@@ -304,7 +306,12 @@ impl GameCamera {
             return Recall::Set;
         };
         let (spot, year) = (mark.spot, mark.year);
+        // Unterwegs ist sie noch nicht dort, und wer nur zwischen Flug und Boden wechselte, will auch das zurück.
+        let (stood, flew) = (self.glide.is_none(), self.flying());
         self.travel(spot, ground);
+        if stood && self.glide.is_none() && flew == self.flying() {
+            return Recall::Here(year);
+        }
         self.led = Some(Led { seed, from: here, to: self.here(ground) });
         Recall::There(year)
     }
@@ -351,15 +358,13 @@ impl GameCamera {
         let eye = from.pos - to.pos;
         // Über den kürzeren Bogen.
         let yaw = (from.yaw - to.yaw + PI).rem_euclid(TAU) - PI;
-        let mut glide = Glide {
-            eye,
-            yaw,
-            pitch: from.pitch - to.pitch,
-            t: 0.0,
-            seconds: self.seconds(eye, yaw),
-            lift: 0.0,
-            deep: deep(from, ground),
-        };
+        let pitch = from.pitch - to.pitch;
+        // Eine Fahrt ohne Weg hielte nur das Formen auf.
+        if eye.length() < 1e-3 && yaw.abs().max(pitch.abs()) < 1e-3 {
+            return;
+        }
+        let mut glide =
+            Glide { eye, yaw, pitch, t: 0.0, seconds: self.seconds(eye, yaw), lift: 0.0, deep: deep(from, ground) };
         // So hoch, dass sie über alles hinwegkommt, was dazwischen liegt. Gröber abgetastet fehlte die Spitze
         // eines Grats. Die Luft wächst unterwegs erst: Gleich am Anfang ganz verlangt, schösse sie aus einem
         // tiefen Blick 60 hoch.
@@ -941,7 +946,17 @@ mod tests {
             }
             let marked = cam.camera(&g);
             assert_eq!(cam.recall(7, 100.0, &g), Recall::Set);
+            // Gleich noch einmal gedrückt, ist sie schon dort.
+            assert_eq!(cam.recall(7, 600.0, &g), Recall::Here(100.0));
             assert!(cam.marked(7) && !cam.marked(8) && !cam.travelling() && same(&cam.camera(&g), &marked));
+            // Von derselben Stelle, aber im Flug statt am Boden oder umgekehrt, führt F4 auch zurück.
+            cam.toggle_fly(&g);
+            assert_eq!(cam.recall(7, 600.0, &g), Recall::There(100.0));
+            assert!(fly_there || !cam.travelling(), "eine Fahrt ohne Weg hält das Formen auf");
+            ride(&mut cam, &g);
+            assert_eq!((cam.flying(), cam.recall(7, 600.0, &g)), (fly_there, Recall::Back));
+            ride(&mut cam, &g);
+            assert_eq!(cam.flying(), !fly_there);
 
             (cam.orbit, cam.fly) = (work, None);
             if fly_work {
@@ -1326,6 +1341,11 @@ mod tests {
                 let away = stand(&cam, &g);
                 match (roll(3) == 0).then(|| cam.recall(island as i64, 0.0, &g)) {
                     Some(Recall::Set) => marked = Some(away),
+                    Some(Recall::Here(_)) => {
+                        let (there, flew, _) = marked.unwrap();
+                        let off = (away.0.position() - there.position()).xz().length();
+                        assert!(off < 0.01 && away.1 == flew && !cam.travelling(), "Folge {round}: {off} daneben");
+                    }
                     Some(Recall::There(_)) => {
                         let what = format!("Folge {round} nach {:?}", &log[log.len().saturating_sub(6)..]);
                         let (there, flew, sank) = marked.unwrap();

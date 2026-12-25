@@ -4178,11 +4178,18 @@ fn two_quick_strokes_leave_no_foam_where_they_meet() {
         let px = t.off.read(&t.gpu);
         renderer::gpu::check_errors().unwrap();
         show(&format!("zwei-striche-{gap}.png"), &px);
+        // Beide Seen füllen hier rechnerisch rund 9.400 Bildpunkte, der des ersten Strichs mit dem Fluss der
+        // Testwelt nur 4.200.
+        let wet = t.r.probe(&t.gpu).iter().filter(|p| p[3] as u32 == renderer::passes::probe::FORWARD).count();
+        println!("Pause {gap}: {wet} Bildpunkte Wasser");
+        assert!(wet > 6_000, "Pause {gap}: die beiden Seen fehlen, {wet} Bildpunkte Wasser");
         px.as_chunks::<4>().0.iter().filter(|p| p[..3].iter().all(|&c| c > 200)).count()
     };
     let [quick, slow] = [foam(0.35), foam(0.8)];
     println!("Schaum: {quick} nach schnellen Strichen, {slow} nach langsamen");
     assert!(quick < slow + 30, "Schaum zwischen zwei Strichen: {quick} statt {slow}");
+    // Die Grenze zwischen beiden Seen ist rechnerisch rund 270 Bildpunkte lang.
+    assert!(quick.max(slow) < 200, "Schaum auf stillem Wasser: {quick} und {slow}");
 }
 
 /// Blöcke stehen auf dem verschobenen Gelände: Hebt `V` die ganze Welt und die Kamera mit

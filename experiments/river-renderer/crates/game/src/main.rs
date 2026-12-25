@@ -420,8 +420,8 @@ fn measure_alone(_: Option<&std::path::Path>) -> anyhow::Result<()> {
 fn offscreen(options: &Options, out: &std::path::Path) -> anyhow::Result<()> {
     const SIZE: [u32; 2] = [1728, 1052];
     let source = options.source()?;
-    std::fs::create_dir_all(out)?;
     let gpu = Gpu::headless()?;
+    std::fs::create_dir_all(out).with_context(|| format!("Ordner {}", out.display()))?;
     let offscreen = Offscreen::new(&gpu.device, SIZE);
     let mut game = options.game(source, gpu, Offscreen::FORMAT, SIZE, 1.0);
     let mut script = options.script().unwrap_or_else(Script::demo);

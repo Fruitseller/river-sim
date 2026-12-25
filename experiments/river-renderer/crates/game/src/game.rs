@@ -650,6 +650,7 @@ impl Game {
                 Do::Save(spot) => self.source.send(Command::Save(path(spot))),
                 Do::Run(on) => self.set_running(on),
                 Do::Tell(text, error, about) => self.note(text, error, about),
+                Do::Log(e) => self.journal.write(&format!("FEHLER {e}")),
                 Do::Event(what) => self.journal.event(what),
             }
         }
@@ -857,17 +858,12 @@ impl Game {
         } else {
             self.camera.recall(seed, now, &s.ground)
         };
-        let years = crate::ui::format::years;
+        use crate::ui::format::{since, years};
         let about = if done == Recall::Set { About::Event } else { About::View(self.views) };
         let text = match done {
             Recall::Set => format!("Blick gemerkt, Jahr {}. F4 führt von überall dorthin", years(now)),
-            Recall::There(then) if now - then >= 1.0 => {
-                format!("Gemerkter Blick, {} Jahre später. F4 führt zurück", years(now - then))
-            }
-            Recall::There(then) if then - now >= 1.0 => {
-                format!("Gemerkter Blick, {} Jahre früher. F4 führt zurück", years(then - now))
-            }
-            Recall::There(_) => "Gemerkter Blick. F4 führt zurück".into(),
+            Recall::There(then) => format!("Gemerkter Blick{}. F4 führt zurück", since(then, now)),
+            Recall::Here(then) => format!("Schon am gemerkten Blick{}", since(then, now)),
             Recall::Back => "Wieder da, wo du warst".into(),
         };
         self.note(text, false, about);
@@ -1532,12 +1528,7 @@ impl Game {
                         // Kommt nie wieder ein Stand, bleibt das im Bild stehen.
                         self.fail(e);
                     } else {
-                        // Die anderen meldet das Spiel gleich, und damit stehen sie im Protokoll.
-                        if what == Failed::Save {
-                            self.journal.error(&e)
-                        } else {
-                            self.journal.say(format!("Fehler: {e}"))
-                        }
+                        self.journal.say(format!("Fehler: {e}"));
                         self.worlds.failed(what, e, &self.facts());
                     }
                 }
@@ -2390,10 +2381,10 @@ pub(crate) mod tests {
         game.cursor = Some(Vec2::new(32.0, 18.0));
         game.act(Action::Mark);
         assert!(game.hud().marked);
-        // F führt in den Flug und wieder hinaus.
+        // Die Kamera beginnt auf F1, F führt in den Flug und wieder hinaus.
         for (key, action) in [
-            ("F1", Action::View(0)),
             ("F2", Action::View(1)),
+            ("F1", Action::View(0)),
             ("F3", Action::View(2)),
             ("F4", Action::Recall),
             ("F4 zurück", Action::Recall),
@@ -3026,18 +3017,23 @@ pub(crate) mod tests {
     }
 
     /// Der Sprung geht ohne die Sicherung weiter, und erst seine Ankunft sagt es dem Spieler. Im Protokoll steht es gleich.
+    /// Nach F5 kommt beides zusammen, und die Zeile steht nicht doppelt da.
     #[test]
     fn a_failed_backup_is_in_the_log_at_once() {
         let Some(_turn) = crate::gpu_turn() else { return };
-        let mut s = Stage::new("stille-sicherung");
-        s.game.act(Action::Jump(100.0));
-        assert!(matches!(s.took()[..], [Command::Save(_)]));
-        s.game.told = None;
-        s.fails(Failed::Save);
-        assert_eq!((s.took(), s.game.told.is_some()), (vec![Command::Jump(100.0)], false));
-        s.game.journal.close();
-        let noted = std::fs::read_to_string(&s.log).unwrap();
-        assert!(noted.contains("FEHLER Platte voll"), "{noted}");
+        for (what, then, told) in
+            [(Action::Jump(100.0), vec![Command::Jump(100.0)], false), (Action::Save, Vec::new(), true)]
+        {
+            let mut s = Stage::new("stille-sicherung");
+            s.game.act(what);
+            assert!(matches!(s.took()[..], [Command::Save(_)]));
+            s.game.told = None;
+            s.fails(Failed::Save);
+            assert_eq!((s.took(), s.game.told.is_some()), (then, told));
+            s.game.journal.close();
+            let noted = std::fs::read_to_string(&s.log).unwrap();
+            assert_eq!(noted.matches("FEHLER Platte voll").count(), 1, "{noted}");
+        }
     }
 
     /// Kommt das Paket eines Hiebs zwischen zwei Bildern an, etwa gleich nach dem Loslassen, trifft der nächste Druck

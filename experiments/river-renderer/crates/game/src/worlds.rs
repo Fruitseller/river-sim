@@ -279,7 +279,10 @@ pub enum Do {
     Save(Spot),
     /// Zeitraffer an oder aus.
     Run(bool),
+    /// Steht damit auch im Protokoll.
     Tell(String, bool, About),
+    /// Ein Fehler nur fürs Protokoll: Als Meldung steht er jetzt nicht im Bild.
+    Log(String),
     /// Fürs Protokoll der Bildzeiten.
     Event(&'static str),
 }
@@ -1290,6 +1293,8 @@ impl<D: Disk> Worlds<D> {
             self.tell(format!("Die Welt lässt sich nicht sichern: {e}. Das Spiel bleibt offen"), true);
         } else if !std::mem::replace(&mut self.told, true) {
             self.tell(format!("Automatische Sicherung gescheitert: {e}"), true);
+        } else {
+            self.todo.push(Do::Log(e.into()));
         }
     }
 
@@ -1567,6 +1572,7 @@ impl<D: Disk> Worlds<D> {
                 }
             }
             (_, Some((Stage::Saving, Wish::Jump(_)))) => {
+                self.todo.push(Do::Log(e.clone()));
                 let asks = self.worth() == Worth::Built && !self.reloads();
                 if asks {
                     (self.going, self.given) = (None, None);

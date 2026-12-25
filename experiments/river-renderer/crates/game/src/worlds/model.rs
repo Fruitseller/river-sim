@@ -669,6 +669,8 @@ impl<D: Files> Walk<D> {
             }
             Command::Save(_) if !ok => {
                 self.worlds.failed(Failed::Save, "Platte voll".into(), &self.view());
+                let noted = |what: &Do| matches!(what, Do::Log(e) | Do::Tell(e, true, _) if e.contains("Platte voll"));
+                check!(self.worlds.todo.iter().any(noted), "ein gescheitertes Schreiben fehlt im Protokoll");
             }
             Command::Save(spot) => {
                 self.save(spot)?;
@@ -788,7 +790,7 @@ impl<D: Files> Walk<D> {
     /// Nimmt die Aufträge des Spiels entgegen, wie `Game::carry_out`.
     pub fn carry_out(&mut self) -> Check {
         for what in std::mem::take(&mut self.worlds.todo) {
-            let harmless = matches!(what, Do::Run(_) | Do::Tell(..) | Do::Event(_));
+            let harmless = matches!(what, Do::Run(_) | Do::Tell(..) | Do::Log(_) | Do::Event(_));
             check!(harmless || !self.worlds.gone(), "{what:?} an eine ausgefallene Simulation");
             match what {
                 Do::Jump(_) => self.queue.push_back(Command::Jump),
@@ -801,7 +803,7 @@ impl<D: Files> Walk<D> {
                     self.warned |= text.contains("bekommt keinen Platz");
                     self.said.push((text, error));
                 }
-                Do::Event(_) => {}
+                Do::Log(_) | Do::Event(_) => {}
             }
         }
         Ok(())

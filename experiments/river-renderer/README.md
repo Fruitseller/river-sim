@@ -185,7 +185,8 @@ Gruppe 1). Die Funktionen von `light.wgsl` und `air.wgsl` stehen dort im Kopf. W
   Bild: wer dunkle Flächen aufhellt, macht das tiefe Meer milchig, wer helle abdunkelt,
   den Himmel grau. Prüfgröße: besonntes Land im Bild wie in den Zielbildern rund 2,5
   Blenden über dem Schatten (p80/p15). Werden Schatten schwarz, ist zuerst die Tonkurve
-  verdächtig, nicht das Licht: `--set tonemap=0` zeigt die Szene linear.
+  verdächtig, nicht das Licht: `--set tonemap=0 --set hold_lights=0` zeigt die
+  Szene linear.
 - **Stimmungen:** `--mood nachmittag|abend|morgen|sturm|tag|gegenlicht|schauer` (alles, was `rr` rendert, und das
   Spiel samt `--still`). `nachmittag` IST die Vorgabe, die übrigen sind Schaltersätze über dem Abend
   (`set_mood`); keine lässt etwas von der vorigen stehen. Im Spiel wechselt

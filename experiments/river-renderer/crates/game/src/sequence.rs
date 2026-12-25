@@ -89,8 +89,8 @@ struct Part {
 
 impl Sequence {
     pub fn run(&self, gpu: impl FnOnce() -> anyhow::Result<Gpu>, game: impl FnOnce(Gpu) -> Game) -> anyhow::Result<()> {
-        std::fs::create_dir_all(&self.out)?;
         let gpu = gpu()?;
+        std::fs::create_dir_all(&self.out).with_context(|| format!("Ordner {}", self.out.display()))?;
         let target = Offscreen::new(&gpu.device, self.size);
         let mut game = game(gpu);
         let paint = Paint::new(game.gpu(), Offscreen::FORMAT);

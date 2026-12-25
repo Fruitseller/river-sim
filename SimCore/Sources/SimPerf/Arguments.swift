@@ -29,7 +29,7 @@ struct Arguments {
         }
         while let name = rest.popFirst() {
             switch name {
-            case "--n": n = try number(name, in: 1...Int.max)
+            case "--n": n = try number(name, in: 2...Int.max)
             case "--world": world = try number(name, in: 1...Double.greatestFiniteMagnitude)
             case "--seed": seed = try number(name, in: 0...UInt32.max)
             case "--warmup": warmup = try number(name, in: 0...Int.max)
@@ -43,7 +43,7 @@ struct Arguments {
             default: throw Problem(description: "\(name) gibt es nicht")
             }
         }
-        // Ohne Schritte gibt es nichts zu messen, aber einen Fingerabdruck.
-        if steps == 0 && !hash { throw Problem(description: "--steps 0 geht nur mit --hash") }
+        // Vergeht keine Zeit, gibt es nichts zu messen, aber einen Fingerabdruck.
+        if (steps == 0 || dt == 0) && !hash { throw Problem(description: "--steps 0 und --dt 0 gehen nur mit --hash") }
     }
 }

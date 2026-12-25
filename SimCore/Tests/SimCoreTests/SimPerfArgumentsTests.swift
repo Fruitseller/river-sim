@@ -9,8 +9,8 @@ final class SimPerfArgumentsTests: XCTestCase {
 
     func testUnreadableArgumentsAreErrors() {
         for line in ["--dt 0,2", "--dt nan", "--dt inf", "--dt", "--dt --hash", "--steps 3O", "--stpes 5",
-                     "--repeat 0", "--seed -1", "--n 832.5 --world 130", "5", "--n 0 --world 130", "--n 832 --world 0",
-                     "--steps 0"] {
+                     "--repeat 0", "--seed -1", "--n 832.5 --world 130", "5", "--n 1 --world 130", "--n 832 --world 0",
+                     "--steps 0", "--dt 0"] {
             XCTAssertThrowsError(try parse(line), line)
         }
     }

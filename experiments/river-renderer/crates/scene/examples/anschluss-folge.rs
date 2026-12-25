@@ -207,7 +207,8 @@ fn torn(a: &State, b: &State, ends: [&[u32]; 2], t: f32) -> ([f32; 4], String) {
         sum[kind] += size[l].min(CAP) as f32 / CAP as f32;
         lines += &format!("  {} {x:.1}/{z:.1} t {t} Texel {}\n", ["riss", "insel", "still"][kind], size[l]);
     }
-    for (k, q) in (0..res * (res - 1)).flat_map(|k| [(k, k + 1), (k, k + res)]) {
+    let right = (0..res * res).filter(|k| k % res + 1 < res).map(|k| (k, k + 1));
+    for (k, q) in right.chain((0..res * (res - 1)).map(|k| (k, k + res))) {
         let [(s, at), (o, by)] = [all[k], all[q]];
         let was = |s: &State, c: usize| {
             let [k, q] = [s.water[at[c]], s.water[by[c]]];
