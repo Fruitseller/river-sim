@@ -576,7 +576,7 @@ final class CanopyTests: XCTestCase {
 /// Waldmaske gegen die Wasserfläche der Bänder, beides aus SimRender (Review
 /// Neon Nr. 1). Das Spiel baut seine Wasserfläche selbst
 /// (`crates/scene/src/channel`); ob dort Wald im Wasser steht, sagt dieser
-/// Test nicht (`ROADMAP.md` § Offene Punkte).
+/// Test nicht (`ROADMAP.md`).
 ///
 /// Wasser reicht je Seite bis zum Anteil `ribbonWaterlineReach` ·
 /// `ribbonVisibleWidth(alpha)` der Halbbreite, der äußersten Lage der

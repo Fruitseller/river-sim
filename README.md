@@ -72,7 +72,7 @@ verlandende Seen entstehen daraus, niemand hat sie gezeichnet.
 | [experiments/river-renderer/](experiments/river-renderer/README.md) | Das Spiel in Rust, wgpu und WGSL: Swift-Brücke, Sim-Thread, Renderer, Fenster und Oberfläche ([crates/game](experiments/river-renderer/crates/game/README.md)) |
 | [docs/](docs/) | Recherche mit Quellen und Messreihen zu den Kalibrierungen |
 | [PLAN.md](PLAN.md) | Architektur und ihre Begründung |
-| [ROADMAP.md](ROADMAP.md) | Stand, offene Punkte, geparkter Code |
+| [ROADMAP.md](ROADMAP.md) | Offene Punkte |
 | [AGENTS.md](AGENTS.md) | Leitfaden zum Mitarbeiten: Befehle, Architektur, CI |
 
 ## Bauen und starten

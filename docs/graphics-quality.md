@@ -1528,7 +1528,7 @@ Nachmessung auf dem Endstand stehen in `docs/zielbild-measurements.md`
 § „Bildprüfung und Frame-Zeiten auf dem Referenz-Mac".
 
 **Offene Bildpunkte** (großer See bei flachem Blick milchig, Fels hell und
-glatt gegenüber den Vorlagen) und die offenen Sim-Reste: `docs/zielbild-measurements.md` § „Vorher/Nachher-Bögen" und `ROADMAP.md` § Offene Punkte.
+glatt gegenüber den Vorlagen) und die offenen Sim-Reste: `docs/zielbild-measurements.md` § „Vorher/Nachher-Bögen" und `ROADMAP.md`.
 
 ## Scan-Materialien, Tilt-Shift und Talnebel (#237)
 

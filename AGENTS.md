@@ -291,8 +291,8 @@ nicht vom Compiler.
 ### Konfiguration
 
 `SimConfig` (`Config.swift`) ist der **eine** Konfigurations-Wert eines `Terrain` und reist im
-Spielstand mit. Jede Stellschraube trägt ihre Begründung samt verworfenen Werten und Messwerten. Beim
-Ändern eines Werts den Kommentar mitpflegen; er ist das Kalibrier-Logbuch. Zwei Gruppen stehen neben
+Spielstand mit. Jede Stellschraube trägt ihre Begründung samt verworfenen Werten; beim Ändern den
+Kommentar mitpflegen. Zwei Gruppen stehen neben
 ihrem Code und hängen als Feld an `SimConfig`:
 
 - `cfg.hydraulic` (`HydraulicParams` in `Hydraulic.swift`): die Tropfen. `Config.swift` überschreibt
@@ -320,8 +320,8 @@ Drei Konfigurations-Ebenen, die absichtlich auseinanderlaufen:
   `docs/river-baseline-metrics.md`. Springen und Flussdynamik sieht man nur in Bewegung, nicht im
   Standbild.
 - **Nicht zaghaft** („MVP vom MVP"), aber auch nicht blind an Details schrauben, wenn das Gesamtbild
-  nicht stimmt. Soll etwas 30 % besser werden statt 1 %, erst mit Primärquellen recherchieren
-  (`docs/`), statt am Symptom zu drehen.
+  nicht stimmt. Soll etwas 30 % besser werden statt 1 %, erst mit Primärquellen recherchieren, statt
+  am Symptom zu drehen.
 - **Jede Performance-Behauptung MUSS gemessen sein.** Ein Perf-Commit oder -PR ohne
   Vorher/Nachher-Zahlen wird nicht gemergt: Median über interleaved A/B (alt und neu abwechselnd,
   nicht nacheinander), auf realistischer Eingabe (Produktions-Config, gealterte Welt), mit Maschine,
@@ -358,9 +358,20 @@ Drei Konfigurations-Ebenen, die absichtlich auseinanderlaufen:
 - **Quelltext-Wächter** (z. B. „jeder Bett-Schreiber nutzt den Funnel") lesen den Code über
   `RepoSource.swift` und `SourceProbe.swift` in den Tests, nicht mit eigener Textsuche. Was
   ausführbar ist, prüft ein Verhaltenstest.
-- `ROADMAP.md` ist ein lebendes Dokument (Stand, offene Punkte, geparkter Code wie `fillLakes`), bei
-  Änderungen mitziehen. `docs/nickmcd-behavior-verification.md` hält je Ziel-Verhalten fest, wie es
-  umgesetzt und belegt ist.
+- `docs/nickmcd-behavior-verification.md` hält je Ziel-Verhalten fest, wie es umgesetzt und belegt ist.
+
+### Was ins Repo kommt
+
+Das Repo beschreibt, was heute gilt. Der Weg dorthin steht im PR.
+
+- **Messdokumente** (`docs/*-measurements.md`) behalten den Endwert, verworfene Varianten mit Grund und
+  das Datum. Rohdaten gehören in den PR.
+- **`ROADMAP.md`** enthält nur offene Punkte.
+- **Messläufe im Testcode** (`…Diagnostic`) löscht, wer ihr Issue schließt.
+- **Kommentare** sagen, was heute gilt und warum, ohne Ticketnummern und Vorher-Nachher-Geschichten.
+- **Schutzabfragen:** Sie oder ihr Test nennen eine Eingabe, die sie wirklich erreichen kann.
+- **Fertige Pläne, Recherchen und Beweisbilder** kommen in den PR.
+- **Die README des Renderers** verweist auf den Kopf der jeweiligen Datei, statt ihn zu wiederholen.
 
 ## Agent skills
 

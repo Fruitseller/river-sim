@@ -1,34 +1,6 @@
-# river-sim: Stand, Roadmap und offene Punkte
+# river-sim: offene Punkte
 
-Kern ist eine **Simulation** (Zeit vergeht → Erosion/Tektonik/Sediment formen die Welt),
-kein Generator. Architektur und Grundentscheidungen: `PLAN.md`.
-
-Das Spiel ist `riversim` in Rust (`experiments/river-renderer`, Issue #344). Der letzte
-Stand mit Godot ist Commit `e6439904`. Messreihen in `docs/`, die Godot, `RS_*`-Schalter oder
-`game/` nennen, sind Protokolle ihres Stands und bleiben so stehen.
-
-Ziel-Look: https://nickmcd.me/2020/04/15/procedural-hydrology/ mit feinen dendritischen
-Erosions-Rinnen, grauem Fels, moosgrünen Tälern, weißen Gipfeln und dezent türkisem Wasser.
-Den Verhaltens-Abgleich mit dieser Referenz hält `docs/nickmcd-behavior-verification.md`
-fest, die Bildvorlagen liegen in `docs/references/zielbild/`.
-
-## Aktueller Stand (Kurzfassung)
-
-- **Spiel:** Version `v0.0.5` ist die erste reguläre App für macOS auf Apple Silicon. Sechs
-  Werkzeuge, Zeitraffer mit 10, 30 und 60 Jahren je Sekunde, Zeitsprünge bis 100.000 Jahre
-  mit Abbruch, Speichern und Laden, drei Ansichten, freier Flug, Lichtstimmungen
-  (`experiments/river-renderer/crates/game/README.md`). Im Zeitraffer rechnet die
-  Simulation voraus, und das Bild gleitet von Weltstand zu Weltstand.
-- **Renderer:** Gelände, Bett, Wasser, Pflanzen und Licht entstehen aus denselben
-  Weltfeldern (`experiments/river-renderer/docs/ARCHITECTURE.md`). Flüsse und Deltas baut
-  `crates/scene` aus den Zentrumslinien und dem Abfluss der Simulation. Von `SimRender`
-  liest das Spiel Farben, Bodenbedeckung, Waldmaske, Schutzmaske, Sedimentfahnen, die
-  Abflussdichte (`flow`, lichtet den Wald in Rutschbahnen) und vom Wasserfeld nur den
-  See-Kanal.
-- **Simulation:** Was sie rechnet, steht in `SimCore/README.md` § Modell, warum ein Wert so
-  steht, in `SimCore/Sources/SimCore/Config.swift`, die Messreihen dazu in `docs/`.
-
-## Offene Punkte
+Architektur und Entscheidungen: `PLAN.md`. Erledigtes fällt hier heraus.
 
 **Spiel und Renderer (#344).** Offen nach `v0.0.5`:
 - **Pinsel im Zeitraffer.** Die Simulation ist dem Bild voraus, bei 60 Jahren je Sekunde um
@@ -78,10 +50,6 @@ fest, die Bildvorlagen liegen in `docs/references/zielbild/`.
   `outletErode` ×1,4 ist verworfen (`Config.swift`).
 - **Spielstand:** ein Speicherplatz, keine Kompression, keine Aufwärts-Migration. Gründe:
   `docs/world-save-format.md`.
-
-**Toter/geparkter Code:** bewusst behalten sind `fillLakes` (`basinFill = false`, Rückfall bei
-hoher Hebung), `puddleFillSkipsFlowCells = false` und der Testpfad `transportLimited` mit
-`diffusionPass`. Die Gründe stehen in `Config.swift` und am Testpfad in `Terrain.swift`.
 
 **Laufzeit:** Der nächste Hebel im Sim-Schritt sind die drei seriellen `order`-Pässe
 (`priorityFlood`, `computeMFDArea`, `outletIncision`). Er kostet die Bit-Identität und damit

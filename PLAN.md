@@ -1,13 +1,18 @@
 # river-sim: Architektur und ihre Begründung
 
 Diese Datei hält die Architektur-Entscheidungen fest und warum sie so gefallen sind.
-Stand und offene Punkte stehen in `ROADMAP.md`, Befehle und Prüfwege in `AGENTS.md`.
+Offene Punkte stehen in `ROADMAP.md`, Befehle und Prüfwege in `AGENTS.md`.
 
 Am Anfang stand ein Wegwerf-Prototyp in Three.js. Er hat die Kernfrage beantwortet:
 Gelände formen, Zeit vergehen lassen und zusehen, wie Erosion, Flüsse und Tektonik die
 Welt altern, trägt als Spiel. Darauf folgte eine Fassung mit Godot und dem Simulationskern
 in Swift. Seit Dezember 2026 ist das Rust-Spiel (`riversim`, Issue #344) die einzige
 Fassung. Der letzte Stand mit Godot ist Commit `e6439904`.
+
+Ziel-Look: https://nickmcd.me/2020/04/15/procedural-hydrology/ mit feinen dendritischen
+Erosions-Rinnen, grauem Fels, moosgrünen Tälern, weißen Gipfeln und dezent türkisem Wasser.
+Den Verhaltens-Abgleich hält `docs/nickmcd-behavior-verification.md` fest, die Bildvorlagen
+liegen in `docs/references/zielbild/`.
 
 ---
 
