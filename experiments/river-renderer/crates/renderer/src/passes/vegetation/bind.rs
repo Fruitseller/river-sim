@@ -44,55 +44,21 @@ pub fn group(device: &wgpu::Device, label: &str, slots: &[(u32, Slot)]) -> (wgpu
     (layout, group)
 }
 
-/// Was eine Gruppe bindet, zum Mitnehmen.
-#[derive(Clone)]
-pub enum Kept {
-    View(wgpu::TextureView),
-    Buffer(wgpu::Buffer),
-}
-
-/// Eine Gruppe, die sich später mit einzelnen anderen Bindungen noch einmal bauen lässt.
-pub struct Recipe {
-    layout: wgpu::BindGroupLayout,
-    kept: Vec<(u32, Kept)>,
-}
-
-impl Recipe {
-    pub fn new(layout: wgpu::BindGroupLayout, slots: &[(u32, Slot)]) -> Recipe {
-        let keep = |(k, s): &(u32, Slot)| {
-            let kept = match s {
-                Slot::Field(f) => Kept::View(f.view.clone()),
-                Slot::Out(v) => Kept::View((*v).clone()),
-                Slot::Uniform(b) | Slot::Read(b) | Slot::Write(b) => Kept::Buffer((*b).clone()),
-            };
-            (*k, kept)
-        };
-        Recipe { layout, kept: slots.iter().map(keep).collect() }
-    }
-
-    /// Mit `other` an den dort genannten Bindungen; Bindungen, die es hier nicht gibt, zählen nicht.
-    pub fn with(&self, device: &wgpu::Device, other: &[(u32, Kept)]) -> wgpu::BindGroup {
-        let entry = |(k, kept): &'_ (u32, Kept)| {
-            let kept = other.iter().find(|(o, _)| o == k).map_or(kept, |(_, o)| o).clone();
-            (*k, kept)
-        };
-        let kept: Vec<_> = self.kept.iter().map(entry).collect();
-        let entries: Vec<_> = kept
-            .iter()
-            .map(|(binding, k)| wgpu::BindGroupEntry {
-                binding: *binding,
-                resource: match k {
-                    Kept::View(v) => wgpu::BindingResource::TextureView(v),
-                    Kept::Buffer(b) => b.as_entire_binding(),
-                },
-            })
-            .collect();
-        device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("veg legacy"),
-            layout: &self.layout,
-            entries: &entries,
-        })
-    }
+/// Dieselbe Gruppe mit `other` an den dort genannten Bindungen; Bindungen, die es in `slots` nicht
+/// gibt, zählen nicht.
+pub fn rebind(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    slots: &[(u32, Slot)],
+    other: &[(u32, Slot)],
+) -> wgpu::BindGroup {
+    let slots: Vec<_> =
+        slots.iter().map(|&(k, s)| (k, other.iter().find(|(o, _)| *o == k).map_or(s, |(_, o)| *o))).collect();
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("veg legacy"),
+        layout,
+        entries: &entries(&slots),
+    })
 }
 
 fn entries<'a>(slots: &'a [(u32, Slot)]) -> Vec<wgpu::BindGroupEntry<'a>> {

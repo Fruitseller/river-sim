@@ -5,7 +5,7 @@ use std::cell::RefCell;
 
 use wgpu::{TextureFormat as F, TextureUsages as T};
 
-use super::bind::{Kept, Recipe, Slot, group, world_texture};
+use super::bind::{Slot, group, rebind, world_texture};
 use super::plants::Plants;
 use crate::fields::Field;
 use crate::frame::{self, FrameCtx, PassInit};
@@ -35,9 +35,9 @@ impl Meadow {
         let (layout, group) = group(device, "meadow", &slots);
         let old = init.carry.and_then(|c| c.flora.as_ref());
         let then = old.map(|old| {
-            let [_, _, site, ground] = old.fields.each_ref().map(|f| Kept::View(f.view.clone()));
-            let [shore, crown] = [&old.shore, old.crown.as_ref().unwrap_or(&blank)].map(|f| Kept::View(f.view.clone()));
-            Recipe::new(layout.clone(), &slots).with(device, &[(7, site), (8, ground), (9, shore), (10, crown)])
+            let ([_, _, site, ground], crown) = (&old.fields, old.crown.as_ref().unwrap_or(&blank));
+            let other = [(7, site), (8, ground), (9, &old.shore), (10, crown)].map(|(k, f)| (k, Slot::Field(f)));
+            rebind(device, &layout, &slots, &other)
         });
         let layout = init.layouts.world(device, Some(&layout));
         let pipelines =

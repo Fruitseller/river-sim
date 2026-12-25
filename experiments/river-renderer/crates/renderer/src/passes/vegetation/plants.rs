@@ -12,7 +12,7 @@ use wgpu::BufferUsages as U;
 use wgpu::TextureFormat as F;
 use wgpu::TextureUsages as T;
 
-use super::bind::{Kept, Recipe, Slot, group, world_texture};
+use super::bind::{Slot, group, rebind, world_texture};
 use super::library::Library;
 use super::matching::Matching;
 use crate::fields::{Field, world_rect};
@@ -164,14 +164,26 @@ impl Plants {
             (MEMORY, Slot::Uniform(&none)),
         ];
 
-        let mut recipes = Vec::new();
+        // Der Vorgänger, und was die Schritte mit `MEMORY` von ihm binden, solange er noch steht.
+        let old = init.carry.and_then(|c| {
+            let from = c.flora.clone()?;
+            Some((from, memory(Memory { years: c.years(world), on: 1.0, salt: world.year as u32, left: 0.0 })))
+        });
+        let then = old.as_ref().map(|(from, memory)| {
+            let [forest, heights, site, ground] = from.fields.each_ref().map(Slot::Field);
+            [(17, forest), (19, heights), (MEMORY, Slot::Uniform(memory)), (21, site), (22, ground)]
+        });
+
+        let mut rebound = Vec::new();
         let mut steps = Vec::new();
         let mut step = |file: &str, entry: &str, groups: u32, rounds: u32, slots: &[(u32, Slot)]| {
             let module = init.shaders.module(device, file)?;
             let (layout, group) = group(device, entry, slots);
             let pipeline = frame::compute_pipeline(device, &module, &init.layouts.world(device, Some(&layout)), entry);
-            if slots.iter().any(|(k, _)| *k == MEMORY) {
-                recipes.push((steps.len(), Recipe::new(layout, slots)));
+            if let Some(then) = &then
+                && slots.iter().any(|(k, _)| *k == MEMORY)
+            {
+                rebound.push((steps.len(), rebind(device, &layout, slots, then)));
             }
             steps.push(Step { pipeline, group, groups, rounds });
             anyhow::Ok(())
@@ -213,7 +225,7 @@ impl Plants {
             crown: None,
             river: [get("flow_velocity")?, get("channel")?],
             dug: [get("lift")?, get("water_level")?],
-            before: init.carry.and_then(|c| c.flora.as_ref()).map_or(&heights, |old| &old.fields[1]).clone(),
+            before: old.as_ref().map_or(&heights, |(from, _)| &from.fields[1]).clone(),
             left: Default::default(),
             plants: buffer.clone(),
             counter: counter.clone(),
@@ -225,9 +237,7 @@ impl Plants {
         for (name, f) in [("veg_shore", shore), ("veg_site", site), ("veg_ground", ground)] {
             init.fields.register(name, f);
         }
-        let legacy = init.carry.and_then(|c| Some((c.years(world), c.flora.clone()?)));
-        let legacy = legacy.map(|(years, from)| {
-            let memory = memory(Memory { years, on: 1.0, salt: world.year as u32, left: 0.0 });
+        let legacy = old.map(|(from, memory)| {
             let changes = [
                 (16, Slot::Field(&forest)),
                 (17, Slot::Field(&from.fields[0])),
@@ -236,10 +246,7 @@ impl Plants {
                 (MEMORY, Slot::Uniform(&memory)),
             ];
             let matching = Matching::new(init, &from, &buffer, &counter, &top, &changes, memory.clone())?;
-            let [forest, heights, site, ground] = from.fields.each_ref().map(|f| Kept::View(f.view.clone()));
-            let then = [(17, forest), (19, heights), (MEMORY, Kept::Buffer(memory)), (21, site), (22, ground)];
-            let groups = recipes.iter().map(|(step, r)| (*step, r.with(device, &then))).collect();
-            anyhow::Ok(Legacy { from, matching, groups })
+            anyhow::Ok(Legacy { from, matching, groups: rebound })
         });
         let legacy = legacy.transpose()?;
         Ok(Plants { buffer, counter, steps, own, legacy: RefCell::new(legacy) })
