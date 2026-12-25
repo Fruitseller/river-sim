@@ -24,8 +24,8 @@ import XCTest
 ///    `h − fl(h − target)` ist nicht bit-gleich zu `target` (der Rundtrip
 ///    weicht im aggressiven Regime um 1 ulp ab, beobachtet an rund 29 % von
 ///    20 Mio. Stichproben über die Wertebereiche der Inzisionsformel).
-///    Genau deshalb existiert sie — und genau das pinnt
-///    `testTargetFasciaRoundtripIsNotBitIdentical` mit einem konkreten Paar.
+///    Genau deshalb existiert sie — und genau das prüft
+///    `testTargetFasciaSetsTargetExactly`, auch an einem solchen Paar.
 /// 3. **Alle Schreiber** — Auslass-Inzision, Tropfenschleife und Pinsel
 ///    schreiben nach #96 ausschließlich über den Funnel. Das prüfen
 ///    Verhaltens-Tests (Pinsel unter Eis) und Quelltext-Proben (keine
@@ -145,34 +145,6 @@ final class BedFunnelTests: XCTestCase {
     }
 
     // MARK: - Ziel-Fassung (Auslass-Inzision, Issue #96)
-
-    /// Die Ziel-Fassung trägt dieselbe Regel und dasselbe Gate — aber sie
-    /// schreibt die ZIELHÖHE exakt statt `h −= (h − target)`. Das ist kein
-    /// Stil-Entscheid, sondern Bit-Identität: der Rundtrip
-    /// `h − fl(h − target)` ist im aggressiven Regime der Auslass-Inzision
-    /// (Abtrag über die halbe Höhe — große Becken-Auslässe mit weit unten
-    /// liegendem Empfänger) NICHT gleich `target`. Dieses Paar hier ist das
-    /// konkrete Gegenbeispiel (beobachtet an rund 29 % von 20 Mio. Stichproben
-    /// über die Wertebereiche der Inzisionsformel — die Mehrheit der Fälle mit
-    /// `target < h/2` weicht um 1 ulp ab):
-    ///
-    ///     h = 1.3, target = 0.3
-    ///     delta     = fl(1.3 − 0.3) = 1.0            (exakt)
-    ///     h − delta = fl(1.3 − 1.0) = 0.30000000000000004   ≠ target
-    ///
-    /// Wer die Ziel-Fassung zu `erodeCell(k, h − target)` „vereinfacht",
-    /// ändert die Auslass-Inzision an genau diesen Zellen messbar — dieser
-    /// Test hält das Paar fest, und der Verhaltens-Test daneben prüft, dass
-    /// die Fassung die Zielhöhe wirklich exakt setzt.
-    func testTargetFasciaRoundtripIsNotBitIdentical() {
-        let h = 1.3, target = 0.3
-        let delta = h - target
-        let roundtrip = h - delta
-        XCTAssertNotEqual(roundtrip.bitPattern, target.bitPattern,
-                          "Das Rundrip-Gegenbeispiel ist eingetroffen — es braucht ein neues, "
-                          + "die Ziel-Fassung erhebt dann keinen Bit-Identitäts-Anspruch mehr")
-        XCTAssertEqual(delta, 1.0, "Testaufbau: delta ist nicht mehr exakt 1.0")
-    }
 
     /// Die Ziel-Fassung im Verhalten: senkt auf die Zielhöhe EXAKT ab (bit-gleich
     /// zu `target`, nicht `h − (h − target)`), zieht die Zerlegung über den
