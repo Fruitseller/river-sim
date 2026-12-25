@@ -1018,13 +1018,24 @@ fn fs_main(in: FullscreenOut) -> Out {
     // verdecken Bäume wie immer.
     var canopy = 1.0;
     if (cls == CLASS_VEGETATION && footprint > 0.02) {
+        // Boden unter der Krone: am steilen Hang schießt der Schritt für ebenes Land über ihn hinaus, deshalb
+        // eingegrenzt. Wer nicht ankommt, malte sonst Weißwasser irgendwo in den Wald.
         var q = p;
-        for (var i = 0; i < 3; i++) {
-            q += ray * ((q.y - ground_at(q.xz)) / steep);
+        var t = 0.0;
+        var over = 0.0;
+        var under_at = 1e9;
+        var above = 0.0;
+        for (var i = 0; i < 7; i++) {
+            q = p + ray * t;
+            above = q.y - ground_at(q.xz);
+            if (abs(above) < 0.01) { break; }
+            if (above > 0.0) { over = max(over, t); } else { under_at = min(under_at, t); }
+            t += above / steep;
+            if (t <= over || t >= under_at) { t = 0.5 * (over + under_at); }
         }
         let under = shown_flow(q.xz, 0.0).w;
         let slim = select(0.0, 1.0 - smoothstep(2.5, 6.0, 2.0 * under / footprint), under > 1e-3);
-        if (slim > 0.0 && p.y - q.y < 1.3 && shown_channel(q.xz).shore < 1.5 * footprint) {
+        if (slim > 0.0 && abs(above) < 0.03 && p.y - q.y < 1.3 && shown_channel(q.xz).shore < 1.5 * footprint) {
             canopy = 0.6 * slim;
             p = q;
             dist = distance(cam, p);
@@ -1105,7 +1116,10 @@ fn fs_main(in: FullscreenOut) -> Out {
     cover = mix(cover, clamp(0.5 - edge.shore / footprint, 0.0, 1.0), wall);
     depth_p = max(depth_p, 0.0);
     let is_channel = half_width > 1e-3 && ch.shore < 1.0;
-    if (is_channel) {
+    // Eine Krone, die über den Bach ragt, liegt im Grundriss auf ihm, aber hoch darüber: Dort steht kein Wasser.
+    if (cls == CLASS_VEGETATION && canopy == 1.0 && p.y > level + 0.01) {
+        cover = 0.0;
+    } else if (is_channel) {
         let near = smoothstep(2.5, 6.0, 2.0 * half_width / footprint);
         let min_half = 0.5 * sw(SW_WATER_MIN_PX) * footprint;
         let r = ch.shore + half_width;
