@@ -34,8 +34,13 @@ Regeln, damit mehrere Agenten parallel bauen können:
   `targets.rs` (G-Buffer, Klassen), `fields/mod.rs` (Feld-Register) und
   `shaders/common/*.wgsl`. Wer dort etwas ändert, hält die
   Änderung klein und additiv.
-- **Jedes Verfahren ist im selben Build abschaltbar** (`--set name=0|1|wert`,
-  im Viewer per Taste). Der A/B-Beweis „mit/ohne" gehört zu jeder Abgabe.
+- **Ein Schalter lebt nur in der Testphase.** Solange ein Verfahren erprobt wird, darf es im selben Build
+  abschaltbar sein (`--set name=0|1|wert`, im Viewer per Taste). Nach der Abnahme durch den Eigner geht der
+  Schalter samt unterlegenem Zweig raus. Bleiben darf, was Gütestufen oder Stimmungen setzen, was ein
+  Test an- oder abstellt, um etwas anderes getrennt zu prüfen (`channel_carve=0`), und was nur der Diagnose
+  dient (`debug_view`). Ein Test, der nur den Schalter selbst prüft, ist kein Grund. Den Vergleich mit/ohne,
+  der zu jeder Abgabe gehört, macht danach `scripts/ab.py`: den Stand davor mit `keep` ablegen, dann gegen den
+  Arbeitsbaum vergleichen.
 - **Linear, HDR, Reverse-Z.** Zwischenziele `Rgba16Float`, Tiefe `Depth32Float`
   mit umgekehrtem Z, Tonemapping erst im letzten Pass.
 - **Shader ohne Neubau.** WGSL liest jeder neue Renderer von der Platte (`R` lädt neu).

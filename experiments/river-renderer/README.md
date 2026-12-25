@@ -418,7 +418,7 @@ shaders/fields, shaders/passes/<name>   WGSL je Feld-Erzeuger bzw. Pass
    | `post` Tonemapping | `record(…)` | die Ziele davor | Ausgabe |
 
 2. **Modul anlegen**: `src/passes/<name>/mod.rs` (Felder: `src/fields/<name>.rs`) mit
-   `SWITCHES` und `new(&PassInit)`, dann je eine Zeile bei `mod`, `SWITCHES`, Struct,
+   `SWITCHES` (leer, wenn nichts erprobt wird, s. 7.) und `new(&PassInit)`, dann je eine Zeile bei `mod`, `SWITCHES`, Struct,
    `new`, `record` in der `mod.rs`. `new` läuft bei Start, `R` und im Spiel bei jedem Weltstand. Wer bildgroße
    Texturen hält (`init.targets.size`, intern), bekommt zusätzlich eine Zeile in
    `Passes::resize`: bei neuer Fenstergröße oder `render_scale` läuft nur das.
@@ -438,12 +438,12 @@ shaders/fields, shaders/passes/<name>   WGSL je Feld-Erzeuger bzw. Pass
 6. **G-Buffer** nur über `gbuffer_pack(geo_surface(welt, normale, albedo, rauheit, CLASS_…))`
    (bewegte Geometrie setzt `world_prev`) und `gbuffer_load(pixel)`, `motion_at`, `depth_at`,
    `color_at`. Neue Klasse: Zeile in `CLASSES` (`targets.rs`). Licht und Luft: § Licht und Luft.
-7. **Schalter**: WGSL `sw(SW_NAME)`/`sw_on(…)`, Rust `ctx.switches.get("name")`. Wer nur
+7. **Schalter** (nur bis zur Abnahme, `docs/ARCHITECTURE.md`): WGSL `sw(SW_NAME)`/`sw_on(…)`, Rust `ctx.switches.get("name")`. Wer nur
    bei neuem Stand rechnet, fragt `fields::Dirty` mit seinen eigenen Schaltern. Zeitliche Filter bei `ctx.accumulate` aus.
    Selbst gewählte Mip-Stufen: `+ lod_bias()` (≤ 0, das TAAU sammelt mehr Detail, als ein
    internes Pixel zeigt; `surface_lod` hat ihn schon).
 8. **Zeit**: `ctx.timestamps("stufe/modul")` bzw. `ctx.compute(encoder, "stufe/modul")`; Module
-   in `geometry`/`forward` misst man per Schalter an/aus. Abgabe: `scripts/shots.sh`.
+   in `geometry`/`forward` misst man an/aus, ohne eigenen Schalter gegen einen Stand ohne das Modul. Abgabe: `scripts/shots.sh`.
 
 ## Vegetation
 

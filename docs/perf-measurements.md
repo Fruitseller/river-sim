@@ -4,8 +4,8 @@ Stand Dezember 2026: **51,40 ms je Schritt** auf dem M4 Max (n = 720, Produktion
 Median über 24 Blöcke aus XX, `simperf` selbst nennt den schnellsten Block), auf der Linux-VM mit 4 Kernen
 rund 135 bis 145 ms.
 
-Hier steht je Runde eine Zeile, dazu jede verworfene Variante mit Grund und Zahl. Rohtabellen,
-Fingerabdrücke und die Beschreibung der Änderung gehören in den PR. Die ausführlichen Protokolle bis zum
+Hier steht je Runde eine Zeile, auch für nächtliche Messläufe (`nightly-perf-*`), dazu jede verworfene
+Variante mit Grund und Zahl. Rohtabellen, Fingerabdrücke und die Beschreibung der Änderung gehören in den PR. Die ausführlichen Protokolle bis zum
 25.12.2026 zeigt `git show 9b200936:docs/perf-measurements.md`. Die Buchstaben und Nummern der Abschnitte
 stammen von dort, weil Code und Dokumente darauf verweisen, und haben deshalb Lücken. J, L, V (Bildzeit)
 und XXI stehen am Ende unter „Aus der Godot-Fassung".

@@ -712,7 +712,8 @@ BEWUSSTEN Physik-Neukalibrierung angehen.
   ```
   `--view 1|2|3` nimmt nur eine Ansicht, `--orbit x,z,abstand,gier,neigung` eine eigene
   Kamera. Springen und Dynamik sind nur in BEWEGUNG sichtbar, nicht im Standbild.
-- **Ein Verfahren an und aus:** `--set name=0|1` bei `riversim` und `rr`, im selben Build.
+- **Zwei Fassungen vergleichen:** `experiments/river-renderer/scripts/ab.py`. Ein Verfahren in der Erprobung
+  schaltet `--set name=0|1` bei `riversim` und `rr` im selben Build, nach der Abnahme fällt der Schalter weg.
   Eine Shader-Änderung braucht keinen Neubau (Taste `R`).
 
 ## Wichtige Dateien
