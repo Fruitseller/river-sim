@@ -12,41 +12,25 @@ enum TerrainChange {
     case replaced
 }
 
-/// Der Render-Zustand EINER Welt: die zustandstragenden Renderer mit
-/// Arbeitspuffern und Dirty-Snapshot, die Caches der zustandslosen Pässe
-/// `TerrainColorRenderer` (Issue #93), `WaterProtectMask` (Issue #154) und
-/// `ForestCanopyMask` (Issue #152) und das Gedächtnis der Waldmaske.
+/// Der Render-Zustand EINER Welt: die Renderer mit Arbeitspuffern, die Caches der
+/// zustandslosen Pässe und das Gedächtnis der Waldmaske.
 ///
-/// Es gibt genau EINEN Einstieg für Weltänderungen (`invalidate`); der
-/// Unterschied zwischen „dieselbe Welt hat sich geändert" und „es ist eine
-/// ANDERE Welt" ist ein benannter Parameter statt zweier Aufrufstellen.
-///
-/// Wie die Renderer selbst liest der Typ das Terrain und ändert es nie; die
-/// Physik bleibt vollständig in `SimCore`. Die WELT reist deshalb als Parameter
-/// durch jeden Einstieg und wohnt nicht hier: Besitzer des `Terrain` ist die
-/// Welt-Sitzung.
-///
-/// Gefahren wird er nur über `frame` und `invalidate` (Issue #214). Die
-/// reihenfolgeabhängigen Einzelschritte (Bänder bauen/markieren, Wasserfeld,
-/// Masken, Material, Fahnen) laufen NUR in der Reihenfolge des Frames; die
-/// Wächter beobachten ihre Zwischenergebnisse über `@testable`.
+/// Er liest das Terrain und ändert es nie; die Welt gehört `WorldSession` und reist als
+/// Parameter herein. Gefahren wird er nur über `frame` und `invalidate`: Die Einzelschritte
+/// gelten nur in der Reihenfolge des Frames, Tests beobachten sie über `@testable`.
 final class RenderState {
 
-    /// Band-Neubau erst ab dieser Knoten-Verschiebung (Zellen). Struktur-
-    /// Änderungen (Cutoff, neuer/verschwundener Kanal) melden ein Riesen-Delta
-    /// und bauen damit im nächsten Frame.
+    /// Band-Neubau erst ab dieser Knoten-Verschiebung (Zellen). Struktur-Änderungen melden
+    /// `rebuildSentinel` und bauen damit immer.
     static let ribbonRebuildDelta = 0.05
 
     private let waterField = WaterFieldRenderer()
     private let ribbons = RiverRibbonRenderer()
 
-    /// Farbe und Materialgewichte entstehen gemeinsam und bleiben bis zur
-    /// nächsten Terrain-Änderung gepuffert: die teure Standortauswertung läuft
-    /// nur einmal.
+    /// Farbe und Materialgewichte, gepuffert bis zur nächsten Terrain-Änderung.
     private var materials: TerrainColorRenderer.Buffers?
-    /// Nasse Wiese des zuletzt ausgelieferten Wasserfelds (Issue #174 C,
-    /// `WaterFieldRenderer.wetMeadow`). Sie geht ins Material (`WetMeadow`)
-    /// und in die Schutzmaske; ändert sie sich, fällt der Material-Cache.
+    /// Nasse Wiese des zuletzt ausgelieferten Wasserfelds. Sie geht ins Material
+    /// (`WetMeadow`) und in die Schutzmaske; ändert sie sich, fällt der Material-Cache.
     private var visibleWetMeadow: [Bool] = []
     /// Nasse Wiese des zuletzt ausgelieferten Wasserfelds (leer vor dem ersten).
     var wetMeadowMask: [Bool] { visibleWetMeadow }
@@ -54,18 +38,15 @@ final class RenderState {
     /// für die Wächter der Waldmaske.
     var bandCore: [Double] { ribbons.bandVisibleCoverage }
 
-    /// Dichte der Sedimentfahnen (Issue #174 C, `SedimentPlume`), gepuffert
-    /// bis zur nächsten Terrain-Änderung.
+    /// Sedimentfahnen (`SedimentPlume`), gepuffert bis zur nächsten Terrain-Änderung.
     private var plumeCache: [Float]?
 
-    /// Material des Mäandergürtels (Issue #174 C2): Sand, Scroll-Rippen,
-    /// Altarm-Verlandung. Liest nur das Terrain, fällt also mit dem
-    /// Material-Cache; Farbe und Schutzmaske lesen DASSELBE Feld.
+    /// Material des Mäandergürtels. Liest nur das Terrain, fällt also mit dem Material-Cache;
+    /// Farbe und Schutzmaske lesen DASSELBE Feld.
     private var barCache: BarMaterial.Field?
 
-    /// Schutzmaske (R8), gepuffert bis sich eine ihrer beiden Quellen ändert:
-    /// das zuletzt ausgelieferte Wasserfeld (`visibleWater`) oder die
-    /// Bandabdeckung (`buildRiverRibbons`).
+    /// Schutzmaske (R8), gepuffert bis sich Wasserfeld (`visibleWater`) oder Band-Deckung
+    /// ändert.
     private var protectMaskCache: [UInt8]?
     /// Das zuletzt ausgelieferte Wasserfeld. Die Masken folgen ihm; ein eigenes
     /// Nachrechnen kostete einen zweiten Wasserfeld-Lauf (~13 ms).
@@ -74,10 +55,9 @@ final class RenderState {
     /// Waldmaske des Kronendachs (R8). Sie liest Materialgewichte UND
     /// Schutzmaske und fällt deshalb mit beiden (`dropMasks`).
     private var forestMaskCache: [UInt8]?
-    /// Lichtungs-Rauschen: hängt nur an Gittergröße und Weltbreite, einmal
+    /// Lichtungs- und Auwald-Rauschen: hängen nur an Gittergröße und Weltbreite, einmal
     /// gerechnet.
     private var clumpField: [Float] = []
-    /// Auwald-Rauschen (Look-Iteration 12), wie `clumpField` einmal gerechnet.
     private var riparianNoise: [Float] = []
     private var clumpWorld = 0.0
     /// Gedächtnis der Waldmaske (Issue #167, s. `ForestCanopyMask.regrow`):
@@ -96,22 +76,15 @@ final class RenderState {
         forestMaskCache = nil
     }
 
-    // MARK: - Invalidierung (DER eine Einstieg)
+    // MARK: - Invalidierung
 
-    /// Meldet, dass sich das Terrain geändert hat: der Material-Cache fällt,
-    /// die nächste Abfrage rechnet gegen den frischen Stand. `change` sagt,
-    /// WIE (s. `TerrainChange`).
+    /// Der EINE Einstieg für Weltänderungen: Die Caches fallen, `change` sagt, wie sich die
+    /// Welt geändert hat.
     ///
-    /// `.replaced` = es ist eine ANDERE Welt (neu generiert oder geladen).
-    /// Dann fällt zusätzlich der Dirty-Snapshot der Bänder, damit der nächste
-    /// Frame sie neu baut, statt über eine Delta-Heuristik gegen eine fremde
-    /// Welt zu prüfen (ohne Vergleichsstand meldet er „riesig", 1e9 — weit über
-    /// `ribbonRebuildDelta`).
-    ///
-    /// `.edited` und `.replaced` setzen außerdem das Gedächtnis der Waldmaske
-    /// zurück (Issue #167): nach Pinsel, Neugenerieren und Laden steht der Wald
-    /// sofort dort, wo er hingehört, statt über Jahrhunderte nachzuwachsen.
-    /// Nur `.advanced` lässt ihn nachwachsen.
+    /// `.replaced` verwirft auch den Vergleichsstand der Bänder, der nächste Frame baut sie
+    /// neu. `.edited` und `.replaced` setzen das Gedächtnis der Waldmaske zurück: Nach
+    /// Pinsel, Laden und Neugenerieren steht der Wald sofort, wo er hingehört. Nur bei
+    /// `.advanced` wächst er nach.
     func invalidate(_ change: TerrainChange) {
         materials = nil
         plumeCache = nil
@@ -131,7 +104,7 @@ final class RenderState {
         ribbons.invalidateSnapshot()
     }
 
-    // MARK: - Frame (Issue #94)
+    // MARK: - Frame
 
     /// Die Felder eines Frames, in der einzigen gültigen Reihenfolge:
     /// Bänder → Wasserfeld (liest `bandChannelFlags`/`bandCoverage` DIESES
@@ -148,15 +121,10 @@ final class RenderState {
             plume: sedimentPlume(terrain), ribbonsRebuilt: rebuilt)
     }
 
-    /// Bänder neu bauen, wenn sich die Zentrumslinien merklich bewegt haben.
-    ///
-    /// Nach einem Welt-Eingriff (Pinselstrich samt Nachzug) baut der Frame
-    /// IMMER: die Bänder lesen außer den Zentrumslinien auch Gelände, Abfluss
-    /// und Seespiegel (Breite, Deckkraft, sichtbarer Kern); der Pinsel ändert
-    /// die, ohne die Zentrumslinien merklich zu verschieben. Vorher blieb der
-    /// Bau des Vor-Pinsel-Stands stehen, und erst das Laden des Spielstands
-    /// baute neu: Wald und Schutzmaske wichen nach dem Laden ab (Review Neon
-    /// Nr. 5, Wächter `RenderFrameTests`).
+    /// Bänder neu bauen, wenn sich die Zentrumslinien merklich bewegt haben, nach einem
+    /// Welt-Eingriff IMMER: Der Pinsel ändert auch Gelände, Abfluss und Seespiegel, die die
+    /// Bänder lesen, ohne die Linien zu verschieben. Sonst sähe die Welt nach dem Laden
+    /// anders aus als davor (Wächter `RenderFrameTests`).
     private func rebuildRibbonsIfDue(_ terrain: Terrain) -> Bool {
         // Ein laufender Übergang (Einwachsen, Versiegen) baut auch ohne
         // Knoten-Bewegung weiter, sonst bliebe er mitten im Vorgang stehen.
@@ -168,10 +136,7 @@ final class RenderState {
         return true
     }
 
-    // MARK: - Material-Puffer (Farbe + Gewichte, gemeinsam berechnet)
-    //
-    // Diese Puffer entstehen im Frame nach dem Wasserfeld: dessen nasse Wiese
-    // geht ins Material.
+    // MARK: - Material-Puffer (im Frame nach dem Wasserfeld: Dessen nasse Wiese geht ins Material)
 
     /// Großräumige Biom-/Höhen-Farbe als RGBA8-Puffer.
     func terrainColorBytes(_ terrain: Terrain) -> [UInt8] {
@@ -183,8 +148,7 @@ final class RenderState {
         cachedMaterials(terrain).surfaces
     }
 
-    /// R = Schutthalde, G = blankes Gletschereis, B = Rohboden,
-    /// A = Talboden-Wiese (Issue #174 D).
+    /// R = Schutthalde, G = blankes Gletschereis, B = Rohboden, A = Talboden-Wiese.
     func terrainCoverBytes(_ terrain: Terrain) -> [UInt8] {
         cachedMaterials(terrain).covers
     }
@@ -197,7 +161,7 @@ final class RenderState {
         return buffers
     }
 
-    // MARK: - Sedimentfahnen (Issue #174 C)
+    // MARK: - Sedimentfahnen
 
     /// Dichtefeld der Sedimentfahnen (Float32, n×n) — s. `SedimentPlume`.
     func sedimentPlume(_ terrain: Terrain) -> [Float] {
@@ -207,10 +171,9 @@ final class RenderState {
         return field
     }
 
-    // MARK: - Mäandergürtel (Issue #174 C2)
+    // MARK: - Mäandergürtel
 
-    /// Gürtel-Material (Issue #174 C2) — s. `BarMaterial`. Farbe und
-    /// Schutzmaske lesen DASSELBE Feld.
+    /// Gürtel-Material, s. `BarMaterial`.
     func barMaterial(_ terrain: Terrain) -> BarMaterial.Field {
         if let barCache { return barCache }
         let field = BarMaterial.field(terrain)
@@ -220,16 +183,9 @@ final class RenderState {
 
     // MARK: - Wasser-Feld (Raster-Pfad)
 
-    /// Wasser-Feld (Flüsse/Seen/Altarme) als RGBA8-Puffer — Kanäle und
-    /// Kalibrierung: `WaterFieldRenderer`. `blurred: false` nur für Wächter.
-    ///
-    /// Die Kopplung der beiden Wasser-Pfade liegt hier, nicht beim Aufrufer:
-    /// `bandChannelFlags`/`bandCoverage` sind das ECHTE Bau-Ergebnis des
-    /// letzten Ribbon-Builds, und nur Kanäle MIT Band werden im Feld zum Saum
-    /// gedeckelt (Issue #34).
-    ///
-    /// Setzt `visibleWater` und verwirft die Masken, läuft im Frame also VOR
-    /// ihnen.
+    /// Wasserfeld als RGBA8-Puffer (`WaterFieldRenderer`), gekoppelt an das Ergebnis des
+    /// letzten Band-Baus. `blurred: false` nur für Wächter. Setzt `visibleWater` und verwirft
+    /// die Masken, läuft im Frame also VOR ihnen.
     func waterFieldBytes(_ terrain: Terrain, blurred: Bool = true) -> [UInt8] {
         let bytes = waterField.bytes(terrain,
                                      bandChannelFlags: ribbons.bandChannelFlags,
@@ -237,7 +193,7 @@ final class RenderState {
                                      bandOwner: ribbons.bandOwner,
                                      blurred: blurred)
         visibleWater = bytes
-        // Nasse Wiese (#174 C): ändert sie sich, gilt das Material nicht mehr.
+        // Eine andere nasse Wiese: Das Material gilt nicht mehr.
         if waterField.wetMeadow != visibleWetMeadow {
             visibleWetMeadow = waterField.wetMeadow
             materials = nil
@@ -246,11 +202,9 @@ final class RenderState {
         return bytes
     }
 
-    // MARK: - Schutzmaske (Issue #154)
+    // MARK: - Schutzmaske
 
-    /// Schutzmaske (R8-Puffer, n×n): vereint das zuletzt ausgelieferte
-    /// Wasserfeld (s. `visibleWater`), die gebauten Flussbänder und einen Saum.
-    /// Im Frame entsteht sie NACH dem Wasser.
+    /// Schutzmaske (R8, `WaterProtectMask`), im Frame NACH dem Wasser.
     func protectMaskBytes(_ terrain: Terrain) -> [UInt8] {
         if let protectMaskCache { return protectMaskCache }
         let mask = WaterProtectMask.bytes(n: terrain.cfg.n,
@@ -262,12 +216,10 @@ final class RenderState {
         return mask
     }
 
-    // MARK: - Kronendach (Issue #152)
+    // MARK: - Kronendach
 
-    /// Waldmaske des Kronendachs (R8-Puffer, n×n) — s. `ForestCanopyMask`.
-    /// Folgt Terrain, Wasserfeld und Band-Bau wie die Schutzmaske; wo der
-    /// Wald zurückkommt, wächst er über Sim-Jahre nach (Issue #167). Im Frame
-    /// entsteht sie nach der Schutzmaske.
+    /// Waldmaske des Kronendachs (R8, `ForestCanopyMask`), im Frame nach der Schutzmaske. Wo
+    /// der Wald zurückkommt, wächst er über Sim-Jahre nach.
     func forestMaskBytes(_ terrain: Terrain) -> [UInt8] {
         if let forestMaskCache { return forestMaskCache }
         let target = forestTarget(terrain)
@@ -279,9 +231,8 @@ final class RenderState {
         return mask
     }
 
-    /// Ziel der Waldmaske VOR dem Gedächtnis, mit dem, was das Gedächtnis
-    /// dazu liest. Eigener Wert, damit `testCanopyChurnDiagnostic` den echten
-    /// Frame fährt und nur die Zeitkonstante variiert (Issue #273).
+    /// Ziel der Waldmaske VOR dem Gedächtnis, mit dem, was das Gedächtnis dazu liest. Eigener
+    /// Wert, damit Tests den echten Frame fahren und nur die Zeitkonstante ändern.
     struct ForestTarget {
         let mask: [UInt8]
         /// Zellen in Galeriewald-Reichweite: wachsen über
@@ -290,8 +241,7 @@ final class RenderState {
         /// Sichtbares Wasser JETZT: dort weicht der Wald sofort.
         let wet: WetNow
 
-        /// Das Gedächtnis (`ForestCanopyMask.regrow`) in der Parametrierung
-        /// der Produktion. Nur der Messlauf übergibt ein anderes `tau`.
+        /// Das Gedächtnis (`ForestCanopyMask.regrow`) mit den Zeitkonstanten der Produktion.
         func regrow(_ memory: inout [Float], dtYears: Double,
                     tau: Double = CanopyRender.regrowYears) -> [UInt8] {
             ForestCanopyMask.regrow(&memory, toward: mask, dtYears: dtYears, tau: tau,
@@ -309,9 +259,8 @@ final class RenderState {
             riparianNoise = ForestCanopyMask.riparianField(n: n, world: terrain.cfg.world)
             clumpWorld = terrain.cfg.world
         }
-        // Das Kronendach endet nicht an der Schutzmaske (Saum 2 Zellen, für die
-        // Gelände-Synthese), sondern eine Zelle vor dem Wasserkörper, und davor
-        // steht der Galeriewald (Look-Iteration 12, `CanopyRender.riparian*`).
+        // Das Kronendach endet nicht an der Schutzmaske, sondern eine Zelle vor dem
+        // Wasserkörper, und davor steht der Galeriewald (`CanopyRender.riparian*`).
         let (target, distance) = ForestCanopyMask.target(
             terrain, surfaces: terrainSurfaceBytes(terrain), colors: terrainColorBytes(terrain),
             bandCore: ribbons.bandVisibleCoverage, waterBytes: visibleWater ?? [],

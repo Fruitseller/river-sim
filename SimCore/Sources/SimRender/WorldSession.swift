@@ -1,27 +1,21 @@
 import Foundation
 import SimCore
 
-/// Die Welt-Sitzung (Issue #212): besitzt die Welt (`Terrain`) und ihren
-/// Render-Zustand (`RenderState`). Die Brücke
-/// `experiments/river-renderer/simbridge` hält nur diese Sitzung und kopiert
-/// ihre Ergebnisse.
+/// Die Welt-Sitzung: besitzt die Welt (`Terrain`) und ihren Render-Zustand (`RenderState`).
+/// Die Brücke `experiments/river-renderer/simbridge` hält nur sie und kopiert ihre
+/// Ergebnisse.
 ///
-/// Die Regel der Brücke steht damit genau EINMAL, hier: jede Weltänderung
-/// meldet die passende `TerrainChange` (`change`). Eine Änderung ohne
-/// Invalidierung lässt sich nicht schreiben: die Welt verlässt die Sitzung
-/// nie, nach außen gibt es nur die benannten Änderungen und gelesene Werte.
-///
-/// Wächter: `SimCoreTests/WorldSessionTests.swift`.
-///
-/// Vertrag: EIN Besitzer-Thread ruft alle Methoden.
+/// Jede Weltänderung meldet hier ihre `TerrainChange` (`change`). Eine Änderung ohne
+/// Invalidierung lässt sich von außen nicht schreiben: Die Welt verlässt die Sitzung nie. EIN
+/// Besitzer-Thread ruft alle Methoden. Wächter: `WorldSessionTests`.
 public final class WorldSession {
     private var world: Terrain
     private let render = RenderState()
     /// Zuletzt gemeldete Art der Änderung, für die Wächter.
     private(set) var lastChange: TerrainChange?
 
-    /// Alle Brücken-Wege fahren den Produktions-Einlauf selbst
-    /// (`settleYears`), Testwelten nicht; deshalb ist er ein Argument.
+    /// Einlauf der Generierung (`settleYears`) als Argument: Die Brücke fährt den der
+    /// Produktion, Testwelten keinen.
     public convenience init(config: SimConfig, seed: UInt32, settleYears: Double = 0) {
         self.init(world: Terrain(config: config, seed: seed, settleYears: settleYears))
     }
@@ -66,16 +60,11 @@ public final class WorldSession {
         change(.edited)
     }
 
-    /// Lädt eine Welt aus `path` und ERSETZT die aktuelle (die Datei bringt
-    /// ihre eigene Config mit, Issue #8). Im Fehlerfall bleibt alles, wie es
-    /// war. Bei Erfolg ist der Zustand sofort vollständig (Seespiegel,
-    /// Höhenbänder, Flüsse).
+    /// Lädt eine Welt aus `path` und ERSETZT die aktuelle; die Datei bringt ihre eigene
+    /// Config mit. Im Fehlerfall bleibt alles, wie es war.
     public func load(from path: String) throws {
         let loaded = try WorldSnapshot.read(from: path)
         world = loaded
-        // `.replaced` erledigt alles: die Bänder bauen im nächsten Frame neu,
-        // der Wald vergisst sein Gedächtnis. Dieselbe Politik wie beim
-        // Generieren — Begründung an `RenderState.invalidate`.
         change(.replaced)
     }
 
@@ -84,7 +73,7 @@ public final class WorldSession {
         try WorldSnapshot.write(world, to: path)
     }
 
-    // MARK: - Frame (Issue #94)
+    // MARK: - Frame
 
     /// Der Stand der Welt für den Renderer — Reihenfolge: `RenderState.frame`.
     public func renderFrame() -> WorldFrame {

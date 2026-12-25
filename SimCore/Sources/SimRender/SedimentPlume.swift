@@ -1,24 +1,16 @@
 import Foundation
 import SimCore
 
-/// Sedimentfahnen der großen Flüsse im Meer (Issue #174, Paket C): die
-/// Trübungsdichte 0…1 je Meereszelle.
+/// Sedimentfahnen der großen Flüsse im Meer: die Trübungsdichte 0…1 je Meereszelle, ein
+/// schmales Band entlang der Küste (`WaterRender.plumeBandCells`), das mit der Pfadlänge ab
+/// der Mündung abklingt. Verworfen: eine Quellzelle je Mündung, beim Zeichnen entlang einer
+/// festen Strömung aufgezogen; sie las sich als Rauchfächer ins offene Meer.
 ///
-/// Die Trübung läuft als Pfad über die Meereszellen KÜSTENNAH ab der Mündung:
-/// ein schmales Band an der Küste entlang (`WaterRender.plumeBandCells`), das
-/// mit der Pfadlänge abklingt. Verworfen: eine einzelne Quellzelle je Mündung,
-/// beim Zeichnen entlang einer festen Strömung aufgezogen. Sie las sich aus der
-/// Ferne als brauner Rauchfächer, der unabhängig von der Küste ins offene Meer
-/// reichte.
+/// Die Küstenströmung bevorzugt eine Richtung (`WaterRender.plumeUpstreamPenalty`, dieselbe
+/// Drift wie die Ozean-Wellen): Stromauf klingt die Fahne schneller ab.
 ///
-/// Die Küstenströmung bevorzugt eine Richtung (`WaterRender.oceanWaveDriftX/Z`,
-/// `plumeUpstreamPenalty`): stromauf klingt die Fahne schneller
-/// ab als stromab. Wo die Küste quer zur Strömung läuft, reicht sie symmetrisch
-/// nach beiden Seiten.
-///
-/// Zustandslos, liest das Terrain und ändert es nie. Den Cache hält
-/// `RenderState`. Kalibrierung und Begründung (Fracht-Stellvertreter):
-/// `WaterRender` § Sedimentfahne. Wächter: `SimCoreTests/SedimentPlumeTests.swift`.
+/// Zustandslos; den Cache hält `RenderState`. Kalibrierung: `WaterRender` § Sedimentfahne.
+/// Wächter: `SedimentPlumeTests`.
 enum SedimentPlume {
 
     /// Eine Mündung ins Meer.
