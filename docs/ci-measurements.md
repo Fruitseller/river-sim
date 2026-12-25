@@ -190,7 +190,8 @@ und 5 min 58 s (ein Lauf). Gegenprobe (Lauf 51676092276): Eine umgedrehte Prüfu
 `rest` prüft danach den Renderer, soweit das ohne GPU geht: seine Unit-Tests und `shaders` (jede
 WGSL-Datei durch naga). Die Zeiten oben sind ohne diesen Schritt gemessen. In PR #398, wo er
 zuerst lief, dauerte er 47 und 60 s (Läufe 51671378795 und 51672705243). `rest` ist
-seither mal kürzer als `sim`, mal gleich lang.
+seither mal kürzer als `sim`, mal gleich lang. Am Ende übersetzt es auch `tests/gpu.rs`,
+`rr` und `rc`, ohne sie auszuführen: Die GPU-Tests laufen nur lokal.
 
 Seit PR #412 (2026-12-25) brauchen die Tests von `game` 11,3 s statt 1,1 s (Lauf 51720644697,
 159 Tests). Fast alles davon war `every_way_out_has_a_way_back`, der alle Folgen von drei Schritten
@@ -239,7 +240,7 @@ Vier `actions/cache`-Einträge, jeder mit einem anderen Verfallsgrund:
 | --- | --- | --- |
 | `/opt/swift` | Toolchain-Version | Mehrere GB entpackt; ändert sich fast nie |
 | `SimCore/.build` | ganz SimCore, Toolchain, `ci.yml`, Runner-Image, ohne `restore-keys` | Ersetzt in PRs den Bau des Testprogramms. Die drei `test-teil`-Jobs teilen sich den Eintrag, der erste fertige speichert ihn |
-| `rust-sim`: cargo-Registry, `target` | `Cargo.lock`, den `Cargo.toml`, dem Workflow, Swift- und Rust-Version | Gebraucht werden nur die übersetzten Rust-Abhängigkeiten. Die eigenen Crates liegen auch darin, jeder Lauf übersetzt sie neu. Beide `rust-teil`-Jobs lesen ihn, `rest` speichert |
+| `rust-sim`: cargo-Registry, `target` | `Cargo.lock`, den `Cargo.toml`, dem Workflow, Swift- und Rust-Version | Gebraucht werden nur die übersetzten Rust-Abhängigkeiten. Die eigenen Crates liegen auch darin, jeder Lauf übersetzt sie neu. Beide `rust-teil`-Jobs lesen ihn, `rest` speichert, nur auf `main`: Kopien je PR belegten am 25.12.2026 6,5 von 10 GB und sparten kaum etwas (Schritt „Tests“ in `rest`, 84 Läufe: im Median 185 s mit eigenem Eintrag, 198 s mit dem von `main`, je Gruppe 127 bis 241 s) |
 | `release.yml`: cargo-Registry und `target` (macOS) | `Cargo.lock` | Anderes System, nur bei einem Release |
 
 Die Swift-Toolchain hängt an einer gepinnten sha256, nicht nur an HTTPS. Version und
@@ -247,7 +248,10 @@ Prüfsumme werden immer zusammen ausgetauscht: `SWIFT_VERSION`/`SWIFT_SHA256` in
 UND `rust-sim.yml`.
 
 Einen Eintrag schreibt nur ein Job, dessen Schritte davor grün sind: Solange er rot ist,
-baut jede Runde neu, was sich seit dem letzten grünen Stand geändert hat.
+baut jede Runde neu, was sich seit dem letzten grünen Stand geändert hat. Bei `rust-sim` gilt das in
+einem PR auch für grüne Läufe, denn dort speichert nur `main`: Neue Crates übersetzt jeder Lauf des PRs
+noch einmal, und wer die Rust- oder Swift-Version anhebt, baut jedes Mal kalt („Tests" in `rest` dann im
+Median 317 statt rund 200 s).
 
 SimCore wird mehrfach übersetzt: in jedem `test-teil` (außer das fertige Testprogramm kommt
 aus dem Cache, § Fertiges Testprogramm), in `rust-sim` für `simbridge` und für `simexport`.

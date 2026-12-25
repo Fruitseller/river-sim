@@ -165,7 +165,7 @@ Alle Jobs laufen parallel, nur `test` und `rust-sim` warten auf ihre Teile und f
 den Pfadfilter nicht, meldet GitHub den Check nie, und der PR bliebe für immer blockiert. Deshalb
 liegen die Jobs auch in eigenen Dateien, ein Pfadfilter in `ci.yml` träfe den Pflicht-Check mit.
 
-- **GPU-Tests laufen in CI nie.** Wer den Renderer ändert, fährt sie lokal.
+- **GPU-Tests laufen in CI nie,** `rust-sim` übersetzt sie nur, ohne ihren macOS-Teil. Wer den Renderer ändert, fährt sie lokal.
 - Ändert ein PR nichts an SimCore und an der CI, nimmt `test-teil` das fertige Testprogramm eines
   früheren Laufs. Die Tests laufen immer, `main` baut immer selbst (`docs/ci-measurements.md`
   § Fertiges Testprogramm).

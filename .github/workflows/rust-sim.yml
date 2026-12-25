@@ -82,7 +82,7 @@ jobs:
 
       # Teuer sind die Abhängigkeiten. Eigene Crates und Swift-Pakete übersetzt jeder Lauf neu,
       # ihre Quellen stehen deshalb nicht im Key: Eine Änderung an SimCore legte sonst jedes
-      # Mal 650 MB ab. Die Swift-Pakete fehlen auch im Eintrag. Die Crates liegen mit in
+      # Mal einen neuen Eintrag ab. Die Swift-Pakete fehlen auch im Eintrag. Die Crates liegen mit in
       # `target`, dass sie trotzdem neu entstehen, sichert der nächste Schritt. Der Workflow
       # steht im Key, weil eine weitere Crate im Aufruf oben weitere Abhängigkeiten bringt, die
       # `Cargo.toml` wegen Features und Profil.
@@ -119,10 +119,21 @@ jobs:
         working-directory: experiments/river-renderer
         run: cargo test --release --locked -p renderer -p game --features game/bridge --lib --test shaders
 
+      # Ein PR, der eine Schnittstelle ändert, soll tests/gpu.rs, `rr` und `rc` nicht unbemerkt unbaubar machen.
+      # Ungeprüft bleibt, was dort nur unter macOS übersetzt wird. Die GPU-Tests in `game`
+      # überspringen sich oben und zählen als bestanden, das steht deshalb am Lauf.
+      - name: GPU-Tests und Werkzeuge nur übersetzen
+        if: matrix.teil == 'rest'
+        working-directory: experiments/river-renderer
+        run: |
+          cargo test --release --locked -p renderer -p game -p viewer -p columns --features game/bridge --test gpu --bin rr --bin rc --no-run
+          echo "::notice title=GPU-Tests nicht gelaufen::Die in game zählen oben trotzdem als bestanden. Lokal: RR_GPU_TESTS=1 cargo test --release"
+
       # Nur ein Teil speichert, die Abhängigkeiten sind in beiden dieselben: Die von `sim`
-      # stecken alle in `game`.
+      # stecken alle in `game`. Und nur `main`: Den Eintrag eines PRs läse kein anderer, je 382 MB
+      # verdrängten sie die gemeinsamen (Limit 10 GB). PRs nehmen den letzten von `main`.
       - name: Build-Cache ablegen
-        if: matrix.teil == 'rest' && steps.cache.outputs.cache-hit != 'true'
+        if: github.ref == 'refs/heads/main' && matrix.teil == 'rest' && steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: *bau-cache
