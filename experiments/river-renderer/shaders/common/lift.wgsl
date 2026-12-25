@@ -306,6 +306,26 @@ fn ground_in(xz: vec2<f32>, g: Glide) -> f32 {
     return ground_of(xz, g, g.clock.x, frame.settle.x, v);
 }
 
+// Von `p` den Strahl entlang zum Boden: x Weg, y wie hoch der Strahl dort noch über ihm liegt (nahe null, sonst kam
+// die Suche nicht an). Am Hang schießt der Schritt für ebenes Land über ihn hinaus oder pendelt um ihn: Sobald ein
+// Punkt über und einer unter dem Boden liegt, geht es auf der Sehne dazwischen weiter.
+fn ground_along(p: vec3<f32>, ray: vec3<f32>) -> vec2<f32> {
+    let steep = max(-ray.y, 0.08);
+    var at = vec2<f32>(0.0);
+    var over = vec2<f32>(0.0);     // wie `at`, 0 = noch keiner
+    var below = vec2<f32>(0.0);
+    var next = 0.0;
+    for (var i = 0; i < 7; i++) {
+        let q = p + ray * next;
+        at = vec2<f32>(next, q.y - ground_at(q.xz));
+        if (abs(at.y) < 0.01) { break; }
+        if (at.y > 0.0) { over = at; } else { below = at; }
+        next += at.y / steep;
+        if (over.y > 0.0 && below.y < 0.0) { next = mix(over.x, below.x, over.y / (over.y - below.y)); }
+    }
+    return at;
+}
+
 // Normale einer Fläche, die zusätzlich mit `slope` ansteigt.
 fn lift_normal(n: vec3<f32>, slope: vec2<f32>) -> vec3<f32> {
     return normalize(vec3<f32>(n.x - slope.x * max(n.y, 0.0), n.y, n.z - slope.y * max(n.y, 0.0)));

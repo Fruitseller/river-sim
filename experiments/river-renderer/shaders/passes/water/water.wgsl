@@ -1035,28 +1035,15 @@ fn fs_main(in: FullscreenOut) -> Out {
     // verdecken Bäume wie immer.
     var canopy = 1.0;
     if (cls == CLASS_VEGETATION && footprint > 0.02) {
-        // Boden unter der Krone. Am Hang schießt der Schritt für ebenes Land über ihn hinaus oder pendelt um ihn:
-        // Sobald ein Punkt über und einer unter dem Boden liegt, geht es auf der Sehne dazwischen weiter. Wer
-        // nicht ankommt, malt nichts, sonst stünde Weißwasser irgendwo im Wald.
-        var q = p;
-        var t = 0.0;
-        var above = 0.0;
-        var over = vec2<f32>(0.0);      // Weg und Höhe über dem Boden, 0 = noch keiner
-        var below = vec2<f32>(0.0);
-        for (var i = 0; i < 7; i++) {
-            q = p + ray * t;
-            above = q.y - ground_at(q.xz);
-            if (abs(above) < 0.01) { break; }
-            if (above > 0.0) { over = vec2<f32>(t, above); } else { below = vec2<f32>(t, above); }
-            t += above / steep;
-            if (over.y > 0.0 && below.y < 0.0) { t = mix(over.x, below.x, over.y / (over.y - below.y)); }
-        }
+        // Boden unter der Krone. Wer nicht ankommt, malt nichts, sonst stünde Weißwasser irgendwo im Wald.
+        let floor_at = ground_along(p, ray);
+        let q = p + ray * floor_at.x;
         let under = shown_flow(q.xz, 0.0).w;
         let slim = select(0.0, 1.0 - smoothstep(2.5, 6.0, 2.0 * under / footprint), under > 1e-3)
-            * smoothstep(0.02, 0.03, footprint) * (1.0 - smoothstep(0.02, 0.05, abs(above)));
+            * smoothstep(0.02, 0.03, footprint) * (1.0 - smoothstep(0.02, 0.05, abs(floor_at.y)));
         if (slim > 0.0 && p.y - q.y < 1.3 && shown_channel(q.xz).shore < 1.5 * footprint) {
             canopy = 0.6 * slim;
-            p = vec3<f32>(q.x, q.y - above, q.z);
+            p = vec3<f32>(q.x, q.y - floor_at.y, q.z);
             dist = distance(cam, p);
         }
     }

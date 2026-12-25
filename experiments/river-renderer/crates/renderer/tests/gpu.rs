@@ -3073,6 +3073,37 @@ fn the_rim_of_a_stroke_tilts_with_its_height() {
     assert!(most * world.cell > 0.02 && off < 0.1 * most, "Neigung bis {most}, daneben um bis zu {off}");
 }
 
+/// Unter Kronen sucht das Wasser den Boden den Sehstrahl entlang. Am Hang zum Auge hin pendelt der Schritt für
+/// ebenes Land um ihn herum: Kommt die Suche nicht an, fehlt dort der Bach.
+#[test]
+fn the_ground_below_a_crown_is_found_on_a_slope() {
+    let Some(mut t) = rig("kronenboden", &[]) else { return };
+    let world = t.r.scene().manifest.world.clone();
+    let n = world.n;
+    let by = (0..n * n).map(|k| 0.5 * (k % n) as f32 * world.cell / world.height_scale).collect();
+    t.r.strike(&Stroke { min: [0, 0], max: [n, n], by }, false);
+    let camera = t.camera;
+    t.frame(&camera);
+    let rect: glam::Vec4 = renderer::fields::world_rect(&world).into();
+    // Blick 20 bis 55 Grad abwärts gegen den Hang, Kronen 0,1 bis 0,6 über dem Boden.
+    let points: Vec<_> = (0..4096)
+        .map(|k| {
+            let at = |i: usize| 0.3 + 0.4 * i as f32 / 15.0;
+            let (x, z) = (rect.x + at(k % 16) * rect.w, rect.y + at(k / 16 % 16) * rect.w);
+            [x, z, 0.1 + 0.5 * (k / 256 % 4) as f32 / 3.0, (20.0 + 35.0 * (k / 1024) as f32 / 3.0).to_radians()]
+        })
+        .collect();
+    let probe = Probe {
+        fields: LIVE_FIELDS,
+        import: "common/lift.wgsl",
+        body: "let start = vec3<f32>(p.x, ground_at(p.xy) + p.z, p.y); \
+               data[id.x] = vec4<f32>(ground_along(start, vec3<f32>(cos(p.w), -sin(p.w), 0.0)), 0.0, 0.0);",
+    };
+    let found = run_points_in(&t, probe, &points, *t.r.frame_uniforms());
+    let share = found.iter().filter(|f| f[1].abs() < 0.03).count() as f32 / found.len() as f32;
+    assert!(share > 0.95, "nur {share} der Strahlen kommen am Boden an");
+}
+
 /// Das vordere Ufer eines wandernden Laufs ist eine Böschung aus altem Land: Hier noch der alte Stand, einen
 /// Schritt weiter der neue. Diese Neigung steckt in keiner der beiden gemischten Normalen.
 #[test]
