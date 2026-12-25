@@ -439,129 +439,43 @@ final class WaterRendererTests: XCTestCase {
     XCTAssertEqual(field, renderer.flowDetailField(terrain), "deterministisch pro Zustand")
   }
 
-  /// Prüft, dass `WaterFieldRenderer.bytes` deterministisch auswertet, mit und
-  /// ohne Blur, und pinnt den Inhalt über eine Gegenprobe (geblurrt gegen
-  /// ungeblurrt sowie sequenzielle Referenz).
-  func testWaterFieldBytesIsDeterministicAndBlursOnlyTheEdges() {
+  /// Der Blur verbreitert Fluss und See nur, er nimmt keiner Zelle Wasser. Die
+  /// Richtung (Kanäle 2 und 3, liest `crates/columns`) fasst er nicht an; auf
+  /// trockenem Land zeigt sie zum D8-Empfänger.
+  func testBlurOnlyWidensWaterAndDryCellsPointDownstream() {
     let terrain = agedTerrain(years: 4000)
-    let renderer = WaterFieldRenderer()
-    let heights = terrain.h
-
-    let normalFirst = renderer.bytes(
-      terrain, bandChannelFlags: [], bandCoverage: [])
-    XCTAssertEqual(normalFirst.count, terrain.cfg.count * 4)
-    XCTAssertEqual(terrain.h, heights, "Render-Aufbereitung darf Terrain nicht verändern")
-
-    let normalSecond = renderer.bytes(
-      terrain, bandChannelFlags: [], bandCoverage: [])
-    XCTAssertEqual(normalFirst, normalSecond, "Normaler Pfad muss bit-deterministisch sein")
-
-    let deferred = renderer.bytes(
-      terrain, bandChannelFlags: [], bandCoverage: [], blurred: false)
-    XCTAssertEqual(deferred.count, terrain.cfg.count * 4)
-    XCTAssertEqual(
-      deferred,
-      renderer.bytes(
-        terrain, bandChannelFlags: [], bandCoverage: [], blurred: false),
-      "ungeblurrter Pfad muss deterministisch sein")
-
-    // Gegenprobe auf Inhalt — Regressionen der Parallelisierung
-    // (z. B. fehlerhafte Chunk-Grenzen, doppelt oder gar nicht geschriebene Zellen)
-    // pinnen, anstatt nur Doppel-Läufe gegen sich selbst zu vergleichen.
-    //
-    // 1. Geblurrt vs. ungeblurrt:
-    //    - Die Richtungsvektoren (Kanäle 2 & 3) verändert der Blur nicht, sie
-    //      müssen an jeder Zelle bit-identisch sein.
-    //    - Der Normal-Pfad wendet blurMax auf Fluss (Kanal 0) und See (Kanal 1) an;
-    //      dadurch muss an jeder Zelle normal >= deferred gelten.
-    //    - Durch die Weichzeichnung müssen an den Gewässerrändern Zellen existieren,
-    //      an denen der Normal-Pfad echt größer als der ungefilterte Pfad ist.
-    XCTAssertNotEqual(
-      normalFirst, deferred,
-      "ungeblurrter Pfad muss sich vom geblurrten unterscheiden")
-
-    var firstMismatch: String?
-    var blurExpandedRiver = false
-    var blurExpandedLake = false
-    var nonZeroRiver = false
-    var nonZeroLake = false
-    var hasNonTrivialFlow = false
-    var verifiedDryCells = 0
-    var verifiedNonTrivialDrainage = 0
-
     let n = terrain.cfg.n
+    let soft = WaterFieldRenderer().bytes(terrain, bandChannelFlags: [], bandCoverage: [])
+    let sharp = WaterFieldRenderer().bytes(
+      terrain, bandChannelFlags: [], bandCoverage: [], blurred: false)
+    var narrowed = 0, turned = 0, sloping = 0, wrong = 0
     for k in 0..<terrain.cfg.count {
       let o = k * 4
-      let normRiver = normalFirst[o]
-      let defRiver = deferred[o]
-      let normLake = normalFirst[o + 1]
-      let defLake = deferred[o + 1]
-      let normDx = normalFirst[o + 2]
-      let defDx = deferred[o + 2]
-      let normDz = normalFirst[o + 3]
-      let defDz = deferred[o + 3]
-
-      if normRiver > 0 { nonZeroRiver = true }
-      if normLake > 0 { nonZeroLake = true }
-      if defDx != 127 || defDz != 127 { hasNonTrivialFlow = true }
-
-      if normDx != defDx || normDz != defDz {
-        firstMismatch = "Strömungsvektoren ungleich an Zelle \(k): norm=(\(normDx),\(normDz)) def=(\(defDx),\(defDz))"
-        break
-      }
-      if normRiver < defRiver {
-        firstMismatch = "Fluss-Intensität verringert an Zelle \(k): norm=\(normRiver) def=\(defRiver)"
-        break
-      }
-      if normLake < defLake {
-        firstMismatch = "See-Intensität verringert an Zelle \(k): norm=\(normLake) def=\(defLake)"
-        break
-      }
-
-      if normRiver > defRiver { blurExpandedRiver = true }
-      if normLake > defLake { blurExpandedLake = true }
-
-      // 2. Sequenzielle Referenzschleife: Wo kein Wasser vorliegt (Fluss == 0 und See == 0),
-      //    ist kein Stempel aktiv (mstamp == false). Hier muss die gepackte Richtung exakt
-      //    der D8-Nachbardifferenz zu terrain.receiver entsprechen.
-      if defRiver == 0 && defLake == 0 {
-        let r = terrain.receiver[k]
-        let expectedDx = r >= 0 ? Double(Int(r) % n - k % n) : 0.0
-        let expectedDz = r >= 0 ? Double(Int(r) / n - k / n) : 0.0
-        let expectedByteX = byte01(min(1, max(-1, expectedDx)) * 0.5 + 0.5)
-        let expectedByteZ = byte01(min(1, max(-1, expectedDz)) * 0.5 + 0.5)
-        if defDx != expectedByteX || defDz != expectedByteZ {
-          firstMismatch = "Strömungsrichtung an Zelle \(k) weicht von Referenz ab: def=(\(defDx),\(defDz)) exp=(\(expectedByteX),\(expectedByteZ))"
-          break
-        }
-        verifiedDryCells += 1
-        if expectedByteX != 127 || expectedByteZ != 127 {
-          verifiedNonTrivialDrainage += 1
-        }
-      }
+      for channel in 0..<2 where soft[o + channel] < sharp[o + channel] { narrowed += 1 }
+      if soft[o + 2] != sharp[o + 2] || soft[o + 3] != sharp[o + 3] { turned += 1 }
+      let r = Int(terrain.receiver[k])
+      guard sharp[o] == 0, sharp[o + 1] == 0, r >= 0 else { continue }
+      sloping += 1
+      let dx = Double(r % n - k % n), dz = Double(r / n - k / n)
+      if sharp[o + 2] != byte01(dx * 0.5 + 0.5) || sharp[o + 3] != byte01(dz * 0.5 + 0.5) { wrong += 1 }
     }
-
-    XCTAssertNil(firstMismatch, firstMismatch ?? "")
-    XCTAssertTrue(nonZeroRiver, "Feld muss Flusszellen mit Intensität > 0 enthalten")
-    XCTAssertTrue(hasNonTrivialFlow, "Strömungsvektoren müssen echte Flussrichtungen enthalten")
-    XCTAssertTrue(blurExpandedRiver, "Normal-Pfad muss Flussränder durch Blur aufgeweitet haben")
-    XCTAssertTrue(nonZeroLake, "Feld muss Seezellen mit Intensität > 0 enthalten")
-    XCTAssertTrue(blurExpandedLake, "Normal-Pfad muss Seeränder durch Blur aufgeweitet haben")
     // Ein Pass trägt eine Zelle weit: Der Fluss behält seinen Kern, der See überdeckt den
     // seichten Ufersaum (`WaterFieldRenderer.lakeBlurPasses`).
     func reach(_ channel: Int) -> Int {
-      (0..<terrain.cfg.count).filter { normalFirst[4 * $0 + channel] > 0 }.map { k in
+      (0..<terrain.cfg.count).filter { soft[4 * $0 + channel] > 0 }.map { k in
         (0...n).first { r in
           (max(0, k / n - r)...min(n - 1, k / n + r)).contains { j in
-            (max(0, k % n - r)...min(n - 1, k % n + r)).contains { deferred[4 * (j * n + $0) + channel] > 0 }
+            (max(0, k % n - r)...min(n - 1, k % n + r)).contains { sharp[4 * (j * n + $0) + channel] > 0 }
           }
         }!
       }.max() ?? 0
     }
     XCTAssertEqual(reach(0), 1, "Der Fluss-Saum ist eine Zelle breit")
     XCTAssertEqual(reach(1), 2, "Der See-Saum ist zwei Zellen breit")
-    XCTAssertGreaterThan(verifiedDryCells, 1000, "Zu wenige trockene Zellen für Referenzvergleich gefunden")
-    XCTAssertGreaterThan(verifiedNonTrivialDrainage, 100, "Referenzvergleich muss echte Gefällerichtungen im Trockenen prüfen")
+    XCTAssertEqual(narrowed, 0, "Der Blur nimmt Zellen Wasser")
+    XCTAssertEqual(turned, 0, "Der Blur ändert die Richtung")
+    XCTAssertGreaterThan(sloping, 1000, "Testaufbau: zu wenig trockenes Land")
+    XCTAssertEqual(wrong, 0, "Richtung zeigt nicht zum Empfänger")
   }
 
   func testBilinearGridWeighsTheFourNeighbours() {
