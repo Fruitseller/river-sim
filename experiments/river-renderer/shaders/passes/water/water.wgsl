@@ -1038,13 +1038,13 @@ fn fs_main(in: FullscreenOut) -> Out {
     // Flussnetz im Wald in Teilstücke. Nah (Lauf breiter als ein paar Pixel)
     // verdecken Bäume wie immer.
     var canopy = 1.0;
-    if (cls == CLASS_VEGETATION && footprint > 0.02) {
+    if (cls == CLASS_VEGETATION && footprint > 0.016) {
         // Boden unter der Krone. Wer nicht ankommt, malt nichts, sonst stünde Weißwasser irgendwo im Wald.
         let floor_at = ground_along(p, ray);
         let q = p + ray * floor_at.x;
         let under = shown_flow(q.xz, 0.0).w;
         let slim = select(0.0, 1.0 - smoothstep(2.5, 6.0, 2.0 * under / footprint), under > 1e-3)
-            * smoothstep(0.02, 0.03, footprint) * (1.0 - smoothstep(0.02, 0.05, abs(floor_at.y)));
+            * smoothstep(0.016, 0.024, footprint) * (1.0 - smoothstep(0.02, 0.05, abs(floor_at.y)));
         if (slim > 0.0 && p.y - q.y < 1.3 && shown_channel(q.xz).shore < 1.5 * footprint) {
             canopy = 0.6 * slim;
             p = vec3<f32>(q.x, q.y - floor_at.y, q.z);
@@ -1356,8 +1356,9 @@ fn fs_main(in: FullscreenOut) -> Out {
                 tails = (1.3 * foam_tails(e.xz, lod) + 0.55 * smoothstep(0.12, 0.6, fe.z)) * (1.0 - se.on);
             }
             tails += 1.1 * carried.x * se.on;
-            // Vor der Mündung staut das Meer den Lauf: Er wird ruhig, sein Schaum reißt auf. Sonst endete das Weiß
-            // an der Küste wie abgeschnitten. Wo es steil hinabgeht, bleibt es weiß.
+            // Vor der Mündung staut das Meer den Lauf, sein Schaum reißt auf. Sonst endete das Weiß an der Küste wie
+            // abgeschnitten. Gestaut ist er, wo sein Spiegel weniger als 0,15 über dem Meer steht (ab 0,04 voll), und
+            // nur auf den letzten 0,9 Einheiten (90 m) an Land. Wo es steil hinabgeht, bleibt es weiß.
             dammed = 0.9 * smoothstep(0.15, 0.04, arrival.level - sea_y) * smoothstep(-0.9, 0.0, coast.x)
                 * (1.0 - max(smoothstep(0.2, 0.5, fall), plunge));
             tails *= 1.0 - dammed;
