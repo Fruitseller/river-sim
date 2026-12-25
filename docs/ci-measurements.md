@@ -295,7 +295,9 @@ Kerne) braucht der Test allein 12 bis 17 s.
 
 PR #406 (2026-12-25) bringt `save_after_dab.rs` nach `sim`: F5 direkt nach dem letzten Hieb und
 sofort F9, 48 Fälle. Mit einer festen Pause von 700 ms je Zeitraffer-Fall brauchte er 22,0 s,
-`sim` damit 5 min 13 s (Lauf 51729215760). Seitdem wartet er nur, bis das Jahr weitergeht.
+`sim` damit 5 min 13 s (Lauf 51729215760). Seitdem wartet er nur, bis das Jahr weitergeht, und
+braucht 17,4 s (Lauf 51731040724). `sim` dauerte dort trotzdem 6 min 2 s: Auch das Bauen und die
+unveränderten Tests liefen langsamer, `check_thread` und `live` zusammen 184 s statt 156 s.
 
 Der Cache-Eintrag wuchs mit `game` von 434 auf 646 MB, alle zusammen lagen über dem Limit von
 10 GB (14 Einträge mit 7,5 GB allein von `rust-sim`). Seitdem hängt er nur noch an `Cargo.lock`,
