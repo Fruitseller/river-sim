@@ -508,10 +508,10 @@ fn still_mirror(origin: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
 
 // --- Spiegel ----------------------------------------------------------------
 
-// Kann der Strahl das Land überhaupt treffen? Kreis um die Insel, höchster Gipfel.
-fn may_hit_land(origin: vec3<f32>, dir: vec3<f32>) -> bool {
+// Kann der Strahl das Land überhaupt treffen? Kreis um die Insel (`reaches`: Anteil der Feldkante), höchster Gipfel.
+fn may_hit_land(origin: vec3<f32>, dir: vec3<f32>, reaches: f32) -> bool {
     let to = frame.field_rect.xy + 0.5 * frame.field_rect.w - origin.xz;
-    let radius = 0.46 * frame.field_rect.w;
+    let radius = reaches * frame.field_rect.w;
     let len2 = max(dot(dir.xz, dir.xz), 1e-6);
     let t = dot(to, dir.xz) / len2;
     let side2 = dot(to, to) - t * t * len2;
@@ -524,23 +524,54 @@ fn may_hit_land(origin: vec3<f32>, dir: vec3<f32>) -> bool {
     return t + reach > 0.0 && origin.y + dir.y * enter < peak;
 }
 
-// Spiegelbild des Wassers. In der Ferne mittelt ein Pixel über viele Wellen: ein Strahl
-// mit grober Stufe genügt, und wo kein Land im Weg stehen kann, fragt er nur den Himmel.
-fn mirror_radiance(origin: vec3<f32>, dir: vec3<f32>, spread: f32, footprint: f32, calm: f32) -> vec3<f32> {
+// Spiegelbild des Wassers. Die offene See mittelt über ihre Wellen, s. `scene_cone`: Mit einem Strahl je
+// Bildpunkt stand der Berg als ausgeschnittene Schollen vor der Küste. `sea`: Anteil offener See, `sea_spread`:
+// Öffnung dort. Am Strand und in Mündungen geht das stetig ins Bild des übrigen Wassers über.
+fn mirror_radiance(origin: vec3<f32>, dir: vec3<f32>, spread: f32, footprint: f32, calm: f32, sea: f32, sea_spread: f32) -> vec3<f32> {
     if (calm > 0.5) {
         return still_mirror(origin, dir);
     }
+    let wide = sea * saturate(sw(SW_SEA_MIRROR));
+    if (wide <= 0.0) {
+        return inland_mirror(origin, dir, spread, footprint);
+    }
+    let soft = sea_mirror(origin, dir, sea_spread);
+    if (wide >= 1.0) {
+        return soft;
+    }
+    return mix(inland_mirror(origin, dir, spread, footprint), soft, wide);
+}
+
+fn sea_mirror(origin: vec3<f32>, dir: vec3<f32>, spread: f32) -> vec3<f32> {
+    // Der flachste Strahl des Kegels trifft das Land am ehesten. Der Kreis reicht bis an den Rand des Felds: Knapper
+    // schnitte er ein Kap ab, und dessen weiches Spiegelbild endete an einer Geraden.
+    if (!may_hit_land(origin, vec3<f32>(dir.x, max(dir.y - spread, 0.01), dir.z), 0.50)) {
+        return sky_mirror(origin, dir, spread);
+    }
+    if (mirrors_past) {
+        return scene_cone(past_height, past_minmax, origin, dir, spread);
+    }
+    return scene_cone(height_field, height_minmax, origin, dir, spread);
+}
+
+fn sky_mirror(origin: vec3<f32>, dir: vec3<f32>, spread: f32) -> vec3<f32> {
+    let sky = shower_sky(origin, dir, sky_radiance(vec3<f32>(dir.x, max(dir.y, 0.004), dir.z)), spread);
+    return cloud_mirror(origin, dir, spread, sky);
+}
+
+// In der Ferne mittelt ein Pixel über viele Wellen: ein Strahl mit grober Stufe genügt, und wo kein
+// Land im Weg stehen kann, fragt er nur den Himmel.
+fn inland_mirror(origin: vec3<f32>, dir: vec3<f32>, spread: f32, footprint: f32) -> vec3<f32> {
     if (!sw_on(SW_WATER_LEAN) || footprint < 0.03) {
         if (mirrors_past) {
             return scene_radiance(past_height, past_minmax, origin, dir, spread);
         }
         return scene_radiance(height_field, height_minmax, origin, dir, spread);
     }
-    if (may_hit_land(origin, dir)) {
+    if (may_hit_land(origin, dir, 0.46)) {
         return mirror_ray(origin, dir, spread);
     }
-    let sky = shower_sky(origin, dir, sky_radiance(vec3<f32>(dir.x, max(dir.y, 0.004), dir.z)), spread);
-    return cloud_mirror(origin, dir, spread, sky);
+    return sky_mirror(origin, dir, spread);
 }
 
 // --- Schaum -----------------------------------------------------------------
@@ -1689,12 +1720,17 @@ fn fs_main(in: FullscreenOut) -> Out {
                 // Steil von oben spiegelt das Meer kaum ein Siebtel: dort genügt der Himmel,
                 // Berge und Wolken im Spiegel sähe man nicht.
                 let spread = max(wavy.spread, 0.45 * at_sea * se.on);
+                // Die offene See nimmt dafür den Abstand zur Küste: `se.on` endet, wo die Simulation nicht mehr rechnet,
+                // und dieser Rand wandert mit der Kamera. Auch Tümpel auf Meereshöhe sind `at_sea`, aber nicht offen.
+                let open_sea_share = at_sea * smoothstep(0.05, 0.30, mix(4.0, coast.x, inside));
+                // Der Verlauf ist breit: Wo die Öffnung auf kurzer Strecke enger wird, steht das als heller Ring um die Mündungen.
+                let sea_spread = max(wavy.spread, 0.36 * at_sea * inside * smoothstep(6.0, 0.7, coast.x));
                 let worth = select(1.0, 1.0 - at_sea * smoothstep(0.17, 0.10, f), sw_on(SW_WATER_LEAN));
                 if (worth < 1.0) {
                     mirror = shower_sky(e, r, sky_radiance(r), spread) * (1.0 - worth);
                 }
                 if (worth > 0.0) {
-                    mirror += mirror_radiance(e, r, spread, footprint, calm) * worth;
+                    mirror += mirror_radiance(e, r, spread, footprint, calm, open_sea_share, sea_spread) * worth;
                 }
                 mirror *= wide;
             }

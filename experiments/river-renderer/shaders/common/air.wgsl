@@ -61,6 +61,15 @@ fn air_between(world: vec3<f32>) -> Air {
     return Air(mix(vec3<f32>(1.0), t, before), s * before);
 }
 
+// Luft auf dem Weg vom Spiegel zum gespiegelten Ort: was der Blick auf `far` mehr durchquert als der
+// auf `near`.
+fn apply_air_mirrored(color: vec3<f32>, near: vec3<f32>, far: vec3<f32>) -> vec3<f32> {
+    let a = air_between(near);
+    let b = air_between(far);
+    let left = max(a.transmit, vec3<f32>(1e-3));
+    return color * min(b.transmit / left, vec3<f32>(1.0)) + max(b.scatter - a.scatter, vec3<f32>(0.0)) / left;
+}
+
 fn apply_air_weighted(color: vec3<f32>, world: vec3<f32>, weight: f32) -> vec3<f32> {
     let a = air_between(world);
     return color * a.transmit + a.scatter * weight;

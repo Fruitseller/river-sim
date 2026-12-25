@@ -2619,6 +2619,36 @@ fn clouds_shade_the_ground() {
     assert!(shaded < free - 1.0, "mit Wolken {shaded}, ohne {free}");
 }
 
+/// `sea_mirror` ändert nur das Spiegelbild der See, nicht Land und Ufer.
+#[test]
+fn a_soft_mirror_changes_only_the_open_sea() {
+    let sets = ["mood=tag", "clouds=0", "cloud_banks=0", "bloom=0", "water_spray=0", "life=0"];
+    let Some(mut t) = rig("spiegelbild", &sets) else { return };
+    let mut camera = t.camera;
+    // Flach über das Meer: Von oben spiegelt es kaum.
+    let ground = renderer::orbit::Ground::new(t.r.scene()).unwrap();
+    let eye = Vec3::new(0.0, ground.sea() + 4.0, 0.75 * t.r.scene().manifest.world.world_size);
+    camera.world_from_camera = glam::camera::rh::view::look_at_mat4(eye, Vec3::ZERO, Vec3::Y).inverse();
+    let hits: Vec<Option<bool>> = (0..SIZE[0] * SIZE[1])
+        .map(|k| camera.ray([k % SIZE[0], k / SIZE[0]].map(|v| v as f32 + 0.5), SIZE))
+        .map(|ray| ground.trace(eye, ray, 300.0).map(|t| ground.is_sea(eye + ray * t)))
+        .collect();
+    let mut shot = |soft: f32| {
+        t.r.switches.set("sea_mirror", soft).unwrap();
+        t.frame(&camera)
+    };
+    let (sharp, soft) = (shot(0.0), shot(1.0));
+    let differ = |k: &usize| (0..3).any(|c| sharp[4 * k + c].abs_diff(soft[4 * k + c]) > 2);
+    let share = |sea: bool| {
+        let all: Vec<usize> = (0..hits.len()).filter(|&k| hits[k] == Some(sea)).collect();
+        assert!(all.len() > 1000, "nur {} Pixel", all.len());
+        all.iter().filter(|k| differ(k)).count() as f32 / all.len() as f32
+    };
+    let (sea, land) = (share(true), share(false));
+    assert!(sea > 0.02, "Vom Meer ändert sich nur {sea}");
+    assert!(land < 0.01, "Vom Land ändert sich {land}");
+}
+
 /// Kronen werfen Schatten: weniger Sonne im Bild, und ohne Bäume keiner.
 #[test]
 fn crowns_shade_the_sun() {

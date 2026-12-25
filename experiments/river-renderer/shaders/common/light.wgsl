@@ -9,6 +9,7 @@
 //   terrain_bounce_light(welt, n)  Licht von besonnten und hellen Hängen, E/π
 //   crown_sky_transmit(punkt)      was die Kronen von beidem durchlassen, 0…1
 //   scene_radiance(gelände, p, richtung, öffnung) Gelände, Wolken oder Himmel (Spiegelung)
+//   scene_cone(gelände, p, richtung, öffnung)     dasselbe, weich über die Öffnung gemittelt
 //   water_mirror(n, v, slope2)           Spiegelrichtung, Fresnel, Öffnung bewegten Wassers
 //   sun_glint_lit(welt, n, v, slope2, sichtbar) Sonnenglanz auf bewegtem Wasser
 //   sea_slope2(xz)                       Neigungsvarianz des offenen Meers aus dem Wind
@@ -17,6 +18,7 @@
 #import "generated/classes.wgsl"
 #import "common/clouds.wgsl"
 #import "common/lift.wgsl"
+#import "common/air.wgsl"
 
 @group(4) @binding(21) var tree_shadow_map: texture_depth_2d;
 
@@ -721,6 +723,74 @@ fn scene_ray(heights: texture_2d<f32>, bounds: texture_2d<f32>, origin: vec3<f32
     let texel = frame.field_rect.w / f32(textureDimensions(field_rad).x);
     let lod = log2(max(t * spread / texel, 1.0));
     return rad_at(sim_uv(hit), lod).rgb * shower_ground(origin + dir * t);
+}
+
+// Was raues Wasser spiegelt, gemittelt über alle Steigungen `dir.y` ± `spread`: EIN Kegel, der am Gelände
+// hochklettert. Er beginnt an der flachsten Steigung und hebt sich an jedem Hang, den er trifft, bis er über dem
+// Grat frei ist oder die steilste erreicht. Was er dabei überstreicht, ist der Anteil des Lands, darüber steht
+// Himmel. Die Höhen liest er so grob, wie der Kegel dort breit ist, das verwischt auch senkrechte Umrisse. Ort
+// und Richtung ändern alles stetig: keine Kante, kein Rauschen, kein Raster.
+fn scene_cone(heights: texture_2d<f32>, bounds: texture_2d<f32>, origin: vec3<f32>, dir: vec3<f32>, spread: f32) -> vec3<f32> {
+    // Steigung und Strecke `r` waagerecht gemessen.
+    let flat_len = max(length(dir.xz), 1e-4);
+    let go = dir.xz / flat_len;
+    let low = max(dir.y - spread, 0.01) / flat_len;
+    let high = (dir.y + spread) / flat_len;
+    let middle = 0.5 * (low + high);
+    let stretch = length(vec2<f32>(1.0, middle));
+    // Breite der gelesenen Höhen je Strecke. Quer streuen Wellen nur sin(Blickwinkel) mal so weit wie in der Höhe.
+    let width = max(0.25 * spread * stretch, 0.8 * spread * dir.y / flat_len);
+    let texel = surface_texel();
+    let peak = textureLoad(bounds, vec2<i32>(0), i32(textureNumLevels(bounds)) - 1).y - origin.y;
+    // Außerhalb des Felds beginnt er an seinem Rand.
+    let inv = 1.0 / select(go, vec2<f32>(1e-6), abs(go) < vec2<f32>(1e-6));
+    let ea = (frame.field_rect.xy - origin.xz) * inv;
+    let eb = (frame.field_rect.xy + frame.field_rect.w - origin.xz) * inv;
+    var r = max(max(min(ea.x, eb.x), min(ea.y, eb.y)), 0.0) + 2.0 * texel;
+    var slope = low;
+    // Überstrichenes Land der unteren und oberen Hälfte: x Steigung, y Steigung · Strecke.
+    var under = vec2<f32>(0.0);
+    var over = vec2<f32>(0.0);
+    // Weiter weg als `peak / slope` reicht kein Gipfel mehr an ihn heran.
+    for (var k = 0; k < 96 && slope < high && slope * r < peak && r * stretch < 160.0; k++) {
+        let at = sim_uv(origin.xz + go * r);
+        if (any(at < vec2<f32>(0.0)) || any(at > vec2<f32>(1.0))) {
+            break;
+        }
+        let wide = width * r;
+        let h = textureSampleLevel(heights, samp_linear, at, log2(max(wide / texel, 1.0))).r - origin.y;
+        let gap = slope * r - h;
+        let seen = min(h / r, high);
+        if (seen > slope) {
+            under += max(min(seen, middle) - slope, 0.0) * vec2<f32>(1.0, r);
+            over += max(seen - max(slope, middle), 0.0) * vec2<f32>(1.0, r);
+            slope = seen;
+        }
+        // Hoch über dem Boden weit voraus, am Hang um die Breite des Kegels.
+        r += min(max(gap, max(1.4 * wide, texel)), 0.6 * r + 2.0 * texel);
+    }
+    var light = vec3<f32>(0.0);
+    if (slope < high) {
+        // Ohne Land im Weg genau `dir`: So schließt der Himmel nahtlos an Wasser an, das nur ihn spiegelt.
+        let open = normalize(vec3<f32>(dir.x, dir.y + 0.5 * (slope - low) * flat_len, dir.z));
+        light = (high - slope) * cloud_mirror(origin, open, spread, shower_sky(origin, open, sky_radiance(open), spread));
+    }
+    let blur = spread * stretch * f32(textureDimensions(field_rad).x) / frame.field_rect.w;
+    if (under.x > 0.0) {
+        light += under.x * cone_land(origin, go, under.y / under.x, low + 0.5 * under.x, blur);
+    }
+    if (over.x > 0.0) {
+        light += over.x * cone_land(origin, go, over.y / over.x, middle + 0.5 * over.x, blur);
+    }
+    return light / (high - low);
+}
+
+// Land, das `scene_cone` in der Entfernung `r` unter `slope` sieht. `blur`: Breite des Kegels je Entfernung (Texel).
+fn cone_land(origin: vec3<f32>, go: vec2<f32>, r: f32, slope: f32, blur: f32) -> vec3<f32> {
+    let hit = origin + r * vec3<f32>(go.x, slope, go.y);
+    let color = rad_at(sim_uv(hit.xz), log2(max(r * blur, 1.0))).rgb * shower_ground(hit);
+    // Ohne die Luft dazwischen stünde der Kamm im Spiegel dunkler und schärfer als der echte darüber.
+    return apply_air_mirrored(color, origin, hit);
 }
 
 // Strecke bis zum Gelände, −1 = verfehlt. Ein Strahl der Öffnung `spread` (rad) prüft das

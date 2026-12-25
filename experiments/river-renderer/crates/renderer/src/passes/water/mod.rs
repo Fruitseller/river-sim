@@ -72,6 +72,11 @@ pub const SWITCHES: &[Switch] = &[
         doc: "Einlauf vor dem ersten Bild (s), nur ohne Deckel (Standbild, Film)",
     },
     Switch {
+        name: "sea_mirror",
+        default: 1.0,
+        doc: "Spiegelbild der offenen See: 1 weich über die Wellen, mit Luft, 0 ein Strahl je Bildpunkt (für das A/B)",
+    },
+    Switch {
         name: "water_rainbow",
         default: 1.0,
         doc: "Regenbogen in besonnter Gischt, 42° um den Gegenpunkt der Sonne (Stärke)",
