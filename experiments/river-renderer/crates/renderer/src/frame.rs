@@ -362,6 +362,20 @@ pub struct PassInit<'a> {
     pub step: Option<Vec<f32>>,
 }
 
+/// Ein Bild, das neben anderen entsteht, in Stücken: Ein Auftrag am Stück hielte die Bilder dahinter so lange auf.
+/// Eingereicht wird erst am Ende, denn wgpu schreibt Puffer (`write_buffer`) vor dem nächsten Auftrag.
+pub struct Parts {
+    pub device: wgpu::Device,
+    pub done: std::cell::RefCell<Vec<wgpu::CommandBuffer>>,
+}
+
+impl Parts {
+    fn cut(&self, encoder: &mut wgpu::CommandEncoder) {
+        let next = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame") });
+        self.done.borrow_mut().push(std::mem::replace(encoder, next).finish());
+    }
+}
+
 /// Was ein Modul beim Aufzeichnen eines Bilds sieht.
 pub struct FrameCtx<'a> {
     pub frame: &'a wgpu::BindGroup,
@@ -392,6 +406,8 @@ pub struct FrameCtx<'a> {
     pub lifted: u32,
     /// Hier melden Module, was nicht in jedem Bild geschieht (`trace.event`).
     pub trace: &'a crate::trace::Trace,
+    /// Vor jedem Rechen-Pass (`compute`) ein neues Stück, `None` = ein Auftrag.
+    pub parts: Option<&'a Parts>,
 }
 
 impl<'a> FrameCtx<'a> {
@@ -403,6 +419,9 @@ impl<'a> FrameCtx<'a> {
     /// Rechen-Pass mit Zeitstempel. Gebunden sind Gruppe 0, Gruppe 1 (außer für den Erzeuger
     /// der Höhe) und Gruppe 4 (außer in `fields/`).
     pub fn compute<'e>(&self, encoder: &'e mut wgpu::CommandEncoder, name: &'static str) -> wgpu::ComputePass<'e> {
+        if let Some(parts) = self.parts {
+            parts.cut(encoder);
+        }
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some(name),
             timestamp_writes: self.timer.and_then(|t| t.compute_pass(name)),

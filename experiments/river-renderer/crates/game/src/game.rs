@@ -1253,6 +1253,7 @@ impl Game {
         self.late = late;
         self.camera.step(self.drive, &s.ground, dt);
         let camera = self.camera.camera(&s.ground);
+        *self.worker.view.lock().unwrap() = Some(camera);
         let pointer = self.aimed(&camera, self.cursor);
         let held = self.held();
         let s = self.shown.as_mut().expect("eben geprüft");
@@ -1501,7 +1502,7 @@ impl Game {
                         attach(&mut scene, "struck", &struck.unwrap_or_default());
                     }
                     let carry = same.map(|s| s.renderer.carry());
-                    self.worker.build(stamp, scene, self.size, carry);
+                    self.worker.build(stamp, scene, self.size, carry, self.shown.is_none());
                 }
                 Packet::Halted => self.halting = self.halting.saturating_sub(1),
                 Packet::Saved { path, bytes } => {
@@ -1565,7 +1566,7 @@ impl Game {
         if self.worker.freed() {
             self.journal.event("alter Stand freigegeben");
         }
-        // Eine andere Welt erbt nichts und wird am Stück gerechnet, wie beim Start.
+        // Eine andere Welt erbt nichts, ihre Höhe, ihr Relief und ihren Bewuchs hat der Worker schon gerechnet.
         let other = |b: &mut Built| self.shown.as_ref().is_none_or(|s| s.stamp.world != b.stamp.world);
         if let Some(b) = self.ready.take_if(other) {
             self.install(b);

@@ -151,6 +151,9 @@ fn jitter_phases(scale: f32) -> u32 {
 /// Zwischenbilder, und die ändern am Bild selbst nichts.
 const CONTINUOUS: &[&str] = &["sun_elevation", "sun_azimuth", "water_sim", "wind_gust", "veg_wind", "between"];
 
+/// GPU-Zeit je Scheibe (ms) auf einem eigenen Faden, `Renderer::fields_aside`.
+const ASIDE_MS: f32 = 4.0;
+
 pub struct Renderer {
     scene: Arc<scene::Scene>,
     pub switches: Switches,
@@ -423,6 +426,7 @@ impl Renderer {
             uniforms: &self.uniforms,
             lifted: self.lift.revision(),
             trace: &self.trace,
+            parts: None,
         };
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
         self.passes.vegetation.cull_depth(&mut encoder, &ctx, view_proj, pixels_per_unit, aggregate);
@@ -674,9 +678,10 @@ impl Renderer {
         self.passes.probe(gpu, &self.frame.bind_group, &self.targets)
     }
 
-    /// Rechnet die Weltfelder eines neuen Stands und wartet darauf, bevor das erste Bild zu
-    /// sehen ist. Am Stück sind das rund 0,4 s GPU; ungerufen stünde so lange das erste Bild.
+    /// Rechnet die Weltfelder eines Stands und zeichnet ein erstes Bild, das niemand sieht, während ein anderer Faden
+    /// sein Ladebild zeigt. Rund 0,5 s GPU, in Stücken: ungerufen stünde so lange das erste Bild.
     pub fn first_frame(&mut self, gpu: &Gpu, camera: &Camera) {
+        self.fields_aside(gpu, || *camera);
         let [width, height] = self.targets.view;
         let unseen = gpu.device.texture_own(&texture_2d(
             "erstes Bild",
@@ -684,8 +689,18 @@ impl Renderer {
             self.output_format,
             wgpu::TextureUsages::RENDER_ATTACHMENT,
         ));
-        let submission_index = self.render(gpu, camera, 0.0, 0.0, &unseen.create_view(&Default::default()));
-        let _ = gpu.device.poll(wgpu::PollType::Wait { submission_index, timeout: None });
+        self.draw(gpu, camera, 0.0, 0.0, &unseen.create_view(&Default::default()), true);
+    }
+
+    /// `advance` bis zum Ende, für einen eigenen Faden: wartet jede Scheibe ab, ohne die Bilder daneben aufzuhalten.
+    /// `camera` wird je Scheibe gefragt: Bewegt sie sich inzwischen, liegen die Relief-Fenster trotzdem richtig.
+    pub fn fields_aside(&mut self, gpu: &Gpu, camera: impl Fn() -> Camera) {
+        let mut done = false;
+        while !done {
+            let slice = self.slice(gpu, &camera(), ASIDE_MS);
+            done = slice.0;
+            gpu.wait_aside(slice.1);
+        }
     }
 
     /// Rechnet an den Weltfeldern eines Stands weiter, den noch niemand sieht: je Aufruf eine
@@ -695,6 +710,10 @@ impl Renderer {
     /// dieses nach. Auch großer Speicher, den erst dieses Bild beschriebe, ist dann schon genullt
     /// (`fresh`), deshalb darf der Stand noch kein Bild gezeichnet haben.
     pub fn advance(&mut self, gpu: &Gpu, camera: &Camera, budget_ms: f32) -> bool {
+        self.slice(gpu, camera, budget_ms).0
+    }
+
+    fn slice(&mut self, gpu: &Gpu, camera: &Camera, budget_ms: f32) -> (bool, Option<wgpu::SubmissionIndex>) {
         assert!(self.frame_index == 0, "`advance` nach dem ersten Bild löschte dessen Wasser");
         self.trace.begin();
         let input = FrameInput {
@@ -731,10 +750,10 @@ impl Renderer {
             uniforms: &uniforms,
             lifted: self.lift.revision(),
             trace: &self.trace,
+            parts: None,
         };
         let done = self.passes.advance(&mut encoder, &ctx, budget_ms);
-        gpu.queue.submit([encoder.finish()]);
-        done
+        (done, gpu.queue.submit([encoder.finish()]))
     }
 
     /// Reicht den Rest des letzten Bilds ein (`halves`), falls er noch fehlt. Vorher liest niemand, was es schreibt:
@@ -755,6 +774,19 @@ impl Renderer {
         time: f32,
         dt: f32,
         output: &wgpu::TextureView,
+    ) -> Option<wgpu::SubmissionIndex> {
+        self.draw(gpu, camera, time, dt, output, false)
+    }
+
+    /// `aside`: in Stücken, jedes abgewartet (`frame::Parts`).
+    fn draw(
+        &mut self,
+        gpu: &Gpu,
+        camera: &Camera,
+        time: f32,
+        dt: f32,
+        output: &wgpu::TextureView,
+        aside: bool,
     ) -> Option<wgpu::SubmissionIndex> {
         self.finish(gpu);
         self.trace.begin();
@@ -821,7 +853,8 @@ impl Renderer {
         let new_encoder =
             || gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame") });
         let mut encoder = new_encoder();
-        let halves = self.halves;
+        let parts = aside.then(|| frame::Parts { device: gpu.device.clone(), done: Default::default() });
+        let halves = self.halves && !aside;
         let ctx = FrameCtx {
             frame: &self.frame.bind_group,
             surface: self.passes.fields.surface(),
@@ -839,6 +872,7 @@ impl Renderer {
             uniforms: &uniforms,
             lifted: self.lift.revision(),
             trace: &self.trace,
+            parts: parts.as_ref(),
         };
         self.trace.stage("Vorbereiten");
         let mut submission = None;
@@ -850,9 +884,15 @@ impl Renderer {
                 }
             }
         });
+        for part in parts.map_or(Vec::new(), |p| p.done.into_inner()) {
+            gpu.wait_aside(gpu.queue.submit([part]));
+        }
         self.rest = Some(encoder.finish());
         if !halves {
             submission = self.finish(gpu);
+        }
+        if aside {
+            gpu.wait_aside(submission.clone());
         }
         self.trace.stage("Einreichen");
         self.fields_state = Some(self.switches.values().to_vec());

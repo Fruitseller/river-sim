@@ -334,9 +334,12 @@ fordert erst dann das nächste volle Paket an. Solange steht der alte Stand, Kam
 Wasser laufen weiter. Shader und Pipelines gehören dem GPU-Gerät
 (`crates/renderer/src/programs.rs`): Ein Stand übersetzt nur, was die letzten nicht brauchten.
 Synthese, Relief und Bewuchs rechnet `Renderer::advance` vor dem Tausch in Scheiben, je Bild des
-alten Stands eine. Das erste Bild des neuen zeigt das Wasser des alten ohne einen Schritt. Was
-trotzdem auf dieses Bild fällt, misst `takeover.rs`. Zeiger und Pinselrand liegen auf der Sim-Höhe
-des GEZEIGTEN Stands, ohne die Feinheiten der Synthese.
+alten Stands eine. Das erste Bild eines Nachfolgers zeigt das Wasser des alten Stands ohne einen
+Schritt. Eine andere Welt und die erste nach dem Start rechnet der Worker selbst so und wartet jede
+Scheibe mit `Gpu::wait_aside` ab: `Device::poll(Wait)` hielte `Queue::present` an, und ein Auftrag
+am Stück hielte jedes Bild dahinter auf, beides rund 0,4 s. Die Relief-Fenster folgen dabei der
+Kamera des Bilds. Was trotzdem auf das erste Bild fällt, misst `takeover.rs`. Zeiger und Pinselrand
+liegen auf der Sim-Höhe des GEZEIGTEN Stands, ohne die Feinheiten der Synthese.
 
 Bewegungen bekommen je Bild höchstens 0,1 s, auch nach einem langen Hänger.
 

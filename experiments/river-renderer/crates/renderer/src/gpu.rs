@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use anyhow::Context;
 
@@ -82,6 +83,17 @@ impl Gpu {
     pub fn describe(&self) -> String {
         let i = self.adapter.get_info();
         format!("{} ({:?}, {:?})", i.name, i.backend, i.device_type)
+    }
+
+    /// Wartet auf `submission`, während ein anderer Faden Bilder zeigt. Ein wartendes `Device::poll` hält die ganze Zeit
+    /// die Sperre, die `Queue::present` dort für sich allein braucht (wgpu-core 31, `snatchable_lock`).
+    pub fn wait_aside(&self, submission: Option<wgpu::SubmissionIndex>) {
+        // Ohne Nummer hieße es „auf alles“, und der andere Faden reicht immer weiter ein.
+        let Some(index) = submission else { return };
+        let wait = wgpu::PollType::Wait { submission_index: Some(index), timeout: Some(Duration::ZERO) };
+        while let Err(wgpu::PollError::Timeout) = self.device.poll(wait.clone()) {
+            std::thread::sleep(Duration::from_micros(500));
+        }
     }
 
     /// Führt `f` in Fehlerbereichen aus; ein Fehler (z. B. ungültige Pipeline

@@ -125,6 +125,20 @@ fn at(px: &[u8], x: usize, y: usize) -> [u8; 3] {
     [px[k], px[k + 1], px[k + 2]]
 }
 
+/// Die Testwelt, ihr Land um den Anteil `raise` höher.
+fn raised(name: &str, raise: f32) -> scene::Scene {
+    let dir = std::env::temp_dir().join(format!("rr-gpu-test-{name}-{raise}-{}", std::process::id()));
+    scene::synth::write(&dir, 64).unwrap();
+    let mut scene = scene::Scene::load(&dir).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    for name in ["heights", "filled"] {
+        let mut h = scene.buffer(name).unwrap().f32s().unwrap();
+        h.iter_mut().filter(|h| **h > 0.0).for_each(|h| *h *= 1.0 + raise);
+        scene.buffers.get_mut(name).unwrap().bytes = bytemuck::cast_slice(&h).to_vec();
+    }
+    scene
+}
+
 /// Übernahme eines Stands: Der neue Renderer teilt sich Texturen mit dem alten
 /// (`renderer::pool`). Sein Bild gleicht dem eines Renderers, der allein entstand, auch
 /// wenn der alte während des Baus und danach noch ein Bild zeichnet, und auch, wenn der neue
@@ -150,18 +164,7 @@ fn light_of_a_successor_follows_in_slices() {
     if std::env::var_os("RR_GPU_TESTS").is_none() {
         return;
     }
-    let scene = |raise: f32| {
-        let dir = std::env::temp_dir().join(format!("rr-gpu-test-erbe-{raise}-{}", std::process::id()));
-        scene::synth::write(&dir, 64).unwrap();
-        let mut scene = scene::Scene::load(&dir).unwrap();
-        let _ = std::fs::remove_dir_all(&dir);
-        for name in ["heights", "filled"] {
-            let mut h = scene.buffer(name).unwrap().f32s().unwrap();
-            h.iter_mut().filter(|h| **h > 0.0).for_each(|h| *h *= 1.0 + raise);
-            scene.buffers.get_mut(name).unwrap().bytes = bytemuck::cast_slice(&h).to_vec();
-        }
-        scene
-    };
+    let scene = |raise| raised("erbe", raise);
     let still = ["water_sim_budget=0", "wind_gust=0", "veg_wind=0"];
     // Auch ein stehendes Bild ändert sich von Bild zu Bild noch ein wenig: der frische
     // Renderer zeichnet mit, verglichen wird dasselbe Bild der Folge.
@@ -229,18 +232,7 @@ fn light_of_a_successor_follows_in_slices() {
 }
 
 fn successor(gpu: &Arc<Gpu>, ahead: bool) {
-    let scene = |raise: f32| {
-        let dir = std::env::temp_dir().join(format!("rr-gpu-test-pool-{raise}-{}", std::process::id()));
-        scene::synth::write(&dir, 64).unwrap();
-        let mut scene = scene::Scene::load(&dir).unwrap();
-        let _ = std::fs::remove_dir_all(&dir);
-        for name in ["heights", "filled"] {
-            let mut h = scene.buffer(name).unwrap().f32s().unwrap();
-            h.iter_mut().filter(|h| **h > 0.0).for_each(|h| *h *= 1.0 + raise);
-            scene.buffers.get_mut(name).unwrap().bytes = bytemuck::cast_slice(&h).to_vec();
-        }
-        scene
-    };
+    let scene = |raise| raised("pool", raise);
     // Ohne Budget zieht das Licht gleich im ersten Bild nach statt über viele.
     let sets = ["water_sim_budget=0", "light_budget=0"];
     let fresh = |raise| {
@@ -2032,7 +2024,8 @@ fn a_successor_continues_the_picture() {
         if sliced {
             assert!((0..2000).any(|_| b.advance(&a.gpu, &camera, 2.0)), "`advance` wird nicht fertig");
         } else {
-            b.first_frame(&a.gpu, &camera);
+            // Am Stück: `first_frame` rechnete die Felder auch in Scheiben.
+            b.render(&a.gpu, &camera, 0.0, 0.0, &a.off.view);
         }
         b.continue_from(&a.r);
         let kept = rmse(&draw(&mut b), &next);
@@ -4630,6 +4623,57 @@ fn advancing_in_slices_equals_the_first_frame() {
         }
         assert_eq!(built(&mut t.r), [false; 2], "das erste Bild rechnet noch einmal");
     }
+}
+
+/// Das erste Bild in Stücken (`first_frame`) und die Felder auf einem eigenen Faden (`fields_aside`) lassen jedes Bild
+/// danach bitgleich. Ohne Pflanzen und Blöcke, sie zeichnen bei gleicher Tiefe in wechselnder Reihenfolge
+/// (`assert_same`), und ohne Bloom, wie jeder `rig`. Danach gilt nichts mehr als vorausgerechnet: Wer die Felder neu
+/// verlangt (`rr bench`), bekommt auch den Bewuchs neu.
+#[test]
+fn a_world_computed_aside_draws_the_same_pictures() {
+    let new = || rig("nebenher", &["taa=1", "render_scale=0.67", "vegetation=0", "boulders=0"]);
+    let (Some(mut whole), Some(mut parts), Some(mut fields)) = (new(), new(), new()) else { return };
+    let camera = whole.camera;
+    parts.r.first_frame(&parts.gpu, &camera);
+    fields.r.fields_aside(&fields.gpu, || camera);
+    for k in 0..4 {
+        let want = whole.frame(&camera);
+        assert!(fields.frame(&camera) == want, "`fields_aside`, Bild {k}");
+        assert!(k == 0 || parts.frame(&camera) == want, "`first_frame`, Bild {k}");
+    }
+    for (what, t) in [("fields_aside", &mut fields), ("first_frame", &mut parts)] {
+        t.r.mark_fields_dirty();
+        t.frame(&camera);
+        let events = t.r.trace.take().1;
+        assert!(events.iter().any(|e| e == "Pflanzen gesetzt"), "nach `{what}`: {events:?}");
+    }
+}
+
+/// Bewegt sich die Kamera, während ein eigener Faden die Felder rechnet, liegen die Relief-Fenster dort, wo das erste
+/// Bild sie braucht.
+#[test]
+fn a_moving_camera_finds_its_rock_ready() {
+    let Some(mut t) = rig("fahrt", &["vegetation=0", "clouds=0"]) else { return };
+    let near = |x: f32| Camera {
+        world_from_camera: glam::camera::rh::view::look_at_mat4(
+            Vec3::new(x, 14.0, 10.0),
+            Vec3::new(x, 2.0, 0.0),
+            Vec3::Y,
+        )
+        .inverse(),
+        ..t.camera
+    };
+    let (from, to, asked) = (near(-30.0), near(30.0), std::cell::Cell::new(0));
+    // Die ersten Scheiben rechnen noch die Höhe.
+    t.r.fields_aside(&t.gpu, || if asked.replace(asked.get() + 1) < 2 { from } else { to });
+    t.frame(&to);
+    let events = t.r.trace.take().1;
+    assert!(asked.get() > 2 && !t.r.catching_up(), "nach {} Scheiben rechnet der Fels noch nach", asked.get());
+    assert!(!events.iter().any(|e| e.contains("Relief")), "{events:?}");
+    // Gegenprobe: Hier braucht es Fenster.
+    t.frame(&from);
+    let events = t.r.trace.take().1;
+    assert!(events.iter().any(|e| e.contains("Relief")), "an keinem Ort liegen Fenster: {events:?}");
 }
 
 /// Den Speicher, den `advance` nullt, nullt wgpu im ersten Bild nicht noch einmal. Der Test legt an

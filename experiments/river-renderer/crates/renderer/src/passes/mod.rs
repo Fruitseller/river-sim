@@ -163,7 +163,7 @@ impl Passes {
         Ok(passes)
     }
 
-    /// Weltfelder eines noch nicht gezeigten Stands, eine Scheibe je Aufruf (`Renderer::advance`).
+    /// Weltfelder eines noch nicht gezeigten Stands bis auf das Licht, eine Scheibe je Aufruf (`Renderer::advance`).
     /// Reihenfolge wie in `record`: wer liest, kommt nach dem, der schreibt. `true`: fertig.
     pub fn advance(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx, ms: f32) -> bool {
         // Das Licht fehlt hier: Es erbt den Stand des Vorgängers und zieht nach dem Tausch nach.
@@ -261,7 +261,7 @@ impl Passes {
         self.past_water.record(encoder, ctx);
         ctx.trace.stage("Felder");
         // Vorgerechnet: Höhe und Bewuchs stehen, nur das Licht hat sie noch nicht gesehen.
-        let ahead = ctx.world_dirty && self.ahead.get() == Ahead::Done;
+        let ahead = ctx.world_dirty && self.ahead.replace(Ahead::Fields) == Ahead::Done;
         let quiet = FrameCtx { world_dirty: false, ..*ctx };
         let world = if ahead { &quiet } else { ctx };
         self.vegetation.prepare(encoder, world, height && !ahead);

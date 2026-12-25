@@ -1,8 +1,9 @@
 //! Übernahme eines neuen Weltstands: Der Feld-Worker baut aus der Szene im
 //! Hintergrund einen neuen Renderer, der Hauptthread tauscht ihn nur ein. Shader und
 //! Pipelines liegen am GPU-Gerät bereit (`renderer::programs`).
-//! Seine Felder rechnet er vorher in Scheiben (`Renderer::advance`). Was das erste Bild
-//! danach trotzdem länger braucht, wird hier gemessen.
+//! Seine Felder rechnet er vorher in Scheiben (`Renderer::advance`), ohne Vorgänger derselben Welt
+//! tut das schon der Worker (`Renderer::fields_aside`). Was das erste Bild danach trotzdem länger
+//! braucht, wird hier gemessen.
 
 use std::cell::Cell;
 use std::path::PathBuf;
@@ -12,7 +13,7 @@ use std::sync::{Arc, Mutex, Once};
 use std::time::{Duration, Instant};
 
 use renderer::orbit::Ground;
-use renderer::{Carry, Gpu, Renderer, Switches};
+use renderer::{Camera, Carry, Gpu, Renderer, Switches};
 
 use sim::Stamp;
 
@@ -39,6 +40,8 @@ enum Job {
         switches: Switches,
         /// GPU-Zustand des gezeigten Stands, wenn es dieselbe Welt ist.
         carry: Option<Box<Carry>>,
+        /// Steht noch das Ladebild?
+        first: bool,
         since: Instant,
     },
     /// Abgelöster Renderer: seine Texturen freigeben kostet auch Zeit.
@@ -89,6 +92,8 @@ pub struct Worker {
     freed: Arc<AtomicBool>,
     /// Schalter der nächsten Bauten.
     pub switches: Switches,
+    /// Kamera des letzten Bilds, der Hauptfaden führt sie nach.
+    pub view: Arc<Mutex<Option<Camera>>>,
     thread: std::thread::JoinHandle<()>,
     /// Er endete, und [`Worker::try_recv`] hat es gemeldet.
     lost: Cell<bool>,
@@ -100,14 +105,13 @@ impl Worker {
         let (out, done) = channel();
         let freed = Arc::new(AtomicBool::new(false));
         let mark = freed.clone();
+        let view = Arc::<Mutex<Option<Camera>>>::default();
+        let seen = view.clone();
         let ours = switches;
         watch_panics();
         let thread = std::thread::Builder::new()
             .name(THREAD.into())
             .spawn(move || {
-                // Vor der ersten Welt steht noch ein Ladebild: deren Felder rechnet er samt GPU
-                // fertig. Später liefe das nur in die Bilder des alten Stands hinein.
-                let mut first = true;
                 // Das Bild zeichnet weiter, während hier gerechnet wird.
                 scene::reserve_cores(3);
                 scene::step_back();
@@ -116,7 +120,7 @@ impl Worker {
                 let mut memory = scene::Memory::default();
                 let mut world = None;
                 for job in todo {
-                    let Job::Build { stamp, scene, size, switches, carry, since } = job else {
+                    let Job::Build { stamp, scene, size, switches, carry, first, since } = job else {
                         drop(job);
                         renderer::memory::release_free_pages();
                         mark.store(true, Ordering::Relaxed);
@@ -129,14 +133,19 @@ impl Worker {
                     let started = Instant::now();
                     let build = || {
                         Ground::new(&scene).and_then(|ground| {
-                            let camera = renderer::Camera::from_scene(&scene.manifest.camera);
+                            let start = Camera::from_scene(&scene.manifest.camera);
                             let carry = carry.map(|c| *c);
+                            let heir = carry.is_some();
                             let memory = &mut memory;
                             let mut renderer = pool.scope(|| {
                                 Renderer::following(&gpu, *scene, switches, &shaders, format, size, carry, memory)
                             })?;
-                            if std::mem::take(&mut first) {
-                                renderer.first_frame(&gpu, &camera);
+                            // Einen Nachfolger rechnet der Hauptfaden in Scheiben neben seinen Bildern fertig. Eine
+                            // andere Welt tauscht er sofort ein, ihre Felder müssen dann stehen.
+                            if first {
+                                renderer.first_frame(&gpu, &start);
+                            } else if !heir {
+                                renderer.fields_aside(&gpu, || seen.lock().unwrap().unwrap_or(start));
                             }
                             Ok(Built { stamp, renderer, ground, since, worker: started.elapsed() })
                         })
@@ -154,12 +163,13 @@ impl Worker {
                 }
             })
             .expect("Feld-Faden");
-        Worker { jobs, done, freed, switches: ours, thread, lost: Cell::new(false) }
+        Worker { jobs, done, freed, switches: ours, view, thread, lost: Cell::new(false) }
     }
 
-    pub fn build(&self, stamp: Stamp, scene: scene::Scene, size: [u32; 2], carry: Option<Carry>) {
+    /// `first`: Noch steht das Ladebild, keine Welt.
+    pub fn build(&self, stamp: Stamp, scene: scene::Scene, size: [u32; 2], carry: Option<Carry>, first: bool) {
         let (scene, carry, switches) = (Box::new(scene), carry.map(Box::new), self.switches.clone());
-        let job = Job::Build { stamp, scene, size, switches, carry, since: Instant::now() };
+        let job = Job::Build { stamp, scene, size, switches, carry, first, since: Instant::now() };
         // Läuft der Faden nicht mehr, sagt es [`Worker::try_recv`].
         let _ = self.jobs.send(job);
     }
@@ -195,7 +205,8 @@ impl Worker {
     /// Einer, dessen Faden schon abstürzte.
     pub fn crashed(switches: Switches) -> Worker {
         let (thread, freed) = (std::thread::spawn(|| {}), Arc::default());
-        Worker { jobs: channel().0, done: channel().1, freed, switches, thread, lost: Cell::new(false) }
+        let (jobs, done) = (channel().0, channel().1);
+        Worker { jobs, done, freed, switches, view: Default::default(), thread, lost: Cell::new(false) }
     }
 }
 
@@ -448,5 +459,76 @@ mod tests {
         let text = built.unwrap_err().to_string();
         assert!(text.starts_with("Weltstand 1.2 (Jahr 30) ausgefallen: "), "{text}");
         assert!(text.contains("takeover.rs") && text.contains("Lauf ohne Punkte"), "{text}");
+    }
+
+    /// Wie ein Bild: ein Auftrag, der fertig werden muss, und die Sperre, die auch `Queue::present` braucht.
+    fn picture(gpu: &Gpu) -> Duration {
+        use renderer::memory::Tracked;
+        let since = Instant::now();
+        let buffer = gpu.device.buffer("bild", 64, wgpu::BufferUsages::COPY_DST);
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        encoder.clear_buffer(&buffer, 0, None);
+        let submission = gpu.queue.submit([encoder.finish()]);
+        buffer.destroy();
+        // Nicht mit `wait_aside`, das wird hier geprüft.
+        let wait = wgpu::PollType::Wait { submission_index: submission, timeout: None };
+        gpu.device.poll(wait).unwrap();
+        since.elapsed()
+    }
+
+    /// Rechnet der Worker eine Welt ohne Vorgänger, laufen die Bilder weiter: beim Start das Ladebild, vor einer neuen
+    /// Insel die alte. Das erste Bild danach rechnet Höhe, Relief und Bewuchs nicht mehr, auch wo die Kamera erst nach
+    /// der Bestellung hinkam. Einen Nachfolger rechnet er nicht, das tut der Hauptfaden neben seinen Bildern.
+    ///
+    /// Braucht die GPU allein. Gemessen wartete das Ladebild höchstens 44 ms, mit den Feldern am Stück 405 ms (M4 Max).
+    #[test]
+    fn a_world_without_a_predecessor_stops_no_picture() {
+        let Some(_turn) = crate::gpu_turn() else { return };
+        const SIZE: [u32; 2] = [640, 360];
+        let dir = std::env::temp_dir().join(format!("riversim-ohne-vorgaenger-{}", std::process::id()));
+        scene::synth::write(&dir, 64).unwrap();
+        let load = || scene::Scene::load(&dir).unwrap();
+        let (gpu, format) = (Arc::new(Gpu::headless().unwrap()), renderer::Offscreen::FORMAT);
+        // Mit den Größen des Spiels: Am Stück sind die Felder rund 0,4 s auf der GPU (M4 Max).
+        let worker = Worker::start(gpu.clone(), renderer::default_switches(), renderer::resources::shaders(), format);
+        let off = renderer::Offscreen::new(&gpu.device, SIZE);
+        let finished = |what: &str| {
+            let mut longest = Duration::ZERO;
+            let built = loop {
+                longest = longest.max(picture(&gpu));
+                if let Some(built) = worker.try_recv() {
+                    break built.unwrap().renderer;
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            };
+            println!("{what}: längstes Bild {longest:.1?}");
+            assert!(longest < Duration::from_millis(70), "{what}: ein Bild stand {longest:.0?}");
+            built
+        };
+        // Nah genug, dass Relief-Fenster um die Kamera liegen, und so weit auseinander, dass keines beiden dient.
+        let near = |x: f32| {
+            let target = glam::Vec3::new(x, 0.0, 0.0);
+            renderer::orbit::Orbit { target, dist: 12.0, yaw: 0.7, pitch: 0.85 }.camera(&crate::camera::LENS)
+        };
+        let start = Camera::from_scene(&load().manifest.camera);
+        let stamp = |world, state| Stamp { world, state, year: 0.0 };
+        let mut shown = None;
+        for (world, camera) in [(1, start), (2, near(30.0))] {
+            *worker.view.lock().unwrap() = (world > 1).then_some(near(-30.0));
+            worker.build(stamp(world, 1), load(), SIZE, None, world == 1);
+            *worker.view.lock().unwrap() = (world > 1).then_some(camera);
+            let mut next = finished(&format!("Welt {world}"));
+            next.render(&gpu, &camera, 0.0, 0.0, &off.view);
+            let events = next.trace.take().1;
+            let again = |e: &String| ["Höhe", "Relief", "Pflanzen"].iter().any(|what| e.contains(what));
+            assert!(!events.iter().any(again), "Welt {world}: {events:?}");
+            shown = Some((next, camera));
+        }
+        let (old, camera) = shown.unwrap();
+        worker.build(stamp(2, 2), load(), SIZE, Some(old.carry()), false);
+        let mut heir = finished("Nachfolger");
+        assert!(!heir.advance(&gpu, &camera, 1.0), "der Worker rechnet auch den Nachfolger");
+        let _ = std::fs::remove_dir_all(dir);
+        renderer::gpu::check_errors().unwrap();
     }
 }
