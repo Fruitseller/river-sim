@@ -183,7 +183,7 @@ pub struct Renderer {
     seen: Option<Vec<f32>>,
     /// Geregelte interne Auflösung statt `render_scale`, s. `set_scale`.
     scale: Option<f32>,
-    /// Gemittelte Bilder seit `start_accumulation`.
+    /// Gemittelte Bilder des Referenzbilds; neue Größe und neue Shader fangen es von vorn an.
     accumulated: Option<u32>,
     pub timer: Option<timer::GpuTimer>,
     /// Höchstens so viel GPU-Zeit (ms) je Bild für Felder, die der Kamera nachlaufen. Wer im selben
@@ -617,6 +617,8 @@ impl Renderer {
         self.passes.resize(&gpu.device, &self.targets, keep);
         if !keep {
             self.prev_view_proj = None;
+            // Die Summe des Referenzbilds ist neu und leer.
+            self.accumulated = self.accumulated.map(|_| 0);
         }
     }
 
@@ -645,8 +647,9 @@ impl Renderer {
         self.mark_fields_dirty();
         self.lift.strike_again();
         self.prev_view_proj = None;
-        // Muster über mehrere Bilder (Jitter, Wolken) beginnen mit den neuen Verläufen von vorn.
+        // Muster über mehrere Bilder (Jitter, Wolken) beginnen mit den neuen Verläufen von vorn, das Referenzbild auch.
         self.frame_index = 0;
+        self.accumulated = self.accumulated.map(|_| 0);
         Ok(())
     }
 
