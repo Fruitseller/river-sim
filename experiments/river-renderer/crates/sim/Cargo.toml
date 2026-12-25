@@ -56,3 +56,7 @@ required-features = ["bridge"]
 [[example]]
 name = "stand"
 required-features = ["bridge"]
+
+[[test]]
+name = "save_after_dab"
+required-features = ["bridge"]
