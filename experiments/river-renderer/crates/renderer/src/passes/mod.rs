@@ -107,7 +107,7 @@ impl Passes {
         let mut build = Vec::new();
         let mut since = std::time::Instant::now();
         let mut lap = |name| build.push((name, std::mem::replace(&mut since, std::time::Instant::now()).elapsed()));
-        let (scene, min_discharge) = (init.scene, init.switches.get("river_min_q"));
+        let (scene, min_discharge) = (init.scene, scene::channel::Params::default().min_discharge);
         let (prepared, registered) = std::thread::scope(|scope| {
             // Rechnet auf einem Kern und liest nur die Szene, muss also nicht auf die Felder warten.
             let prepared = scope.spawn(|| scene::seated(|| Prepared::new(scene, min_discharge)));

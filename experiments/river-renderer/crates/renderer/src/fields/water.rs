@@ -30,7 +30,6 @@ use crate::switches::Switch;
 
 pub const SWITCHES: &[Switch] = &[
     Switch { name: "channel_res", default: 4096.0, doc: "Kantenlänge der Gerinnefelder, wirkt beim Start" },
-    Switch { name: "river_min_q", default: 160.0, doc: "kleinster Bach (Zellen Einzugsgebiet), wirkt beim Start" },
     Switch { name: "river_boulders", default: 1.0, doc: "Felsblöcke in Schnellen, wirkt beim Start" },
     Switch { name: "channel_carve", default: 1.0, doc: "Bett und Ufer ins Gelände schneiden" },
 ];
@@ -59,8 +58,8 @@ pub fn register(init: &PassInit) -> anyhow::Result<()> {
     }
     let params = scene::channel::Params {
         res: (init.switches.get("channel_res").clamp(256.0, 8192.0) as usize).next_power_of_two(),
-        min_discharge: init.switches.get("river_min_q"),
         boulders: init.switches.get("river_boulders"),
+        ..Default::default()
     };
     let memory = &mut init.memory.borrow_mut();
     let (f, aue) =
