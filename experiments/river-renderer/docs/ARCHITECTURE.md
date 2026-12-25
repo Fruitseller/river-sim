@@ -95,7 +95,7 @@ wartende echte Bild nicht hinter der ganzen nächsten Szene ansteht, reicht der 
 | `gb_id` | R32Uint | Klasse 4 Bit · Flags 4 · Instanz 24 |
 | `gb_motion` | Rg16Float | uv jetzt − uv Vorbild, ohne Jitter |
 | HDR, `scene_color` | Rgba16Float | linear; nach `light` samt Himmel und Luft; HDR.a = zeitliche Verlässlichkeit (1 ruhig, 0 reaktiv) |
-| `post` | Rgba16Float, AUSGABEGRÖSSE | HDR nach TAAU, Tiefenschärfe, Bloom |
+| `post` | Rgba16Float, AUSGABEGRÖSSE | HDR nach TAAU, Bloom |
 
 `geometry` ist EIN Render-Pass (Löschen beim Laden), damit die Tile-GPU den
 G-Buffer nur einmal schreibt; ebenso `forward`. Packen und Lesen nur über

@@ -40,16 +40,16 @@ impl Still {
         let scene = scene::Scene::load(world).with_context(|| format!("Szene {}", world.display()))?;
         let ground = Ground::new(&scene)?;
         let aspect = self.size[0] as f32 / self.size[1] as f32;
-        let mut cameras: Vec<(String, Camera, f32)> = Vec::new();
+        let mut cameras: Vec<(String, Camera)> = Vec::new();
         if let Some([x, z, dist, yaw, pitch]) = self.orbit {
             let target = Vec3::new(x, ground.at(Vec2::new(x, z)), z);
-            cameras.push(("eigen".into(), Orbit { target, dist, yaw, pitch }.camera(&LENS), dist));
+            cameras.push(("eigen".into(), Orbit { target, dist, yaw, pitch }.camera(&LENS)));
         } else {
             for k in view.map_or(0..PRESETS.len(), |k| k..k + 1) {
                 let mut camera = GameCamera::new();
                 camera.set_world(scene.manifest.world.world_size, true);
                 camera.preset(&PRESETS[k], &scene, &ground, aspect, true)?;
-                cameras.push((format!("f{}", k + 1), camera.camera(&ground), camera.orbit.dist));
+                cameras.push((format!("f{}", k + 1), camera.camera(&ground)));
                 let o = camera.orbit;
                 eprintln!("F{}: --orbit {},{},{},{},{}", k + 1, o.target.x, o.target.z, o.dist, o.yaw, o.pitch);
             }
@@ -57,8 +57,7 @@ impl Still {
         let gpu = Gpu::headless()?;
         let mut renderer = Renderer::new(&gpu, scene, switches, shaders, Offscreen::FORMAT, self.size)?;
         let target = Offscreen::new(&gpu.device, self.size);
-        for (name, camera, dist) in &cameras {
-            renderer.focus = *dist;
+        for (name, camera) in &cameras {
             renderer.mark_history_lost();
             for _ in 0..SETTLE_FRAMES {
                 renderer.render(&gpu, camera, self.time, 0.0, &target.view);
@@ -74,9 +73,8 @@ impl Still {
         }
         // Erst danach: Das Messen lässt das Wasser laufen, die Bilder sollen ohne `--timings` dieselben sein.
         let mut time = self.time;
-        for (name, camera, dist) in cameras.iter().filter(|_| self.timings) {
+        for (name, camera) in cameras.iter().filter(|_| self.timings) {
             println!("{name}");
-            renderer.focus = *dist;
             renderer.mark_history_lost();
             time = measure(&gpu, &mut renderer, camera, time, &target)?;
         }

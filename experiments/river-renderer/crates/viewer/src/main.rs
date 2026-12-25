@@ -54,7 +54,7 @@ impl Args {
                 bail!("--{key} {why}");
             }
         }
-        // Eine Stimmung, eine Optik oder ein Schalter, den es nicht gibt, fällt so vor der Arbeit auf.
+        // Eine Stimmung, eine Güte oder ein Schalter, den es nicht gibt, fällt so vor der Arbeit auf.
         args.switches()?;
         Ok(args)
     }
@@ -110,15 +110,10 @@ impl Args {
         if let Some(name) = self.opt("mood") {
             renderer::fields::light::set_mood(&mut s, name).map_err(anyhow::Error::msg)?;
         }
-        let presets = [("quality", renderer::QUALITY), ("look", renderer::passes::compose::LOOKS)];
-        for (option, known) in presets {
-            // Neben `--eye` ist `--look x,y,z` das Kameraziel, sonst nennt `--look` die Optik.
-            if option == "look" && self.on("eye") {
-                continue;
-            }
-            let Some(name) = self.opt(option) else { continue };
+        if let Some(name) = self.opt("quality") {
+            let known = renderer::QUALITY;
             let sets = known.iter().find(|m| m.0 == name).with_context(|| {
-                format!("--{option} {name}: bekannt sind {}", known.iter().map(|m| m.0).collect::<Vec<_>>().join(", "))
+                format!("--quality {name}: bekannt sind {}", known.iter().map(|m| m.0).collect::<Vec<_>>().join(", "))
             })?;
             for (switch, value) in sets.1 {
                 s.set(switch, *value).map_err(anyhow::Error::msg)?;
@@ -170,7 +165,6 @@ Fahrt (path, bench, flicker, steady):
 Bild (alles, was rendert):
   --set name=wert                  Schalter des Renderers, mehrfach
   --mood nachmittag|abend|morgen|sturm|tag|gegenlicht|schauer
-  --look klar|natur|diorama
   --quality spiel|film
   --shaders ordner                 Vorgabe: RR_SHADERS bzw. shaders/ des Checkouts";
 
@@ -195,9 +189,7 @@ const IDLE: &[Idle] = &[
     // Sonst misst es ein einziges Bild.
     (&["bench"], &["path"], "kamera braucht --to", |a| a.opt("path") == Some("kamera") && !a.on("to")),
     (&["shot", "bench"], &["orbit"], "verträgt sich nicht mit --eye", |a| a.on("eye")),
-    (&["shot", "bench"], &["look"], "x,y,z braucht --eye", |a| {
-        !a.on("eye") && a.opt("look").is_some_and(|v| v.contains(','))
-    }),
+    (&["shot", "bench"], &["look"], "braucht --eye", |a| !a.on("eye")),
     (&["path", "glide"], &["mp4-width", "crf"], "braucht --mp4", |a| !a.on("mp4")),
     (&["path"], &["big"], "braucht --out", |a| !a.on("out")),
     (&["glide"], &["gap", "fps", "mp4", "curve", "timings"], "verträgt sich nicht mit --stills", |a| a.on("stills")),
@@ -209,18 +201,18 @@ type Run = fn(&Args) -> anyhow::Result<()>;
 
 /// Was ein Befehl ausführt, wie viele Positionsargumente er höchstens nimmt und welche Schalter er liest.
 fn command(name: &str) -> Option<(Run, usize, Vec<&'static str>)> {
-    const PICTURE: &[&str] = &["set", "mood", "look", "quality", "shaders"];
+    const PICTURE: &[&str] = &["set", "mood", "quality", "shaders"];
     const CAMERA: &[&str] = &["size", "orbit"];
     const WORLD: &[&str] = &["after", "brush"];
     const PATH: &[&str] = &["path", "fps", "from", "to"];
     let (run, most, switches): (Run, usize, &[&[&str]]) = match name {
-        "shot" => (shot, 1, &[PICTURE, CAMERA, WORLD, &["eye", "out", "accumulate", "time"]]),
+        "shot" => (shot, 1, &[PICTURE, CAMERA, WORLD, &["eye", "look", "out", "accumulate", "time"]]),
         "path" => {
             const OWN: &[&str] = &["out", "big", "mp4", "mp4-width", "crf", "accumulate", "time", "sun"];
             (path::run, 1, &[PICTURE, CAMERA, WORLD, PATH, OWN])
         }
         "bench" => {
-            const OWN: &[&str] = &["eye", "seconds", "warmup", "sun", "wall", "window", "vsync", "json"];
+            const OWN: &[&str] = &["eye", "look", "seconds", "warmup", "sun", "wall", "window", "vsync", "json"];
             (bench::run, 1, &[PICTURE, CAMERA, WORLD, PATH, OWN])
         }
         // Ohne `WORLD`: Der Vergleichs-Renderer zeigt den Export selbst, jeder Unterschied zählte als Flimmern.
@@ -472,12 +464,12 @@ mod tests {
 
     /// Ein Kameraziel ohne Kamera und eine Güte mit Komma fielen sonst still weg.
     #[test]
-    fn an_unknown_look_or_quality_is_an_error() {
+    fn a_look_without_eye_or_an_unknown_quality_is_an_error() {
         for (line, hint) in [
-            ("shot a --out b.png --look 1,2,3", "--look x,y,z braucht --eye"),
-            ("bench a --look 1,2,3", "--look x,y,z braucht --eye"),
-            ("film a --list b.json --out c --look 1,2,3", "--look 1,2,3: bekannt sind"),
-            ("glide a --to b --look 1,2,3", "--look 1,2,3: bekannt sind"),
+            ("shot a --out b.png --look 1,2,3", "--look braucht --eye"),
+            ("bench a --look 1,2,3", "--look braucht --eye"),
+            ("film a --list b.json --out c --look 1,2,3", "--look gibt es hier nicht"),
+            ("glide a --to b --look 1,2,3", "--look gibt es hier nicht"),
             ("shot a --out b.png --quality film,spiel", "--quality film,spiel: bekannt sind"),
         ] {
             let error = parse(line).err().expect(line).to_string();
@@ -512,9 +504,9 @@ mod tests {
             "flicker 1337-nah --path fluss --from 2.0 --to 2.3 --reference 32 --json a.json --map a.png --set taa=1",
             "path 1337-nah --mp4 a.mp4 --crf 16 --path kamera --size 3456x2104 --orbit 17,10,20,2.27,0.45 --to 1 --time 3",
             // ab.py
-            "shot a --orbit -3,2,5,0.1,0.4 --size 6016x3384 --set sun=0 --mood abend --look klar --quality film \
+            "shot a --orbit -3,2,5,0.1,0.4 --size 6016x3384 --set sun=0 --mood abend --quality film \
              --accumulate 8 --time 2 --after b,c --brush -1,2,3,0.1 --shaders d --out e.png",
-            "glide a --orbit -3,2,5,0.1,0.4 --size 1728x1052 --set sun=0 --mood abend --look klar --quality film \
+            "glide a --orbit -3,2,5,0.1,0.4 --size 1728x1052 --set sun=0 --mood abend --quality film \
              --shaders d --to b --stills e",
             // README
             "shot a --out b.png --eye 1,2,3 --look -4,5,6",

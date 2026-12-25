@@ -308,7 +308,7 @@ impl Script {
         let shot = p.shot;
         self.leave(game);
         self.enter(game, size);
-        // Der Zeiger steht noch vom letzten Strich. Läuft die Zeit, soll die Schärfe nicht an ihm hängen.
+        // Der Zeiger steht noch vom letzten Strich. Läuft die Zeit, bleibt der Pinsel aus dem Bild.
         game.watching = game.passing();
         match shot {
             Some(name) => Step::Shot(name),

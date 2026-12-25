@@ -33,7 +33,7 @@ impl Chain {
             sizes.push(sizes[sizes.len() - 1].map(|v| v.div_ceil(2)));
         }
         let views = |label: &str, sizes: &[[u32; 2]]| {
-            sizes.iter().map(|&s| post_texture(device, label, s, 1).create_view(&Default::default())).collect()
+            sizes.iter().map(|&s| post_texture(device, label, s, HDR_FORMAT)).collect()
         };
         let ups = views("bloom up", sizes.get(1..sizes.len() - 1).unwrap_or(&[]));
         Chain { downs: views("bloom down", &sizes), ups, sizes }

@@ -51,8 +51,7 @@ liegt dann noch da.
 **Eingreifen und zuschauen.** Mit Oberfläche greift der Spieler ein: Der Pinsel steht immer im Bild,
 auch im Zeitraffer und bei ruhender Maus. So ist vor jedem Klick zu sehen, was er träfe. `Tab` nimmt
 die Oberfläche weg, zum Zuschauen: Der Pinsel erlischt 2 s nach der letzten Regung der Maus, auch in
-der Pause, und die Schärfe geht zurück auf die Bildmitte. Ein Klick formt trotzdem. Eine Werkzeugtaste
-holt den Pinsel für 2 s zurück, `Tab` ganz.
+der Pause. Ein Klick formt trotzdem. Eine Werkzeugtaste holt den Pinsel für 2 s zurück, `Tab` ganz.
 
 **Zurück in eine andere Welt.** Vor jedem Zeitsprung, vor `F9` und vor einer neuen Insel sichert das Spiel die Welt
 neben dem Spielstand. Fehlt ein Platz, lässt es nur zwei aus: eine Insel ohne Strich, und eine Welt, die genau so im

@@ -14,8 +14,8 @@ use crate::pace::LONGEST_MS;
 /// Zwischenbilder teilen ihn in gleiche Stücke: Rutschte er um einen ganzen Bildwechsel, liefe die Bewegung erst zu
 /// langsam, dann zu schnell.
 const EVEN: f32 = 0.8;
-/// Mehr Drehung (rad) von Bild zu Bild ist ein Schnitt: ein Viertel des Bilds. Oder mehr Weg, als Anteil des
-/// Abstands zu dem, was scharf ist.
+/// Mehr Drehung (rad) von Bild zu Bild ist ein Schnitt: ein Viertel des Bilds. Oder mehr Weg, als Anteil von
+/// `Moment::reach`.
 const TURN: f32 = 0.24;
 const MOVE: f32 = 0.25;
 

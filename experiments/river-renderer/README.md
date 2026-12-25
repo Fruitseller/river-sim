@@ -412,20 +412,16 @@ Einziger Lesezugang ist `common/aue.wgsl` (Gruppe 1), auch im Erzeuger der Höhe
 
 ## Bild über die Zeit
 
-**Kette** (`post`): HDR intern → `taa` (Verlauf in AUSGABEGRÖSSE) → `dof` und `bloom`
-rechnen ihre Ebenen in halber Ausgabegröße → `tonemap` schärft, legt die Ebenen
+**Kette** (`post`): HDR intern → `taa` (Verlauf in AUSGABEGRÖSSE) → `bloom`
+rechnet seine Ebenen ab halber Ausgabegröße → `tonemap` schärft, legt die Ebenen
 darüber (`compose.wgsl`) und belichtet, alles in EINEM Vollbild-Pass ohne
-Zwischenbild. Optik nach der Hochskalierung, weil Tiefenschärfe und Bloom sonst das
-Flimmern des Einzelbilds breit streuten; halbe Größe genügt, beide sind weich. Leichte
-Tiefenschärfe (`dof` ≤ 0,25, so `natur`) kommt ohne Ebenen aus, erst `diorama` legt sie
-an (44 MB bei 3456×2104).
+Zwischenbild. Bloom nach der Hochskalierung, weil er sonst das Flimmern des Einzelbilds
+breit streute; halbe Größe genügt, er ist weich. Tiefenschärfe gibt es nur im Film
+(`aperture` in `rr film`).
 
 **Große Fenster:** `out_max` begrenzt die Ausgabegröße in Megapixeln, Vorgabe 0 = unbegrenzt. Mit 7,5 bleibt
 3456×2104 (7,3) unberührt; darüber rechnen TAAU, Bloom und Belichtung kleiner, und das Tonemapping zieht mit
 begrenzter Schärfung auf das Fenster hoch (`fs_scaled`). Die Regelung (`pace.rs`) arbeitet innerhalb dieser Größe.
-
-**Optik:** `--look klar|natur|diorama` setzt Tiefenschärfe, Bloom und Schärfung
-zusammen (`LOOKS` in `passes/compose/mod.rs`); ohne gilt `dof=0`.
 
 **Vertrag fürs TAAU** (Kopf von `passes/taa/mod.rs`, Regeln in `shaders/passes/taa/taa.wgsl`):
 
@@ -484,8 +480,8 @@ bleibt das genauere Maß für `rr` allein.
 Die saubere Referenz schneidet schlechter ab als das TAAU: 8×8-Blöcke erklären die
 Parallaxe einzelner Blätter nicht, je schärfer das Laub, desto „unruhiger“. Weichzeichnen
 gewänne hier. Regeln daraus: Nahe Kronen beurteilt `rr flicker --reference` (`fehler` und
-`flimmern`). `rr steady` vergleicht zwei Renderer nur bei gleicher Tiefenschärfe, beide mit
-oder beide ohne.
+`flimmern`). `rr steady` vergleicht zwei Renderer nur bei gleicher Tiefenschärfe. Folgen aus
+`rr path` haben keine, ältere und fremde können eine haben.
 
 ## Koordinaten
 

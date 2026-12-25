@@ -116,8 +116,7 @@ fn fs_plain(in: FullscreenOut) -> @location(0) vec4<f32> {
 }
 
 fn shown(in: FullscreenOut, kind: u32) -> vec4<f32> {
-    // Ausgabegröße aus der Lage im Bild: die Quelle hat sie nur mit TAAU.
-    var c = composed(vec2<i32>(in.pos.xy), in.uv, in.pos.xy / in.uv, kind);
+    var c = composed(vec2<i32>(in.pos.xy), in.uv, kind);
     if (sw_on(SW_DEBUG_VIEW)) {
         return vec4<f32>(c, 1.0);
     }

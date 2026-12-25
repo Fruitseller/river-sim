@@ -211,9 +211,6 @@ impl Meter {
             _ => f.frames[(self.frame as usize).min(f.frames.len() - 1)],
         });
         let camera = orbit.map_or(self.lens, |o| o.camera(&self.lens));
-        if let Some(o) = orbit {
-            renderer.focus = o.dist;
-        }
         if let Some([from, to]) = self.sun {
             let t = match (&self.section, &self.fahrt) {
                 (Section::Warmup, _) => 0.0,
@@ -260,7 +257,7 @@ impl Meter {
                     && self.wall.is_none_or(|[start, _]| start.elapsed().as_secs_f64() >= WALL_WARMUP) =>
             {
                 match &mut self.pacer {
-                    Some(p) => p.restart(),
+                    Some(p) => _ = p.take_shown(),
                     None => renderer.timer = None,
                 }
                 self.enter(Section::Pace);

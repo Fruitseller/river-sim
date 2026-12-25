@@ -288,7 +288,7 @@ def options(kind, args):
     """Trennt die Kameras von den übrigen Angaben."""
     # Ältere abgelegte Fassungen von `rr` übergehen, was sie nicht kennen, samt dem nächsten Wort: `--force --shaders x`
     # rendert dort mit fremden Shadern.
-    known = ["--orbit", "--size", "--set", "--mood", "--look", "--quality"]
+    known = ["--orbit", "--size", "--set", "--mood", "--quality"]
     if kind == "shot":
         known += ["--accumulate", "--time", "--after", "--brush"]
     cameras, rest = [], []
@@ -300,8 +300,6 @@ def options(kind, args):
             stop(f"{name} ohne Wert")
         if name == "--size" and not re.fullmatch(r"\d+x\d+", *value):
             stop(f"--size {value[0]}: erwartet BxH")
-        if name == "--look" and "," in value[0]:
-            stop(f"--look {value[0]}: hier nur der Name einer Optik. Die Kamera nennt --orbit")
         if name == "--after":  # zählt wie die Szene mit ihrem Inhalt
             value = [",".join(map(str, scenes(value[0])))]
         (cameras if name == "--orbit" else rest).append((name, *value))

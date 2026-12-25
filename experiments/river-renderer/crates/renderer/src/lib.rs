@@ -181,15 +181,10 @@ pub struct Renderer {
     fields_state: Option<Vec<f32>>,
     /// Schalterstand des letzten gezeigten Bilds, dessen Verlauf noch gilt (None = keiner).
     seen: Option<Vec<f32>>,
-    /// Das nächste Bild ist das erste nach `continue_from`.
-    continued: bool,
     /// Geregelte interne Auflösung statt `render_scale`, s. `set_scale`.
     scale: Option<f32>,
     /// Gemittelte Bilder seit `start_accumulation`.
     accumulated: Option<u32>,
-    /// Abstand Kamera → Fokuspunkt (Orbit-Ziel) entlang der Blickrichtung,
-    /// für die Tiefenschärfe. Wer die Kamera führt, führt ihn mit.
-    pub focus: f32,
     pub timer: Option<timer::GpuTimer>,
     /// Höchstens so viel GPU-Zeit (ms) je Bild für Felder, die der Kamera nachlaufen. Wer im selben
     /// Bild am nächsten Stand rechnet (`advance`), senkt sie; `catching_up` sagt, ob es darauf ankommt.
@@ -250,8 +245,6 @@ impl Renderer {
         let fields = FieldStore::new(device, &gpu.queue, scene.clone());
         let output = limited_size(size, switches.get("out_max"));
         let targets = Targets::new(device, &layouts, internal_size(output, switches.get("render_scale")), output, size);
-        let focus =
-            scene.manifest.camera.orbit["dist"].as_f64().map_or(scene.manifest.world.world_size / 3.0, |d| d as f32);
         let shared = RefCell::new(std::mem::take(memory));
         let passes = build_passes(
             gpu,
@@ -293,10 +286,8 @@ impl Renderer {
             frame_index: 0,
             fields_state: None,
             seen: None,
-            continued: false,
             scale: None,
             accumulated: None,
-            focus,
             timer: None,
             field_ms: f32::INFINITY,
             halves: false,
@@ -564,7 +555,7 @@ impl Renderer {
     ///   steht es noch so da, außer ohne Deckel (`water_sim_budget=0`).
     /// - Verlauf von TAAU und Wolken, Kamera, Bildzähler und Auflösung laufen weiter. Wo die Welt
     ///   gleich blieb, steht das Bild, wo sie sich änderte, blendet es über den Verlauf des TAAU
-    ///   hinein. Mit `taa_swap=0` verwirft es dort sein Vorbild (`taa.wgsl`, `world_changed`).
+    ///   hinein (`taa_frames`), statt in einem Bild dazustehen: Im Zeitraffer sieht man sonst jeden Tausch.
     pub fn continue_from(&mut self, old: &Renderer) {
         debug_assert!(old.rest.is_none(), "erst `finish`: Der Rest des letzten Bilds schreibt die Verläufe");
         self.passes.water.continue_from(&old.passes.water);
@@ -583,7 +574,6 @@ impl Renderer {
         self.frame_index = old.frame_index;
         self.seen = old.seen.clone();
         self.scale = old.scale;
-        self.continued = true;
     }
 
     /// Nach so vielen Bildern wiederholt sich der Versatz des TAAU.
@@ -816,19 +806,11 @@ impl Renderer {
         // Und wo der alte Boden noch steht, liegt er so weit daneben wie beim Tausch; davon steckt in `most` noch,
         // was V vor sich hat.
         uniforms.sun_dir.w = most + if before < 1.0 { fields::rest::MOST + now * self.swap_most } else { 0.0 };
-        uniforms.camera.w = self.focus;
         uniforms.sun_color.w = self.lod_texel();
         uniforms.jitter.z = if taa { scale.log2() } else { 0.0 };
         // Neuer Stand (Schalter, Shader): das gesammelte Vorbild zeigt etwas anderes.
         let same = self.seen.as_deref().is_some_and(|old| self.switches.same_except(old, CONTINUOUS));
-        uniforms.jitter.w = match (self.prev_view_proj.is_some() && same, std::mem::take(&mut self.continued)) {
-            (false, _) => 0.0,
-            (true, false) => 1.0,
-            // Was am Tausch noch springt, blendet über das Gedächtnis des Verlaufs (`taa_frames`),
-            // statt in einem Bild dazustehen: Im Zeitraffer sieht man sonst jeden Tausch.
-            (true, true) if self.switches.on("taa_swap") => 1.0,
-            (true, true) => 2.0,
-        };
+        uniforms.jitter.w = (self.prev_view_proj.is_some() && same) as u32 as f32;
         self.frame.update(&gpu.queue, &uniforms, &self.switches);
         if let Some(t) = &self.timer {
             t.begin();

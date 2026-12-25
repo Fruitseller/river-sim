@@ -1,5 +1,5 @@
 //! Belichtung und Tonemapping (Stufe `post`, letzter Pass): HDR → Ausgabeziel, samt
-//! Schärfung, Tiefenschärfe und Bloom (`passes/compose`) in einem Vollbild. Das Ziel ist immer ein sRGB-Format, die Kodierung macht die Hardware.
+//! Schärfung und Bloom (`passes/compose`) in einem Vollbild. Das Ziel ist immer ein sRGB-Format, die Kodierung macht die Hardware.
 //!
 //! Belichtet wird zweimal: global nach dem einfallenden Licht (Graukarte) und lokal,
 //! wo der Berg die Sonne nimmt (`local.wgsl`). Maß ist das Licht, nicht die
@@ -7,12 +7,11 @@
 //! und bleiben dunkel, Himmel und Lichter rührt nichts an. So darf die Kurve
 //! kräftig sein, ohne dass Schattenhänge absaufen.
 
-use crate::frame::{self, FLOAT, FrameCtx, ImageCompute, PassInit, post_texture, storage_entry, tex_entry, texture_2d};
-use crate::memory::Tracked;
+use crate::frame::{self, FLOAT, FrameCtx, ImageCompute, PassInit, post_texture, storage_entry, tex_entry};
 use crate::passes::compose::Inputs;
 use crate::programs::Reused;
 use crate::switches::Switch;
-use crate::targets::Targets;
+use crate::targets::{HDR_FORMAT, Targets};
 
 pub const SWITCHES: &[Switch] = &[
     Switch { name: "exposure", default: 1.65, doc: "Belichtung (Faktor auf den Belichtungsmesser)" },
@@ -47,7 +46,7 @@ pub struct TonemapPass {
     layout: wgpu::BindGroupLayout,
     /// Platzhalter für Ebenen, die ein Bild nicht hat.
     black: wgpu::TextureView,
-    /// Verkleinern, waagerecht mitteln, Koeffizienten, waagerecht, senkrecht.
+    /// Verkleinern, waagerecht mitteln (läuft zweimal), Koeffizienten, senkrecht mitteln.
     steps: [ImageCompute; 4],
     base: Base,
 }
@@ -60,16 +59,7 @@ struct Base {
 impl Base {
     fn new(device: &wgpu::Device, targets: &Targets) -> Base {
         let size = targets.output.map(|v| v.div_ceil(BASE_SCALE));
-        let views = [0, 1].map(|_| {
-            device
-                .texture(&texture_2d(
-                    "local exposure",
-                    size,
-                    BASE_FORMAT,
-                    wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING,
-                ))
-                .create_view(&Default::default())
-        });
+        let views = [0, 1].map(|_| post_texture(device, "local exposure", size, BASE_FORMAT));
         Base { size, views }
     }
 }
@@ -81,7 +71,7 @@ impl TonemapPass {
         let step = |entry| ImageCompute::new(init, "post/local-exposure", "passes/tonemap/local.wgsl", entry, &types);
         let layout = device.group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("tonemap"),
-            entries: &[0, 1, 2, 3, 4, 5].map(|k| tex_entry(k, FLOAT)),
+            entries: &[0, 1, 2, 3].map(|k| tex_entry(k, FLOAT)),
         });
         let module = init.shaders.module(device, "passes/tonemap/tonemap.wgsl")?;
         let full = init.layouts.image(device, Some(&layout));
@@ -92,7 +82,7 @@ impl TonemapPass {
             steps: [step("cs_down")?, step("cs_blur_x")?, step("cs_coefficients")?, step("cs_blur_y")?],
             base: Base::new(device, init.targets),
             layout,
-            black: post_texture(device, "black", [1, 1], 1).create_view(&Default::default()),
+            black: post_texture(device, "black", [1, 1], HDR_FORMAT),
             device: device.clone(),
         })
     }
@@ -112,9 +102,8 @@ impl TonemapPass {
                 step.run(encoder, ctx, read, &[from, to], self.base.size);
             }
         }
-        let [far, near] = input.blur.unwrap_or([&self.black; 2]);
         let [fine, coarse] = input.bloom.unwrap_or([&self.black; 2]);
-        let views = [&self.base.views[0], input.source, far, near, fine, coarse];
+        let views = [&self.base.views[0], input.source, fine, coarse];
         let group = frame::view_group(&self.device, "tonemap", &self.layout, &views);
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("tonemap"),

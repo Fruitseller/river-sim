@@ -18,8 +18,8 @@ shift 2
 # Vorab: `rr flicker` lehnte den Rest erst nach allen Clips und Bildern ab.
 for ((k = 1; k <= $#; k += 2)); do
     case ${!k} in
-        --set | --mood | --look | --quality | --size | --shaders) ;;
-        *) echo "$0: ${!k} geht hier nicht, nur --set, --mood, --look, --quality, --size und --shaders, je mit Wert" >&2; exit 2 ;;
+        --set | --mood | --quality | --size | --shaders) ;;
+        *) echo "$0: ${!k} geht hier nicht, nur --set, --mood, --quality, --size und --shaders, je mit Wert" >&2; exit 2 ;;
     esac
 done
 root=$(cd "$(dirname "$0")/.." && pwd)

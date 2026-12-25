@@ -202,7 +202,6 @@ pub fn run(args: &Args) -> anyhow::Result<()> {
     for (f, o) in fahrt.frames.iter().enumerate() {
         let (camera, time) = (o.camera(&lens), f as f32 * dt);
         // Erst ohne Mittelung: so ist das Vorbild die Kamera des letzten Bilds.
-        truth.focus = o.dist;
         truth.stop_accumulation();
         truth.render(&gpu, &camera, time, dt, &truth_target.view);
         let probe = truth.probe(&gpu);
@@ -215,7 +214,6 @@ pub fn run(args: &Args) -> anyhow::Result<()> {
         } else {
             Vec::new()
         };
-        renderer.focus = o.dist;
         renderer.render(&gpu, &camera, time, dt, &offscreen.view);
         let now = Frame { luma: luma(&offscreen.read(&gpu)), reference, probe, camera };
         if let Some(before) = &before {

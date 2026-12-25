@@ -21,11 +21,6 @@ pub const SWITCHES: &[Switch] = &[
     Switch { name: "taa", default: 1.0, doc: "zeitliche Glättung und Hochskalierung (TAAU)" },
     Switch { name: "taa_frames", default: 24.0, doc: "TAAU: Gedächtnis in Bildern (Standbild)" },
     Switch { name: "taa_clip", default: 1.0, doc: "TAAU: Faktor auf die Weite der Farbklemmung, 0 = keine" },
-    Switch {
-        name: "taa_swap",
-        default: 1.0,
-        doc: "neuer Weltstand: 1 = das Bild blendet über den Verlauf hinein, 0 = geänderte Stellen sofort neu",
-    },
 ];
 
 /// Läuft das TAA in diesem Bild? Referenzbild und Prüfansichten bleiben ungefiltert.
@@ -62,8 +57,7 @@ fn depth_copy(device: &wgpu::Device, depth: &wgpu::Texture) -> wgpu::TextureView
 impl Sized {
     fn new(device: &wgpu::Device, targets: &Targets) -> Sized {
         Sized {
-            history: ["taa history 0", "taa history 1"]
-                .map(|l| post_texture(device, l, targets.output, 1).create_view(&Default::default())),
+            history: ["taa history 0", "taa history 1"].map(|l| post_texture(device, l, targets.output, HDR_FORMAT)),
             prev_depth: RefCell::new(depth_copy(device, targets.depth.texture())),
         }
     }

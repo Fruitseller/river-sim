@@ -439,7 +439,6 @@ pub fn run(args: &Args) -> anyhow::Result<()> {
     }
     crate::settle(&gpu, &mut renderer, &fahrt.frames[0].camera(&lens), start, &offscreen);
     for (f, o) in fahrt.frames.iter().enumerate() {
-        renderer.focus = o.dist;
         if let Some(e) = elevation(f) {
             renderer.switches.set("sun_elevation", e).map_err(anyhow::Error::msg)?;
         }

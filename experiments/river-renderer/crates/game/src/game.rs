@@ -320,6 +320,8 @@ pub struct Game {
 
     pub camera: GameCamera,
     pub drive: Drive,
+    /// Abstand zu dem, worauf der Blick liegt, gleitend (`Moment::reach`).
+    reach: f32,
     size: [u32; 2],
     /// Bildschirm-Pixel je logischem Pixel.
     pub scale: f32,
@@ -408,6 +410,7 @@ impl Game {
         scale: f32,
         journal: Journal,
     ) -> Game {
+        let camera = GameCamera::new();
         Game {
             pace: None,
             brush: Brush::new(&gpu, format),
@@ -443,7 +446,8 @@ impl Game {
             failed_builds: 0,
             faults: 0,
             failed: None,
-            camera: GameCamera::new(),
+            reach: camera.orbit.dist,
+            camera,
             drive: Drive::default(),
             size,
             scale,
@@ -1257,13 +1261,13 @@ impl Game {
         let held = self.held();
         let s = self.shown.as_mut().expect("eben geprüft");
 
-        // Scharf ist der Pinsel, sonst die Bildmitte; die Schärfe gleitet nach.
-        let focus = match pointer {
+        // Der Blick liegt auf dem Pinsel, sonst auf der Bildmitte.
+        let reach = match pointer {
             Some(p) => (p - camera.position()).dot(camera.forward()),
             None if self.camera.flying() => s.ground.hit(camera.position(), camera.forward(), 400.0),
             None => self.camera.orbit.dist,
         };
-        s.renderer.focus += (focus - s.renderer.focus) * (1.0 - (-dt / 0.15).exp());
+        self.reach = approach(self.reach, reach, dt);
 
         // Im Zeitraffer fließt das Wasser analytisch. Sonst läuft die Strömungssimulation auch
         // im Strich weiter: Der nächste Stand übernimmt ihre Strömung (`Renderer::continue_from`).
@@ -1314,7 +1318,7 @@ impl Game {
         }
         let moment = Moment {
             camera,
-            reach: s.renderer.focus,
+            reach: self.reach,
             size: self.size,
             world: s.stamp.world,
             state: s.stamp.state,
@@ -1679,7 +1683,6 @@ impl Game {
                 b.renderer.continue_from(&old.renderer);
                 clock = Some(old.clock);
             }
-            b.renderer.focus = old.renderer.focus;
             self.worker.retire(old.renderer);
         }
         let visible = self.last_stroke.filter(|l| l.state.is_some_and(|s| b.stamp.state >= s));
@@ -1812,6 +1815,12 @@ fn attach(scene: &mut scene::Scene, name: &str, by: &[f32]) {
     scene.buffers.insert(name.into(), buffer);
 }
 
+/// `Game::reach` nach `dt` Sekunden, wenn der Blick jetzt auf etwas im Abstand `to` liegt. Streift der Zeiger für ein
+/// Bild einen nahen Grat, gälte eine schnelle Fahrt sonst als Schnitt.
+fn approach(reach: f32, to: f32, dt: f32) -> f32 {
+    reach + (to - reach) * (1.0 - (-dt / 0.15).exp())
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use std::path::PathBuf;
@@ -1819,7 +1828,10 @@ pub(crate) mod tests {
     use std::time::SystemTime;
 
     use super::*;
+    use crate::camera::LENS;
     use crate::saves::tests::{Dir, world};
+    use glam::Mat4;
+    use renderer::between::{Means, Plan, judge};
 
     /// Ein mit G gewählter Wind bleibt, wenn L das Licht wechselt. Ohne Wahl weht der Wind der Stimmung.
     #[test]
@@ -3219,6 +3231,38 @@ pub(crate) mod tests {
         game.receive();
         assert!(game.strokes.len() == 1 && game.latest.unwrap().world == 2, "Strich oder neue Welt fehlt");
         let _ = std::fs::remove_file(log);
+    }
+
+    /// Eine Fahrt mit dem Zeiger über einem nahen Grat: für ein Bild bleibt sie eine Fahrt, auf Dauer zählt der Grat.
+    #[test]
+    fn a_glance_at_a_near_ridge_is_no_cut() {
+        const DT: f32 = 1.0 / 60.0;
+        const FAR: f32 = 40.0;
+        const RIDGE: f32 = 4.0;
+        let moment = |x: f32, reach: f32| Moment {
+            camera: renderer::Camera { world_from_camera: Mat4::from_translation(Vec3::X * x), ..LENS },
+            reach,
+            size: [1728, 1052],
+            world: 1,
+            state: 1,
+            running: false,
+            speed: 0,
+            jumping: false,
+            stroking: false,
+            strikes: 0,
+            still: false,
+            follows: true,
+            gap: DT,
+        };
+        let means = Means { built: Some(true), plan: Some(Plan { pictures: 1, interval: DT }), across_swaps: false };
+        let drive = |reach: f32| judge(Some(&moment(0.0, FAR)), Some(&moment(2.0, reach)), &means);
+
+        assert_eq!(drive(approach(FAR, RIDGE, DT)), Verdict::Between);
+        let stayed = (0..60).fold(FAR, |reach, _| approach(reach, RIDGE, DT));
+        assert_eq!(drive(stayed), Verdict::Begin(Why::Cut));
+        // Bei 30 Bildern je Sekunde gleitet es so schnell wie bei 60.
+        let twice = approach(approach(FAR, RIDGE, DT), RIDGE, DT);
+        assert!((approach(FAR, RIDGE, 2.0 * DT) - twice).abs() < 1e-3, "{twice}");
     }
 
     /// Im Zeitraffer ist das Paket am Strichende dem Bild um Hunderte Jahre voraus. Sein Wasser

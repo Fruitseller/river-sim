@@ -1,7 +1,5 @@
-//! Mit GPU (nur mit `RR_GPU_TESTS=1`, sonst übersprungen): Synth-Szene
-//! offscreen. Bild nicht leer, Shader neu laden, Größe ändern; Referenz-AA;
-//! Bewegungsvektoren; Höhenfeld samt Mips und Min/Max-Schranken; Schattenhöhen
-//! der Sonne; Lichtschalter wirken einzeln.
+//! Tests des ganzen Renderers mit GPU (nur mit `RR_GPU_TESTS=1`, sonst übersprungen): meist die
+//! Synth-Szene offscreen, einzelne auch gegen einen Export (`RR_TEST_EXPORT`).
 
 use std::sync::Arc;
 
@@ -4310,7 +4308,7 @@ fn land_a_stroke_lowers_below_the_sea_floods() {
 /// kleinen Raster liegt keiner.
 #[test]
 fn boulders_ride_on_the_lift() {
-    let sets = ["vegetation=0", "clouds=0", "water=0", "taa=0", "render_scale=1", "debug_view=1", "dof=0", "bloom=0"];
+    let sets = ["vegetation=0", "clouds=0", "water=0", "taa=0", "render_scale=1", "debug_view=1", "bloom=0"];
     let Some(mut t) = std::env::var_os("RR_GPU_TESTS").and_then(|_| export_rig(&sets)) else { return };
     let scale = t.r.scene().manifest.world.height_scale;
     let sim = t.r.scene().buffer("heights").unwrap().f32s().unwrap();

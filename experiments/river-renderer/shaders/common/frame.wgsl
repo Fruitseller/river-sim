@@ -11,7 +11,7 @@ struct Frame {
     inv_view_proj: mat4x4<f32>,
     prev_view_proj: mat4x4<f32>,   // Vorbild, ohne Jitter
     camera_pos: vec4<f32>,   // xyz Position, w near
-    camera: vec4<f32>,       // x far, y fov_y, z Seitenverhältnis, w Fokusabstand
+    camera: vec4<f32>,       // x far, y fov_y, z Seitenverhältnis, w frei
     sun_dir: vec4<f32>,      // xyz zur Sonne, w Schranke der Verschiebung (common/lift.wgsl)
     sun_color: vec4<f32>,    // rgb Farbe × Energie, w 1 / Bildhöhe für Detailstufen (`lod_texel`)
     viewport: vec4<f32>,     // B, H, 1/B, 1/H

@@ -3,13 +3,12 @@
 //! volle Auflösung gebracht (`resolve.wgsl`) und über das Bild gelegt. Ihre
 //! Schatten liest die Sonne aus `cloud_od` (`fields::light`), nicht von hier.
 
-use crate::memory::Tracked;
 use crate::programs::Reused;
 use std::cell::{Cell, RefCell};
 
 use wgpu::TextureFormat as F;
 
-use crate::frame::{self, FLOAT, FrameCtx, PassInit, storage_entry, tex_entry, texture_2d, view_group};
+use crate::frame::{self, FLOAT, FrameCtx, PassInit, post_texture, storage_entry, tex_entry, view_group};
 use crate::switches::Switch;
 use crate::targets::{HDR_FORMAT, Targets};
 
@@ -72,16 +71,7 @@ impl Sized {
         [march, resolve, shown]: [&wgpu::BindGroupLayout; 3],
     ) -> Sized {
         let size = full.map(|s| s.div_ceil(scale));
-        let texture = |label, [width, height]: [u32; 2], format| {
-            device
-                .texture(&texture_2d(
-                    label,
-                    [width, height],
-                    format,
-                    wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING,
-                ))
-                .create_view(&Default::default())
-        };
+        let texture = |label, size, format| post_texture(device, label, size, format);
         let color = texture("clouds", size, HDR_FORMAT);
         let dist = texture("cloud_dist", size, F::Rg32Float);
         // Je Seite Farbe und Entfernung.

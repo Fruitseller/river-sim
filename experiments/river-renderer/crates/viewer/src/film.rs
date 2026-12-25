@@ -84,7 +84,6 @@ fn spline(v: &[f32], u: f32) -> f32 {
 struct Pose {
     camera: Camera,
     focus: f32,
-    dist: f32,
 }
 
 impl Shot {
@@ -108,7 +107,7 @@ impl Shot {
         };
         let mut camera = orbit.camera(lens);
         camera.fov_y = (self.fov[0] + (self.fov[1] - self.fov[0]) * u).to_radians();
-        Pose { camera, focus: of(&|k| k.focus.unwrap_or(k.at[2]).ln()).exp(), dist }
+        Pose { camera, focus: of(&|k| k.focus.unwrap_or(k.at[2]).ln()).exp() }
     }
 }
 
@@ -174,7 +173,6 @@ pub fn run(args: &Args) -> anyhow::Result<()> {
         // Vorlauf im Takt des Films: Strömung und Schaum stehen, bevor das erste Bild zählt.
         let first = shot.pose(&ground, &lens, 0.0);
         renderer.stop_accumulation();
-        renderer.focus = first.dist;
         crate::settle(&gpu, &mut renderer, &first.camera, shot.time - 3.0, &offscreen);
         for k in 0..3 * film.fps {
             renderer.render(&gpu, &first.camera, shot.time - 3.0 + k as f32 * dt, dt, &offscreen.view);
@@ -199,7 +197,6 @@ pub fn run(args: &Args) -> anyhow::Result<()> {
                 let pose = shot.pose(&ground, &lens, u(open));
                 let (r, a) = (halton(k + 1, 5).sqrt() * shot.aperture, halton(k + 1, 7) * std::f32::consts::TAU);
                 let time = shot.time + open * dt;
-                renderer.focus = pose.dist;
                 let step = (time - last).clamp(0.0, dt);
                 renderer.render(&gpu, &pose.through(Vec2::from_angle(a) * r), time, step, &offscreen.view);
                 last = time;
@@ -237,7 +234,7 @@ mod tests {
     fn lens_keeps_the_focus_point() {
         let world = Orbit { target: Vec3::ZERO, dist: 10.0, yaw: 0.4, pitch: 0.3 };
         let lens = Camera { world_from_camera: Mat4::IDENTITY, fov_y: 0.6, near: 0.1, far: 100.0 };
-        let pose = Pose { camera: world.camera(&lens), focus: 4.0, dist: 10.0 };
+        let pose = Pose { camera: world.camera(&lens), focus: 4.0 };
         let sharp = pose.camera.position() + pose.camera.forward() * 4.0;
         let c = pose.through(Vec2::new(0.2, -0.1));
         assert!((c.position() - pose.camera.position()).length() > 0.2);

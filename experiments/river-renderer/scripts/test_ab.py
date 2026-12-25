@@ -269,7 +269,7 @@ class AbTest(Case):
                                    ["shot", "w2", "w2"], ["shot", "--time", "4", "w2", "w2"], ["shot", "--force", "--force"],
                                    ["shot", "--orbt", "1,2,3,0,1", "--orbt"], ["shot", "--orbit=1,2,3,0,1", "--orbit=1,2,3,0,1"],
                                    ["shot", "--shaders", "x", "--shaders"], ["shot", "--time", "--time ohne Wert"],
-                                   ["shot", "--look", "1,2,3", "--orbit"]):
+                                   ["shot", "--look", "1,2,3", "--orbit"], ["shot", "--look", "natur", "--look"]):
             done, calls = self.ab(kind, "vor", "nach", "w1,w2", *args)
             self.assertEqual((done.returncode, calls), (2, 0), args)
             self.assertIn(named, done.stderr)

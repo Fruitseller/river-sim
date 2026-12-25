@@ -64,7 +64,7 @@ pub use middles::{Choice, Lack};
 pub const SCALES: [f32; 7] = [0.5, 0.54, 0.58, 0.625, 0.67, 0.71, 0.75];
 /// Auflösung am Start, wie `render_scale`. In Ruhe (`Governor::rest`) nie weniger.
 const FIRST: usize = 4;
-/// Abstand der Bilder (ms), den die schnelle und die langsame Stufe mindestens hat.
+/// Abstand der Bilder (ms), den die schnelle Stufe mindestens hat; die langsame hat einen Schirmtakt mehr.
 const FAST_MS: f64 = 16.0;
 /// So weit unter der Stufe soll die GPU bleiben, und ab hier wird sie zu langsam.
 const SPARE_MS: f64 = 1.5;
@@ -210,9 +210,7 @@ impl Governor {
                 (stage, self.best(mean, stage).min(self.scale))
             }
         };
-        self.mean = Some(self.predict(mean, to.1));
-        (self.stage, self.scale) = to;
-        (self.slow, self.roomy, self.blind) = (None, None, BLIND);
+        self.turn(to.0, to.1);
     }
 
     pub fn scale(&self) -> f32 {
@@ -273,12 +271,12 @@ impl Governor {
             let floor = self.floor();
             if self.scale > floor && tight >= DOWN_AFTER {
                 let to = self.best(mean, self.stage).min(self.scale - 1);
-                return self.change(self.stage, to, mean, now, false);
+                return self.change(self.stage, to, now, false);
             }
             // Auch die kleinste Auflösung reicht nicht: lieber fest langsamer als wechselnd.
             if self.stage == 0 && self.scale == floor && tight >= SLOWER_AFTER {
                 let to = self.best(mean, 1);
-                return self.change(1, to, mean, now, false);
+                return self.change(1, to, now, false);
             }
             return false;
         }
@@ -291,15 +289,15 @@ impl Governor {
         let sharper = self.scale + 1 < SCALES.len() && self.predict(mean, self.scale + 1) <= self.room(self.stage);
         let roomy = since(&mut self.roomy, faster || sharper);
         if faster && roomy >= FASTER_AFTER * self.patience[1] {
-            return self.change(0, self.best(mean, 0), mean, now, true);
+            return self.change(0, self.best(mean, 0), now, true);
         }
         if sharper && !faster && roomy >= UP_AFTER * self.patience[0] {
-            return self.change(self.stage, self.scale + 1, mean, now, true);
+            return self.change(self.stage, self.scale + 1, now, true);
         }
         false
     }
 
-    fn change(&mut self, stage: usize, scale: usize, mean: f64, now: f64, better: bool) -> bool {
+    fn change(&mut self, stage: usize, scale: usize, now: f64, better: bool) -> bool {
         let kind = (stage != self.stage) as usize;
         if better {
             self.raised[kind] = now;
@@ -308,10 +306,7 @@ impl Governor {
             let patience = &mut self.patience[kind];
             *patience = if hasty { (*patience * 2.0).min(8.0) } else { (*patience * 0.5).max(1.0) };
         }
-        self.mean = Some(self.predict(mean, scale));
-        (self.stage, self.scale) = (stage, scale);
-        (self.slow, self.roomy, self.blind) = (None, None, BLIND);
-        true
+        self.turn(stage, scale)
     }
 }
 
@@ -968,11 +963,6 @@ impl Pace {
     /// Wie lange die Bilder seit dem letzten Aufruf zu sehen waren (leer ohne Uhr des Schirms).
     pub fn take_shown(&mut self) -> Shown {
         std::mem::take(&mut self.shown)
-    }
-
-    /// Beginnt die Zählung von `take_shown` neu.
-    pub fn restart(&mut self) {
-        self.shown = Default::default();
     }
 
     /// Takt des Schirms (ms).

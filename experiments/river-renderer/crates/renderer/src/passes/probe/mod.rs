@@ -1,6 +1,6 @@
 //! Prüfwerte des zuletzt gerenderten Bilds zurücklesen (`Renderer::probe`):
-//! Bewegung, Abstand, Klasse je Pixel. Nicht Teil der Bildkette, nur für die
-//! Flimmer-Messung und Tests.
+//! Bewegung, Abstand, Klasse je Pixel. Nicht Teil der Bildkette, nur für Messungen
+//! (`rr flicker`, `riversim --lapse`) und Tests.
 
 use crate::frame::{self, PassInit, tex_entry};
 use crate::memory::Tracked;

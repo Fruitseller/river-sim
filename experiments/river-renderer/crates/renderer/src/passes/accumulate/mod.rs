@@ -39,7 +39,7 @@ impl AccumulatePass {
         let [w, h] = ctx.targets.size;
         let (group, mean) = self.sized.get_or_init(|| {
             let sum = self.device.buffer("accumulate sum", w as u64 * h as u64 * 16, wgpu::BufferUsages::STORAGE);
-            let mean = post_texture(&self.device, "accumulate mean", [w, h], 1).create_view(&Default::default());
+            let mean = post_texture(&self.device, "accumulate mean", [w, h], HDR_FORMAT);
             let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("accumulate"),
                 layout: &self.layout,

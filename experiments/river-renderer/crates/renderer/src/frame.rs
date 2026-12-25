@@ -21,7 +21,7 @@ use crate::camera::Camera;
 use crate::fields::FieldStore;
 use crate::shader::ShaderLib;
 use crate::switches::{MAX_SWITCHES, Switches};
-use crate::targets::{DEPTH_FORMAT, HDR_FORMAT, Targets, gbuffer_targets};
+use crate::targets::{DEPTH_FORMAT, Targets, gbuffer_targets};
 use crate::timer::GpuTimer;
 
 /// Spiegel von `struct Frame` in `shaders/common/frame.wgsl`.
@@ -39,7 +39,7 @@ pub struct FrameUniforms {
     pub prev_view_proj: Mat4,
     /// xyz Kameraposition, w near.
     pub camera_pos: Vec4,
-    /// x far, y fov_y (rad), z Seitenverhältnis, w Fokusabstand (`Renderer::focus`).
+    /// x far, y fov_y (rad), z Seitenverhältnis, w frei.
     pub camera: Vec4,
     /// xyz Richtung ZUR Sonne (normiert), w Schranke der Verschiebung des Geländes (`common/lift.wgsl`).
     pub sun_dir: Vec4,
@@ -56,8 +56,7 @@ pub struct FrameUniforms {
     /// view_proj ohne Jitter (Bewegungsvektoren).
     pub view_proj_stable: Mat4,
     /// xy Jitter dieses Bilds in Pixeln (x rechts, y unten), z Mip-Versatz bei
-    /// Hochskalierung (log2 `render_scale`, sonst 0), w 1 = Vorbild
-    /// gültig, 2 = gültig, zeigt aber einen anderen Weltstand.
+    /// Hochskalierung (log2 `render_scale`, sonst 0), w 1 = Vorbild gültig.
     pub jitter: Vec4,
     /// rgb Umgebungslicht (Farbe × Energie aus `light.ambient`), w 1 = Striche seit der Übernahme
     /// (`fields::lift`), sonst 0.
@@ -721,17 +720,16 @@ pub fn texture_2d(
     }
 }
 
-/// HDR-Textur eines `post`-Moduls: lesbar und per Compute beschreibbar.
-pub fn post_texture(device: &wgpu::Device, label: &str, size: [u32; 2], mips: u32) -> wgpu::Texture {
-    device.texture(&wgpu::TextureDescriptor {
-        mip_level_count: mips,
-        ..texture_2d(
-            label,
-            size.map(|s| s.max(1)),
-            HDR_FORMAT,
-            wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING,
-        )
-    })
+/// Textur eines Moduls in Bildgröße (oder kleiner): lesbar und per Compute beschreibbar.
+#[track_caller]
+pub fn post_texture(
+    device: &wgpu::Device,
+    label: &str,
+    size: [u32; 2],
+    format: wgpu::TextureFormat,
+) -> wgpu::TextureView {
+    let usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING;
+    device.texture(&texture_2d(label, size.map(|s| s.max(1)), format, usage)).create_view(&Default::default())
 }
 
 #[cfg(test)]

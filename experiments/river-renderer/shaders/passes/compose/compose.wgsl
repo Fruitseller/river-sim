@@ -1,17 +1,11 @@
-// Schärfen → Tiefenschärfe → Bloom, in Ausgabegröße. Eingebunden vom Tonemapping: das Bild
+// Schärfen → Bloom, in Ausgabegröße. Eingebunden vom Tonemapping: das Bild
 // entsteht in EINEM Vollbild-Pass, ohne HDR-Zwischenbild in voller Größe.
 #import "common/gbuffer_read.wgsl"
-#import "passes/dof/lens.wgsl"
 #import "passes/bloom/spread.wgsl"
 
 @group(3) @binding(1) var source: texture_2d<f32>;        // Verlauf des TAAU bzw. HDR intern
-@group(3) @binding(2) var blur_far: texture_2d<f32>;      // vormultipliziert, A Deckung; 1×1 = keine Ebenen
-@group(3) @binding(3) var blur_near: texture_2d<f32>;
-@group(3) @binding(4) var bloom_fine: texture_2d<f32>;    // halbe Größe
-@group(3) @binding(5) var bloom_coarse: texture_2d<f32>;  // viertel, alle gröberen Stufen schon darin
-
-// Größter Radius der leichten Tiefenschärfe in Ausgabepixeln.
-const LIGHT_RADIUS: f32 = 2.5;
+@group(3) @binding(2) var bloom_fine: texture_2d<f32>;    // halbe Größe
+@group(3) @binding(3) var bloom_coarse: texture_2d<f32>;  // viertel, alle gröberen Stufen schon darin
 
 // Woher die Quelle kommt: HDR in interner Größe, TAAU in Ausgabegröße, TAAU kleiner als das Ziel.
 const PLAIN: u32 = 0u;
@@ -58,35 +52,6 @@ fn sharpen(e: vec3<f32>, b: vec3<f32>, d: vec3<f32>, f: vec3<f32>, h: vec3<f32>,
     return c / (1.0 - max(c.r, max(c.g, c.b)));
 }
 
-fn blur_layers(c: vec3<f32>, uv: vec2<f32>, height: f32) -> vec3<f32> {
-    // Voll scharf bis 0,5 px Zerstreuungsradius, ab 1,5 px ganz die Ebene.
-    let far = textureSampleLevel(blur_far, samp_linear, uv, 0.0);
-    let near = textureSampleLevel(blur_near, samp_linear, uv, 0.0);
-    let t = smoothstep(0.5, 1.5, lens_coc(uv, lens_depth(uv)) * height) * step(1e-3, far.a);
-    return mix(c, far.rgb / max(far.a, 1e-3), t) * (1.0 - near.a) + near.rgb;
-}
-
-// Radien bis zwei Pixel brauchen keine eigenen Ebenen: acht Proben direkt aus dem Bild.
-// Der Vordergrund läuft dabei nicht über seine Kante, bei dieser Weite sieht man das nicht.
-fn blur_light(c: vec3<f32>, uv: vec2<f32>, size: vec2<f32>) -> vec3<f32> {
-    let own = lens_coc(uv, lens_depth(uv)) * size.y;
-    let radius = min(abs(own), LIGHT_RADIUS);
-    if (radius < 0.5) {
-        return c;
-    }
-    var sum = vec4<f32>(c, 1.0);
-    for (var k = 0; k < 8; k++) {
-        let a = 0.785398 * f32(k) + 0.39;
-        let d = radius * select(1.0, 0.55, (k & 1) == 1);
-        let q = uv + d * vec2<f32>(cos(a), sin(a)) / size;
-        let there = lens_coc(q, depth_at(vec2<i32>(clamp(q, vec2<f32>(0.0), vec2<f32>(0.9999)) * frame.viewport.xy))) * size.y;
-        // Scharfes davor oder dahinter blutet nicht hinein.
-        let w = clamp(there * sign(own) - d + 1.0, 0.0, 1.0);
-        sum += vec4<f32>(textureSampleLevel(source, samp_linear, q, 0.0).rgb, 1.0) * w;
-    }
-    return mix(c, sum.rgb / sum.a, smoothstep(0.5, 1.5, radius));
-}
-
 // Letzter Schritt der Aufwärtskette: vier Proben glätten das Vergrößern der groben Stufe.
 fn bloom_at(uv: vec2<f32>) -> vec3<f32> {
     let t = 0.5 / vec2<f32>(textureDimensions(bloom_coarse));
@@ -99,7 +64,7 @@ fn bloom_at(uv: vec2<f32>) -> vec3<f32> {
 }
 
 // `kind`: PLAIN, RESOLVED oder SCALED; was vom TAAU kommt, wird geschärft.
-fn composed(pix: vec2<i32>, uv: vec2<f32>, size: vec2<f32>, kind: u32) -> vec3<f32> {
+fn composed(pix: vec2<i32>, uv: vec2<f32>, kind: u32) -> vec3<f32> {
     var c: vec3<f32>;
     if (kind == RESOLVED) {
         c = sharpened(pix, sw(SW_SHARPEN));
@@ -111,13 +76,6 @@ fn composed(pix: vec2<i32>, uv: vec2<f32>, size: vec2<f32>, kind: u32) -> vec3<f
     }
     if (sw_on(SW_DEBUG_VIEW)) {
         return c;
-    }
-    if (sw_on(SW_DOF)) {
-        if (textureDimensions(blur_far).x > 1u) {
-            c = blur_layers(c, uv, size.y);
-        } else {
-            c = blur_light(c, uv, size);
-        }
     }
     if (sw_on(SW_BLOOM)) {
         // Mischung statt Aufschlag: die Gesamtenergie bleibt gleich.

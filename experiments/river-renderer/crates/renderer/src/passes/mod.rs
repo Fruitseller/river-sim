@@ -10,7 +10,6 @@ pub mod bloom;
 pub mod boulders;
 pub mod clouds;
 pub mod compose;
-pub mod dof;
 pub mod life;
 pub mod light;
 pub mod moving;
@@ -50,7 +49,6 @@ pub const SWITCHES: &[&[Switch]] = &[
     // post
     moving::SWITCHES,
     taa::SWITCHES,
-    dof::SWITCHES,
     bloom::SWITCHES,
     compose::SWITCHES,
     tonemap::SWITCHES,
@@ -78,7 +76,6 @@ pub struct Passes {
     accumulate: accumulate::AccumulatePass,
     pub moving: moving::MovingPass,
     taa: taa::TaaPass,
-    dof: dof::DofPass,
     bloom: bloom::BloomPass,
     tonemap: tonemap::TonemapPass,
     /// Nicht in der Kette, s. `Renderer::probe`.
@@ -153,7 +150,6 @@ impl Passes {
             accumulate: accumulate::AccumulatePass::new(init)?,
             moving: moving::MovingPass::new(init)?,
             taa: taa::TaaPass::new(init)?,
-            dof: dof::DofPass::new(init)?,
             bloom: bloom::BloomPass::new(init)?,
             tonemap: tonemap::TonemapPass::new(init)?,
             probe: probe::ProbePass::new(init)?,
@@ -235,7 +231,6 @@ impl Passes {
         }
         self.accumulate.resize();
         self.taa.resize(device, targets);
-        self.dof.resize();
         self.bloom.resize(device, targets);
         self.tonemap.resize(device, targets);
     }
@@ -319,8 +314,8 @@ impl Passes {
         }
         ctx.trace.stage("Wolken");
 
-        // post: HDR intern → (Referenzbild: Mittel | sonst TAAU) → Unschärfe- und
-        // Bloom-Ebenen → Schärfen, Zusammensetzen und Tonemapping in einem Vollbild.
+        // post: HDR intern → (Referenzbild: Mittel | sonst TAAU) → Bloom-Ebenen →
+        // Schärfen, Zusammensetzen und Tonemapping in einem Vollbild.
         self.moving.record(encoder, ctx, self.water.surface_out());
         let resolved = self.taa.record(encoder, ctx, self.water.surface_out());
         let source = match resolved {
@@ -328,9 +323,8 @@ impl Passes {
             None if ctx.accumulate => self.accumulate.record(encoder, ctx),
             None => &ctx.targets.hdr,
         };
-        let blur = self.dof.record(encoder, ctx, source);
         let bloom = self.bloom.record(encoder, ctx, source);
-        self.tonemap.record(encoder, ctx, compose::Inputs { source, resolved: resolved.is_some(), blur, bloom });
+        self.tonemap.record(encoder, ctx, compose::Inputs { source, resolved: resolved.is_some(), bloom });
         ctx.trace.stage("Nachbearbeitung");
     }
 }
