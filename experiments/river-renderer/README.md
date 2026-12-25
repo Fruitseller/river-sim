@@ -35,18 +35,14 @@ target/release/riversim welten/1337-020000 --still bilder --size 3456x2104 --tim
 ```
 
 Zeitraffer im Spiel, 60 Jahre je Sekunde: [zeitraffer.mp4](docs/bilder/zeitraffer.mp4) (12 s,
-Bildschirmaufnahme). Der Clip und die Zeitraffer-Bilder unten sind vor dem neuen Wasser und Licht
-entstanden.
+Bildschirmaufnahme). Der Clip ist vor dem neuen Wasser und Licht entstanden.
 
 ### Zeitraffer ohne Takt
 
 Im Zeitraffer rechnet die Simulation voraus, und das Bild gleitet auf einer eigenen
 Anzeigezeit von Weltstand zu Weltstand. Im Bild der Übernahme ändert sich dabei nichts
-mehr auf einen Schlag. Die Kurven zeigen den Anteil der Landpixel, die sich von Bild zu
-Bild um mehr als 3 von 255 ändern, rot ist jede Übernahme; `release2` ist der Stand
-`v0.0.1-pre`, `k` der Stand `ed8d79aa`:
-
-![Geänderte Landpixel je Bild, Release gegen den neuen Stand](docs/bilder/zeitraffer-kurven.png)
+mehr auf einen Schlag. Anteil der Landpixel, die sich von Bild zu Bild um mehr als 3 von
+255 ändern, „vorher“ im Stand `v0.0.1-pre`, „jetzt“ in `ed8d79aa`:
 
 | Welt 1337, je 30 s | am Tausch, vorher | am Tausch, jetzt | zwischen den Ständen, jetzt |
 | --- | --- | --- | --- |
@@ -61,13 +57,7 @@ Gemessen am 23.12.2026 mit `riversim --lapse 30 --rate <Jahre je Sekunde> --view
 (`--brush` für den Pinsel) und `scripts/tick.py`, ohne Fenster, allein auf dem Rechner.
 
 Pinsel im laufenden Zeitraffer: Der neue Boden zeigt seinen Fels mit der ersten sichtbaren
-Verformung, oben der Stand bis `8dd29e2a`, unten mit `surface_raise=1` (Vorgabe). Rechts ein schmaler
-Einschnitt aus der Nähe. Der nächste Weltstand gleitet aus diesem Fels hervor.
-
-![Hebestrich und Einschnitt, bisher oben, jetzt unten](docs/bilder/fels-nach-strich.jpg)
-
-Land unter den Meeresspiegel senken, im laufenden Zeitraffer: links vor den Korrekturen
-dieser Runde, rechts danach. [Bildreihe](docs/bilder/zeitraffer-absenken.jpg).
+Verformung (`surface_raise=1`, Vorgabe). Der nächste Weltstand gleitet aus diesem Fels hervor.
 
 ## Bauen und testen
 
@@ -681,7 +671,7 @@ nichts, die Verfeinerung darunter ist beliebig.
 | Altarme: WELCHER Bogen Wasser führt, sagt allein `floodplain::visible_arms` (offen unter 0,3, Sumpf bis 0,6, darüber trocken). Zeugen bringen Spiegel und Bett mit. Ein Spiegel je Bogen, keine Strömung, Wasserlinsen am Lee-Ende; dem Stillwasser der Sim ist die Fläche entzogen | `oxbow.rs` |
 | Verlassene Betten: Ein großer Lauf ohne Zufluss verliert zuerst Strömung und Schaum. In den Kolken bleibt Wasser stehen und verlandet über Jahrhunderte, Riffel fallen trocken und zeigen ihren Kies. Verlegt der Pinsel den Lauf, liegt sofort nur Kies da | `memory.rs` (`dried`) |
 | Wandernde Läufe: Zwischen zwei Weltständen rückt das Land mit seinem Lauf (`drift`), neue Betten öffnen sich mit eigener Uhr (`opening`). Untergräbt der Lauf einen Hang, weicht dessen Wand als Ganzes, und das alte Land davor steht, bis ihre Kante es erreicht (`wall`) | `drift.rs`, `opening.rs`, `wall.rs` |
-| Stillwasser aus `filled` > `heights`: Seen (tief genug, ≥ 8 Zellen), in der Aue auch flache Tümpel (≥ 4 Zellen) mit Bett und Ufer aus der Mulde der Sim. Staupfützen, die für ihren Durchfluss viel zu klein sind (enge Schluchten), laufen vorher aus (`Input::drain_plugs`). `filled` stammt vom Anfang des letzten Sim-Schritts, `heights` von seinem Ende: `channel::held` senkt den Spiegel schon beim Anlegen der Szene auf das, was der jetzige Boden hält, sonst stünde der Abtrag des Schritts als Wasser am Hang ([Bildpaar](docs/bilder/wasser-auf-fels.jpg)) | `still.rs`, `mod.rs` |
+| Stillwasser aus `filled` > `heights`: Seen (tief genug, ≥ 8 Zellen), in der Aue auch flache Tümpel (≥ 4 Zellen) mit Bett und Ufer aus der Mulde der Sim. Staupfützen, die für ihren Durchfluss viel zu klein sind (enge Schluchten), laufen vorher aus (`Input::drain_plugs`). `filled` stammt vom Anfang des letzten Sim-Schritts, `heights` von seinem Ende: `channel::held` senkt den Spiegel schon beim Anlegen der Szene auf das, was der jetzige Boden hält, sonst stünde der Abtrag des Schritts als Wasser am Hang | `still.rs`, `mod.rs` |
 | Gischt-Quellen (Fall, Aufschlag, Felsküste) und Becken unter Fällen (`Station::pool`, im Feld `channel` Riffel 1…2, gelesen als `Channel::boil`) | `spray.rs`, `station.rs` |
 
 **Strömungssimulation** (`passes/water/sim.rs`, `sim*.wgsl`): Flachwassergleichungen
