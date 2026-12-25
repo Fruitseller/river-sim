@@ -1566,11 +1566,12 @@ fn fs_main(in: FullscreenOut) -> Out {
             let hit = world_from_depth(uv, d);
             // Nur was dort unter dem Spiegel liegt, nicht Ufer oder Baum davor, und nur der
             // Grund, den der Strahl trifft: an einer Abbruchkante läse die Welle sonst das
-            // helle Flach daneben und zöge türkise Fäden durchs tiefe Wasser. Der Übergang ist weich:
-            // mit harter Schwelle blieb am Rand jeder Untiefe eine einzelne dunkle Zeile stehen.
+            // helle Flach daneben und zöge türkise Fäden durchs tiefe Wasser. Der Übergang ist weich, wo
+            // der Strahl tiefer trifft als der Blick: mit harter Schwelle blieb am Rand jeder Untiefe eine
+            // einzelne dunkle Zeile stehen. Blöcke unter Wasser stehen nicht in `ground_at` und zählen voll.
             let miss = abs(hit.y - q.y) / (0.12 + 0.3 * column);
             if (d > 0.0 && hit.y < e.y + 0.001 && distance(cam, hit) > t_in && miss < 1.0) {
-                let k = 1.0 - smoothstep(0.0, 1.0, miss);
+                let k = 1.0 - smoothstep(0.0, 1.0, miss) * smoothstep(0.0, 0.05, p.y - hit.y);
                 bed_color = mix(bed_color, textureSampleLevel(image_color, samp_linear, uv, 0.0).rgb, k);
                 path = mix(path, distance(e, hit), k);
                 column = mix(column, max(e.y - hit.y, 0.0), k);
