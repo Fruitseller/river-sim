@@ -32,13 +32,13 @@ fn a_wrong_argument_is_in_the_log() {
     let log = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("angabe.log");
     let _ = std::fs::remove_file(&log);
     let run = std::process::Command::new(env!("CARGO_BIN_EXE_riversim"))
-        .args(["--rate", "45"])
+        .arg("--gibt-es-nicht")
         .env("RR_LOG", &log)
         .output()
         .unwrap();
     assert_eq!(run.status.code(), Some(1));
     let noted = std::fs::read_to_string(&log).unwrap();
-    assert!(noted.ends_with("FEHLER --rate 45: bekannt sind 10, 30, 60\n"), "{noted}");
+    assert!(noted.ends_with("FEHLER unbekannte Angabe `--gibt-es-nicht`\n"), "{noted}");
 }
 
 /// Vertippt liefe die Messung sonst neben anderen schweren Jobs.

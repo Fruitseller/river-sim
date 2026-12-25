@@ -1380,7 +1380,8 @@ impl Game {
                     self.latest = Some(stamp);
                     self.worlds.meet(stamp, Instant::now());
                     if let Some(l) = self.last_stroke.as_mut().filter(|_| trigger == Trigger::Settled) {
-                        l.state.get_or_insert(stamp.state);
+                        // Kommen zwei Enden nacheinander an, hat erst das zweite beide Striche.
+                        l.state = Some(stamp.state);
                     }
                     if let Some(s) = self.shown.as_mut().filter(|s| s.stamp.world == stamp.world) {
                         // Neue Höhen zu einem Jahr, das schon da ist, stehen sofort im Bild.
@@ -1478,7 +1479,12 @@ impl Game {
                         // Kommt nie wieder ein Stand, bleibt das im Bild stehen.
                         self.fail(e);
                     } else {
-                        self.journal.error(&e);
+                        // Die anderen meldet das Spiel gleich, und damit stehen sie im Protokoll.
+                        if what == Failed::Save {
+                            self.journal.error(&e)
+                        } else {
+                            self.journal.say(&e)
+                        }
                         self.worlds.failed(what, e, &self.facts());
                     }
                 }

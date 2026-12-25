@@ -495,7 +495,7 @@ def main():
     for ending in (signal.SIGTERM, signal.SIGHUP):
         if signal.getsignal(ending) != signal.SIG_IGN:  # `nohup` soll weiter gelten
             signal.signal(ending, end)
-    if os.environ.get("RR_GATE"):  # `heavy` wechselt den Ordner, und eine fehlende Schleuse heißt dort: ohne
+    if os.environ.get("RR_GATE"):  # `heavy` wechselt den Ordner und fände sie dort nicht
         os.environ["RR_GATE"] = os.path.abspath(os.environ["RR_GATE"])
     match sys.argv[1:]:
         case ["keep", name, *option] if option in ([], ["--play"]):

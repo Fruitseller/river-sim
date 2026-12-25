@@ -226,6 +226,8 @@ impl Options {
                     println!("{USAGE}");
                     std::process::exit(0);
                 }
+                // macOS hängte das beim ersten Start einer heruntergeladenen App an. Ob es noch vorkommt, ist nicht belegt.
+                _ if a.starts_with("-psn_") => {}
                 _ if a.starts_with('-') || o.world.is_some() => bail!("unbekannte Angabe `{a}`\n{USAGE}"),
                 _ => o.world = Some(a.into()),
             }
@@ -1357,6 +1359,7 @@ mod tests {
         assert_eq!(first.values(), parse("--quality film --mood abend --set exposure=2").values());
         assert_eq!((first.get("exposure"), first.get("sun_elevation")), (2.0, 13.5));
         assert!(Options::parse(["--timings".to_string()].into_iter()).is_err(), "ohne --still wirkt es nicht");
+        assert!(Options::parse(["-psn_0_1".to_string()].into_iter()).is_ok(), "so startet der Finder");
         let budget = |text: &str| parse(text).get("water_sim_budget");
         assert_eq!((budget("--still aus"), budget("--set water_sim_budget=9 --still aus")), (0.0, 9.0));
     }
