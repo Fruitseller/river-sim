@@ -1041,7 +1041,9 @@ final class Glacier: XCTestCase {
             seen = max(seen, maxIce)
             XCTAssertLessThanOrEqual(maxIce, bound + 1e-9,
                                      "Eisdicke über der Konstruktions-Grenze bei \(t.years) J.")
-            XCTAssertFalse(maxIce.isNaN, "NaN im Eisfeld bei \(t.years) J.")
+            // Je Zelle: `max()` übergeht ein NaN, das nicht an erster Stelle steht.
+            XCTAssertTrue(t.ice.allSatisfy(\.isFinite), "Eisfeld nicht endlich bei \(t.years) J.")
+            XCTAssertTrue(t.h.allSatisfy(\.isFinite), "Höhenfeld nicht endlich bei \(t.years) J.")
         }
         // ZUSÄTZLICH empirisch: die Konstruktions-Grenze (4.0) ist so weit weg,
         // dass sie ein Entgleisen erst merkte, wenn das Eis das ganze Relief
@@ -1050,9 +1052,8 @@ final class Glacier: XCTestCase {
         XCTAssertLessThan(seen, 2.0, "Eisdicke läuft weg (max \(seen))")
         print(String(format: "200k Jahre, n=%d: größte Eisdicke %.4f", c.n, seen))
         XCTAssertLessThan(t.landReliefRobust(), 1.0, "Relief entgleist")
-        var worst = 0.0
-        for k in 0..<c.count { worst = max(worst, abs(t.h[k] - (t.rock[k] + t.sed[k]))) }
-        XCTAssertLessThan(worst, 1e-9, "Schichtbuchhaltung nach 200k Jahren kaputt")
+        XCTAssertTrue((0..<c.count).allSatisfy { abs(t.h[$0] - (t.rock[$0] + t.sed[$0])) < 1e-9 },
+                      "Schichtbuchhaltung nach 200k Jahren kaputt")
     }
 
     /// Regression: Schliff ohne Schrittweite (`cellSize == 0`, hier n = 3 mit
