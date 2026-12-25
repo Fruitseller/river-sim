@@ -403,7 +403,7 @@ fn offscreen(options: &Options, out: &std::path::Path) -> anyhow::Result<()> {
             let image =
                 image::RgbaImage::from_raw(SIZE[0], SIZE[1], offscreen.read(game.gpu())).context("Bildgröße")?;
             image::DynamicImage::from(image).to_rgb8().save(&file)?;
-            eprintln!("{}", file.display());
+            game.journal.say(file.display().to_string());
             game.suspend();
         }
         game.gpu().device.poll(wgpu::PollType::wait_indefinitely())?;

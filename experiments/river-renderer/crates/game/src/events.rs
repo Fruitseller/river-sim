@@ -68,7 +68,7 @@ impl Case {
         BEFORE.with_borrow_mut(|b| *b = Some(before));
         match Input::new() {
             Some(input) => (self.send)(&input),
-            None => eprintln!("kein Fenster für Ereignisse"),
+            None => game.journal.say("kein Fenster für Ereignisse"),
         }
     }
 
