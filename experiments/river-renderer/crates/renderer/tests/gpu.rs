@@ -493,6 +493,85 @@ fn a_successor_glides_from_the_old_ground_to_its_own() {
     assert!(steps[2] - steps[0] > 0.25 && steps[0] < steps[1] && steps[1] < steps[2], "das Bett weicht: {steps:?}");
 }
 
+/// Was ein Nachfolger im ersten Bild hochlädt, Zelle für Zelle: V von jetzt, das vom Tausch als Vorbild, das Gefälle
+/// auch dort, wo sich seit dem Tausch nichts mehr bewegt hat, und die Striche, die ihm fehlen.
+#[test]
+fn a_successor_uploads_the_ground_of_the_swap() {
+    let Some(mut t) = rig("tauschfelder", &["vegetation=0", "clouds=0", "water=0"]) else { return };
+    let camera = t.camera;
+    t.frame(&camera);
+    let world = t.r.scene().manifest.world.clone();
+    let (n, scale) = (world.n, world.height_scale);
+    let base = t.r.scene().buffer("heights").unwrap().f32s().unwrap();
+    // Zwei Hügel in getrennten Zeilen: Der erste steht beim Tausch schon, der zweite kommt danach.
+    let hill = |h: &[f32], row: f32, by: f32| -> Vec<f32> {
+        let share = |k: usize| (1.0 - ((k % n) as f32 - 30.0).hypot((k / n) as f32 - row) / 7.0).max(0.0);
+        h.iter().enumerate().map(|(k, h)| h + by * share(k) / scale).collect()
+    };
+    let dab = |x: usize, z: usize| Stroke { min: [x, z], max: [x + 3, z + 3], by: vec![0.25; 9] };
+    let struck = |h: &[f32], s: &Stroke| -> Vec<f32> {
+        let inside = |k: usize| (0..2).all(|a| (s.min[a]..s.max[a]).contains(&[k % n, k / n][a]));
+        h.iter().enumerate().map(|(k, h)| if inside(k) { h + 0.25 } else { *h }).collect()
+    };
+    let (known, late) = (dab(8, 10), dab(50, 40));
+    let at_build = hill(&base, 15.0, 1.5);
+    let at_swap = struck(&at_build, &known);
+    let after = hill(&at_swap, 45.0, 2.0);
+    t.r.set_heights(&at_build);
+    t.frame(&camera);
+    let dir = std::env::temp_dir().join(format!("rr-gpu-test-tauschfelder-next-{}", std::process::id()));
+    scene::synth::write(&dir, 64).unwrap();
+    let (scene, switches) = (scene::Scene::load(&dir).unwrap(), t.r.switches.clone());
+    let _ = std::fs::remove_dir_all(&dir);
+    let (shaders, carry, memory) = (renderer::resources::shaders(), Some(t.r.carry()), &mut Default::default());
+    let next = Renderer::following(&t.gpu, scene, switches, &shaders, Offscreen::FORMAT, SIZE, carry, memory);
+    let mut next = next.unwrap();
+    while !next.advance(&t.gpu, &camera, 6.0) {}
+    // Der Strich kommt zwischen Bau und Tausch, der Nachfolger muss ihn noch mitbekommen.
+    t.r.set_heights(&at_swap);
+    t.frame(&camera);
+    next.continue_from(&t.r);
+    next.strike(&known, true);
+    next.set_heights(&after);
+    let _old = std::mem::replace(&mut t.r, next);
+    t.frame(&camera);
+    let read = |t: &Rig, name, comps| read_f32(&t.gpu, &t.r.fields().get(name).unwrap().texture, 0, comps);
+    // Dieselbe Rechnung wie in `Lift`, darum gilt überall Gleichheit.
+    let above = |h: &[f32]| -> Vec<f32> {
+        let v = h.iter().zip(&base).map(|(h, b)| (h - b) * scale);
+        v.map(|v| if v.abs() < 1e-4 { 0.0 } else { v }).collect()
+    };
+    let missing = |strokes: &[&Stroke]| {
+        strokes.iter().fold(vec![0.0f32; n * n], |sum, s| {
+            sum.iter().zip(struck(&vec![0.0; n * n], s)).map(|(sum, by)| sum + by * scale).collect()
+        })
+    };
+    let (v, then) = (above(&after), above(&at_swap));
+    let steep = 0.5 / world.cell;
+    let lift: Vec<f32> = (0..n * n)
+        .flat_map(|k| {
+            let (i, j) = (k % n, k / n);
+            let x = v[j * n + (i + 1).min(n - 1)] - v[j * n + i.saturating_sub(1)];
+            let z = v[(j + 1).min(n - 1) * n + i] - v[j.saturating_sub(1) * n + i];
+            [v[k], then[k], x * steep, z * steep]
+        })
+        .collect();
+    assert!((9 * n..20 * n).any(|k| lift[4 * k + 3].abs() > 0.05), "der Test sieht kein Gefälle am ersten Hügel");
+    assert!(read(&t, "lift", 4) == lift, "V, sein Vorbild und das Gefälle");
+    let check = |t: &Rig, strokes: &[&Stroke], what: &str| {
+        let by = missing(strokes);
+        let swap: Vec<f32> = then.iter().zip(&by).map(|(v, by)| v - by).collect();
+        assert!(read(t, "swap", 1) == swap, "{what}: V beim Tausch ohne die Striche");
+        let stroke: Vec<f32> = by.iter().flat_map(|by| [0.0, *by]).collect();
+        assert!(read(t, "stroke", 2) == stroke, "{what}: Striche, die fehlen");
+    };
+    check(&t, &[&known], "erstes Bild");
+    // Auch ein Strich, der erst danach gemeldet wird.
+    t.r.strike(&late, true);
+    t.frame(&camera);
+    check(&t, &[&known, &late], "später");
+}
+
 /// Ob neues Bett, wandernder Lauf oder Land davor: Am Ende des Übergangs steht überall genau der neue
 /// Stand, und niemand holt ihn erst in den letzten Bildern ein. Sonst spränge das Bild beim Tausch.
 #[test]
@@ -2948,9 +3027,9 @@ fn the_bank_of_a_wandering_river_tilts_with_its_height() {
     let old = |k: usize| 0.8 * ramp(0.0, 0.4, x(k) - start) * (1.0 - ramp(1.8, 2.2, x(k) - start));
     // Die Hälfte davon kennt schon die Sim.
     let rest: Vec<[f32; 4]> = (0..FINE * FINE).map(|k| [0.5 * old(k), 0.0, 0.0, old(k)]).collect();
-    let swap: Vec<[f32; 4]> = (0..FINE * FINE).map(|k| [0.0, 0.0, 0.5 * old(k), 0.0]).collect();
+    let swap: Vec<[f32; 4]> = (0..FINE * FINE).map(|k| [0.5 * old(k), 0.0, 0.0, 0.0]).collect();
     use wgpu::TextureFormat as F;
-    for (name, texels) in [("drift", &drift), ("rest", &rest), ("stroke", &swap)] {
+    for (name, texels) in [("drift", &drift), ("rest", &rest), ("swap", &swap)] {
         t.r.fields().create(name, [FINE; 2], 1, F::Rgba32Float, bytemuck::cast_slice(texels), rect);
     }
     let points: Vec<[f32; 4]> =
@@ -3198,9 +3277,10 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {{
     let mut entries: Vec<_> = fields.iter().zip(if whole { 0.. } else { 2.. }).map(|(f, b)| f.entry(b)).collect();
     let moving = ["lift", "live", "rest", "past_water", "opening", "stroke", "drift"]
         .map(|name| t.r.fields().get(name).unwrap());
-    let delta = t.r.fields().get("delta").unwrap();
+    let [swap, delta] = ["swap", "delta"].map(|name| t.r.fields().get(name).unwrap());
     if whole {
         entries.extend(moving.iter().zip(11..).map(|(f, b)| f.entry(b)));
+        entries.push(swap.entry(19));
     } else {
         entries.push(delta.entry(18));
     }

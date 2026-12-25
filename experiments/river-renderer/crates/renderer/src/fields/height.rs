@@ -130,6 +130,7 @@ impl HeightField {
                 init.fields.get("opening")?.entry(15),
                 init.fields.get("drift")?.entry(17),
                 init.fields.get("stroke")?.entry(16),
+                init.fields.get("swap")?.entry(19),
             ],
         });
         let channel = device.create_bind_group(&wgpu::BindGroupDescriptor {

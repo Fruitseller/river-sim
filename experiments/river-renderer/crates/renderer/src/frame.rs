@@ -207,7 +207,7 @@ impl Layouts {
             // 10 ist dem Strandfeld versprochen (common/strand.wgsl).
             surface: bgl(
                 "surface",
-                &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15, 16, 17]
+                &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15, 16, 17, 19]
                     .map(|b| tex_entry(b, if b == 14 { wgpu::TextureSampleType::Uint } else { float })),
             ),
             // 18 liest nur `delta_relief` (fields/height.wgsl).
