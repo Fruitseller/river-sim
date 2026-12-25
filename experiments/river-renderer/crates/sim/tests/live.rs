@@ -1,6 +1,6 @@
 //! Der Sim-Thread mit der echten Simulation: gleich der Brücke, gleich der Datei.
 //! Kleine Welt (n = 128) bei der Zellgröße der Produktion, nur der Vergleich mit
-//! `simexport` fährt das volle Gitter.
+//! dem Spielstand fährt das volle Gitter.
 
 use std::path::{Path, PathBuf};
 use std::process::Command as Process;
@@ -443,29 +443,26 @@ fn a_saved_world_is_the_first_one_or_none() {
     assert!(LiveWorld::load(&path.with_file_name("fehlt.rsworld")).is_err());
 }
 
-/// Die Welt zu Seed 1337 (Produktionsgitter samt Einlauf) über den Sim-Thread und über
-/// Spielstand und `simexport`: jedes Sim-Feld gleich in Bytes, dtype, Form und Quelle,
-/// ebenso die Weltbeschreibung. Die Szene genügt dem Gerinne und der Aue.
+/// Die Welt zu Seed 1337 (Produktionsgitter samt Einlauf) über den Sim-Thread und über ihren
+/// Spielstand: jedes Sim-Feld gleich in Bytes, dazu dtype, Form und Quelle, wie
+/// `docs/EXPORT_FORMAT.md` sie nennt, ebenso die Weltbeschreibung. Dass die Felder zur Datei
+/// passen, prüft `crates/simbridge/tests/world.rs`. Die Szene genügt dem Gerinne und der Aue.
 #[test]
 fn full_scene_equals_the_file() {
-    let dir = scratch("datei");
-    let path = dir.join("welt.rsworld");
+    let path = scratch("datei").join("welt.rsworld");
     let mut live = LiveWorld::start(SEED);
     let (stamp, scene) = full(&mut live);
     live.send(Command::Save(path.clone()));
     assert!(matches!(next(&mut live), Packet::Saved { .. }));
     drop(live);
 
-    simexport(&path, &dir);
-    let text = std::fs::read_to_string(dir.join("manifest.json")).unwrap();
-    let manifest: serde_json::Value = serde_json::from_str(&text).unwrap();
-    let own = serde_json::to_value(&scene.manifest).unwrap();
-    for (key, value) in own["world"].as_object().unwrap() {
-        let file = &manifest["world"][key];
-        // Die Höhengrenzen schreibt `simexport` nicht.
-        assert!(file.is_null() && key.starts_with("height_") || near(value, file), "world.{key}: {value} ≠ {file}");
-    }
-    assert_eq!(stamp.year, scene.manifest.world.year);
+    let file = World::open(&path).unwrap();
+    let w = &scene.manifest.world;
+    assert_eq!((w.seed, w.year, w.n), (SEED.into(), file.year(), 720));
+    assert_eq!(stamp.year, w.year);
+    let numbers = [file.world_size(), file.cell_size(), file.sea_level(), simbridge::height_scale()];
+    assert_eq!([w.world_size, w.cell, w.sea_level, w.height_scale], numbers.map(|v| v as f32));
+    assert_eq!(w.grid_origin, [-0.5 * w.world_size; 2]);
 
     let mut sim_fields = 0;
     for (name, buffer) in &scene.buffers {
@@ -473,51 +470,26 @@ fn full_scene_equals_the_file() {
             assert_eq!(buffer.source, "frame", "{name}");
             continue;
         }
-        let entry = &manifest["buffers"][name];
-        let file = std::fs::read(dir.join(entry["file"].as_str().unwrap())).unwrap();
-        assert!(buffer.bytes == file, "{name} weicht ab");
-        assert_eq!((buffer.dtype.name(), buffer.source.as_str()), (entry["dtype"].as_str().unwrap(), "sim"), "{name}");
-        assert_eq!(serde_json::to_value(&buffer.shape).unwrap(), entry["shape"], "{name}");
+        assert!(buffer.bytes == file.field_bytes(name).unwrap(), "{name} weicht ab");
+        let (grid, values) = (vec![w.n, w.n], buffer.bytes.len() / 4);
+        let (dtype, shape) = match name.as_str() {
+            "sim_vegClass" => ("u8", grid),
+            "sim_receiver" => ("i32", grid),
+            "sim_meander_strip_starts" | "sim_oxbow_strip_starts" => ("u32", vec![values]),
+            "sim_meander_cell" | "sim_oxbow_cell" => ("f32", vec![values / 2, 2]),
+            _ if name.starts_with("sim_meander") || name.starts_with("sim_oxbow") => ("f32", vec![values]),
+            _ => ("f32", grid),
+        };
+        assert_eq!((buffer.dtype.name(), &buffer.shape, buffer.source.as_str()), (dtype, &shape, "sim"), "{name}");
         sim_fields += 1;
     }
     assert_eq!(sim_fields, 22);
     // Höhe und Seespiegel des Frames sind Sim-Felder unter anderem Namen.
     for (frame, sim) in [("heights", "sim_h"), ("filled", "sim_waterLevel")] {
-        assert!(
-            scene.buffers[frame].bytes == std::fs::read(dir.join(format!("buffers/{sim}.bin"))).unwrap(),
-            "{frame}"
-        );
+        assert!(scene.buffers[frame].bytes == file.field_bytes(sim).unwrap(), "{frame}");
     }
 
     let params = scene::channel::Params { res: 1024, ..Default::default() };
     let (water, aue) = scene::channel::fields_with_floodplain(&scene, &params, &mut Default::default()).unwrap();
     assert!(!water.sim.is_empty() && !aue.info.lobes.is_empty());
-}
-
-/// Gleich bis auf die Verengung auf f32.
-fn near(a: &serde_json::Value, b: &serde_json::Value) -> bool {
-    match (a.as_array(), b.as_array()) {
-        (Some(a), Some(b)) => a.len() == b.len() && a.iter().zip(b).all(|(a, b)| near(a, b)),
-        _ => a == b || matches!((a.as_f64(), b.as_f64()), (Some(a), Some(b)) if a as f32 == b as f32),
-    }
-}
-
-fn simexport(world: &Path, dir: &Path) {
-    let Some(program) = option_env!("SIMBRIDGE_SWIFT") else {
-        panic!("dieser Test baut simexport und braucht Swift");
-    };
-    let run = |command: &mut Process| {
-        let out = command.output().unwrap();
-        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-        String::from_utf8(out.stdout).unwrap()
-    };
-    let swift = |last: &[&str]| {
-        let package = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../simexport");
-        let mut command = Process::new(program);
-        command.env("LD_LIBRARY_PATH", option_env!("SIMBRIDGE_SWIFT_LIBS").unwrap_or_default());
-        run(command.args(["build", "-c", "release", "--package-path"]).arg(package).args(last))
-    };
-    swift(&["--product", "simexport"]);
-    let bin = swift(&["--show-bin-path"]);
-    run(Process::new(Path::new(bin.trim()).join("simexport")).arg(world).arg(dir));
 }

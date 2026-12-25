@@ -1,9 +1,9 @@
 //! Verhalten der Brücke, headless. Kleine Welten (n = 128) bei der Zellgröße
-//! der Produktion; nur der Vergleich mit `simexport` fährt das volle Gitter.
+//! der Produktion; nur der Vergleich mit dem Spielstand fährt das volle Gitter.
 
-use simbridge::{Tool, World, fields, height_scale, saved_grid_size};
+use simbridge::{ElementType, Tool, World, fields, height_scale, saved_grid_size};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 const SEED: u32 = 1337;
 
@@ -165,67 +165,165 @@ fn frame_fields_belong_to_one_state() {
     assert_eq!(world.field::<f32>("bands").unwrap().len(), 8);
 }
 
-/// Die Felder der laufenden Welt gegen die Puffer, die `simexport` aus ihrem
-/// Spielstand schreibt: Seed 1337, Produktionsgitter und -einlauf plus 200
-/// Jahre. `simexport` läuft selbst nicht ein, es liest nur die Datei; der
-/// Weltstand ist also derselbe.
-///
-/// Die eine Ausnahme ist `sim_meander_born`: das Geburtsjahr steht nicht im
-/// Spielstand, `simexport` sieht überall −∞, die laufende Welt die echten Jahre.
-/// Nach dem Laden desselben Spielstands stimmt auch dieses Feld überein.
+/// Liest einen Spielstand ohne Swift (Aufbau: Kopf von `WorldSnapshot.swift`). So teilt der
+/// Vergleich unten keinen Fehler mit `WorldField.swift` und `Bridge.swift`.
+struct Save<'a>(&'a [u8]);
+
+impl<'a> Save<'a> {
+    fn take(&mut self, bytes: usize) -> &'a [u8] {
+        let (head, rest) = self.0.split_at(bytes);
+        self.0 = rest;
+        head
+    }
+
+    fn count(&mut self) -> usize {
+        u32::from_le_bytes(self.take(4).try_into().unwrap()) as usize
+    }
+
+    fn f64s(&mut self, count: usize) -> Vec<f64> {
+        self.take(8 * count).as_chunks().0.iter().map(|v| f64::from_le_bytes(*v)).collect()
+    }
+}
+
+/// Was die Brücke zu einem Feld liefern soll: Elementtyp, Komponenten, Karte oder Liste, Bytes.
+type Expected = (ElementType, usize, bool, Vec<u8>);
+
+/// Seed, Jahr und alle Felder, deren Werte im Spielstand stehen.
+fn read_save(file: &[u8], cell: f64, half: f64) -> (u32, f64, BTreeMap<String, Expected>) {
+    use ElementType::{F32, I32, U8, U32};
+    let f32s = |values: &[f64]| values.iter().flat_map(|v| (*v as f32).to_le_bytes()).collect::<Vec<u8>>();
+    let mut file = Save(file);
+    let mut fields = BTreeMap::new();
+    file.take(28); // Kopf
+    let config = file.count();
+    file.take(config);
+    let (seed, year) = (file.count() as u32, file.f64s(1)[0]);
+    file.take(93); // Zähler und Höhenbänder
+    for _ in 0..file.count() {
+        let length = file.count();
+        let name = format!("sim_{}", str::from_utf8(file.take(length)).unwrap());
+        let (kind, constant) = (file.take(1)[0], file.take(1)[0] == 1);
+        let count = file.count();
+        let (stored, repeat) = if constant { (count.min(1), count) } else { (count, 1) };
+        let (element, bytes) = match kind {
+            0 => (F32, f32s(&file.f64s(stored))),
+            1 => (I32, file.take(4 * stored).to_vec()),
+            _ => (U8, file.take(stored).to_vec()),
+        };
+        // Die Reihenfolge des Priority-Flood ist die einzige Liste.
+        let is_grid = name != "sim_order";
+        fields.insert(name, (element, 1, is_grid, bytes.repeat(repeat)));
+    }
+    let mut list = |name: &str, element, components, bytes| {
+        fields.insert(format!("sim_{name}"), (element, components, false, bytes));
+    };
+    for name in ["meander", "oxbow"] {
+        let (mut nodes, mut discharge, mut starts) = (Vec::new(), Vec::new(), vec![0; 4]);
+        let lines = file.count();
+        for _ in 0..lines {
+            let count = file.count();
+            nodes.extend(file.f64s(2 * count));
+            if name == "meander" {
+                discharge.extend(file.f64s(count));
+            }
+            starts.extend((nodes.len() as u32 / 2).to_le_bytes());
+        }
+        list(&format!("{name}_cell"), F32, 2, f32s(&nodes));
+        list(&format!("{name}_strip_starts"), U32, 1, starts);
+        if name == "meander" {
+            let world: Vec<f64> = nodes.iter().map(|v| v * cell - half).collect();
+            list("meander_world", F32, 2, f32s(&world));
+            list("meander_discharge", F32, 1, f32s(&discharge));
+        } else {
+            list("oxbow_age", F32, 1, f32s(&file.f64s(lines)));
+        }
+    }
+    assert!(file.0.is_empty(), "{} Bytes übrig, hat sich das Format geändert?", file.0.len());
+    (seed, year, fields)
+}
+
+/// Eine Zahl aus den Quellen von SimCore: `name` ist alles vor ` = `.
+fn config(name: &str) -> f64 {
+    let sources = [
+        include_str!("../../../../../SimCore/Sources/SimCore/Config.swift"),
+        include_str!("../../../../../SimCore/Sources/SimCore/RenderContract.swift"),
+    ];
+    let value = sources.iter().find_map(|s| s.split(&format!("{name} = ")).nth(1)).unwrap();
+    value.split_whitespace().next().unwrap().parse().unwrap()
+}
+
+/// Jedes `sim_*`-Feld der laufenden Welt gegen ihren Spielstand, vor und nach dem Laden:
+/// Seed 1337, Produktionsgitter und -einlauf plus 200 Jahre. Drei Felder stehen nicht in der
+/// Datei, für sie gilt, was die Sim zusagt.
 #[test]
-fn fields_equal_simexport() {
-    let dir = scratch("simexport");
-    let path = dir.join("welt.rsworld");
+fn fields_equal_the_saved_world() {
+    let path = scratch("spielstand").join("welt.rsworld");
     let mut world = World::new(SEED).unwrap();
     world.step(200.0).unwrap();
     world.save(&path).unwrap();
+    let (n, cell, size) = (world.grid_size(), world.cell_size(), world.world_size());
+    assert_eq!(n, 720);
+    assert!((size / 719.0 - cell).abs() < 1e-12);
+    assert_eq!((world.sea_level(), height_scale()), (config("sea: Double"), config("let heightScale")));
 
-    let package = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../simexport");
-    let swift = |args: &[&str]| {
-        let Some(program) = option_env!("SIMBRIDGE_SWIFT") else {
-            panic!("dieser Test baut simexport und braucht Swift");
-        };
-        let libs = option_env!("SIMBRIDGE_SWIFT_LIBS").unwrap_or_default();
-        let mut command = Command::new(program);
-        command.env("LD_LIBRARY_PATH", libs).args(args).arg("--package-path").arg(&package);
-        let out = command.output().unwrap();
-        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-        String::from_utf8(out.stdout).unwrap()
+    let (seed, year, saved) = read_save(&std::fs::read(&path).unwrap(), cell, size / 2.0);
+    let compare = |world: &World| {
+        assert_eq!((seed, year), (world.seed(), world.year()));
+        for (name, expected) in &saved {
+            let field =
+                fields().iter().find(|f| f.name == name).unwrap_or_else(|| panic!("{name} fehlt in der Brücke"));
+            assert_eq!(
+                (field.element, field.components, field.is_grid),
+                (expected.0, expected.1, expected.2),
+                "{name}"
+            );
+            assert!(world.field_bytes(name).unwrap() == expected.3, "{name} weicht ab");
+        }
+        let missing = fields().iter().map(|f| f.name).filter(|f| f.starts_with("sim_") && !saved.contains_key(*f));
+        assert_eq!(missing.collect::<Vec<_>>(), ["sim_flowWeight", "sim_meander_width", "sim_meander_born"]);
+
+        let field = |name| world.field::<f32>(name).unwrap();
+        let (h, rock, sed) = (field("sim_h"), field("sim_rock"), field("sim_sed"));
+        assert!((0..n * n).all(|k| (h[k] - rock[k] - sed[k]).abs() < 1e-6), "Höhe ist nicht Fels plus Sediment");
+        // Regen und Schmelze, die der nächste Schritt verteilt: im Mittel 1 je Landzelle, im Meer genau 1.
+        let (weight, rain) = (field("sim_flowWeight"), field("sim_rainWeight"));
+        let (sea, land): (Vec<usize>, Vec<usize>) = (0..n * n).partition(|k| f64::from(h[*k]) <= world.sea_level());
+        let mean = land.iter().map(|k| f64::from(weight[*k])).sum::<f64>() / land.len() as f64;
+        assert!((mean - 1.0).abs() < 1e-5 && sea.iter().all(|k| weight[*k] == 1.0), "Abfluss-Gewicht im Mittel {mean}");
+        // Genau 1 hat auch frisches Land, dessen Regen noch vom Meer stammt: Das ist keine Schmelze.
+        let melt = land.iter().filter(|k| rain[**k] != 1.0 && weight[**k] > 1.1 * rain[**k]).count();
+        assert!(melt > 100, "nur {melt} Zellen mit Schmelzwasser");
+        // Dieselbe Kurve wie `width_cells` in `crates/scene/src/channel/station.rs`.
+        let (discharge, width) = (field("sim_meander_discharge"), field("sim_meander_width"));
+        assert!(width.len() > 1000 && width.len() == discharge.len(), "{} Knoten", width.len());
+        for (q, width) in discharge.iter().zip(&width) {
+            let expected = (0.0894 * q.sqrt()).clamp(0.24, 6.4);
+            assert!((width - expected).abs() < 0.01, "Breite {width} bei Abfluss {q}");
+        }
     };
-    swift(&["build", "-c", "release", "--product", "simexport"]);
-    let bin = swift(&["build", "-c", "release", "--show-bin-path"]);
-    let export = Command::new(Path::new(bin.trim()).join("simexport")).arg(&path).arg(&dir).output().unwrap();
-    assert!(export.status.success(), "{}", String::from_utf8_lossy(&export.stderr));
-
-    let exported = |name: &str| std::fs::read(dir.join(format!("buffers/{name}.bin")));
-    // Beide Richtungen: kein Puffer des Exports fehlt in der Feldliste.
-    for entry in std::fs::read_dir(dir.join("buffers")).unwrap() {
-        let file = entry.unwrap().file_name().into_string().unwrap();
-        let name = file.strip_suffix(".bin").unwrap();
-        assert!(fields().iter().any(|f| f.name == name), "{name} fehlt in der Brücke");
-    }
-    for field in fields().iter().filter(|f| f.name.starts_with("sim_") && f.name != "sim_meander_born") {
-        // Ein leeres Feld schreibt simexport nicht.
-        let expected = exported(field.name).unwrap_or_default();
-        assert!(world.field_bytes(field.name).unwrap() == expected, "{} weicht ab", field.name);
-    }
-    let born = exported("sim_meander_born").unwrap();
-    assert!(!born.is_empty(), "ohne Mäander-Lauf prüft der Vergleich zu wenig");
-    assert!(world.field_bytes("sim_meander_born").unwrap() != born, "Ausnahme überholt, Kommentar anpassen");
+    compare(&world);
+    // Das Geburtsjahr steht nicht im Spielstand: Nach dem Laden war jeder Knoten schon immer da.
+    let old = |world: &World| world.field::<f32>("sim_meander_born").unwrap().iter().all(|b| *b == f32::NEG_INFINITY);
+    assert!(!old(&world), "keine jungen Knoten");
+    let weight = world.field_bytes("sim_flowWeight").unwrap();
     world.load(&path).unwrap();
-    assert!(world.field_bytes("sim_meander_born").unwrap() == born);
+    assert!(old(&world));
+    compare(&world);
+    assert!(world.field_bytes("sim_flowWeight").unwrap() == weight, "Abfluss-Gewicht hängt am vorigen Schritt");
+}
 
-    assert_eq!(world.grid_size(), 720);
-    assert!((world.world_size() / 719.0 - world.cell_size()).abs() < 1e-12);
-    assert!(world.sea_level() > 0.0 && height_scale() > 1.0);
+#[test]
+fn every_field_is_described() {
+    let format = include_str!("../../../docs/EXPORT_FORMAT.md");
+    for field in fields() {
+        assert!(format.contains(&format!("\n| `{}` |", field.name)), "{} fehlt in EXPORT_FORMAT.md", field.name);
+    }
 }
 
 /// Ohne Angabe läuft eine Welt so lange ein wie im Spiel, beim Erzeugen wie bei „Neu".
 #[test]
 fn a_world_settles_like_the_game_by_default() {
-    let config = include_str!("../../../../../SimCore/Sources/SimCore/Config.swift");
-    let years = config.split("productionSettleYears = ").nth(1).unwrap().lines().next().unwrap().parse().unwrap();
+    let years = config("productionSettleYears");
     let create = |settle| World::with_grid(SEED, 64, settle).unwrap();
     let renew = |settle| {
         let mut world = World::with_grid(SEED + 1, 64, Some(0.0)).unwrap();
