@@ -86,9 +86,8 @@ enum TerrainColorRenderer {
         // Prüft n > 0 sowie die exakte Größe (n * n) aller vier direkt in der Pixelschleife
         // ohne Fallback gelesenen Felder (h, rain, veg, saltCrust), um Out-of-Bounds-Zugriffe
         // sicher auszuschließen.
-        // lithHardness, snow, ice und disturb werden bewusst NICHT im Guard gefordert: Sie
-        // sind optionale Feature-Felder (leer, wenn Feature deaktiviert) und besitzen weiter
-        // unten einen [0.0]-Fallback mit bedingter Auswertung (lithOn, snowOn, iceOn, rawOn).
+        // Die übrigen Felder sind optional (leer, wenn ihr Teil der Sim aus ist) und werden
+        // nur gelesen, wenn ihre Größe stimmt (lithOn, snowOn, iceOn, rawOn, tempOn, aueOn).
         // Bei Größen-Mismatch oder n == 0 liefert der Guard bewusst still leere Puffer zurück
         // statt laut zu scheitern (preconditionFailure): ein harter Crash mitten im Frame ist
         // schlechter als ein leeres Ergebnis. Zudem ist n == 0 der etablierte Vertrag für leere Felder.
@@ -100,18 +99,13 @@ enum TerrainColorRenderer {
             return Buffers(colors: [], surfaces: [], covers: [])
         }
         let sea = terrain.cfg.sea
-        let lith = terrain.lithHardness.count == n * n ? terrain.lithHardness : [0.0]
-        let lithOn = lith.count == n * n
-        let snow = terrain.snow.count == n * n ? terrain.snow : [0.0]
-        let snowOn = snow.count == n * n
+        let lith = terrain.lithHardness, lithOn = lith.count == n * n
+        let snow = terrain.snow, snowOn = snow.count == n * n
         let snowRef = terrain.cfg.snowCoverRef
-        let ice = terrain.ice.count == n * n ? terrain.ice : [0.0]
-        let iceOn = ice.count == n * n
+        let ice = terrain.ice, iceOn = ice.count == n * n
         let iceRef = terrain.cfg.iceCoverRef
-        let disturb = terrain.disturb.count == n * n ? terrain.disturb : [0.0]
-        let rawOn = disturb.count == n * n
-        let temp = terrain.temperature.count == n * n ? terrain.temperature : [0.0]
-        let tempOn = temp.count == n * n
+        let disturb = terrain.disturb, rawOn = disturb.count == n * n
+        let temp = terrain.temperature, tempOn = temp.count == n * n
         let iceFirnTemp = terrain.cfg.iceFirnTemp
         let bands = terrain.heightBands
         // Weltsteigung aus `macroSlope` wie in `ForestCanopyMask`; ohne
@@ -125,18 +119,9 @@ enum TerrainColorRenderer {
         let shore = CoastMaterial.shore(terrain)
         let shoreOn = shore.beachWidth.count == n * n && shore.cliff.count == n * n
             && shore.beachReach.count == n * n && shore.cliffReach.count == n * n
-        // Brandungs- und Strandsaum als stetige Reichweiten (runde Säume je
-        // Küstenpunkt, `CoastMaterial.beachReach`) statt des Chebyshev-Abstands.
-        let coastDistance = shoreOn ? shore.cliffReach : [0]
-        let beachWidth = shoreOn ? shore.beachReach : [0]
-        let shoreCliff = shoreOn ? shore.cliff : [0]
         let barsOn = bars.fits(n * n)
-        let barSand = barsOn ? bars.sand : [0]
-        let barVeg = barsOn ? bars.vegShift : [0]
-        let barReed = barsOn ? bars.reed : [0]
         // Aue: alte Bänke des Mäandergürtels tragen Talboden-Wiese (s. unten).
-        let barAge = terrain.barAge.count == n * n ? terrain.barAge : [-1.0]
-        let aueOn = barAge.count == n * n
+        let barAge = terrain.barAge, aueOn = barAge.count == n * n
         let reedColor = WaterRender.oxbowReedColor
         let vegMax = MaterialRender.vegAmountMax, mineralTint = MaterialRender.mineralTint
 
@@ -180,35 +165,34 @@ enum TerrainColorRenderer {
         temp.withUnsafeBufferPointer { tmb in
         rockField.withUnsafeBufferPointer { rfb in
         reach.withUnsafeBufferPointer { reb in
-        coastDistance.withUnsafeBufferPointer { cdb in
-        beachWidth.withUnsafeBufferPointer { bwb in
-        shoreCliff.withUnsafeBufferPointer { scb in
-        barSand.withUnsafeBufferPointer { bsb in
-        barVeg.withUnsafeBufferPointer { bvb in
-        barReed.withUnsafeBufferPointer { brb in
+        shore.cliffReach.withUnsafeBufferPointer { cdb in
+        shore.beachReach.withUnsafeBufferPointer { bwb in
+        shore.cliff.withUnsafeBufferPointer { scb in
+        bars.sand.withUnsafeBufferPointer { bsb in
+        bars.vegShift.withUnsafeBufferPointer { bvb in
+        bars.reed.withUnsafeBufferPointer { brb in
         barAge.withUnsafeBufferPointer { bab in
         colors.withUnsafeMutableBufferPointer { cb in
         surfaces.withUnsafeMutableBufferPointer { sb in
         covers.withUnsafeMutableBufferPointer { cvb in
-        // Nach dem Guard oben hat jeder Puffer mindestens eine Zelle (Eingaben n*n bzw. [0.0],
-        // Ausgaben n*n*4 mit n > 0), baseAddress ist beweisbar ungleich nil.
+        // Optional bleiben die Zeiger, deren Feld leer sein darf; gelesen wird dort nur
+        // hinter dem passenden Schalter (lithOn, shoreOn, barsOn …).
         let ph = hb.baseAddress!, prain = rnb.baseAddress!, pveg = vgb.baseAddress!
-        let psalt = slb.baseAddress!, plith = ltb.baseAddress!
-        let psnow = snb.baseAddress!, pice = icb.baseAddress!, pdist = dsb.baseAddress!
-        let ptemp = tmb.baseAddress!
+        let psalt = slb.baseAddress!, plith = ltb.baseAddress
+        let psnow = snb.baseAddress, pice = icb.baseAddress, pdist = dsb.baseAddress
+        let ptemp = tmb.baseAddress
         let prock = rfb.baseAddress!, preach = reb.baseAddress!
         let pcolor = cb.baseAddress!, psurface = sb.baseAddress!, pcover = cvb.baseAddress!
-        let pcoast = cdb.baseAddress!
-        let pbeach = bwb.baseAddress!, pshoreCliff = scb.baseAddress!
-        let pbsand = bsb.baseAddress!, pbveg = bvb.baseAddress!, pbreed = brb.baseAddress!
-        let pbage = bab.baseAddress!
+        let pcoast = cdb.baseAddress, pbeach = bwb.baseAddress, pshoreCliff = scb.baseAddress
+        let pbsand = bsb.baseAddress, pbveg = bvb.baseAddress, pbreed = brb.baseAddress
+        let pbage = bab.baseAddress
 
         parallelChunks(n) { jLo, jHi in
             for j in jLo..<jHi {
                 for i in 0..<n {
                     let k = j * n + i
                     let v = ph[k]
-                    let hard = lithOn ? min(1, max(-1, plith[k])) : 0
+                    let hard = lithOn ? min(1, max(-1, plith![k])) : 0
                     var r = 0.0, g = 0.0, b = 0.0
                     var vegWeight = 0.0, rockWeight = 0.0, coldWeight = 0.0
                     var screeWeight = 0.0, bareIce = 0.0, rawWeight = 0.0, valley = 0.0
@@ -253,7 +237,7 @@ enum TerrainColorRenderer {
 
                         // Steilflanken halten keinen Schnee (`MaterialRender.snowShed*`).
                         let snowCover = (snowOn
-                            ? Terrain.snowCoverage(swe: psnow[k], ref: snowRef)
+                            ? Terrain.snowCoverage(swe: psnow![k], ref: snowRef)
                             : bands.snowAmount(v))
                             * (1 - smoothstep(MaterialRender.snowShedSlopeLo,
                                               MaterialRender.snowShedSlopeHi, worldSlope))
@@ -264,7 +248,7 @@ enum TerrainColorRenderer {
                         }
 
                         let iceCover = iceOn
-                            ? Terrain.iceCoverage(thickness: pice[k], ref: iceRef)
+                            ? Terrain.iceCoverage(thickness: pice![k], ref: iceRef)
                                 * (1 - smoothstep(MaterialRender.iceShedSlopeLo,
                                                   MaterialRender.iceShedSlopeHi, worldSlope))
                             : 0
@@ -306,7 +290,7 @@ enum TerrainColorRenderer {
                                                      convexity: convex) * (1 - rockShare)
                         let mineral = rockShare + screeShare
                         let rawShare = rawOn
-                            ? smoothstep(MaterialRender.rawDisturbLo, MaterialRender.rawDisturbHi, pdist[k])
+                            ? smoothstep(MaterialRender.rawDisturbLo, MaterialRender.rawDisturbHi, pdist![k])
                             : 0
                         // Bewuchs weicht erst, wenn Fels und Schutt den Standort
                         // überwiegend decken; bis dahin füllt das Mineral nur
@@ -318,13 +302,13 @@ enum TerrainColorRenderer {
                         // verschieben den Bewuchs — gedeckelt auf den Bereich,
                         // den `vegAmount` selbst erreichen kann (0,78).
                         if barsOn {
-                            let reed = Double(pbreed[k]) * WaterRender.oxbowReedTint * open
+                            let reed = Double(pbreed![k]) * WaterRender.oxbowReedTint * open
                             if reed > 0 {
                                 r += (reedColor.r - r) * reed
                                 g += (reedColor.g - g) * reed
                                 b += (reedColor.b - b) * reed
                             }
-                            vegShare = min(vegMax, max(0, vegShare + Double(pbveg[k])))
+                            vegShare = min(vegMax, max(0, vegShare + Double(pbveg![k])))
                         }
                         let free = 1 - vegShare
                         vegWeight = vegShare * open
@@ -336,8 +320,8 @@ enum TerrainColorRenderer {
                         // Küste knapp über dem Meer Sand. Beide verdrängen die
                         // Gewichte des Materialmodells (#174 D) anteilig; die
                         // Summe bleibt ≤ 1.
-                        let cliffCoast = CoastMaterial.cliff(reach: shoreOn ? pcoast[k] : 0, slope: slope,
-                                                             relief: shoreOn ? pshoreCliff[k] : 0)
+                        let cliffCoast = CoastMaterial.cliff(reach: shoreOn ? pcoast![k] : 0, slope: slope,
+                                                             relief: shoreOn ? pshoreCliff![k] : 0)
                             * (1 - coldWeight)
                         if cliffCoast > 0 {
                             vegWeight *= 1 - cliffCoast
@@ -352,9 +336,9 @@ enum TerrainColorRenderer {
                         // Sand (EIN Kanal für Strand und Bank, #174 C/C2): der
                         // stärkere gewinnt, `max(Strand, Bank)`. Frische Bank
                         // aus `BarMaterial`, Strand aus `CoastMaterial`.
-                        let coastSand = CoastMaterial.sand(reach: shoreOn ? pbeach[k] : 0,
+                        let coastSand = CoastMaterial.sand(reach: shoreOn ? pbeach![k] : 0,
                                                            slope: slope, height: v - sea)
-                        let barSandHere = barsOn ? Double(pbsand[k]) : 0
+                        let barSandHere = barsOn ? Double(pbsand![k]) : 0
                         sand = max(coastSand, barSandHere) * (1 - coldWeight)
                         vegWeight *= 1 - sand
                         rockWeight *= 1 - sand
@@ -377,7 +361,7 @@ enum TerrainColorRenderer {
                         // und Schneefarbe innerhalb von B mischt.
                         let ablation = tempOn
                             ? smoothstep(iceFirnTemp + MaterialRender.firnTempLo,
-                                         iceFirnTemp + MaterialRender.firnTempHi, ptemp[k])
+                                         iceFirnTemp + MaterialRender.firnTempHi, ptemp![k])
                             : 1
                         let bare = iceCover * ablation
                             * (1 - MaterialRender.iceSnowHide * snowCover * (1 - ablation))
@@ -394,9 +378,9 @@ enum TerrainColorRenderer {
                         valley = (1 - smoothstep(MaterialRender.valleySlopeLo,
                                                  MaterialRender.valleySlopeHi, worldSlope))
                             * lowland * open
-                        if aueOn, pbage[k] >= 0 {
+                        if aueOn, pbage![k] >= 0 {
                             let aue = smoothstep(WaterRender.barSandYearsLo,
-                                                 WaterRender.barSandYearsHi, pbage[k])
+                                                 WaterRender.barSandYearsHi, pbage![k])
                             valley = max(valley, aue * open)
                         }
                     }
