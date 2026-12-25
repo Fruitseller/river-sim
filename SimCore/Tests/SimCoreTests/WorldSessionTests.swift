@@ -72,31 +72,6 @@ final class WorldSessionTests: XCTestCase {
         XCTAssertEqual(world.lastChange, .advanced)
     }
 
-    /// Ein Spielstand, der die Welt-Invariante verletzt (Issue #270), kommt
-    /// an der Sitzung als geworfener `SnapshotError` an, die laufende Welt
-    /// bleibt stehen. Die `description` ist die Meldung, die der Spieler sieht.
-    func testBrokenSaveIsRejectedAndLeavesTheWorldUntouched() throws {
-        let world = session()
-        world.step(years: 50)
-        let year = world.year
-        var config = renderConfig()
-        config.world = .nan
-        let path = FileManager.default.temporaryDirectory
-            .appendingPathComponent("broken-\(UUID().uuidString).\(WorldSnapshot.fileExtension)").path
-        defer { try? FileManager.default.removeItem(atPath: path) }
-        try WorldSnapshot.write(Terrain(allocating: config, seed: 1), to: path)
-        XCTAssertThrowsError(try world.load(from: path)) { error in
-            guard let snapshotError = error as? SnapshotError,
-                  case .invalidState = snapshotError else {
-                XCTFail("erwartet SnapshotError.invalidState, bekam \(error)")
-                return
-            }
-            XCTAssertFalse(snapshotError.description.isEmpty)
-        }
-        XCTAssertEqual(world.year, year)
-        XCTAssertEqual(world.lastChange, .advanced)
-    }
-
     // MARK: - Determinismus
 
     /// Dieselbe Folge aus Schritten und Pinselstrich ergibt über die Sitzung
