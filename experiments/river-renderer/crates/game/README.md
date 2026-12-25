@@ -350,11 +350,12 @@ hält sie nicht auf.
 
 ## Hänger-Protokoll
 
-`~/Library/Logs/RiverSim/frames.log`, mit `--out` stattdessen im Ordner der Bilder (`RR_LOG` = andere
-Datei). Ab 1 MiB beginnt eine neue, die vorige bleibt als `frames.1.log`. Ein eigener Thread schreibt es und auch alles, was das laufende
-Spiel nach stderr meldet, nur GPU-Fehler meldet der Renderer selbst. Bauen andere Programme nebenher,
-hielt eine einzige Zeile ihren Aufrufer bis zu 146 ms fest (M4 Max, 25.12.2026), im Bildtakt war das
-ein Hänger. Zeilen:
+`~/Library/Logs/RiverSim/frames.log`, ohne Fenster (`--out`, `--still`) stattdessen im Ordner der
+Bilder (`RR_LOG` = andere Datei). Ab 1 MiB beginnt eine neue, die vorige bleibt als `frames.1.log`. Ein
+eigener Thread schreibt es und auch alles, was das laufende Spiel nach stderr meldet. Bauen andere
+Programme nebenher, hielt eine einzige Zeile ihren Aufrufer bis zu 146 ms fest (M4 Max, 25.12.2026), im
+Bildtakt war das ein Hänger. Sofort und ohne diesen Thread gehen nur zwei Dinge hinaus: GPU-Fehler, die
+der Renderer selbst nach stderr meldet, und was das Programm beendet. Zeilen:
 
 - `LANGSAM`: jedes Bild über 50 ms mit CPU-Abschnitten, GPU-Pässen und Ereignissen. GPU und
   Ereignisse auch der zwei Bilder davor, weil die GPU nachläuft: Wer lange auf die
@@ -374,7 +375,8 @@ ein Hänger. Zeilen:
 - `GEDROSSELT`, `nicht mehr gedrosselt`: macOS hat den Hauptfaden zurückgestuft (App Nap). Zeiten
   dazwischen sagen nichts über das Spiel.
 - `Fenster nicht zu sehen`, `Fenster zu sehen`: s. § Unbesehen.
-- `FEHLER`: auch, wenn das Spiel gar nicht erst startet. `PANIK`: ein Absturz mit Ort und Faden.
+- `FEHLER`: auch, wenn das Spiel wegen einer falschen Angabe, eines kaputten Spielstands oder ohne
+  Grafikgerät gar nicht erst startet. `PANIK`: ein Absturz mit Ort und Faden.
 - `PHASE`, `ENDE`.
 
 `RR_GPU_TIMES=0` schaltet die GPU-Zeitstempel ab. Ein Modul meldet ein Ereignis mit

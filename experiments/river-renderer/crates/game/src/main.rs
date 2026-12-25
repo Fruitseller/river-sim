@@ -226,8 +226,6 @@ impl Options {
                     println!("{USAGE}");
                     std::process::exit(0);
                 }
-                // Ältere macOS-Versionen hängen beim Start aus dem Finder -psn_… an.
-                _ if a.starts_with("-psn_") => {}
                 _ if a.starts_with('-') || o.world.is_some() => bail!("unbekannte Angabe `{a}`\n{USAGE}"),
                 _ => o.world = Some(a.into()),
             }
@@ -339,9 +337,13 @@ impl Options {
 }
 
 fn main() -> anyhow::Result<()> {
-    let options = Options::parse(std::env::args().skip(1))?;
-    journal::log_to(Some(options.log()));
+    // Welches Protokoll gilt, steht erst in den Angaben. Eine falsche kommt in das des Spielers, ohne die Hilfe dahinter.
+    journal::log_to(Some(renderer::resources::log_file(None)));
     takeover::watch_panics();
+    let wrong =
+        |e: &anyhow::Error| journal::last_words(&format!("FEHLER {}", e.to_string().lines().next().unwrap_or("")));
+    let options = Options::parse(std::env::args().skip(1)).inspect_err(wrong)?;
+    journal::log_to(Some(options.log()));
     run(options).inspect_err(|e| journal::last_words(&format!("FEHLER {e:#}")))
 }
 
@@ -392,7 +394,7 @@ fn measure_alone(world: Option<&std::path::Path>) -> anyhow::Result<()> {
     };
     let set = std::env::var_os("RR_GATE").map(PathBuf::from);
     if let Some(set) = set.as_ref().filter(|s| !s.as_os_str().is_empty()) {
-        anyhow::ensure!(set.is_file(), "RR_GATE: {} gibt es nicht (leer = ohne Schleuse)", set.display());
+        anyhow::ensure!(set.is_file(), "RR_GATE: {} ist keine Datei (leer = ohne Schleuse)", set.display());
     }
     let Some(gate) = set.or_else(beside).filter(|g| g.is_file()) else { return Ok(()) };
     let mut job = std::process::Command::new(&gate);
@@ -1330,6 +1332,20 @@ mod tests {
         for rate in ["100", "45", "0", "NaN"] {
             let said = parse(rate).err().expect(rate).to_string();
             assert_eq!(said, format!("--rate {rate}: bekannt sind 10, 30, 60"));
+        }
+    }
+
+    /// Bilder ohne Fenster führen ihr Protokoll neben sich, `--out` wie `--still`.
+    #[test]
+    fn every_run_without_a_window_logs_next_to_its_pictures() {
+        let own = |out: &str| renderer::resources::log_file(Some(std::path::Path::new(out)));
+        for (text, log) in [
+            ("--seed 7", renderer::resources::log_file(None)),
+            ("--demo bilder", own("bilder")),
+            ("--lapse 5 --out film", own("film")),
+            ("szene --still einzeln", own("einzeln")),
+        ] {
+            assert_eq!(Options::parse(text.split(' ').map(String::from)).unwrap().log(), log, "{text}");
         }
     }
 

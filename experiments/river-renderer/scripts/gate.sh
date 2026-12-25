@@ -25,7 +25,7 @@ heavy() {
     elif [ -f "$RR_GATE" ]; then
         RR_WER=${RR_WER:-} RR_WRITE_GB=${RR_WRITE_GB:-$gib} bash "$RR_GATE" "$@"
     else
-        echo "RR_GATE: $RR_GATE gibt es nicht (leer = ohne Schleuse)" >&2
+        echo "RR_GATE: $RR_GATE ist keine Datei (leer = ohne Schleuse)" >&2
         return 2
     fi
 }

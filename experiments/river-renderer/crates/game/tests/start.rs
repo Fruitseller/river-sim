@@ -26,6 +26,21 @@ fn a_broken_save_ends_the_program() {
     }
 }
 
+/// Auch eine falsche Angabe, dort ohne die Hilfe dahinter.
+#[test]
+fn a_wrong_argument_is_in_the_log() {
+    let log = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("angabe.log");
+    let _ = std::fs::remove_file(&log);
+    let run = std::process::Command::new(env!("CARGO_BIN_EXE_riversim"))
+        .args(["--rate", "45"])
+        .env("RR_LOG", &log)
+        .output()
+        .unwrap();
+    assert_eq!(run.status.code(), Some(1));
+    let noted = std::fs::read_to_string(&log).unwrap();
+    assert!(noted.ends_with("FEHLER --rate 45: bekannt sind 10, 30, 60\n"), "{noted}");
+}
+
 /// Vertippt liefe die Messung sonst neben anderen schweren Jobs.
 #[test]
 #[cfg(unix)]
@@ -40,5 +55,5 @@ fn a_missing_gate_stops_the_measurement() {
         .unwrap();
     let said = String::from_utf8_lossy(&run.stderr);
     assert_eq!(run.status.code(), Some(1), "{said}");
-    assert!(said.contains("RR_GATE: /gibt/es/nicht.sh gibt es nicht"), "{said}");
+    assert!(said.contains("RR_GATE: /gibt/es/nicht.sh ist keine Datei"), "{said}");
 }

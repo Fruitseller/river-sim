@@ -1478,7 +1478,7 @@ impl Game {
                         // Kommt nie wieder ein Stand, bleibt das im Bild stehen.
                         self.fail(e);
                     } else {
-                        self.journal.say(format!("Fehler: {e}"));
+                        self.journal.error(&e);
                         self.worlds.failed(what, e, &self.facts());
                     }
                 }
@@ -2942,6 +2942,21 @@ pub(crate) mod tests {
         }
         assert!(noted.contains("LANGSAM") && !noted.contains("Shader neu geladen"), "{noted}");
         let _ = std::fs::remove_file(log);
+    }
+
+    /// Der Sprung geht ohne die Sicherung weiter, und erst seine Ankunft sagt es dem Spieler. Im Protokoll steht es gleich.
+    #[test]
+    fn a_failed_backup_is_in_the_log_at_once() {
+        let Some(_turn) = crate::gpu_turn() else { return };
+        let mut s = Stage::new("stille-sicherung");
+        s.game.act(Action::Jump(100.0));
+        assert!(matches!(s.took()[..], [Command::Save(_)]));
+        s.game.told = None;
+        s.fails(Failed::Save);
+        assert_eq!((s.took(), s.game.told.is_some()), (vec![Command::Jump(100.0)], false));
+        s.game.journal.close();
+        let noted = std::fs::read_to_string(&s.log).unwrap();
+        assert!(noted.contains("FEHLER Platte voll"), "{noted}");
     }
 
     /// Kommt das Paket eines Hiebs zwischen zwei Bildern an, etwa gleich nach dem Loslassen, trifft der nächste Druck

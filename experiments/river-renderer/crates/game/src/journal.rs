@@ -9,8 +9,9 @@
 //! Auf die Platte und nach stderr schreibt ein eigener Faden. Bauen andere Programme nebenher,
 //! hält schon das Anhängen von 300 Byte seinen Rufer manchmal fest (M4 Max, 25.12.2026: bis
 //! 146 ms), und im Bildtakt wäre das ein Hänger. Solange Bilder laufen, geht deshalb jede Zeile dieser
-//! Kiste über `write` oder `say`, nie über `eprintln!`; so bleibt auch ihre Reihenfolge. GPU-Fehler
-//! meldet der Renderer dagegen selbst und sofort, auch für `rr` (`renderer/src/gpu.rs`).
+//! Kiste über `write` oder `say`, nie über `eprintln!`; so bleibt auch ihre Reihenfolge. Zwei Ausnahmen
+//! gehen sofort hinaus: GPU-Fehler meldet der Renderer selbst, auch für `rr` (`renderer/src/gpu.rs`), und
+//! was das Programm beendet, schreibt [`last_words`].
 
 use std::collections::{BTreeMap, VecDeque};
 use std::fs::File;

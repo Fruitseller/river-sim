@@ -125,7 +125,8 @@ impl Power {
 /// Akkugrenze in % (`RR_MIN_BATT`).
 fn least(set: Option<std::ffi::OsString>) -> anyhow::Result<u32> {
     let Some(text) = set else { return Ok(25) };
-    text.to_str().and_then(|t| t.parse().ok()).with_context(|| format!("RR_MIN_BATT={text:?} ist keine Zahl in %"))
+    let percent = text.to_str().and_then(|t| t.parse().ok()).filter(|p| *p <= 100);
+    percent.with_context(|| format!("RR_MIN_BATT={text:?} ist keine Zahl von 0 bis 100 (%)"))
 }
 
 /// Prozessliste: pid → (Eltern-pid, Befehl samt Argumenten).
@@ -174,7 +175,7 @@ pub fn foreign(root: u32) -> usize {
 fn gate(args: &[String], over: Option<std::ffi::OsString>) -> anyhow::Result<Option<PathBuf>> {
     if let Some(path) = over.map(PathBuf::from) {
         let none = path.as_os_str().is_empty();
-        anyhow::ensure!(none || path.is_file(), "RR_GATE: {} gibt es nicht (leer = ohne Schleuse)", path.display());
+        anyhow::ensure!(none || path.is_file(), "RR_GATE: {} ist keine Datei (leer = ohne Schleuse)", path.display());
         return Ok((!none).then_some(path));
     }
     let root = |arg: &String| {
@@ -278,7 +279,8 @@ mod tests {
     fn a_mistyped_guard_stops_the_job() {
         assert_eq!(least(None).unwrap(), 25);
         assert_eq!(least(Some("40".into())).unwrap(), 40);
-        for text in ["", "40%", "vierzig"] {
+        // Über 100 wartete der Job für immer.
+        for text in ["", "40%", "vierzig", "101", "-1"] {
             assert!(least(Some(text.into())).is_err(), "{text}");
         }
         assert_eq!(gate(&[], Some("".into())).unwrap(), None);
@@ -296,6 +298,8 @@ mod tests {
         std::fs::write(gate_dir.join("schwer.sh"), "").unwrap();
         assert_eq!(gate(&args, None).unwrap(), Some(gate_dir.join("schwer.sh")));
         assert_eq!(gate(&["shot".into(), "synth".into()], None).unwrap(), None);
+        assert_eq!(gate(&args, Some("".into())).unwrap(), None, "leer heißt auch hier ohne Schleuse");
+        assert!(gate(&args, Some(gate_dir.clone().into())).is_err(), "ein Ordner ist keine");
         std::fs::remove_dir_all(root).unwrap();
     }
 
