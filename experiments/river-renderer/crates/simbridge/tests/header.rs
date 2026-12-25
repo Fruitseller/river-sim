@@ -1,5 +1,6 @@
 //! Header, Swift und Rust deklarieren dieselben Funktionen. Kein Compiler sieht
-//! alle drei; die Signaturen selbst prüft `world.rs` durch Aufrufen.
+//! alle drei: Die Signaturen in `ffi.rs` prüfen die anderen Tests durch Aufrufen, die im
+//! Header prüft niemand.
 
 use std::collections::BTreeSet;
 
