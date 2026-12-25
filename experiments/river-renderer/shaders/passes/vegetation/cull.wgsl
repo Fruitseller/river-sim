@@ -81,10 +81,11 @@ fn placed(q: Plant) -> Plant {
     let grown = settle_scale(q.extra, at.x);
     p.scale *= grown;
     before = settle_scale(q.extra, at.y) / max(grown, 1e-4);
-    if (goes || g.front >= g.far) {
-        let room = river_nears(g, q.scale, frame.settle.x);
+    if (g.far > 0.1 && (goes || g.front >= g.far)) {
+        let front = select(bank_front(g, channel_at(q.pos.xz).shore), g.front, goes);
+        let room = river_nears(g, front, q.scale, frame.settle.x);
         p.scale *= room;
-        before *= river_nears(g, q.scale, frame.settle.y) / max(room, 1e-4);
+        before *= river_nears(g, front, q.scale, frame.settle.y) / max(room, 1e-4);
     }
     let spared = ashore(q.pos.xz, g.shift, s.x);
     p.scale *= spared;

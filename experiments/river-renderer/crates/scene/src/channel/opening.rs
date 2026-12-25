@@ -228,7 +228,8 @@ pub struct Opening {
     pub size: usize,
     /// Beginn und Dauer eines neuen oder verlassenen Betts.
     pub beds: Vec<[u16; 2]>,
-    /// Versatz (Welt, xz) eines wandernden Laufs, Ankunft und Abzug seiner Ufer. Alles null heißt: Hier geht auch
+    /// Versatz (Welt, xz) eines wandernden Laufs, Ankunft seines vorderen Ufers, an einer weichenden Wand die ihrer Kante
+    /// (`wall.rs`), und Abzug des hinteren. Alles null heißt: Hier geht auch
     /// kein Bett auf (`TOUCHED`), der Shader liest `beds` dann nicht.
     pub drift: Vec<[u16; 4]>,
 }
@@ -973,14 +974,18 @@ mod tests {
         }
     }
 
-    /// Verliert das Land auf dem Weg des Flusses keine Höhe, ändert der vorige Stand nichts.
+    /// Lag das Land auf dem Weg des Flusses nicht höher als neben ihm, ändert der vorige Stand nichts, auch wenn die ganze
+    /// Aue seither gesunken ist.
     #[test]
     fn a_floodplain_has_no_wall() {
         let input = input();
         let (old, now) = (run(0.0), [run(6.0)]);
         let moves = drift::moves(&Before::new(&input, [&old[..]].into_iter()), &now);
-        let [with, without] = [&vec![0.2; 128 * 128][..], &[]].map(|was| field_from(&input, was, &old, &now, &moves));
-        assert!(with.beds == without.beds && with.drift == without.drift);
+        let without = field(&input, &old, &now, &moves);
+        for sunk in [0.0, 0.2, 0.6] {
+            let with = field_from(&input, &vec![sunk; 128 * 128], &old, &now, &moves);
+            assert!(with.beds == without.beds && with.drift == without.drift, "um {sunk} gesunken");
+        }
     }
 
     /// Wo ein Lauf nur wandert, bleibt die Uhr die aller; allein der Versatz sagt, dass er rückt.

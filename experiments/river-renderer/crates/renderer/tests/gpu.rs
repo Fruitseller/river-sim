@@ -681,6 +681,28 @@ fn an_abandoned_bed_loses_its_inflow_across_its_whole_width() {
     assert!((0..2).all(|i| cut[0][i] > cut[10][i] + 0.05) && gone, "{cut:?}");
 }
 
+/// An einer weichenden Wand kommt deren Kante bis zu den Pflanzen, die dahinter bleiben, das Ufer nicht: Sie stehen am
+/// Ende des Übergangs so groß da wie gleich danach.
+#[test]
+fn a_plant_at_the_edge_of_a_retreating_wall_keeps_its_size() {
+    let Some(mut t) = rig("wandkante", &["height_res=512", "channel_res=512"]) else { return };
+    let camera = t.camera;
+    t.frame(&camera);
+    // Abstand zum neuen Ufer, ganzer Weg des Flusses; so groß, wie die Regel am Fluss es dort zulässt.
+    let points: Vec<[f32; 4]> =
+        [[0.2, 0.8], [0.5, 1.6], [1.0, 2.2]].map(|[shore, far]| [shore, far, 0.13 + 0.42 * shore, 0.0]).into();
+    let probe = Probe {
+        fields: LIVE_FIELDS,
+        import: "passes/vegetation/veg.wgsl",
+        body: "let edge = Glide(vec2<f32>(0.5), 1.0, 0.0, vec2<f32>(0.0), 0.0, true, p.y, p.y); let front = bank_front(edge, p.x); data[id.x] = vec4<f32>(river_nears(edge, front, p.z, 0.5), river_nears(edge, front, p.z, 1.0), river_nears(edge, p.y, p.z, 1.0), river_room(p.x) - p.z);",
+    };
+    for (p, s) in points.iter().zip(run_points_in(&t, probe, &points, *t.r.frame_uniforms())) {
+        assert!(s[3].abs() < 1e-5, "{p:?}: die Regel am Fluss heißt jetzt anders, {s:?}");
+        assert!(s[0] > 0.999 && s[1] > 0.999, "{p:?}: schrumpft auf {s:?}");
+        assert!(s[2] < 0.65, "{p:?}: Nach der Kante gemessen schrumpfte sie nicht: {s:?}");
+    }
+}
+
 /// Zwischen einem wandernden Lauf und einem neuen Bett liegt keine Naht: Sind beide weiter als der
 /// gewöhnliche Gang, ist es auch jeder Ort dazwischen. Sonst stünde dort altes Land als Nadel im Fluss.
 #[test]

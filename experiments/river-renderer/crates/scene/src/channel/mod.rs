@@ -307,7 +307,11 @@ pub fn fields_with_floodplain(
         add_arms(&mut water, &quality, &mut shown, &arms);
         let wet = memory.shown(year).map(|runs| opening::Wet::new(&water, runs));
         let was = memory.shown(year).map(|runs| drift::Before::new(&water, runs));
-        let ground_was = memory.trade_ground(&water, year);
+        let mut ground_was = memory.trade_ground(&water, year);
+        // Was der Pinsel abtrug, hat kein Fluss untergraben.
+        for (h, cut) in ground_was.iter_mut().zip(cut.iter().flatten()) {
+            *h -= cut;
+        }
         let (still, opened) = std::thread::scope(|scope| {
             let still = scope.spawn(|| {
                 crate::step_back();

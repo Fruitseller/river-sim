@@ -8,14 +8,15 @@
 use super::{Input, drift, lerp};
 use crate::floodplain::par_map;
 
-/// So viel (Welt-Y) verliert ein Ort, der zur Wand gehört, und so tief liegt die Kante unter ihm, wenn er abbricht.
+/// So viel (Welt-Y) verliert ein Ort, der zur Wand gehört, und so viel höher lag er als das Land, das zu ihm rückt. So
+/// tief liegt die Kante unter ihm, wenn er abbricht.
 const FALLS: f32 = 0.25;
 const EDGE: f32 = 0.12;
 /// So oft wird der Weg der Kante geprüft.
 const STEPS: usize = 16;
 
 /// Je Sim-Zelle die Ankunft der Kante (Anteil des Wegs) und 1, wo eine Wand weicht. Leer, wenn keine es tut.
-/// `was`: Höhen des vorigen Stands, leer ohne; `drift`: `drift::field`.
+/// `was`: Höhen des vorigen Stands samt dem, was der Pinsel seither abtrug, leer ohne; `drift`: `drift::field`.
 pub(super) fn field(input: &Input, was: &[f32], drift: &[[f32; 5]]) -> Vec<[f32; 2]> {
     if was.len() != input.h.len() || drift.is_empty() {
         return Vec::new();
@@ -49,6 +50,10 @@ fn breaks(input: &Input, was: &[f32], drift: &[[f32; 5]], k: usize) -> Option<f3
     }
     let [x, z] = [x, z].map(|v| v / input.cell);
     let (i, j) = ((k % input.n) as f32, (k / input.n) as f32);
+    // Sinkt eine Ebene nur, untergräbt sie niemand.
+    if was[k] - input.sample(was, i - x, j - z) <= FALLS {
+        return None;
+    }
     let mut last = 0.0;
     for step in 1..=STEPS {
         let t = step as f32 / STEPS as f32;

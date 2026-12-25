@@ -2,7 +2,7 @@
 //! versiegen, beides in Sim-Jahren. Alle 1000 Jahre koppelt die Sim ihre Mäander in EINEM
 //! Schritt neu ans Flussnetz; ohne Gedächtnis spränge das Bild.
 //!
-//! Behalten werden nur die zuletzt gezeigten Läufe. Lage, Breite, Spiegel und alles Übrige in
+//! Behalten werden nur die zuletzt gezeigten Läufe und die Höhen dazu (für `wall.rs`). Lage, Breite, Spiegel und alles Übrige in
 //! `Size` nähern sich dem neuen Stand wie eine kritisch gedämpfte Feder (`memory::ease`). Altarme laufen mit: aus der
 //! abgeschnittenen Schleife wird im selben Bett stehendes Wasser. Einwachsende und versiegende
 //! Arme sind gewöhnliche Läufe, Bett, Kies und Bewuchs folgen also von selbst.

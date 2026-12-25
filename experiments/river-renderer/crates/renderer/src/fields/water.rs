@@ -8,7 +8,7 @@
 //! | `flow_velocity` | Rgba16Float, halbe Auflösung, Mips | RG Oberflächengeschwindigkeit xz (Welt/s) · B Weißwasser 0…1 · A Halbbreite des Gerinnes (Welt) |
 //! | `water_quality` | Rgba8Unorm, halbe Auflösung | R Fracht · G Gletschermilch · B Huminstoffe · A Bindung der Simulation |
 //! | `opening` | Rg16Float, (2n)² | R Beginn · G Dauer, mit denen sich ein neues Bett im Übergang der Stände öffnet (Anteile, `common/lift.wgsl`) |
-//! | `drift` | Rgba16Float, (2n)² | RG Versatz eines wandernden Laufs vom vorigen in diesen Stand (Welt, xz) · B wann sein vorderes Ufer ankommt · A wann das hintere abzieht (Anteile des Wegs) |
+//! | `drift` | Rgba16Float, (2n)² | RG Versatz eines wandernden Laufs vom vorigen in diesen Stand (Welt, xz) · B wann sein vorderes Ufer ankommt, an einer weichenden Wand deren Kante · A wann das hintere abzieht (Anteile des Wegs) |
 //! | `delta` | Rg16Float, (2n)² | R Höhe der Deltas über dem Meer mal Deckung · G Deckung (`scene::channel::delta`, Bindung 18, nur `fields/height.wgsl`); ohne Delta 1² |
 //! | `coast` | Rg32Float, n² | R Abstand zur Küstenlinie (Welt, + im Meer) · G Laufzeit der Wellen zur Küste (s) |
 //!

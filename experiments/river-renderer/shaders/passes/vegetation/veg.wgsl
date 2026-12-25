@@ -106,11 +106,18 @@ fn river_room(shore: f32) -> f32 {
     return 0.13 + 0.42 * max(shore, 0.0);
 }
 
+// Weg des vorderen Ufers bis zu einer Pflanze, die bleibt, `shore` hinter dem neuen Ufer. An einer weichenden Wand
+// nennt `g.front` deren Kante. Das Ufer endet davor: Danach gemessen schrumpfte sie und stünde nach dem Übergang mit
+// einem Mal wieder groß da.
+fn bank_front(g: Glide, shore: f32) -> f32 {
+    return max(g.front, g.far + shore);
+}
+
 // Kommt das Ufer im Übergang einer Pflanze der Größe `size` näher, gilt `river_room` weiter: 0…1 beim
-// Fortschritt `s`. Sonst stünde sie groß an der Kante, bis die unter ihr abbricht. Null Weg, null Wirkung: Beide
-// Stände halten die Regel schon ein.
-fn river_nears(g: Glide, size: f32, s: f32) -> f32 {
-    let room = river_room(g.front - s * g.far) / min(max(size, 1e-3), river_room(g.front));
+// Fortschritt `s`, `front` sein Weg bis zu ihr. Sonst stünde sie groß an der Kante, bis die unter ihr abbricht. Null
+// Weg, null Wirkung: Beide Stände halten die Regel schon ein.
+fn river_nears(g: Glide, front: f32, size: f32, s: f32) -> f32 {
+    let room = river_room(front - s * g.far) / min(max(size, 1e-3), river_room(front));
     return mix(1.0, min(room, 1.0), smoothstep(0.1, 0.5, g.far));
 }
 
