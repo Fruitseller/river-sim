@@ -2640,7 +2640,7 @@ fn a_soft_mirror_changes_only_the_open_sea() {
         t.frame(&camera)
     };
     let (sharp, soft, sky, again) = (shot(0.0, 1.0), shot(1.0, 1.0), shot(1.0, 0.0), shot(0.0, 1.0));
-    assert!(sharp == again, "Das Bild ändert sich auch ohne den Schalter");
+    assert_same(&sharp, &again, "ohne den Schalter");
     let differ = |k: &usize| (0..3).any(|c| sharp[4 * k + c].abs_diff(soft[4 * k + c]) > 2);
     let share = |sea: bool| {
         let all: Vec<usize> = (0..hits.len()).filter(|&k| hits[k] == Some(sea)).collect();

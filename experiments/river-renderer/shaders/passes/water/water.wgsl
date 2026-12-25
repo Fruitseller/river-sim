@@ -526,7 +526,7 @@ fn may_hit_land(origin: vec3<f32>, dir: vec3<f32>, reaches: f32) -> bool {
 
 // Spiegelbild des Wassers. Die offene See mittelt über ihre Wellen, s. `scene_cone`: Mit einem Strahl je
 // Bildpunkt stand der Berg als ausgeschnittene Schollen vor der Küste. `sea`: Anteil offener See, `sea_spread`:
-// Öffnung dort. Am Strand und in Mündungen geht das stetig ins Bild des übrigen Wassers über.
+// Öffnung dort. In Flüssen und hinter der Küste geht das stetig ins Bild des übrigen Wassers über.
 fn mirror_radiance(origin: vec3<f32>, dir: vec3<f32>, spread: f32, footprint: f32, calm: f32, sea: f32, sea_spread: f32) -> vec3<f32> {
     if (calm > 0.5) {
         return still_mirror(origin, dir);
