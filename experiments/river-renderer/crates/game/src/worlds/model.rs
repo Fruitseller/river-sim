@@ -77,6 +77,13 @@ impl Memory {
         all.sort_by(|a, b| b.cmp(a));
         all.into_iter().map(|(at, slot)| (slot, at >= NOW)).collect()
     }
+
+    fn on(&self, spot: Spot) -> Option<Stand> {
+        match spot {
+            Spot::Save => self.save,
+            Spot::Place(slot) => self.places[slot].map(|(stand, _)| stand),
+        }
+    }
 }
 
 impl Disk for Memory {
@@ -89,11 +96,7 @@ impl Disk for Memory {
     }
 
     fn head(&self, spot: Spot) -> Option<Vec<u8>> {
-        let on = match spot {
-            Spot::Save => self.save,
-            Spot::Place(slot) => self.places[slot].map(|(stand, _)| stand),
-        };
-        on.map(|stand| stand.id.to_le_bytes().into())
+        self.on(spot).map(|stand| stand.id.to_le_bytes().into())
     }
 
     fn taken(&self, slot: usize) -> bool {
@@ -118,14 +121,12 @@ impl Disk for Memory {
         Settled::Placed
     }
 
-    fn lay_by(&mut self, spot: Spot) {
-        let on = match spot {
-            Spot::Save => self.save,
-            Spot::Place(slot) => self.places[slot].map(|(stand, _)| stand),
-        };
-        self.laid.retain(|l| on.is_none_or(|on| l.id != on.id));
-        self.laid.splice(..0, on);
+    fn lay_by(&mut self, spot: Spot) -> bool {
+        let Some(on) = self.on(spot) else { return false };
+        self.laid.retain(|l| l.id != on.id);
+        self.laid.insert(0, on);
         self.laid.truncate(LAID);
+        true
     }
 
     fn describe(&self, slot: usize) -> Option<(u32, f64, Option<SystemTime>)> {
@@ -179,7 +180,11 @@ impl Files for Memory {
                 }
                 let counts = self.left();
                 let to = (0..PLACES).find(|slot| counts.iter().all(|(on, _)| on != slot));
-                to.inspect(|slot| self.lay_by(Spot::Place(*slot)));
+                if let Some(slot) = to
+                    && self.head(Spot::Place(slot)) != self.head(Spot::Save)
+                {
+                    self.lay_by(Spot::Place(slot));
+                }
                 self.settle(&stash, to);
             }
         }
@@ -724,7 +729,7 @@ impl<D: Files> Walk<D> {
 
     /// Das Netz unter allen Regeln: Was seit `before` ersetzt oder gelöscht ist, hat noch eine Datei, vielleicht in einer
     /// späteren Fassung, oder es ist weggelegt. Ein neuer Versuch derselben Welt gilt auch als spätere Fassung, hier wie in
-    /// `Worlds::spare`: Dass der davor zu früh weicht, sieht nur `owed`. Was der Spieler hergab, ist selbst weggelegt.
+    /// `Worlds::catch`: Dass der davor zu früh weicht, sieht nur `owed`. Was der Spieler hergab, ist selbst weggelegt.
     fn caught(&self, before: Holds) -> Check {
         let ((save, places, beside), laid) = (self.worlds.disk.holds(), self.worlds.disk.laid());
         let now: Vec<_> = places.into_iter().flatten().chain(save).chain(beside).collect();

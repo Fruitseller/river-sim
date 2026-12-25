@@ -311,6 +311,22 @@ fn a_wrong_rule_loses_no_save() {
     assert_eq!(walk.worlds.disk.laid()[0], save);
 }
 
+/// Nach einem Absturz kennt das Spiel die Fassungen nicht mehr. Der Spielstand zählt nur, solange ihn nichts ersetzt.
+#[test]
+fn a_copy_of_the_save_pushes_nothing_out() {
+    for (writes, laid) in [(false, 0), (true, 1)] {
+        let mut worlds = play(0, "Stroke Calm F5 Calm Island Calm Crash").worlds;
+        let (save, places, _) = worlds.disk.holds();
+        let slot = places.iter().position(|place| place.is_some() && *place == save).unwrap();
+        assert!(worlds.versions[slot].is_some() && worlds.versions[slot] != worlds.versions[PLACES]);
+        if writes {
+            worlds.saving.push_back(Saving::Game { seen: 0.0, at: worlds.moment() });
+        }
+        worlds.catch(Spot::Place(slot));
+        assert_eq!(worlds.disk.laid().len(), laid);
+    }
+}
+
 /// Die letzte Meldung nach jeder Folge, und ob sie ein Fehler ist.
 #[test]
 fn the_player_reads_what_happened() {
@@ -805,6 +821,25 @@ fn an_f5_that_fails_after_quit_keeps_the_game_open() {
     // Beim zweiten Mal hat er es gelesen.
     more(&mut walk, "Quit");
     assert!(walk.ended);
+    // Das zweite kann es noch gutmachen.
+    let mut walk = play(0, "Stroke Sim F5 Lapse F5 Quit Fails");
+    assert!(walk.worlds.leaving());
+    more(&mut walk, "Calm");
+    assert!(walk.ended && walk.worlds.disk.holds().0.is_some());
+}
+
+/// Dass vorher etwas scheiterte, heißt nicht, dass er ohne diese Welt gehen will.
+#[test]
+fn quitting_tries_again_after_a_failure() {
+    for before in ["Stroke Sim Wait Fails", "Stroke Sim F5 Fails", "Stroke Sim Quit Fails Stroke Sim"] {
+        let mut walk = play(0, before);
+        more(&mut walk, "Quit Fails");
+        assert!(!walk.worlds.leaving() && !walk.ended, "{before}");
+        let says = "Die Welt lässt sich nicht sichern: Platte voll. Das Spiel bleibt offen";
+        assert_eq!(walk.said.pop(), Some((says.into(), true)), "{before}");
+        more(&mut walk, "Quit");
+        assert!(walk.ended, "{before}");
+    }
 }
 
 /// Hergegeben ist eine Welt nur für diesen einen Versuch.

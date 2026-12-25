@@ -71,8 +71,9 @@ pub fn laid(file: &Path, k: usize) -> PathBuf {
 }
 
 /// Gleich ersetzt oder löscht das Spiel `old`, und keine andere Datei hat diese Welt: Unter einem zweiten Namen bleibt sie
-/// liegen. Erst wenn sie den hat, weicht dafür die älteste weggelegte. FAT und exFAT kennen keinen, dort ist sie fort.
-fn lay_by(file: &Path, old: &Path) {
+/// liegen. Erst wenn sie den hat, weicht dafür die älteste weggelegte. `false`: Sie bekam keinen. FAT und exFAT kennen
+/// keinen, und ein Verweis auf ein anderes Laufwerk hat hier auch keinen.
+fn lay_by(file: &Path, old: &Path) -> bool {
     let push = || {
         let free = (1..LAID).find(|k| !lies(&laid(file, *k))).unwrap_or(LAID);
         for k in (0..free).rev() {
@@ -87,9 +88,11 @@ fn lay_by(file: &Path, old: &Path) {
     let new = head(old);
     let there = (1..=LAID).find(|k| new.is_some() && head(&laid(file, *k)) == new);
     let link = || std::fs::hard_link(old.canonicalize()?, laid(file, 0));
-    if there.map_or_else(link, |k| std::fs::rename(laid(file, k), laid(file, 0))).is_ok() {
+    let named = there.map_or_else(link, |k| std::fs::rename(laid(file, k), laid(file, 0))).is_ok();
+    if named {
         push();
     }
+    named
 }
 
 /// Was aus dem aufgehobenen Spielstand wurde.
@@ -124,7 +127,7 @@ fn settle(file: &Path, stash: &Path, to: Option<usize>) -> Settled {
 
 /// Der Kopf dieser Datei. Darin stehen Länge und Prüfsumme der ganzen Welt. Mehr zu lesen hielte das Bild an, die Datei hat
 /// 100 MB. Leer, wenn sie sich nicht lesen lässt, und `None`, wenn es keine gibt.
-fn head(path: &Path) -> Option<Vec<u8>> {
+pub fn head(path: &Path) -> Option<Vec<u8>> {
     let mut head = Vec::new();
     let _ = path.is_file().then(|| File::open(path).and_then(|f| f.take(HEAD).read_to_end(&mut head)))?;
     Some(head)
@@ -272,8 +275,8 @@ impl Disk for Folder {
         settle(&self.file, stash, to)
     }
 
-    fn lay_by(&mut self, spot: Spot) {
-        lay_by(&self.file, &self.path(spot));
+    fn lay_by(&mut self, spot: Spot) -> bool {
+        lay_by(&self.file, &self.path(spot))
     }
 
     fn describe(&self, slot: usize) -> Option<(u32, f64, Option<SystemTime>)> {
@@ -312,7 +315,12 @@ pub fn open(file: &Path, scripted: bool) -> (Folder, Vec<(usize, bool)>) {
                 !lies(&path) || path.is_file() && counts.iter().all(|(on, _)| on != slot)
             };
             // Ob zu Recht nichts zählt, was dort liegt, weiß nach einem Absturz niemand.
-            let to = (0..PLACES).find(free).inspect(|slot| lay_by(file, &back(file, *slot)));
+            let to = (0..PLACES).find(free);
+            if let Some(slot) = to
+                && head(&back(file, slot)) != head(file)
+            {
+                lay_by(file, &back(file, slot));
+            }
             settle(file, &stash, to);
         }
     }
@@ -694,6 +702,24 @@ pub mod tests {
         assert_eq!([is("welt-davor.rsworld"), is("welt-davor-4.rsworld")], [None, Some("ganz davor")]);
         assert_eq!(is("weggelegt-1.rsworld"), Some("Insel 3"));
         assert_eq!(now.len(), PLACES + 3);
+    }
+
+    /// Weicht dabei nur der Spielstand noch einmal, verdrängte er unter den weggelegten eine, die sonst nichts hat.
+    #[test]
+    fn a_copy_of_the_save_is_not_laid_by() {
+        for (there, lies) in [("Spielstand", false), ("Insel", true)] {
+            let dir = Dir::new();
+            let file = dir.file();
+            prepare(&file).unwrap();
+            std::fs::write(&file, "Spielstand").unwrap();
+            (0..PLACES).for_each(|slot| std::fs::write(back(&file, slot), "zählt").unwrap());
+            std::fs::write(back(&file, 3), there).unwrap();
+            rank(&file, &[], &std::array::from_fn(|slot| slot == 3));
+            std::fs::write(dir.0.join("welt-davor.rsworld"), "davor").unwrap();
+            drop(open(&file, false));
+            assert_eq!(std::fs::read_to_string(back(&file, 3)).unwrap(), "davor");
+            assert_eq!(laid(&file, 1).is_file(), lies, "{there}");
+        }
     }
 
     /// Ein aufgehobener Spielstand ist eine geformte Welt, auch wenn er noch den alten Namen trägt oder die Uhr des Rechners

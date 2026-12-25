@@ -666,7 +666,7 @@ fn leave(ctx: &Context, hud: &Hud, state: &mut State, out: &mut Vec<Request>) {
             _ if hud.gone => "Die Simulation ist ausgefallen. Was seit der letzten Sicherung geschah, ist verloren.",
             (Some(_), _) => "Speichern geht erst wieder, wenn die andere Welt da ist.",
             (_, Some(_)) if hud.unguarded => {
-                "Speichern bricht den Zeitsprung ab. Ohne Speichern ist verloren, was seit dem letzten F5 geschah."
+                "Speichern bricht den Zeitsprung ab. Ohne Speichern ist verloren, was seit dem letzten gelungenen Speichern geschah."
             }
             (_, Some(jump)) if jump.bare => {
                 "Beides bricht den Zeitsprung ab und sichert die Welt mitten daraus. Die Welt davor gibt es nicht mehr."
@@ -675,7 +675,7 @@ fn leave(ctx: &Context, hud: &Hud, state: &mut State, out: &mut Vec<Request>) {
                 "Beides bricht den Zeitsprung ab. Ohne Speichern liegt beim nächsten Start die Welt mitten daraus im Menü \
                  Zeitsprung. Die davor bleibt nur, wenn sie im Spielstand steht und du nicht speicherst."
             }
-            _ if hud.unguarded => "Ohne Speichern ist verloren, was seit dem letzten F5 geschah.",
+            _ if hud.unguarded => "Ohne Speichern ist verloren, was seit dem letzten gelungenen Speichern geschah.",
             (_, Some(_)) => {
                 "Speichern bricht den Zeitsprung ab, die Welt davor ist dann fort. Ohne Speichern liegt sie beim nächsten \
                  Start im Menü Zeitsprung, falls sie verändert war und nicht im Spielstand steht."

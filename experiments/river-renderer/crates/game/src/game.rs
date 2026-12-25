@@ -25,7 +25,7 @@ use crate::saves::{self, Folder};
 use crate::takeover::{Built, Log, Worker};
 use crate::tools::{self, Setting, TOOLS};
 use crate::trail::Trail;
-use crate::worlds::{Choice, Disk, Do, Entry, View, Way, Wish, Worlds, Yield};
+use crate::worlds::{Choice, Disk, Do, Entry, Spot, View, Way, Wish, Worlds, Yield};
 
 /// Jahre je Sekunde.
 pub const SPEEDS: [f64; 3] = [10.0, 30.0, 60.0];
@@ -498,8 +498,12 @@ impl Game {
         let real = |file: &Path| file.canonicalize().ok();
         let is = |other: &Path| file.and_then(real).is_some_and(|file| real(other) == Some(file));
         let begins = file.map(|_| is(&save));
-        self.worlds.from_laid = (1..=saves::LAID).any(|k| is(&saves::laid(&save, k)));
+        let laid = (1..=saves::LAID).map(|k| saves::laid(&save, k)).find(|laid| is(laid));
+        let laid = laid.map(|laid| saves::head(&laid));
         let (folder, found) = saves::open(&save, scripted);
+        // Wer sie zum zweiten Mal öffnet, hat sie schon auf einem Platz.
+        let there = |(slot, _): &(usize, bool)| laid == Some(folder.head(Spot::Place(*slot)));
+        self.worlds.from_laid = laid.is_some() && !found.iter().any(there);
         let alone = folder.owned().err().filter(|_| !scripted);
         self.greeting =
             alone.map(|why| format!("{why}. Dieses Spiel sichert nichts von selbst. Vor dem Beenden speichern (F5)"));

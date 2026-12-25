@@ -265,15 +265,17 @@ jedem belegten führt eine Zeile im Menü, außer zu dem mit der Welt im Bild. D
 - Mit dem Spielstand liegen höchstens acht Dateien da, rund 870 MB, ohne die weggelegten (nächster Punkt), während des
   Schreibens eine neunte: Die alte Fassung weicht erst, wenn die neue ganz dasteht. Dazu kommen höchstens neun
   `welt-davor…`, wenn ein zweites Spiel dort speichert. Der nächste Start gibt ihnen einen Platz, sobald einer frei ist.
-- **Netz unter allen Regeln** (`Worlds::spare`): Bevor das Spiel eine geformte Welt ersetzt oder löscht, zählt nur, ob eine
-  andere Datei dieselbe mindestens so neu hat (`Worlds::versions`). Wenn nicht, oder wenn der Spieler sie hergab, bekommt
-  sie einen zweiten Namen, `weggelegt-1.rsworld` bis `-3`, die jüngste mit der 1. Drei bleiben, höchstens 324 MB, die
-  nächste verdrängt die älteste. Wovon es nie eine Datei gab, das kann auch das Netz nicht halten. Ein neuer Versuch
-  derselben Welt gilt als neuere Fassung: Endet der Weg zum alten, ist er fort, wie es das Menü sagt. Nach einem Absturz
-  gilt auch als geformt, was nach seinem Datum nichts zählt. Das Netz fehlt im zweiten Spiel und auf FAT und exFAT, die
-  keinen zweiten Namen kennen.
+- **Netz unter allen Regeln** (`Worlds::catch`): Bevor das Spiel eine geformte Welt ersetzt oder löscht, zählt nur, ob
+  eine andere Datei dieselbe mindestens so neu hat (`Worlds::versions`). Wenn nicht, bekommt sie einen zweiten Namen,
+  `weggelegt-1.rsworld` bis `-3`, die jüngste mit der 1. Was der Spieler hergab, auch dann, wenn es eine neuere Fassung
+  davon gibt. Drei bleiben, höchstens 324 MB, die nächste verdrängt die älteste. Wovon es nie eine Datei gab, das kann
+  auch das Netz nicht halten. Ein neuer Versuch derselben Welt gilt als neuere Fassung: Endet der Weg zum alten, ist er
+  fort, wie es das Menü sagt. Nach einem Absturz gilt auch als geformt, was nach seinem Datum nichts zählt. Das Netz
+  fehlt im zweiten Spiel, auf FAT und exFAT, die keinen zweiten Namen kennen, und wenn der Spielstand ein Verweis auf
+  ein anderes Laufwerk ist.
 - Ins Menü kommen weggelegte Welten nicht von selbst. `riversim <Ordner>/weggelegt-1.rsworld` öffnet eine, und beim Beenden
-  bekommt sie wieder einen Platz neben dem Spielstand. `F5` macht sie zum Spielstand, der davor kommt ins Menü.
+  bekommt sie wieder einen Platz neben dem Spielstand, wenn sie noch auf keinem liegt. Ein laufendes Spiel vorher beenden:
+  Neben ihm sichert das zweite nichts. `F5` macht sie zum Spielstand, der davor kommt ins Menü.
 - Beim Beenden schreibt das Spiel, was noch in keiner Datei steht. Mitten in Sprung oder Tausch genügt die Sicherung
   davor, außer danach fiel noch ein Strich, oder es gab keine. Dann bricht der Sprung ab, und gesichert wird der Stand
   mitten daraus.
@@ -319,8 +321,8 @@ Gemessen mit der echten Simulation auf der agentbox (Gitter 720, 2026-12-24, Med
 
 Das Bild hat genug Vorlauf, auch wenn ein Stand nur 0,5 s baut (dann bleibt mindestens 1,0 s). Ein Strich merkt es.
 Deshalb wartet die Sicherung, bis der Pinsel zwei Sekunden ruht. Rund 108 MB alle fünf Minuten sind 1,3 GB in der
-Stunde. Scheitert sie, sagt das Spiel es einmal je Sitzung, nach jeder hergegebenen Welt noch einmal, und versucht
-es nach fünf Minuten wieder.
+Stunde. Scheitert sie, sagt das Spiel es einmal, bis wieder ein Speichern gelingt oder der Spieler eine Welt hergibt,
+und versucht es nach fünf Minuten wieder.
 
 - Geschrieben wird neben das Ziel, auf die Platte gebracht und umbenannt (`WorldSnapshot.write`). Zwölfmal wurde
   ein Speichern abgeschossen, dreimal davon mitten im Schreiben: Die vorige Fassung war jedes Mal heil. Das Bruchstück
