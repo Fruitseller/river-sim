@@ -271,7 +271,7 @@ Mediane für 1337 bei 11,08 → 12,34 ms und für 42 bei 8,59 → 9,36 ms,
 als die 40 Einzel-Aufrufe der Endmessung; daraus folgt keine belastbare
 Beschleunigung durch die Bank-Korrektur.
 
-Reproduktion, beide Diagnose-Tests sind hinter `RS_MEASURE=1`:
+Reproduktion (Messcode zuletzt: `git show 9b200936:SimCore/Tests/SimCoreTests/RectWater.swift`):
 
 ```sh
 RS_MEASURE=1 swift test -c release --package-path SimCore \
@@ -280,10 +280,9 @@ RS_MEASURE=1 swift test -c release --package-path SimCore \
     --filter testRectWaterDiagnostic
 ```
 
-`WaterFieldRenderer.legacyWiden` hält intern den alten Vergleichsarm; für
-Bildvergleiche im selben Build setzt `RS_WIDEN_DIAMOND=1` ihn ebenfalls.
-Die Endbilder unten vergleichen dennoch die echte Library von `ea85a7c`
-mit dem neuen Build.
+Den alten Arm (`WaterFieldRenderer.legacyWiden`, `RS_WIDEN_DIAMOND=1`) gibt es
+seitdem nicht mehr. Die Endbilder unten vergleichen die echte Library von
+`ea85a7c` mit dem neuen Build.
 
 ### Formmessung und Grenzen
 

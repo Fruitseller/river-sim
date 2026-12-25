@@ -273,9 +273,6 @@ Physik-Regler. Was SimRender davon liest, prüfen Verhaltenstests, die seine Ren
 Tests lesen `streamGateCells`, `riverMask` und `lakeMask`: Sie sind dort die Messlatte dafür, ob eine
 Zelle als Wasser gilt.
 
-Zum Vergleich im selben Build liest SimRender die Umgebungsvariable `RS_WIDEN_DIAMOND` (alte
-Raute statt Scheibe beim Verbreitern der Flüsse im Wasserfeld). Sie wirkt auch im Rust-Spiel.
-
 ### SimCore-Aufbau
 
 `Terrain.swift` ist absichtlich **eine** große Datei: Klima, Vegetation, Tektonik, Küste, Braiding und

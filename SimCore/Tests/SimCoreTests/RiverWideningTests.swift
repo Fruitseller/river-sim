@@ -11,12 +11,16 @@ import XCTest
 ///
 /// Alle Proben führen den echten Renderer (`WaterFieldRenderer.bytes`) auf einer
 /// Kunstwelt aus (ebenes Land, ein Lauf in einer Zeile) und messen die SICHTBARE Form
-/// (R-Kanal ab `riverMaskLo`) — nicht die Zwischenfelder. Der alte Arm
-/// (`legacyWiden`) läuft jeweils als Gegenprobe: er zeigt, dass das Maß den Kasten
-/// erkennt und nicht nur den neuen Lauf lobt.
+/// (R-Kanal ab `riverMaskLo`) — nicht die Zwischenfelder. Vergleichsmaß ist der Kasten
+/// der alten Dilatation auf denselben Welten: überall gleich breit, `boxWidth` Zellen.
 final class RiverWideningTests: XCTestCase {
 
     private let n = 112, row = 56, x0 = 6, x1 = 104
+
+    /// Breite (Zellen) des Kastens beim kräftigen Lauf (`discharge` 20) …
+    private let boxWidth = 5.0
+    /// … und alle Zellen des Kastens beim schwachen Lauf (`discharge` 1,3, drei breit).
+    private let weakBoxCells = 299
 
     /// Ebene auf 0,3 mit einem Lauf in Zeile `row` von `x0` bis `x1` (D8 von links nach
     /// rechts). `discharge` in Vielfachen von `renderMinCells`: 20 = kräftiger
@@ -51,10 +55,8 @@ final class RiverWideningTests: XCTestCase {
         return terrain
     }
 
-    private func render(_ terrain: Terrain, legacy: Bool) -> [UInt8] {
-        let field = WaterFieldRenderer()
-        field.legacyWiden = legacy
-        return field.bytes(terrain, bandChannelFlags: [], bandCoverage: [], blurred: false)
+    private func render(_ terrain: Terrain) -> [UInt8] {
+        WaterFieldRenderer().bytes(terrain, bandChannelFlags: [], bandCoverage: [], blurred: false)
     }
 
     private func visible(_ bytes: [UInt8], _ i: Int, _ j: Int) -> Bool {
@@ -94,25 +96,15 @@ final class RiverWideningTests: XCTestCase {
 
     // MARK: Der Kasten und seine Auflösung
 
-    /// Gegenprobe: die alte Dilatation macht aus einem Lauf einen Streifen, dessen Breite
-    /// und Mittellinie sich nirgends ändern. Das ist der „Kasten".
-    func testDiamondDilationDrawsAUniformStraightStrip() {
-        let s = shape(render(world(discharge: 20), legacy: true), columns: 20...90)
-        XCTAssertEqual(deviation(s.widths), 0, accuracy: 0.001, "alt: Breite konstant")
-        XCTAssertEqual(deviation(s.centers), 0, accuracy: 0.001, "alt: Mittellinie gerade")
-    }
-
     /// Der Lauf schwankt in der Breite, schlängelt sich unter einer Zelle bis zu
     /// einigen Zellen und bleibt dabei zusammenhängend und in der Größe des alten
     /// Laufs (kein Wasser geht verloren, keiner wird zum See).
     func testDiscWideningVariesWidthAndWandersWithoutLosingWater() {
-        let terrain = world(discharge: 20)
-        let new = shape(render(terrain, legacy: false), columns: 20...90)
-        let old = shape(render(terrain, legacy: true), columns: 20...90)
+        let new = shape(render(world(discharge: 20)), columns: 20...90)
         XCTAssertGreaterThan(deviation(new.widths) / mean(new.widths), 0.08, "Breitenschwankung")
         XCTAssertGreaterThan(deviation(new.centers), 0.5, "Mäander-Wiegen")
-        XCTAssertGreaterThan(mean(new.widths), 0.8 * mean(old.widths), "nicht schmaler als zuvor")
-        XCTAssertLessThan(mean(new.widths), 1.3 * mean(old.widths), "nicht breiter als zuvor")
+        XCTAssertGreaterThan(mean(new.widths), 0.8 * boxWidth, "nicht schmaler als zuvor")
+        XCTAssertLessThan(mean(new.widths), 1.3 * boxWidth, "nicht breiter als zuvor")
         XCTAssertGreaterThanOrEqual(new.widths.min() ?? 0, 1, "kein Abriss: in jeder Spalte Wasser")
         // Die Mittellinie bleibt am Bett: das Wiegen reicht nur einige Zellen weit.
         XCTAssertLessThan((new.centers.map { abs($0 - Double(row)) }.max() ?? 0), 4)
@@ -121,13 +113,9 @@ final class RiverWideningTests: XCTestCase {
     /// Ein Lauf beginnt spitz: hinter dem Kopf ist er schmaler als in der Mitte (vorher
     /// stand dort ein stumpfer Kasten in voller Breite).
     func testRunStartsPointedInsteadOfBluntBox() {
-        let terrain = world(discharge: 20)
-        let new = shape(render(terrain, legacy: false), columns: x0...(x0 + 40))
-        let old = shape(render(terrain, legacy: true), columns: x0...(x0 + 40))
+        let new = shape(render(world(discharge: 20)), columns: x0...(x0 + 40))
         let head = mean(Array(new.widths[0...1])), middle = mean(Array(new.widths[25...40]))
-        XCTAssertLessThan(head, 0.75 * middle, "neu: spitzer Kopf")
-        let oldHead = mean(Array(old.widths[0...1])), oldMiddle = mean(Array(old.widths[25...40]))
-        XCTAssertGreaterThan(oldHead, 0.9 * oldMiddle, "alt: stumpfer Kopf")
+        XCTAssertLessThan(head, 0.75 * middle, "spitzer Kopf")
     }
 
     /// Ein schwacher Lauf knapp über der Schwelle bleibt mindestens so breit wie bisher
@@ -135,12 +123,9 @@ final class RiverWideningTests: XCTestCase {
     /// schmalerer Lauf riss als Ganzes ab, sobald seine Komponente darunter fiel
     /// (gemessen: der Küstenbach in Seed 1337, `docs/geometry-water-measurements.md` § H).
     func testWeakRunKeepsItsWidthAndStaysVisible() {
-        let terrain = world(discharge: 1.3)
-        let new = render(terrain, legacy: false)
-        let old = render(terrain, legacy: true)
-        func cells(_ b: [UInt8]) -> Int { (0..<(n * n)).filter { b[$0 * 4] >= byte01(WaterRender.riverMaskLo) }.count }
-        XCTAssertGreaterThanOrEqual(cells(old), WaterRender.streamGateCells, "Aufbau: der alte Lauf ist sichtbar")
-        XCTAssertGreaterThanOrEqual(cells(new), cells(old) * 9 / 10, "neu mindestens so breit wie alt")
+        let new = render(world(discharge: 1.3))
+        let cells = (0..<(n * n)).filter { new[$0 * 4] >= byte01(WaterRender.riverMaskLo) }.count
+        XCTAssertGreaterThanOrEqual(cells, weakBoxCells * 9 / 10, "mindestens so breit wie der Kasten")
         for i in (x0 + 2)...(x1 - 2) { XCTAssertTrue(visible(new, i, row), "Lücke im Lauf an Spalte \(i)") }
     }
 
@@ -149,8 +134,8 @@ final class RiverWideningTests: XCTestCase {
     /// Dichte-Regel hält den Rand am Strang: über der äußersten Linie eines dichten Bündels
     /// steht weniger deckendes Wasser als über einem einzelnen Lauf.
     func testDenseSheetDoesNotBleedPastItsOutermostStrand() {
-        func overhang(_ rows: [Int], top: Int, legacy: Bool) -> Double {
-            let b = render(world(discharge: 20, rows: rows), legacy: legacy)
+        func overhang(_ rows: [Int], top: Int) -> Double {
+            let b = render(world(discharge: 20, rows: rows))
             var sum = 0.0
             for i in 30...80 {
                 var k = 0
@@ -161,18 +146,16 @@ final class RiverWideningTests: XCTestCase {
         }
         let top = row - 8
         let sheet = Array(top...(row + 8))
-        let lone = overhang([top], top: top, legacy: false)
-        let dense = overhang(sheet, top: top, legacy: false)
+        let lone = overhang([top], top: top)
+        let dense = overhang(sheet, top: top)
         XCTAssertGreaterThan(lone, 0.5, "Aufbau: ein einzelner Lauf quillt über seine Linie hinaus")
         XCTAssertLessThan(dense, 0.8 * lone, "dichtes Bündel: Rand bleibt näher am Strang")
-        // Der alte Arm kannte die Regel nicht: gleicher Überstand mit und ohne Nachbarn.
-        XCTAssertEqual(overhang(sheet, top: top, legacy: true), overhang([top], top: top, legacy: true), accuracy: 0.001)
     }
 
     /// Die Bank-Schranke gilt weiter: neben einer Wand malt der Lauf nicht die Wand hinauf.
     func testWideningStopsAtAWall() {
         let wall = row + 2
-        let bytes = render(world(discharge: 20, wallRow: wall), legacy: false)
+        let bytes = render(world(discharge: 20, wallRow: wall))
         for j in wall..<n {
             for i in 0..<n {
                 XCTAssertFalse(visible(bytes, i, j), "Wasser an der Wand (\(i), \(j))")
@@ -195,7 +178,7 @@ final class RiverWideningTests: XCTestCase {
         RiverWidening.widen(sd, into: &b, h: terrain.h, hf: terrain.waterLevel, receiver: terrain.receiver, n: n)
         XCTAssertEqual(a, b)
         for k in 0..<(n * n) { XCTAssertGreaterThanOrEqual(a[k], sd[k]) }
-        XCTAssertEqual(render(terrain, legacy: false), render(terrain, legacy: false))
+        XCTAssertEqual(render(terrain), render(terrain))
     }
 
     /// Schon eine niedrige Mittelbank oberhalb der alten Wasserspiegel-Toleranz

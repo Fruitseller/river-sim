@@ -825,16 +825,17 @@ public enum WaterRender {
     }
 
     /// Intensitäts-Stützstellen der Verbreiterung: die erste lässt Bäche
-    /// fadendünn, die zweite trennt mittlere und kräftige Läufe. Der alte
-    /// A/B-Arm nutzt sie als Schwellen seiner zwei Diamant-Dilatationen.
+    /// fadendünn, die zweite trennt mittlere und kräftige Läufe.
     public static let widenThresholds = [0.55, 0.8]
-    /// Intensitäts-Verlust je Zelle Abstand vom Scheiben-Mittelpunkt;
-    /// im alten A/B-Arm je Dilatations-Schritt.
+    /// Intensitäts-Verlust je Zelle Abstand vom Scheiben-Mittelpunkt.
     public static let widenFalloff = 0.09
     /// Feste, symmetrische Wasserspiegel-Toleranz der Verbreiterung:
     /// Zielbett und Quell-Spiegel dürfen höchstens so weit auseinanderliegen.
-    /// Sie wächst NICHT mit dem Abstand. Sonst würden niedrige Mittelbänke
-    /// und Zellen unter Geländestufen wieder nass (Wächter in RiverWideningTests).
+    /// Nach unten gilt sie auch: An einer Steilwand liegt jede Zelle unter dem
+    /// Spiegel des Laufs darüber, das Wasser fächerte dort hangabwärts aus.
+    /// Sie liegt unter `braidBarHeight`, Mittelbänke bleiben also trocken, und
+    /// wächst NICHT mit dem Abstand, sonst würden niedrige Bänke und Zellen
+    /// unter Geländestufen wieder nass (Wächter in RiverWideningTests).
     public static let widenBarTolerance = 0.004
 
     // MARK: Verbreiterung als Scheibe (Issue #174, „Kästen")
