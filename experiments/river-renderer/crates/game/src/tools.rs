@@ -1,7 +1,7 @@
 //! Die sechs Werkzeuge und die Regel, welche Hiebe ein Strich an die Simulation schickt. Was ein Hieb bewirkt, steht allein in `SimCore.BrushTool`.
 
 use glam::{Vec2, Vec3};
-use sim::{Dab, Tool};
+use sim::{Command, Dab, Tool};
 
 pub struct Spec {
     pub name: &'static str,
@@ -99,11 +99,25 @@ pub struct Stroke {
     /// Ort des letzten Einzelhiebs und des letzten Ziels.
     last: Option<Vec2>,
     aim: Option<Vec2>,
+    /// Ging schon ein Hieb hinaus?
+    struck: bool,
 }
 
 impl Stroke {
     pub fn new() -> Stroke {
-        Stroke { touched: None, sight: None, last: None, aim: None }
+        Stroke { touched: None, sight: None, last: None, aim: None, struck: false }
+    }
+
+    /// Diese Hiebe als Befehle. Für die Simulation beginnt der Strich erst mit dem ersten: Ein Klick in den Himmel macht
+    /// keinen neuen Weltstand, und eine unberührte Insel bleibt es.
+    pub fn commands(&mut self, dabs: Vec<Dab>) -> impl Iterator<Item = Command> + use<> {
+        let begins = !dabs.is_empty() && !std::mem::replace(&mut self.struck, true);
+        begins.then_some(Command::StrokeBegin).into_iter().chain(dabs.into_iter().map(Command::Dab))
+    }
+
+    /// Sein Ende, wenn er je begann.
+    pub fn end(self) -> Option<Command> {
+        self.struck.then_some(Command::StrokeEnd)
     }
 
     /// Der Zeiger ist nicht auf dem Gelände: Die Spitzhacke füllt die Lücke danach nicht auf.
@@ -225,6 +239,27 @@ mod tests {
         s.lift();
         assert_eq!(s.dabs(set(5), Vec2::new(9.0, 0.0), CELL, 0.016).len(), 1);
         assert!((TOOLS[5].radius(10.0, CELL) - 0.45).abs() < 1e-6 && TOOLS[0].radius(10.0, CELL) == 10.0);
+    }
+
+    /// Ein Klick in den Himmel: Die Simulation erfährt nichts davon. Kommt der Zeiger noch aufs Gelände, beginnt der
+    /// Strich dort, und nur einmal.
+    #[test]
+    fn a_click_into_the_sky_is_no_stroke() {
+        let mut sky = Stroke::new();
+        sky.lift();
+        assert_eq!((sky.commands(Vec::new()).count(), sky.end()), (0, None));
+        let mut stroke = Stroke::new();
+        let mut sent: Vec<Command> = stroke.commands(Vec::new()).collect();
+        for _ in 0..2 {
+            let dabs = stroke.dabs(set(RAISE), Vec2::ZERO, CELL, 1.0 / 60.0);
+            assert_eq!(dabs.len(), 1);
+            sent.extend(stroke.commands(dabs));
+        }
+        sent.extend(stroke.end());
+        assert!(
+            matches!(sent[..], [Command::StrokeBegin, Command::Dab(_), Command::Dab(_), Command::StrokeEnd]),
+            "{sent:?}"
+        );
     }
 
     /// Der Boden springt unter dem ruhenden Zeiger fort und zurück: Das ist kein Weg. Von dort geht

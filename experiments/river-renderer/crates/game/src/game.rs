@@ -853,16 +853,14 @@ impl Game {
     pub fn begin_stroke(&mut self) {
         if self.shown.is_some() && self.takes_strokes() && self.stroke.is_none() {
             self.stroke = Some(tools::Stroke::new());
-            self.waiting.get_or_insert(Pending { begun: Instant::now(), ended: None, height: false, state: None });
-            self.source.send(Command::StrokeBegin);
             // Auch ein Klick, der kürzer als ein Bild ist, wirkt.
             self.dab(1.0 / 60.0);
         }
     }
 
     pub fn end_stroke(&mut self) {
-        if self.stroke.take().is_some() {
-            self.source.send(Command::StrokeEnd);
+        if let Some(end) = self.stroke.take().and_then(tools::Stroke::end) {
+            self.source.send(end);
             self.last_stroke = Some(LastStroke { ended: Instant::now(), state: None });
             if let Some(w) = &mut self.waiting {
                 w.ended = Some(Instant::now());
@@ -889,8 +887,13 @@ impl Game {
             stroke.drift(Vec2::new(u.x, u.z));
         }
         stroke.sight = sight;
-        for dab in stroke.dabs(set, Vec2::new(p.x, p.z), cell, dt) {
-            self.source.send(Command::Dab(dab));
+        let dabs = stroke.dabs(set, Vec2::new(p.x, p.z), cell, dt);
+        for command in stroke.commands(dabs) {
+            if command == Command::StrokeBegin {
+                let begun = Instant::now();
+                self.waiting.get_or_insert(Pending { begun, ended: None, height: false, state: None });
+            }
+            self.source.send(command);
         }
     }
 
