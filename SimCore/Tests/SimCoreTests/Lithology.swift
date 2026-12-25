@@ -120,15 +120,6 @@ final class Lithology: XCTestCase {
         return (exp(acc / wsum), nHard, nSoft)
     }
 
-    private func fractionInBasins(_ t: Terrain) -> Double {
-        var wet = 0, land = 0
-        for k in 0..<t.cfg.count where t.hf[k] > t.cfg.sea {
-            land += 1
-            if t.hf[k] - t.h[k] > 0.01 { wet += 1 }
-        }
-        return land == 0 ? 0 : Double(wet) / Double(land)
-    }
-
     private func run(_ t: Terrain, to years: Double, dt: Double = 500) {
         while t.years < years { t.step(dtYears: dt) }
     }
@@ -308,14 +299,14 @@ final class Lithology: XCTestCase {
         let relief0 = t.landRelief()
         run(t, to: 100_000)
         print("[#12] weichstes Gestein n=160 Seed 1337 100k — Relief \(relief0) → \(t.landRelief()), "
-              + "maxH \(maxH0) → \(t.maxHeight()), See-Anteil \(fractionInBasins(t)), "
+              + "maxH \(maxH0) → \(t.maxHeight()), See-Anteil \(t.lakeStats().fraction), "
               + "reliefRobust \(t.landReliefRobust())")
         XCTAssertLessThan(t.maxHeight(), maxH0 + 0.02,
             "Berge wachsen im weichsten Gestein (\(maxH0) → \(t.maxHeight()))")
         XCTAssertGreaterThan(t.landRelief(), 0.30,
             "weichstes Gestein ebnet ein (\(relief0) → \(t.landRelief()))")
-        XCTAssertLessThan(fractionInBasins(t), 0.30,
-            "See-Anteil wuchert im weichsten Gestein (\(fractionInBasins(t)))")
+        XCTAssertLessThan(t.lakeStats().fraction, 0.30,
+            "See-Anteil wuchert im weichsten Gestein (\(t.lakeStats().fraction))")
     }
 
     // MARK: - Rückwirkung auf bestehende Physik
@@ -465,10 +456,10 @@ final class Lithology: XCTestCase {
         let maxH0 = t.maxHeight()
         run(t, to: 100_000)
         print("[#12] härtestes Gestein n=160 Seed 1337 100k — Relief \(t.landRelief()), "
-              + "maxH \(maxH0) → \(t.maxHeight()), See-Anteil \(fractionInBasins(t))")
+              + "maxH \(maxH0) → \(t.maxHeight()), See-Anteil \(t.lakeStats().fraction)")
         XCTAssertLessThan(t.maxHeight(), maxH0 + 0.02,
             "Berge wachsen im härtesten Gestein (\(maxH0) → \(t.maxHeight()))")
-        XCTAssertLessThan(fractionInBasins(t), 0.30,
-            "See-Anteil wuchert im härtesten Gestein (\(fractionInBasins(t)))")
+        XCTAssertLessThan(t.lakeStats().fraction, 0.30,
+            "See-Anteil wuchert im härtesten Gestein (\(t.lakeStats().fraction))")
     }
 }

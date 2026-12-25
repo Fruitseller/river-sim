@@ -10,15 +10,6 @@ import XCTest
 /// false` nicht mehr Teil des gemessenen Pfads).
 final class LongRunCollapse: XCTestCase {
 
-    private func fractionInBasins(_ t: Terrain) -> Double {
-        var wet = 0, land = 0
-        for k in 0..<t.cfg.count where t.hf[k] > t.cfg.sea {
-            land += 1
-            if t.hf[k] - t.h[k] > 0.01 { wet += 1 }
-        }
-        return land == 0 ? 0 : Double(wet) / Double(land)
-    }
-
     /// Über einen langen Zeitraffer dürfen Relief, Höhe und See-Anteil NICHT
     /// weglaufen — sie sollen nahe dem jungen Zustand plateauen.
     func testLongRunDoesNotRunAway() {
@@ -26,12 +17,12 @@ final class LongRunCollapse: XCTestCase {
         let t = Terrain(config: c, seed: 1337)
         let relief0 = t.landRelief()
         let maxH0 = t.maxHeight()
-        let water0 = fractionInBasins(t)
+        let water0 = t.lakeStats().fraction
 
         while t.years < 100_000 { t.step(dtYears: 500) }
 
         let relief1 = t.landRelief()
-        let water1 = fractionInBasins(t)
+        let water1 = t.lakeStats().fraction
 
         // Berge WACHSEN NICHT (User-Anforderung): ohne aktive Tektonik erodiert das
         // Terrain, es wächst nicht hoch. maxH darf am Ende nicht höher sein als am
