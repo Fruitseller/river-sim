@@ -1104,6 +1104,35 @@ mod tests {
         assert!(start < 0.01 && takes > 0.98 && drift > 1.4, "am Saum: {with:?}");
     }
 
+    /// Verfehlt der Versatz eines Laufs das alte Wasser, geht dort ein Bett auf, und der Hang daneben weicht nicht mit: Er
+    /// geht nach der Uhr des Betts. Hinter dem See wandert derselbe Lauf, und die Wand weicht, als täte er es überall.
+    #[test]
+    fn no_wall_retreats_where_a_bed_opens() {
+        // Der Fluss rückt um zehn Zellen von z = 40 nach z = 50, sein Hang von 48 nach 58.
+        let (input, was) = (Input { h: slope(58.0, 2.0), ..input() }, slope(48.0, 2.0));
+        let old = run(0.0);
+        let mut now: Vec<_> = old.iter().map(|s| Station { pos: [s.pos[0], s.pos[1] + 1.6], ..*s }).collect();
+        // Der See reicht von x = 60 bis 70. Davor zeigt der Versatz über das alte Wasser hinaus.
+        now[100..120].iter_mut().for_each(|s| s.open = 0.0);
+        let (now, wanders) = ([now], [vec![([0.0, 1.6], 1.0); 200]]);
+        let moves = [(0..200).map(|i| if i < 100 { ([0.0, 2.4], 1.0) } else { wanders[0][i] }).collect()];
+        let raw = wall::field(&input, &was, &drift::field(&input, &now, &moves));
+        assert!(raw[59 * 128 + 22][1] > 0.9, "auch mit dem verfehlten Versatz wiche hier keine Wand");
+        let [with, without] = [&was[..], &[]].map(|was| field_from(&input, was, &old, &now, &moves));
+        assert!(progress(&with, 22.0, 50.0, 0.6) > 0.95, "hier geht kein Bett auf");
+        for (x, z) in (28..=60).flat_map(|x| (88..=130).map(move |z| (0.5 * x as f32, 0.5 * z as f32))) {
+            let (bed, drift) = near(&with, x, z);
+            assert_eq!((bed, drift), near(&without, x, z), "bei {x}, {z} weicht eine Wand");
+            assert_eq!(drift[..2], [0.0; 2], "bei {x}, {z}");
+        }
+        let whole = field_from(&input, &was, &old, &now, &wanders);
+        for (x, z) in (180..=200).flat_map(|x| (88..=130).map(move |z| (0.5 * x as f32, 0.5 * z as f32))) {
+            assert_eq!(near(&with, x, z), near(&whole, x, z), "bei {x}, {z} weicht die Wand anders");
+        }
+        let [edge, bank] = [&with, &without].map(|o| near(o, 95.0, 55.0).1[2]);
+        assert!((edge - 0.6).abs() < 0.12 && bank > 1.2, "Kante bei {edge}, Ufer bei {bank}");
+    }
+
     /// In einer Aue ändert der vorige Stand nichts, auch wenn sie seither sank und geneigt ist oder das Bett in ihr steht.
     #[test]
     fn a_floodplain_has_no_wall() {
@@ -1175,6 +1204,18 @@ mod tests {
                 assert!(moves.iter().all(|m| *m < -0.4), "der Bach wandert: {moves:?}");
             }
             assert!(steps(&field) < 0.25, "Sprung von {} zwischen zwei Texeln", steps(&field));
+        }
+    }
+
+    /// Hebt sich der Versatz eines verlegten Laufs ganz auf, steht der Lauf deshalb nicht an seinem Ort: Sein Bett geht auf,
+    /// auch am Ufer. Dort gölte sonst halb die Uhr aller; in der Mitte ginge die Rinne ohnehin vor.
+    #[test]
+    fn a_river_whose_shift_cancels_out_does_not_stay() {
+        let now = run(0.0).iter().map(|s| Station { pos: [s.pos[0], s.pos[1] + 1.6], ..*s }).collect();
+        let field = field(&input(), &run(0.0), &[now], &[vec![([0.0; 2], 1.0); 200]]);
+        for z in [50.0, 52.0, 53.0] {
+            let takes = near(&field, 22.0, z).0[1];
+            assert!(takes < DURATION + 0.01, "z = {z}: {takes}");
         }
     }
 
