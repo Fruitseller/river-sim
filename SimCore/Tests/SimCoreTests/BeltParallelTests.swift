@@ -2,17 +2,11 @@ import XCTest
 @testable import SimCore
 
 final class BeltParallelTests: XCTestCase {
-    func testBeltScheduleReleasesOnlyIndependentReadyRuns() {
-        let boxes: [MeanderState.BeltFootprint] = (0..<40).map { i in
-            let x = Double(i % 8) * 4, z = Double(i / 8) * 4
-            return .init(minX: x, maxX: x + 5, minZ: z, maxZ: z + 5, maxSubsteps: 1)
-        }
-        // Derselbe Initialisierer wie `parallelBeltRuns`: Konflikt aus dem
-        // Überlappungs-Prädikat, Gewicht wie dort Teilschritte × Knotenzahl
-        // (hier je Box ungleich, damit die Priorität die Reihenfolge mischt).
-        let schedule = Terrain.BeltSchedule(count: boxes.count,
-                                            weights: boxes.indices.map { boxes[$0].maxSubsteps * (1 + ($0 * 7) % 5) },
-                                            conflicts: { boxes[$0].overlaps(boxes[$1]) })
+    /// Arbeitet den Plan mit vier Arbeitern ab. Nie laufen zwei Läufe im
+    /// Konflikt zugleich, jeder startet erst nach seinen Vorgängern im Konflikt
+    /// und keiner zweimal, und am Ende sind alle fertig.
+    private func assertExclusiveInOrder(_ schedule: Terrain.BeltSchedule, count: Int,
+                                        conflicts: @Sendable (Int, Int) -> Bool) {
         let lock = NSLock()
         // Swift 6 (Issue #201): beide Mengen werden ausschließlich unter dem
         // obigen `lock` gelesen und geschrieben — der Wächter PRÜFT hier ja
@@ -21,8 +15,8 @@ final class BeltParallelTests: XCTestCase {
         DispatchQueue.concurrentPerform(iterations: 4) { _ in
             while let index = schedule.take() {
                 lock.lock()
-                XCTAssertTrue(active.allSatisfy { !boxes[$0].overlaps(boxes[index]) })
-                XCTAssertTrue((0..<index).allSatisfy { !boxes[$0].overlaps(boxes[index]) || completed.contains($0) })
+                XCTAssertTrue(active.allSatisfy { !conflicts($0, index) })
+                XCTAssertTrue((0..<index).allSatisfy { !conflicts($0, index) || completed.contains($0) })
                 XCTAssertFalse(completed.contains(index))
                 active.insert(index)
                 lock.unlock()
@@ -33,9 +27,8 @@ final class BeltParallelTests: XCTestCase {
                 schedule.finish(index)
             }
         }
-        XCTAssertEqual(completed, Set(boxes.indices))
+        XCTAssertEqual(completed, Set(0..<count))
         XCTAssertTrue(active.isEmpty)
-        XCTAssertNil(Terrain.BeltSchedule(count: 0, weights: [], conflicts: { _, _ in true }).take())
     }
 
     private func line(_ count: Int = 120) -> RiverChannel {
@@ -168,24 +161,8 @@ final class BeltParallelTests: XCTestCase {
         let schedule = Terrain.BeltSchedule(count: rws.count,
                                             weights: (0..<rws.count).map { 1 + ($0 % 5) * 3 },
                                             conflicts: { rws[$0].conflicts(with: rws[$1]) })
-        let lock = NSLock()
-        // Swift 6 (Issue #201): Zugriff ausschließlich unter `lock` (wie `testBeltScheduleReleasesOnlyIndependentReadyRuns`).
-        nonisolated(unsafe) var active: Set<Int> = [], completed: Set<Int> = []
-        DispatchQueue.concurrentPerform(iterations: 4) { _ in
-            while let index = schedule.take() {
-                lock.lock()
-                XCTAssertTrue(active.allSatisfy { !rws[$0].conflicts(with: rws[index]) })
-                XCTAssertTrue((0..<index).allSatisfy { !rws[$0].conflicts(with: rws[index]) || completed.contains($0) })
-                active.insert(index)
-                lock.unlock()
-                lock.lock()
-                active.remove(index)
-                completed.insert(index)
-                lock.unlock()
-                schedule.finish(index)
-            }
-        }
-        XCTAssertEqual(completed, Set(rws.indices))
+        assertExclusiveInOrder(schedule, count: rws.count) { rws[$0].conflicts(with: rws[$1]) }
+        XCTAssertNil(Terrain.BeltSchedule(count: 0, weights: [], conflicts: { _, _ in true }).take())
 
         // Kritischer-Pfad-Priorität: Kette 0 -> 1 (10 + 20 = 30) startet vor unabhängigem Lauf 2 (15).
         let priSched = Terrain.BeltSchedule(count: 3, weights: [10, 20, 15],
@@ -241,26 +218,7 @@ final class BeltParallelTests: XCTestCase {
                            "Abweichende Nachfolger-Menge für Lauf \(i)")
         }
 
-        let lock = NSLock()
-        // Swift 6 (Issue #201): beide Mengen stehen ausschließlich unter `lock`.
-        nonisolated(unsafe) var active: Set<Int> = [], completed: Set<Int> = []
-        DispatchQueue.concurrentPerform(iterations: 4) { _ in
-            while let index = binSched.take() {
-                lock.lock()
-                XCTAssertTrue(active.allSatisfy { !hulls[$0].overlaps(hulls[index]) })
-                XCTAssertTrue((0..<index).allSatisfy { !hulls[$0].overlaps(hulls[index]) || completed.contains($0) })
-                XCTAssertFalse(completed.contains(index))
-                active.insert(index)
-                lock.unlock()
-                lock.lock()
-                active.remove(index)
-                completed.insert(index)
-                lock.unlock()
-                binSched.finish(index)
-            }
-        }
-        XCTAssertEqual(completed, Set(hulls.indices))
-        XCTAssertTrue(active.isEmpty)
+        assertExclusiveInOrder(binSched, count: hulls.count) { hulls[$0].overlaps(hulls[$1]) }
         XCTAssertNil(Terrain.BeltSchedule(hulls: [], weights: [], gridN: 720).take())
 
         // Kritischer-Pfad-Priorität nach `finish`: ein hoher Nachfolger überholt
