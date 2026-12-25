@@ -193,7 +193,11 @@ impl Options {
                 }
                 "--strokes" => o.strokes = Some(value().context("--strokes anzahl")?.parse()?),
                 "--lapse" => o.lapse = Some(value().map_or(Ok(40.0), |v| v.parse())?),
-                "--rate" => o.rate = Some(value().context("--rate 10|30|60")?.parse()?),
+                "--rate" => {
+                    let rate = value().context("--rate 10|30|60")?.parse()?;
+                    anyhow::ensure!(game::SPEEDS.contains(&rate), "--rate {rate}: bekannt sind 10, 30, 60");
+                    o.rate = Some(rate);
+                }
                 "--brush" => o.brush = true,
                 "--from-start" => o.whole = true,
                 "--input" => o.input = true,
@@ -1299,6 +1303,19 @@ mod tests {
             rest.woke(at(frame + 16));
             assert_eq!(rest.frame(), ms(4 + 4 + 6));
             assert!(rest.over() && !rest.over(), "einmal je Bild");
+        }
+    }
+
+    /// Sonst stünde an der Messung ein Tempo, das nicht lief.
+    #[test]
+    fn a_speed_the_game_does_not_know_is_refused() {
+        let parse = |rate: &str| Options::parse(["--lapse", "--rate", rate].map(String::from).into_iter());
+        for rate in game::SPEEDS {
+            assert_eq!(parse(&rate.to_string()).unwrap().rate, Some(rate));
+        }
+        for rate in ["100", "45", "0", "NaN"] {
+            let said = parse(rate).err().expect(rate).to_string();
+            assert_eq!(said, format!("--rate {rate}: bekannt sind 10, 30, 60"));
         }
     }
 

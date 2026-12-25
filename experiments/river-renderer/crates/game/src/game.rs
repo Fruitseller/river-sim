@@ -752,10 +752,9 @@ impl Game {
         }
     }
 
-    /// Tempo aus `SPEEDS`, das `rate` am nächsten liegt.
+    /// `rate` muss in `SPEEDS` stehen.
     pub fn set_speed(&mut self, rate: f64) {
-        let off = |k: &usize| (SPEEDS[*k] - rate).abs();
-        self.speed = (0..SPEEDS.len()).min_by(|a, b| off(a).total_cmp(&off(b))).unwrap_or(0);
+        self.speed = SPEEDS.iter().position(|s| *s == rate).expect("Tempo aus `SPEEDS`");
         self.set_running(self.running);
     }
 
