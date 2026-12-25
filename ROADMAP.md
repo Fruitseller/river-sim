@@ -23,7 +23,9 @@ Architektur und Entscheidungen: `PLAN.md`. Erledigtes fällt hier heraus.
   Felstextur gestreckt. Die Grenzen von Wasser, Vegetation und Relief nennt
   `experiments/river-renderer/README.md` § Offene Punkte.
 - **Abnahme am Bild** durch den Eigner: der Bogen aus #174 und das Ziel „2+" aus #341 sind
-  für das Rust-Bild nicht bewertet.
+  für das Rust-Bild nicht bewertet. Dabei auch junge Welten ansehen: An der Godot-Fassung hat der
+  Eigner Jahr 0 als „viel zu spiky" abgelehnt, ein Deckel auf den Graten reichte nicht. Dort blendete
+  die Verformung deshalb über 20.000 Jahre ein, die Verfeinerung in Rust kennt das Weltalter nicht.
 
 **Simulation:**
 - **dt-Invarianz (#275):** drei benannte Reste, die Operator-Splitting-Drift der Tropfen, das

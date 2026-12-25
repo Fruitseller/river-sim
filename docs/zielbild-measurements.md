@@ -13,6 +13,9 @@ ohne `RS_VARIANT`. Die übrigen sind beantwortet; ihr Code zuletzt:
 `RiverDelta.swift`, `RiverUphill.swift`, `StreamMapRecall.swift`,
 `TimelapseTransitionDiagnostic.swift` und `ZielbildMetrics.swift` (`testZielbildMapDiagnostic`).
 
+Die gültigen Kennzahlen der Punkte 9–13 nennt der Anfang von § Paket B — Kalibrierung auf dem
+Produktionsgelände.
+
 ```sh
 RS_MEASURE=1 swift test -c release --package-path SimCore \
     --filter testZielbildBaselineDiagnostic
@@ -54,7 +57,7 @@ Einlauf (`productionSettleYears` = 3000), getaktet in 1000-Jahr-Schritten.
   Kalibrierung von Paket B (zweiter PR) verschmelzen Halbwellen unter einer
   halben Kanalbreite Höhe mit ihren Nachbarn (`ZielbildMetrics.bends`): sie
   bleiben in den eigenen Ufern und sind kein Bogen. In Tabellen davor zählte
-  jeder Vorzeichenwechsel; „roh" in den Tabellen unten ist diese alte Lesart.
+  jeder Vorzeichenwechsel; „roh" in den Tabellen (in `9b200936`) ist diese alte Lesart.
 - **Gürtel:** bis Paket B (`barAge`) die Ausdehnung der im Lauf je
   überstrichenen Zellen quer zur Talachse (Mittel über ±12 Knoten), Median.
   Seit der Kalibrierung: Talachse über eine Mäanderwellenlänge entlang des
@@ -139,13 +142,6 @@ dieser Tabelle zählte die Reichweite über alle Flecken):
 - **Gletscher:** Seed 42 hat ab Jahr 100.000 kein Eis mehr (Punkt 4 verlangt
   „ab Jahr 20.000").
 
-### Laufzeit-Anteil des Mäanders (Ist, für Abnahmepunkt 48)
-
-`simperf --repeat 3` (Produktion, Seed 1337, M4 Max, 2026-10-11): 47,0 ms je
-Schritt (Minimum aus 3 Blöcken, 48,2 / 47,0 / 47,5). `migrateMeander` 3,15 ms
-(6,6 %), `meanderStamp` 1,75 ms (3,7 %), zusammen 10,3 %. Die Perf-Welt trägt
-937 Läufe mit 19.453 Knoten und 3907 Altarme.
-
 ## Nach Paket A (Großform, `rangeLandform`)
 
 Gleiche Messung, Großform aus `RangeSkeleton` (`SimCore/Sources/SimCore/Landform.swift`):
@@ -215,15 +211,6 @@ Verworfen beim Kalibrieren (Karten über `testZielbildMapDiagnostic`):
   (#187, unten), nicht aus der Stream-Map. Deshalb keine Änderung an der
   Stream-Map.
 
-### Laufzeit und Determinismus nach Paket A
-
-`simperf` (Produktion, Seed 1337, M4 Max, 2026-10-11), alt (`origin/main`
-`55323b5`) und neu abwechselnd, je `--repeat 3`: alt 48,5 / 48,9 / 49,0 ms,
-neu 43,8 / 44,1 / 44,3 ms je Schritt (Median 48,9 → 44,1). Keine Optimierung,
-sondern eine andere Welt (weniger Seen und Läufe). Einlauf samt Generierung
-5,2 / 5,3 s → 4,9 / 4,8 s. `simperf --hash` zweimal `ba89c2b11150f5a5`
-(Punkt 49; der Wert gilt nur auf dieser Maschine).
-
 ## Paket B (Mäandergürtel, `meanderBelt`) — Stand des ersten PR
 
 ### Was der Gürtel tut
@@ -285,59 +272,11 @@ Jeder Punkt ist gemessen; verworfen, was nicht trug:
    trägt den Abfluss des Vorfluters) — verglichen wird jetzt der ganze Lauf.
 9. **Rinne von `channelCarve`** (≈ 35 m) im Tiefland: hielt jede Schlinge fest.
 
-### Laufzeit (Abnahmepunkt 48)
-
-`simperf --repeat 3`, Produktion, Seed 1337, M4 Max, abwechselnd:
-`origin/main` 48,8 / 49,2 ms, Gürtel 49,8 ms je Schritt (davon Gürtel ≈ 7 ms:
-Migration 2,0, Stempel 1,8, Zubringer 2,2, feste Läufe 0,8). Gegen Paket A
-allein (44,1 ms, andere Welt) +13 %. Die erste Fassung mit EINER
-Teilschrittzahl für alle ~700 Läufe kostete 99 ms je Schritt (Gürtel 69 %),
-mit Dictionary-Bins in Cutoff- und Zubringer-Suche 36 ms.
-`simperf --hash` zweimal `615a48df5b50668c`.
-
-### Kennzahlen, alle Mäanderläufe (Abfluss-gewichtet), nach Paket B
-
-| Seed | Jahr | Läufe | Sinuosität | λ/Breite | Amplitude | Gürtel | Gürtel/Amplitude | Asymmetrie |
-| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1337 | 2000 | 12 | 1.21 | 11.2 | 3.6 | 7.4 | 2.0 | 1.06 |
-| 1337 | 20000 | 8 | 1.14 | 13.9 | 3.4 | 17.7 | 5.1 | 1.02 |
-| 1337 | 100000 | 9 | 1.12 | 8.6 | 4.5 | 23.4 | 5.2 | 0.97 |
-| 42 | 2000 | 8 | 1.59 | 11.8 | 6.1 | 12.9 | 2.1 | 1.26 |
-| 42 | 20000 | 6 | 1.86 | 5.6 | 3.7 | 30.5 | 8.3 | 0.84 |
-| 42 | 100000 | 6 | 1.20 | – | 2.1 | 25.8 | 12.3 | 1.17 |
-| 20 | 2000 | 5 | 1.26 | 15.2 | 8.0 | 6.5 | 0.8 | 0.81 |
-| 20 | 20000 | 7 | 1.18 | 6.7 | 2.7 | 16.6 | 6.1 | 1.08 |
-| 20 | 100000 | 4 | 1.07 | 4.2 | 1.8 | 18.1 | 9.9 | 1.13 |
-
-Hals- / Chute-Cutoffs bis Jahr 100.000: 85 / 6 (1337), 35 / 3 (42), 38 / 6 (20).
-Zerklüftung des Tieflands in Jahr 20.000: 0,00124 / 0,00132 / 0,00124 (nach
-Paket A 0,00136 / 0,00156 / 0,00141) — die Bank auf bankfull macht die Aue
-glatter, nicht krustiger.
-
-### Stand gegen den Abnahmebogen (erster PR)
-
-| Punkt | Stand |
-| --- | --- |
-| 9 Sinuosität 1,5–2,5 | **offen**: 1,1–1,9 |
-| 10 Wellenlänge 10–14 Breiten | **teilweise**: Kern ohne Gelände 10–16, im Gelände 4–15 (Jahr, Seed) |
-| 11 Gürtel ≥ 3 × Amplitude | erfüllt ab Jahr 20.000 (5,1–12,3), in Jahr 2000 noch nicht |
-| 12 Querprofil-Asymmetrie ≥ 2 | **offen**: ~1; der Stempel setzt das Profil (Proben zeigen den Kolk außen), aber die Bögen sind mit 2–4 Zellen Amplitude kaum breiter als der Kanal |
-| 13 ≥ 3 Altarme im Tiefland | **teilweise**: 1–6 offen je Seed und Jahr |
-| 14 Aue nicht zerklüfteter | erfüllt (Wächter) |
-| 15 Hals- und Chute-Cutoff | erfüllt (Wächter) |
-| 16 `barAge` im Inventar | erfüllt (`FingerprintTests`, `StateInventoryTests`, Snapshot v6) |
-| 17 dt-Invarianz | Kern erfüllt (`MeanderBeltTests`); die Gelände-Wächter (`DtInvariance`) laufen auf der Mechanik vor #174 (`calibrationMeanderBelt`) |
-| 18 Braid-/Playa-Wächter | grün, ebenfalls auf der alten Welt |
-### Wald auf der neuen Großform (Abnahmepunkt 40)
-
-`testCanopyCoverageDiagnostic`, Wald in % des Landes, Schwellen #168
-(0,35/0,55) auf der Großform: 1337 16,4 / 15,4 / 14,4, 42 27,5 / 23,5 / 15,9,
-20 24,4 / 18,6 / 13,6 (Jahr 2000 / 20.000 / 100.000; mit Paket D gemessen,
-ohne D 28,6 auf Seed 42 — die Ursache ist die Großform, nicht das Material).
-`CanopyRender` steht deshalb auf 0,40/0,60: 11,8–23,3 % über alle Seeds und
-Jahre.
-
 ## Paket B — Kalibrierung auf dem Produktionsgelände (zweiter PR)
+
+Die letzte Aufschlüsselung je Punkt steht in § Gürtel im Zeitraffer, Nach der Korrektur (Oktober
+2026: 209 von 240 bei dt 1000, 223 bei dt 100). Am 19.12.2026 waren es 222 von 240 im
+Standardlauf (§ Mäanderform gegen Felddaten). Die Tabellen der Zwischenstände stehen in `9b200936`.
 
 Werkzeuge in `MeanderBeltCalibration` (alle hinter `RS_MEASURE`):
 `testBeltVariantsDiagnostic` druckt seitdem auch das MITTEL über die
@@ -394,7 +333,7 @@ Ebene) und `testBeltKernelSpreadDiagnostic` (Streuung der Kern-Wächter).
    hoch, 1–3 Breiten Sehne) drückten λ um 1–3 Breiten, und die Asymmetrie
    bezog sich an Prallhängen gegen eine Talwand auf die Wand. Die
    Gürtel-Achse über ±12 Knoten wurde ebenfalls korrigiert; sie fällt dadurch
-   NIEDRIGER aus (s. Punkt 11 unten).
+   NIEDRIGER aus.
 
 ### Verworfen (Mittel Jahr 10.000–20.000 bzw. Jahr 20.000, alle Läufe)
 
@@ -410,44 +349,6 @@ Ebene) und `testBeltKernelSpreadDiagnostic` (Streuung der Kern-Wächter).
 | Gürtel NACH Tropfen und Diffusion im Schritt | 1,53–1,95 | 7–12 | 1,3–2,0 | half, aber ändert die `step()`-Reihenfolge; die Tropfen-Sperre trägt dasselbe ohne |
 | Pfropf über die volle Kanalbreite | 1,68–1,75 | 7–11 | 2,4–2,9 | nasse Altarme unverändert (0,5–2,0), s. Punkt 13 |
 | Bett-Tiefe 0,0035 (Breite/Tiefe 12) | 1,53–2,00 | 9–15 | 2,5–4,4 | nasse Altarme unverändert, unnötig |
-
-### Kennzahlen, alle Mäanderläufe, vorher / nachher
-
-Gleicher Metrik-Code (`ZielbildMetrics` dieses PR) auf beiden Ständen;
-„vorher" = Mechanik des ersten PR (`be90e77`). Einzelzeitpunkte:
-
-| Seed | Jahr | Sinuosität | λ/b (roh) | Asymmetrie (roh) | Gürtel/Amplitude | Altarme jung / nass |
-| ---: | ---: | --- | --- | --- | --- | --- |
-| 1337 | 20000 | 1,14 → 1,32 | – → 12,4 | 1,00 → 4,12 | 3,7 → 4,4 | 3 / 0 → 11 / 3 |
-| 1337 | 100000 | 1,12 → 1,68 | – → – | 0,98 → 1,45 | 3,8 → 13,6 | 6 / 3 → 4 / 1 |
-| 42 | 20000 | 1,86 → 1,71 | – → 10,7 | 1,50 → 1,52 | 6,1 → 1,8 | 1 / 0 → 0 / 0 |
-| 42 | 100000 | 1,20 → 1,51 | – → – | 1,14 → 2,37 | 12,3 → 46,1 | 3 / 0 → 8 / 1 |
-| 20 | 20000 | 1,18 → 1,65 | – → 8,5 | 0,99 → 1,47 | 6,5 → 6,1 | 2 / 0 → 3 / 1 |
-| 20 | 100000 | 1,07 → 1,83 | – → – | 1,12 → 2,49 | 6,6 → 20,0 | 1 / 1 → 6 / 1 |
-
-„–" bei λ: kein Abschnitt trägt drei Wendepunkte (vorher: Läufe gerade;
-nachher in Jahr 100.000: die wandernden Abschnitte sind durch Cutoffs und
-angeschlossene Zubringer auf 10–20 Breiten zerfallen, kürzer als zwei Bögen).
-
-Nachher, Mittel über die Stützstellen der zweiten Laufhälfte (in der
-Spalte Gürtel/Amplitude gingen nicht messbare Stützstellen hier noch als 0 ein;
-die verbindliche Zeitmittel-Tabelle steht in § Paket B — Zeitmittel-Abnahme):
-
-| Seed | Fenster | Sinuosität | λ/b (roh) | Asymmetrie (roh) | Gürtel/Amplitude (roh) | Altarme jung / nass |
-| ---: | --- | ---: | --- | --- | --- | --- |
-| 1337 | 10.000–20.000 | 1,60 | 10,9 (7,2) | 2,39 (1,42) | 3,1 (4,9) | 10,5 / 2,2 |
-| 42 | 10.000–20.000 | 1,70 | 13,1 (10,5) | 2,66 (1,58) | 4,7 (6,5) | 1,2 / 0,5 |
-| 20 | 10.000–20.000 | 1,59 | 9,2 (6,5) | 1,79 (1,23) | 3,0 (4,0) | 2,5 / 0,3 |
-| 1337 | 50.000–100.000 | 1,62 | 10,0 (7,0) | 2,51 (1,68) | 10,8 (13,8) | 6,5 / 0,5 |
-| 42 | 50.000–100.000 | 1,73 | 10,6 (9,2) | 2,57 (1,69) | 8,2 (11,4) | 7,8 / 0,6 |
-| 20 | 50.000–100.000 | 1,69 | 11,0 (8,6) | 2,34 (1,42) | 15,7 (20,6) | 4,6 / 0,3 |
-
-Gegenprobe auf drei weiteren Seeds (7, 99, 123), Mittel 10.000–20.000:
-Sinuosität 1,67 / 1,65 / 1,33, λ/b 9,3 / 12,5 / –, Asymmetrie 2,94 / 1,75 /
-1,31. Seed 123 trägt kaum wandernde Abschnitte.
-
-Zerklüftung des Tieflands in Jahr 20.000: 0,00120 / 0,00128 / 0,00124 (Wächter
-0,00156). Cutoffs Hals / Chute bis Jahr 100.000: 123 / 23, 80 / 8, 89 / 13.
 
 ### Warum kaum ein Altarm Wasser trägt (Punkt 13)
 
@@ -467,53 +368,12 @@ Altarme brauchen ein um eine Größenordnung flacheres Tiefland (Paket A) oder
 eine Altarm-Darstellung ohne Wassersäule (Paket C: Ried und
 Vegetationsbogen aus `BarMaterial`, schon vorhanden).
 
-### Laufzeit und Determinismus (Abnahmepunkte 48 und 49)
-
-`simperf --repeat 3`, Produktion, Seed 1337, M4 Max, abwechselnd je drei
-Runden: `origin/main` (`55323b5`) 48,2 / 48,5 / 48,7 ms, Kalibrierung 52,3 /
-52,6 / 52,7 ms je Schritt (Median 48,5 → 52,6, +8,5 %). Gegen Paket B ohne
-Kalibrierung (Stand `t3/issue-174-c2`, Physik gleich B): 47,0 / 48,1 / 47,2 →
-52,3 / 52,9 / 53,1 ms (Median 47,2 → 52,9, +12 %); die Mehrkosten sind mehr
-CFL-Teilschritte (höhere Rate, größere Bögen). `simperf --hash` zweimal
-`2c172d2f0483d989`.
-
-SimCore-Pflichtsuite lokal: 466 Tests, 0 Fehler, 2:42 min.
-
-### Stand gegen den Abnahmebogen (nach der Kalibrierung, überholt)
-
-Überholt durch § Paket B — Zeitmittel-Abnahme (Bewertung je Seed im
-Zeitmittel, danach nachkalibriert). Stand dieses Schritts:
-
-| Punkt | Stand |
-| --- | --- |
-| 9 Sinuosität 1,5–2,5 | **erfüllt im Zeitmittel** (1,59–1,73 auf allen drei Seeds, beide Fenster); Einzelzeitpunkte 1,32–1,83, Seed 1337 in Jahr 20.000 darunter |
-| 10 Wellenlänge 10–14 Breiten | **weitgehend**: Zeitmittel 9,2–13,1; in Jahr 100.000 als Einzelzeitpunkt nicht messbar (Abschnitte kürzer als zwei Bögen) |
-| 11 Gürtel ≥ 3 × Amplitude | in Jahr 100.000 erfüllt (8–46); in Jahr 20.000 Zeitmittel 3,0–4,7, Einzelzeitpunkt Seed 42: 1,8 (größere Bögen bei noch jungem Gürtel; mit der alten Achse 3,1–6,5) |
-| 12 Querprofil-Asymmetrie ≥ 2 | **erfüllt im Zeitmittel** außer Seed 20 in Jahr 10.000–20.000 (1,79); Einzelzeitpunkte 1,45–4,12 |
-| 13 ≥ 3 Altarme im Tiefland | jung (< 6000 Jahre): 1–11; **wassergefüllt: 0–3, physikalisch durch das Tieflandgefälle begrenzt** (s. oben) |
-| 14 Aue nicht zerklüfteter | erfüllt (Wächter) |
-| 15 Hals- und Chute-Cutoff | erfüllt (Wächter, Gelände und Kern) |
-| 16 `barAge` im Inventar | unverändert erfüllt |
-| 17 dt-Invarianz | Kern: Abstand dt 50 ↔ 1500 nach 3000 Jahren 0,33 Zellen (Grenze 0,96); die Störquelle ist nur in Verteilung invariant |
-| 18 Braid-/Playa-Wächter | grün (alte Welt, `calibrationMeanderBelt`) |
-| 48 Laufzeit ≤ +15 % | +8,5 % gegen `origin/main` |
-| 49 Determinismus | `--hash` zweimal gleich |
-
-Wächter dieses PR: `ZielbildLandformTests` (Mittel über die drei Seeds in
-Jahr 20.000: Sinuosität > 1,35, Asymmetrie > 1,4; vorher 1,39 und 1,16) und
-`MeanderBeltTests.testLongRunStaysBoundedWithBothCutoffs` (keine
-Selbstkreuzung der Zentrumslinie, örtliche Sinuosität nach 60.000 Jahren
-zwischen 1,5 und 10; ohne Störquelle lag sie bei 1,0; bis #187 stand die
-obere Grenze bei 6, s. unten). Die Schranken liegen bewusst weit unter den Messwerten: ein
-Einzelzeitpunkt streut stark, und Linux rechnet mit anderer System-libm eine
-andere Realisierung.
-
 ## Paket B — Zeitmittel-Abnahme (dritter Schritt)
 
 **Entscheidung des Projekteigners:** die Mäander-Punkte 9–13 werden über
 ZEITMITTEL je Seed gewertet: Fenster Jahr 10.000–20.000 und 50.000–100.000,
 Stützstellen alle 2000 Jahre (6 bzw. 26), Kennzahl `ZielbildMetrics.beltAll`
-über alle Mäanderläufe. Einzelzeitpunkte sind nur Streuung (min–max unten).
+über alle Mäanderläufe. Einzelzeitpunkte sind nur Streuung.
 Altarme (Punkt 13) = sichtbare junge Altarme im Tiefland: jünger als
 `WaterRender.oxbowVisibleYears`, ab `WaterRender.oxbowMinimumNodes` Knoten
 (darunter zeichnen weder das Wasserband noch das Ried aus `BarMaterial`
@@ -530,23 +390,6 @@ RS_MEASURE=1 swift test -c release --package-path SimCore \
 Mittel**, sie werden ausgelassen und gezählt („n. m."): λ ohne Abschnitt mit
 drei Wendepunkten, Gürtel/Amplitude bei Amplitude unter 0,5 Zellen,
 Asymmetrie ohne Bogen über dem Krümmungs-Median (`ZielbildMetrics.Series`).
-
-### Vorher (Stand nach der Kalibrierung, `280f5d2`)
-
-Mittel (min–max der Einzelzeitpunkte):
-
-| Seed | Fenster | 9 Sinuosität | 10 λ/Breite | 11 Gürtel/Amplitude | 12 Asymmetrie | 13 Altarme sichtbar | davon nass |
-| ---: | --- | --- | --- | --- | --- | --- | --- |
-| 1337 | 10.000–20.000 | 1,60 (1,32–2,08) | 10,9 (8,9–14,2) | 3,5 (1,9–4,4) | 2,39 (1,61–4,12) | 5,5 (4–8) | 2,2 |
-| 1337 | 50.000–100.000 | 1,62 (1,30–2,04) | 10,0 (4,3–15,7), 1 n. m. | 11,5 (5,1–29,9) | 2,51 (1,45–4,24) | 3,7 (1–8) | 0,5 |
-| 42 | 10.000–20.000 | 1,70 (1,54–2,04) | 13,1 (10,7–14,1), 1 n. m. | 4,9 (1,8–15,5) | 2,66 (1,52–7,03) | **0,5** (0–1) | 0,5 |
-| 42 | 50.000–100.000 | 1,73 (1,40–2,07) | 10,6 (5,5–16,4), 7 n. m. | 8,3 (1,8–46,1) | 2,57 (1,38–5,33) | **1,8** (0–4) | 0,6 |
-| 20 | 10.000–20.000 | 1,59 (1,32–1,89) | **9,2** (8,4–10,4) | 3,0 (1,8–6,1) | **1,79** (1,43–2,98) | **1,5** (0–2) | 0,3 |
-| 20 | 50.000–100.000 | 1,69 (1,44–2,65) | 11,0 (4,3–14,2), 10 n. m. | 16,5 (2,9–46,9), 1 n. m. | 2,34 (1,29–5,64) | **1,4** (0–4) | 0,3 |
-
-Verfehlt im Zeitmittel: Punkt 13 auf Seed 42 und 20 in beiden Fenstern,
-Punkt 10 und 12 auf Seed 20 im ersten Fenster; Punkt 11 dort genau auf der
-Grenze (3,0).
 
 ### Befund: der Gürtel schnürte Knicke ab, keine Bögen
 
@@ -585,7 +428,7 @@ Ein Zeitmittel über sechs Stützstellen streut je Seed noch stark, und jede
 Parameter-Änderung zieht eine neue Realisierung. Gewählt wurde deshalb auf
 24 Seeds (Matrix-Seeds plus 7, 99, 123, 5, 11, 3, 64, 777, 2024, 1, 2, 4, 6,
 8–10, 12–16). Tabelle: Seeds mit erfülltem Punkt im Zeitmittel, in Klammern
-das Mittel über die Seeds.
+das Mittel über die Seeds; „vorher" ist der Stand nach der Kalibrierung (`280f5d2`).
 
 | Punkt | 10.000–20.000 vorher | nachher | 50.000–100.000 vorher | nachher |
 | --- | --- | --- | --- | --- |
@@ -612,28 +455,6 @@ Summe erfüllter Punkte: 127 → 182 von 240.
 | dazu Bremse 2,5 / 4 | 91 / 85 von 120 |
 | dazu Kernlänge 1,3 / 1,4 | Summe gleich (183 von 240 bei 1,3), λ 50.000–100.000 schlechter (7 von 24) |
 
-### Nachher (Standard-Config)
-
-| Seed | Fenster | 9 Sinuosität | 10 λ/Breite | 11 Gürtel/Amplitude | 12 Asymmetrie | 13 Altarme sichtbar | davon nass |
-| ---: | --- | --- | --- | --- | --- | --- | --- |
-| 1337 | 10.000–20.000 | 1,79 (1,32–2,38) | 13,8 (8,0–17,5) | 3,1 (1,9–5,5) | 2,43 (1,74–3,55) | 10,7 (9–12) | 2,2 |
-| 1337 | 50.000–100.000 | 1,85 (1,24–4,94) | 12,4 (5,0–15,8), 1 n. m. | 10,3 (3,8–21,2) | 3,67 (1,84–12,97) | 11,2 (4–17) | 3,6 |
-| 42 | 10.000–20.000 | 1,63 (1,20–1,98) | 12,8 (11,9–14,4), 3 n. m. | 5,5 (1,5–11,3) | 3,13 (2,32–5,15) | 3,2 (1–5) | 1,0 |
-| 42 | 50.000–100.000 | 1,63 (1,02–2,18) | **8,3** (3,5–19,4), 16 n. m. | 28,0 (8,7–96,8), 1 n. m. | 2,58 (1,23–6,72) | 4,8 (2–8) | 1,7 |
-| 20 | 10.000–20.000 | 1,63 (1,44–1,78) | 11,9 (5,4–16,0) | **2,6** (1,8–3,6) | 2,66 (1,53–4,31) | 4,5 (2–8) | 1,3 |
-| 20 | 50.000–100.000 | 1,72 (1,38–2,23) | 10,6 (4,8–16,7), 15 n. m. | 11,6 (1,8–60,5) | 2,35 (1,24–4,45) | 3,3 (1–6) | 1,0 |
-
-Hals- / Chute-Cutoffs bis Jahr 100.000: 174 / 105 (1337), 64 / 43 (42),
-55 / 44 (20); vorher 123 / 23, 80 / 8, 89 / 13.
-
-Verfehlt: Punkt 11 auf Seed 20 im ersten Fenster (2,6; vorher 3,0) und
-Punkt 10 auf Seed 42 im zweiten (8,3 aus nur 10 messbaren von 26
-Stützstellen: die Abschnitte zerfallen dort zwischen Cutoffs und
-angeschlossenen Zubringern auf unter zwei Bögen). Beides liegt im Ensemble
-in der Realisierungs-Streuung (Punkt 11 im ersten Fenster: 17 von 24 Seeds,
-Punkt 10 im zweiten: 12 von 24). Ein Parameter, der genau diese zwei Zellen
-dreht, wäre an die Realisierung angepasst, nicht an die Physik.
-
 ### Kern-Wächter
 
 Auf der unbegrenzten Ebene (`MeanderBeltTests`, drei Läufe à 20.000 Zellen)
@@ -653,19 +474,6 @@ unter 10. Wellenlängen- und dt-Wächter laufen
 unverändert (der Kern erreicht dort die Sättigung nicht): dt 50 ↔ 1500 nach
 3000 Jahren 0,33–0,59 Zellen über acht Rausch-Seeds (Grenze 0,96).
 
-### Laufzeit und Determinismus
-
-`simperf --repeat 3`, Produktion, Seed 1337, M4 Max, abwechselnd fünf
-Runden `origin/main` (`55323b5`) / Kalibrierung (`280f5d2`) / Zeitmittel:
-54,5 / 57,9 / 59,5 — 55,3 / 57,5 / 58,1 — 55,2 / 58,1 / 56,4 — 55,6 / 58,2 /
-56,9 — 56,5 / 57,5 / 57,8 ms je Schritt. Median 55,3 / 57,9 / 57,8: gegen
-`origin/main` +4,5 %, gegen die Kalibrierung unverändert. Der Rechner lief an
-diesem Tag ~14 % langsamer als bei der Messung oben; verglichen wird nur
-innerhalb der Runden. `simperf --hash` zweimal `1625b1e4b83c85f4`.
-
-SimCore-Pflichtsuite lokal: 468 Tests, 0 Fehler, 181 s;
-`testRangeLandformMeetsTheAcceptanceSheet` 11,6 → 12,0 s.
-
 ### Wächter
 
 `ZielbildLandformTests.testRangeLandformMeetsTheAcceptanceSheet` nimmt im
@@ -682,30 +490,10 @@ andere Realisierung, ein Wächter je Seed wäre dort Zufall.
 | Gürtel/Amplitude | > 2,7 (bis zum vierten Schritt > 1,7) | 2,80 (alte Messung 1,77) | 5,4 (3,7) |
 | Asymmetrie | > 1,7 | 1,76 | 2,74 |
 | sichtbare Altarme | > 0,8 | 1,03 | 6,1 |
-| Median Altarm-Knoten (Jahr 20.000) | ≥ 20 | 20,7 | 39,7 |
+| Median Altarm-Knoten (Jahr 20.000) | ≥ 20 (seit #187 ≥ 15) | 20,7 (seit #187 15,3) | 39,7 (seit #187 20,0) |
 
 Das zweite Fenster (bis Jahr 100.000) läuft nur im Diagnostic (je Seed
 ~10 s lokal, auf dem CI-Runner ein Mehrfaches).
-
-### Stand gegen den Abnahmebogen (Zeitmittel je Seed, überholt)
-
-Überholt durch § Paket B — Gürtel-Messung und Wellenlänge (Punkt 11 mit der
-korrigierten Gürtel-Messung).
-
-| Punkt | Stand |
-| --- | --- |
-| 9 Sinuosität 1,5–2,5 | **erfüllt** auf allen drei Seeds in beiden Fenstern (1,63–1,85); Einzelzeitpunkte 1,02–4,94 |
-| 10 Wellenlänge 10–14 Breiten | **erfüllt** außer Seed 42 im Fenster 50.000–100.000 (8,3; 16 von 26 Stützstellen nicht messbar) |
-| 11 Gürtel ≥ 3 × Amplitude | **erfüllt** außer Seed 20 im Fenster 10.000–20.000 (2,6); im zweiten Fenster 10–28 |
-| 12 Querprofil-Asymmetrie ≥ 2 | **erfüllt** auf allen drei Seeds in beiden Fenstern (2,35–3,67) |
-| 13 ≥ 3 sichtbare Altarme im Tiefland | **erfüllt** auf allen drei Seeds in beiden Fenstern (3,2–11,2); davon wassergefüllt 1,0–3,6 |
-| 14 Aue nicht zerklüfteter | erfüllt (Wächter) |
-| 15 Hals- und Chute-Cutoff | erfüllt (Wächter, Gelände und Kern) |
-| 16 `barAge` im Inventar | unverändert erfüllt |
-| 17 dt-Invarianz | Kern unverändert (0,33–0,59 Zellen, Grenze 0,96) |
-| 18 Braid-/Playa-Wächter | grün (alte Welt, `calibrationMeanderBelt`) |
-| 48 Laufzeit ≤ +15 % | +4,5 % gegen `origin/main` |
-| 49 Determinismus | `--hash` zweimal gleich |
 
 ## Paket B — Gürtel-Messung und Wellenlänge (vierter Schritt)
 
@@ -728,7 +516,7 @@ sind entfernt, ihre Werte stehen in den „vorher"-Zeilen dieses Abschnitts.
 Ebenso die Roh-Messung von vor der Kalibrierung (`rawInflections`: jeder
 Vorzeichenwechsel ein Wendepunkt, Asymmetrie gegen den höchsten Punkt im
 Querschnitt): ihre Werte sind die „(roh)"-Spalten in § Paket B — Kalibrierung
-auf dem Produktionsgelände.
+auf dem Produktionsgelände (in `9b200936`).
 
 ### Punkt 11: die Gürtel-Messung sah den eigenen Bogenzug nicht
 
@@ -827,243 +615,12 @@ Parameter, im Ensemble gegen den Stand (Messung jeweils gleich):
 Jede Variante dreht λ auf Seed 42 in den Zielbereich, verliert aber im
 Ensemble (Chute: λ, Sinuosität oder Asymmetrie; Kernlänge:
 sichtbare Altarme 16 → 7–10 von 24). Das ist Anpassung an eine
-Realisierung. Punkt 10 bleibt auf Seed 42 im zweiten Fenster offen. Im
-Ensemble erfüllen ihn dort 12 von 24 Seeds (Mittel 10,6); ein Hebel dafür
+Realisierung. Punkt 10 blieb auf Seed 42 im zweiten Fenster offen. Erfüllt
+ist er dort bei dt 1000 seit der Kopplung (#187), bei dt 100 seit der Korrektur
+in § Gürtel im Zeitraffer (14,4 → 12,3, `data/belt-dt-174.csv`). Im
+Ensemble erfüllten ihn damals 12 von 24 Seeds (Mittel 10,6); ein Hebel dafür
 müsste die gewundenen Zubringer unter der Chute-Schwelle oder die Länge
 der mobilen Abschnitte angehen, nicht die Messung.
-
-### Nachher (Standard-Config, neue Gürtel-Messung)
-
-| Seed | Fenster | 9 Sinuosität | 10 λ/Breite | 11 Gürtel/Amplitude | 12 Asymmetrie | 13 Altarme sichtbar | davon nass |
-| ---: | --- | --- | --- | --- | --- | --- | --- |
-| 1337 | 10.000–20.000 | 1,79 (1,32–2,38) | 13,8 (8,0–17,5) | 5,4 (3,6–8,6) | 2,43 (1,74–3,55) | 10,7 (9–12) | 2,2 |
-| 1337 | 50.000–100.000 | 1,85 (1,24–4,94) | 12,4 (5,0–15,8), 1 n. m. | 11,1 (6,1–19,5) | 3,67 (1,84–12,97) | 11,2 (4–17) | 3,6 |
-| 42 | 10.000–20.000 | 1,63 (1,20–1,98) | 12,8 (11,9–14,4), 3 n. m. | 5,1 (2,8–8,3) | 3,13 (2,32–5,15) | 3,2 (1–5) | 1,0 |
-| 42 | 50.000–100.000 | 1,63 (1,02–2,18) | **8,3** (3,5–19,4), 16 n. m. | 13,8 (4,5–55,9), 1 n. m. | 2,58 (1,23–6,72) | 4,8 (2–8) | 1,7 |
-| 20 | 10.000–20.000 | 1,63 (1,44–1,78) | 11,9 (5,4–16,0) | 5,8 (3,4–8,0) | 2,66 (1,53–4,31) | 4,5 (2–8) | 1,3 |
-| 20 | 50.000–100.000 | 1,72 (1,38–2,23) | 10,6 (4,8–16,7), 15 n. m. | 7,1 (2,5–14,6) | 2,35 (1,24–4,45) | 3,3 (1–6) | 1,0 |
-
-Ensemble, Seeds mit erfülltem Punkt (Mittel über die Seeds), vorher → nachher:
-
-| Punkt | 10.000–20.000 | 50.000–100.000 |
-| --- | --- | --- |
-| 9 Sinuosität 1,5–2,5 | 18 (1,84) → 18 | 20 (1,88) → 20 |
-| 10 λ/Breite 10–14 | 15 (12,1) → 15 | 12 (10,6) → 12 |
-| 11 Gürtel ≥ 3 × Amplitude | 17 (4,05) → 23 (4,98) | 24 (15,6) → 24 (10,4) |
-| 12 Asymmetrie ≥ 2 | 18 (3,00) → 18 | 24 (4,19) → 24 |
-| 13 ≥ 3 sichtbare Altarme | 16 (4,42) → 16 | 18 (4,78) → 18 |
-
-Summe 182 → 188 von 240, Matrix-Seeds 28 → 29 von 30.
-
-### Laufzeit, Determinismus, Wächter
-
-`SimCore/Sources` ist in diesem Schritt unverändert, Laufzeit und Physik sind
-die des Zeitmittel-Schritts (+4,5 % gegen `origin/main`, oben).
-`simperf --hash` zweimal `1625b1e4b83c85f4`, gleich wie dort.
-SimCore-Pflichtsuite lokal: 471 Tests, 0 Fehler, 183 s;
-`testRangeLandformMeetsTheAcceptanceSheet` 12,1 s (vorher 12,0 s). Der
-Wächter für Gürtel/Amplitude steht jetzt bei > 2,7 (kleinstes Dreier-Mittel
-aus 24 Seeds 2,80, Matrix-Seeds 5,4), s. Tabelle in § Wächter.
-
-### Stand gegen den Abnahmebogen (Zeitmittel je Seed)
-
-| Punkt | Stand |
-| --- | --- |
-| 9 Sinuosität 1,5–2,5 | **erfüllt** auf allen drei Seeds in beiden Fenstern (1,63–1,85) |
-| 10 Wellenlänge 10–14 Breiten | **erfüllt** außer Seed 42 im Fenster 50.000–100.000 (8,3; 16 von 26 Stützstellen nicht messbar); offen, ohne Anpassung an die Realisierung nicht erreicht (s. oben) |
-| 11 Gürtel ≥ 3 × Amplitude | **erfüllt** auf allen drei Seeds in beiden Fenstern (5,1–13,8), korrigierte Messung |
-| 12 Querprofil-Asymmetrie ≥ 2 | **erfüllt** auf allen drei Seeds in beiden Fenstern (2,35–3,67) |
-| 13 ≥ 3 sichtbare Altarme im Tiefland | **erfüllt** auf allen drei Seeds in beiden Fenstern (3,2–11,2) |
-| 14–18, 48, 49 | unverändert (s. vorige Tabelle) |
-
-## Bildprüfung und Frame-Zeiten auf dem Referenz-Mac (Abnahmepunkte 47, Bildpunkte)
-
-Gemessen auf dem Integrationsstand aller Pakete (Draft #180: A, B mit
-Kalibrierung, C Teil 1 und 2, D, E samt Review-Fixes), lokal gebaut auf dem
-M4-Max-Referenz-Mac (MacBook Pro, Display 3456×2234, maximiertes Fenster
-3456×2104), Steam-Godot 4.7.2, `scripts/graphics-matrix.sh` (Flusstal-Bühne,
-Variante `baseline`). Lokaler Extension-Build und Messung auf ausdrückliche
-Freigabe des Projekteigners (AGENTS.md verbietet Agenten den lokalen Build
-sonst, s. dort).
-
-### Punkt 47: Frame-Zeiten (`balanced`, maximiert)
-
-`RS_MATRIX_CAMERA=<cam> scripts/graphics-matrix.sh baseline <out> timing`,
-3 Seeds × 3 Stadien (0 / 20.000 / 100.000 Jahre) je Kamera, Betrieb Standbild
-(`still`) und Kamerafahrt (`orbit`), 108 Läufe, alle Viewport (3456, 2104).
-Gemessen vor den Review-Fixes am Fels-Shader und den Bändern (die
-Shaderkosten der Fixes sind nicht nachgemessen).
-
-| Betrieb | Läufe | größtes Mittel | größtes p95 | größtes p99 | Frames > 33,3 ms |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Standbild | 54 | 23,0 ms | 23,7 ms | 23,9 ms | 0 |
-| Kamerafahrt | 54 | 23,6 ms | 25,1 ms | 25,3 ms | 0 |
-| Zeitraffer (nicht Teil von 47) | 54 | 27,1 ms | 71,4 ms | 113,1 ms | 2208 |
-
-Größtes p95 je Kamera (Standbild / Fahrt): overview 17,0 / 17,8, detail 23,7 /
-23,0, grazing 23,7 / 25,1, diorama 14,6 / 14,5, valley 15,6 / 16,2, close
-16,4 / 17,6 ms. Punkt 47 erfüllt.
-
-**Nachmessung auf dem Endstand** (Integrationszweig mit allen Review-Fixes:
-Fels-Shader #177, Bänder #181, adaptive Presets #176; dieselben 162 Läufe,
-2026-10-12):
-
-| Betrieb | Läufe | größtes Mittel | größtes p95 | größtes p99 | Frames > 33,3 ms |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Standbild | 54 | 27,9 ms | 30,0 ms | 30,2 ms | 0 |
-| Kamerafahrt | 54 | 27,4 ms | 30,2 ms | 30,6 ms | 0 |
-| Zeitraffer (nicht Teil von 47) | 54 | 33,1 ms | 79,0 ms | 92,0 ms | 2239 |
-
-Größtes p95 je Kamera (Standbild / Fahrt): overview 15,3 / 15,3, detail 26,6 /
-25,1, grazing 30,0 / 30,2, diorama 19,5 / 19,2, valley 17,0 / 17,1, close
-18,2 / 19,6 ms. Punkt 47 bleibt erfüllt, die Marge in der flachen
-Grazing-Kamera schrumpft aber auf ~3 ms: der neue Fels-Shader (damals bis
-3 × 9 + 2 Rausch-Abfragen je Felspixel, nicht 3 × 8; seit „Fels und Wasser"
-unten 3 × 4 + 2, solange die Fugen ausgeblendet sind) kostet dort rund 5 ms. Erster Hebel, falls das
-Budget enger wird: die Kluft-Richtungen mit kleinem Gewicht früher
-überspringen oder die Kluft-Auflösung mit der Distanz stärker ausblenden. Der Zeitraffer überschreitet das Budget an
-Upload-Frames (p95 bis 71 ms) — Befund, nicht Abnahmekriterium.
-
-Nachtrag: die Ursache waren nicht die Uploads, sondern Sim-Schritt und
-Frame-Aufbereitung synchron im Takt-Frame. Seit sie auf einem
-Hintergrund-Thread laufen, liegt der Zeitraffer auf der Kamera `detail` beim
-Standbild (p95 ~25 ms statt ~98 ms auf ruhigem Rechner); Messprotokoll und
-Nachmessung: `docs/perf-measurements.md` §L.
-
-### Vorher/Nachher-Bögen
-
-`docs/screenshots/zielbild-174/seed<S>_<J>.jpg`: je Seed und Stadium alle neun
-Matrix-Kameras, oben `main` (vor #174), unten der Integrationsstand.
-`presets_20k.jpg` / `presets_100k.jpg`: die drei Vorlagen-Ansichten über die
-Tasten-Presets F1 (Diorama, Vorlage C), F2 (Tal, Vorlage B), F3 (Nah,
-Vorlage A) auf allen drei Seeds (`RS_CAMERA`, adaptiv, maximiert).
-
-Die festen Matrix-Kameras (`detail`, `coast`, `snow`, …) sind für die Welten
-VOR der Großform aus Paket A gewählt und zeigen auf der neuen Welt teils andere
-Ausschnitte; für das Urteil über die Vorlagen sind die Preset-Bögen gedacht.
-
-Beim Durchsehen gefundene und behobene Befunde (je im zuständigen PR):
-Fels mit gleichmäßigem Liniennetz (D, #177), blockige Raster-Treppe unter dem
-Hauptlauf und rechtwinklige Bandenden an Kaskaden (C Teil 2, #181),
-Diorama-Rahmung und Tal-/Nah-Ziel (E, #176). Die beiden danach offenen
-Bildurteile (großer See bei flachem Blick milchig, Fels hell und glatt) sind
-im Abschnitt „Fels und Wasser" am Ende dieses Dokuments untersucht und
-behoben.
-
-## Glas-Weichzeichner (Abnahmepunkt 43, Paket E)
-
-Hinter jedem Glas-Panel liegt ein Weichzeichner (`game/ui/glass_blur.gdshader`,
-Radius und Abdunklung im Theme, `RS_UI_BLUR=0` lässt ihn weg). Bildbelege:
-`docs/screenshots/zielbild-174/glass-hud_*.jpg`: je Seed (1337, 42) und Kamera
-Tal bzw. Nah die vier Bedien-Ausschnitte vorher (links, ohne Weichzeichner) und
-nachher (rechts), dazu `…_gesamt.jpg` (ganzes Bild, Tal) und
-`glass-hud_stress_hintergruende.jpg` (Lesbarkeit, s. u.). Aufnahmen
-maximiert, Viewport (6016, 3260), `balanced`, Jahr 20.000, `RS_CAMERA`,
-`RS_SHOT_UI`.
-
-### Lesbarkeit
-
-Der Weichzeichner allein macht Glas über Schnee mittelgrau; die gedämpfte
-Schrift (Abschnittsüberschriften 60 %, Tempo 78 %) verlor dort Kontrast.
-Deshalb multipliziert der Shader das verwischte Bild mit `GlassBackdrop/dim`
-(Theme, `Color(0.66, 0.68, 0.72)`). Gemessen an einer Wegwerf-Szene mit
-synthetischem Hintergrund unter der echten Bedienung (Schnee `#f2f5f9`,
-dunkles Wasser `#0b2a3d`, Schachbrett Weiß/Schwarz 10 px als härtestes
-Hochfrequenz-Muster; Bild `glass-hud_stress_hintergruende.jpg`, v. l. n. r.:
-Schachbrett ohne, mit Weichzeichner, Schnee, Wasser). Panel-Hintergrund als
-Pixelwert, daraus WCAG-Kontrast der Theme-Schriften (Weiß mit dem jeweiligen
-Alpha über dem Panel):
-
-| Hintergrund | Panel RGB | Label 92 % | Knopf 86 % | Tempo 78 % | Abschnitt 60 % |
-| --- | --- | ---: | ---: | ---: | ---: |
-| Schnee, ohne Abdunklung | 96 100 106 | 5,3 | 4,9 | 4,4 | 3,3 |
-| Schnee, `dim` 0,66 | 67 72 81 | 8,1 | 7,3 | 6,4 | 4,5 |
-| dunkles Wasser, `dim` 0,66 | 13 23 33 | 15,3 | 13,5 | 11,2 | 7,1 |
-
-Mit der Abdunklung liegt jede Schrift auf dem hellsten realistischen Grund bei
-mindestens 4,5 (WCAG AA für Fließtext), ohne sie fiel die kleinste (14 px,
-60 %) auf 3,3. Der Weichzeichner selbst hilft der Lesbarkeit zusätzlich: das
-Schachbrett (links) wird zu gleichmäßigem Grau, harte Kanten laufen nicht mehr
-unter der Schrift durch. Der Wert ist EIN Theme-Eintrag; heller oder dunkler
-zu stellen ändert nur diese Zeile.
-
-### Kosten
-
-Verfahren: die Messbühne (`game/studies/flusstal/Flusstal.gd`, neu
-`RS_STUDY_UI=ab`) schaltet im SELBEN Prozess blockweise zwischen drei Zuständen
-um: `hidden` (keine Bedienung, wie bisher bei Punkt 47), `plain` (Bedienung
-ohne Weichzeichner) und `glass` (mit). Ein Block sind 90 Bilder, davon zählen
-die letzten 78; die Reihenfolge der drei Zustände wird je Runde um einen
-verschoben, Runde 0 wärmt Shader und Pipelines nur an und zählt nicht. Je Runde
-ergibt sich so ein gepaarter Unterschied (`glass − plain` ist der Preis des
-Weichzeichners, `plain − hidden` der der Bedienung ohne ihn), ausgewertet als
-Median über die Runden. Das ist das verlangte Interleaving mit mehreren
-Runden und hält Fremdlast, Takt und Wärme aus dem Vergleich: auf diesem Rechner
-liefen während der Messung andere Agenten (`uptime` vor und nach jedem Lauf:
-Load 31–114 auf dem M4 Max, also weit über Last 10). Absolute Bildzeiten liegen
-deshalb über denen aus Punkt 47 (Grazing dort p95 30,0 ms im Standbild, hier
-Median 30–36 ms); belastbar sind nur die Unterschiede.
-
-```sh
-RS_SEED=1337 RS_STEP=20000 RS_STEP_CHUNK=1000 RS_QUALITY=balanced \
-RS_TARGET=-10,-20 RS_DIST=38.0 RS_YAW=0.7 RS_PITCH=1.35 \
-RS_STUDY_VARIANT=baseline RS_STUDY_MODE=still RS_STUDY_UI=ab RS_STUDY_ROUNDS=14 \
-scripts/start.sh --maximized res://studies/flusstal/Flusstal.tscn   # druckt STUDY_UI_AB
-```
-
-Kameras sind die der Matrix (`scripts/graphics-matrix.sh`: `grazing` = knappste
-Kamera von Punkt 47, `valley` = Vorlage B), Betrieb `still` (Standbild) und
-`orbit` (Kamerafahrt), maximiert, Viewport (3456, 2104) wie bei Punkt 47,
-`balanced`, Jahr 20.000. 14 Runden je Lauf; Median der gepaarten Rundenwerte
-in ms, in Klammern kleinster und größter Rundenwert (Ausreißer kommen von
-Fremdlast):
-
-| Seed / Kamera | Betrieb | Median `hidden` / `plain` / `glass` | `glass − plain`, Median | `glass − plain`, Block-p95 | `plain − hidden` |
-| --- | --- | --- | --- | --- | --- |
-| 1337 grazing | Standbild | 35,6 / 35,9 / 36,1 | **+0,52** (−28,6 … +32,4) | +0,52 | +0,14 |
-| 1337 grazing | Fahrt | 37,6 / 37,7 / 38,6 | **+0,74** (−1,0 … +3,4) | +0,75 | −0,03 |
-| 1337 valley | Standbild | 19,7 / 19,7 / 20,2 | **+0,49** (0,0 … +0,6) | +0,55 | +0,04 |
-| 1337 valley | Fahrt | 20,7 / 20,6 / 20,7 | **+0,33** (−0,7 … +1,5) | +0,36 | +0,14 |
-| 42 grazing | Standbild | 30,3 / 30,4 / 30,8 | **+0,52** (+0,35 … +0,58) | +0,51 | +0,03 |
-| 42 grazing | Fahrt | 30,4 / 31,2 / 30,8 | **+0,40** (−2,1 … +1,7) | +0,99 | −0,08 |
-
-Block-p95 heißt: je Block der p95 der 78 Bildintervalle, dann der gepaarte
-Unterschied je Runde, davon der Median. Der über alle Bilder gepoolte p95
-taugt unter dieser Last nicht (einzelne Fremdlast-Spitzen ziehen ihn hoch,
-z. B. 65,7 ms gepoolt gegen 36,1 ms Median in der ersten Zeile); er steht in
-der Rohausgabe `STUDY_UI_AB`.
-Eine zweite Serie mit 12 Runden (ohne Block-p95; Standbild und Fahrt auf
-1337 grazing und valley, 42 grazing, 42 valley Fahrt, dazu drei Läufe mit
-`--resolution 3456x2104`, hier dieselbe Pixelzahl wie maximiert) ergab
-`glass − plain` zwischen +0,39 und +0,77 ms, im Mittel +0,54 (9 Läufe).
-
-Ergebnis: **der Weichzeichner kostet rund 0,5 ms je Bild** (0,3–0,8 ms, bei
-Standbild wie Fahrt, nach p95 wie nach Median gleich), in der knappsten
-Kamera 1,3–2,0 % der Bildzeit, im Tal-Standbild (kürzere Bildzeit) 2,5 %. Das Budget von Punkt 47 (p95 ≤ 33,3 ms;
-Endstand dort Grazing 30,0 / 30,2 ms) bleibt damit erfüllt, die Reserve
-schrumpft von rund 3 ms auf 2,5 ms. Die Bedienung selbst ohne Weichzeichner
-(`plain − hidden`) ist nicht messbar (|Δ| ≤ 0,15 ms).
-
-**Auflösung:** der Preis hängt an der Pixelzahl, nicht an der Panelfläche.
-Auf dem 6016×3260-Viewport dieses Macs am externen Display (2,7-fache
-Pixelzahl, dieselbe Messung mit 8 Runden bei Last 11–19, 1337 grazing,
-Standbild) kostete er +1,2 ms (+0,43 … +1,52).
-
-**Wohin die Zeit geht** (Nebenbefund, 6016×3260, 6 Runden, Last 15–120, also
-nur Größenordnung; Varianten über einen Wegwerf-Schalter, nicht im Repo):
-voller Shader +1,0 ms (zweiter Lauf; der erste +3,6 ms bei Last 55), ohne
-Mip-Kette (nur Bildschirmkopie plus Shader) +0,4 und +0,6 ms, nur eine statt
-neun Abfragen +0,9 und +1,0 ms. Godot kopiert den
-Bildschirm EINMAL je Bild und baut dessen Mip-Kette, unabhängig davon, wie
-viele Panels ihn lesen; je zur Hälfte geht der Preis auf die Kopie und auf die
-Mip-Kette, der Shader auf den Panelflächen ist vernachlässigbar.
-Verworfen: ein `BackBufferCopy` je Panel mit Rechteck-Kopie, um nur die
-Panelflächen zu kopieren. Mit der Teil-Kopie las der Weichzeichner
-schwarz (im Screenshot nahezu schwarze Panels, nicht abgelegt), die Mip-Stufen
-waren offenbar nicht gefüllt; die Ursache ist nicht untersucht. Ohne Mip-Kette
-bräuchte der Weichzeichner Dutzende Abfragen je Pixel; bei 0,5 ms Gesamtpreis
-lohnt der Umbau nicht. Hebel, falls das Budget enger wird: Weichzeichner in
-`performance` weglassen (eine Bedingung in `_setup_ui`).
 
 ## Flüsse laufen bergauf (Befund im Zeitraffer, Jahr 230.000)
 
@@ -1133,9 +690,9 @@ D8-Lauf in 3 Zellen 2649 → 1540.
 Wächter: `RibbonUphillTests` (Kunstwelt mit Rücken quer zur Linie; vor dem
 Fix 23 Kantenpaare bis 0,0275 über dem Spiegel stromauf sichtbar).
 
-Offen (Sim, Paket B): das Erben des Abflusses in `refreshBeltDischarge` lässt
-abgekoppelte Linien weiter wandern und ihre Rinne stempeln; der Fix
-versteckt nur das Band.
+Der Fix versteckt nur das Band. Das Erben des Abflusses in
+`refreshBeltDischarge` gibt es seit #187 nicht mehr (§ Gürtel und Entwässerung:
+Avulsion). Rohe Bänder steigen stellenweise weiter an, `fadeUphill` bleibt nötig.
 
 Nachtrag 2026-11-06 (Befund des Eigners, Seed 1337 / Jahr 532: „die Arme
 breiten sich aus, aber teilweise wird kein Wasser gerendert"): das
@@ -1213,17 +770,9 @@ gräbt den Bezug auf den tiefsten Bezug stromauf, wenn der Anstieg höchstens
 (verfehlt: λ 1337 im zweiten Fenster 7,4, Altarme 42 im zweiten Fenster 1,9,
 Asymmetrie 20 im ersten 1,77).
 
-Folgerung: die Ursache ist die fehlende Kopplung von Gürtel und
-D8-Entwässerung, nicht die Abfluss-Regel allein. Ein Sim-Fix braucht zuerst
-eine Rinne, der das D8-Netz folgt (Kandidat: Schwellen-Schneiden), danach
-eine Neukalibrierung von Paket B auf dem 24-Seed-Ensemble, und erst dann die
-Regel gegen das Erben. Bis dahin hält `fadeUphill` die Bänder vom Hang fern
-(Produktion, Seeds 1337 / 42, ausgeblendet von den rohen sichtbaren
-Stützpunkten: 19,7 / 19,2 % in Jahr 20.000, 46,0 / 12,6 % in Jahr 100.000,
-33,2 / 14,3 % in Jahr 230.000).
-
-Fortsetzung (Ansatz Avulsion, Kopplung ohne Erben, Neukalibrierung):
-§ Gürtel und Entwässerung: Avulsion (#187).
+Folgerung: die Ursache war die fehlende Kopplung von Gürtel und
+D8-Entwässerung, nicht die Abfluss-Regel allein. Gelöst in § Gürtel und
+Entwässerung: Avulsion (#187).
 
 ## Geister-Seen im Mäandergürtel (Befund im Zeitraffer, Jahr 2.305)
 
@@ -1283,7 +832,7 @@ vorher und nachher `c7c4f28eb407f835`. `simperf --hash` ändert sich, weil
 `waterLevel` im Inventar steht: `1625b1e4b83c85f4` → `e505e21e35d719aa`
 (nachher zweimal gleich). Zielbild-Punkte 9–13 inkl. „davon nass" und die
 Cutoff-Zahlen auf 1337 / 42 / 20 unverändert (Tabelle § Zeitmittel-Abnahme,
-Nachher). `simperf --repeat 3`, fünf Runden abwechselnd vorher / nachher:
+Nachher, in `9b200936`). `simperf --repeat 3`, fünf Runden abwechselnd vorher / nachher:
 56,9 / 54,7 — 54,8 / 55,5 — 56,4 / 55,2 — 57,4 / 59,6 — 54,2 / 54,2 ms je
 Schritt, Median 56,4 / 55,2 (Rauschen). Wächter:
 `LakeLevelStability.testWaterLevelNeverStandsAboveFill` (rot ohne Fix: Spiegel
@@ -1412,171 +961,6 @@ unberührt.
 Wächter: `RasterBeltTests` (beide rot ohne den Fix: 9 Flecken unter dem
 Gate, 17 Raster-Zellen auf Bänken neben dem eigenen Band).
 
-## Fels und Wasser: die zwei offenen Bildbefunde (2026-10-17)
-
-Zwei Bildurteile des Projekteigners blieben nach der Abnahme offen: der
-große See wirkt bei flachem Blick milchig, und der Fels ist heller und
-glatter als der schroffe Fels der Vorlagen A/B (Abnahmepunkte 31/32). Beides
-ist reine Render-Arbeit, die Physik bleibt unberührt. Gemessen und gerendert
-auf dem M4-Max-Referenz-Mac, offizielles Godot 4.7.2, eingebauter Bildschirm,
-maximiert 3456×2104, `balanced`.
-
-### Diagnose
-
-Vor jeder Änderung wurden die Terme einzeln sichtbar gemacht: temporäre
-Debug-Ausgaben in allen drei Wasser-Shadern und im Terrain-Shader (nicht im
-Repo), jeweils als unbeleuchtete Emission oder mit abgeschaltetem Term.
-Kameras: flach über den Kratersee von Seed 42 (Ziel 16/3,6, Distanz 14,
-Pitch 0,2, Sonne im Rücken) und die Tal-Kamera von Seed 20 (Gegenlicht).
-
-**Wasser.** Vier Ansichten derselben Szene:
-
-| Ansicht | See (flach) | Meer am Horizont |
-| --- | --- | --- |
-| nur Albedo, ohne Godot-Spiegelung (`SPECULAR = 0`) | hellblau, flach | grauweiß, milchig |
-| nur Godot-Spiegelung (`ALBEDO = 0`) | dunkles Marineblau mit Wellenstruktur | dunkelblau |
-| Fresnel-Term | 0,2–0,3 | bis 0,8 |
-| unbeleuchtete Albedo | mittelblau | blaugrau |
-
-Der milchige Film kam also nicht aus der Spiegelung, sondern aus der
-**Albedo**: alle drei Shader mischten bei streifendem Blick bis zu 55 % einer
-festen Himmelsfarbe (0,62/0,70/0,76) in die Wasserfarbe. Godot behandelt
-ALBEDO als diffuse Oberfläche, die Sonne (Energie 2) und das Umgebungslicht
-beleuchteten diesen „Himmel" wie Farbe. Obendrauf rechnete Godot seine eigene
-Spiegelung der Umgebung, mit `SPECULAR` bis 1,0 beim streifenden Blick
-(F0 = 0,16 statt der 0,02–0,04 von Wasser): der Fresnel-Anstieg stand damit
-doppelt im Bild. Der Wasserkörper selbst war mit 0,03/0,12/0,26 (linear) für
-tiefes Wasser im Licht „Schwimmbad-Blau". Im Gegenlicht (Seed 20, Tal) zog
-die Rauheit 0,34 bei steilem Blick die Sonne zu einem breiten milchigen
-Fleck über Meer und Flussschleife.
-
-**Fels.** Die Materialgewichte (Debug: Fels/Halde/Grund als RGB) liegen
-richtig, die Wände SIND Fels. Die unbeleuchtete Albedo zeigte sie aber
-hellgrau: die Felsfarben 0,20–0,33 sind lineare Werte (Godot), auf dem
-Bildschirm 0,48–0,61, und die 28-%-Beimischung der Makrofarbe zog sie zum
-CPU-Felston 0,37 hoch. Unter der warmen Sonne wurde daraus Hellbeige. Glatt
-wirkten die Wände, weil die Klüftung nur TON war: die Normale kam aus dem
-15-m-Sim-Gitter, der Verschiebung (#153) und dem feinen Rinnen-Detail, das auf
-Fels so schwach lag wie auf Wiese. Das Kluftmuster dunkelte im Mittel um ~6 %
-ab, ohne eigenes Licht und Schatten. Dazu kam ein Fehler aus dem Shader-Review
-(unten): das Wertrauschen erstarrte weit weg von der Kartenmitte, Körnung und
-Klüfte waren dort glatt.
-
-### Lösung
-
-**Wasser (alle drei Wege, Uniform-Vertrag `WaterRender` → `WaterUniforms`):**
-- Keine Himmelsfarbe mehr in der Albedo. Den Himmel spiegelt Godot über
-  `SPECULAR`/`ROUGHNESS`, der Wasserkörper tritt mit dem Fresnel-Anteil
-  zurück (`× (1 − fresnel)`; Godot dämpft die diffuse Albedo nicht selbst).
-  Entfallen: `skyReflectColor`, `fresnelSkyMix`.
-- Ein Glanzwert statt der Paare steil/streifend: `waterSpecular` 0,5
-  (F0 = 0,04), `waterRoughness` 0,08. Die Wellung der Normalen bricht den
-  Sonnenglanz jetzt in Funkeln statt in einen milchigen Fleck.
-- Dunklerer Wasserkörper: seicht 0,06/0,17/0,18, tief 0,010/0,050/0,085
-  (vorher 0,18/0,37/0,42 und 0,03/0,12/0,26).
-- Wächter: `WaterRenderTests.testAllWaterShadersShareTheSameWater` (Körper
-  tritt mit Fresnel zurück, keine Himmelsfarbe in der Albedo, Rauheit und
-  Specular aus `WaterRender`), `WaterUniformsTests` (Tabelle, Spiegel,
-  default-freie Deklarationen), `game/tests/water_uniforms.gd`.
-
-**Fels (`terrain.gdshader`, Kalibrierung `MaterialRender`):**
-- Albedo dunkler und leicht kühl: Fels 0,07–0,15 (Bildschirm 0,29–0,42),
-  Halde 0,22, steiniger Grund 0,17; der CPU-Felston der Makrofarbe
-  (`TerrainColorRenderer`) 0,13 statt 0,37.
-- Runsen als FORM: `rock_joints` liefert neben dem Ton eine Normalen-Neigung
-  aus der analytischen Ableitung des Runsen-Rauschens (`vnoise_d`, dieselben
-  vier Zellwerte), dazu feine, scharfkantige Grate (~9 m) in der Nähe.
-  Tiefe `MaterialRender.jointRelief` 0,35 Kluftabstände; blendet wie das
-  Muster mit der Pixelgröße aus.
-- Das feine Rinnen-Detail (runevision) liegt auf Fels um bis zu
-  `MaterialRender.rockReliefGain` 2,5 kräftiger (Normale und Abdunklung der
-  Rinnenböden).
-- Wächter: `MaterialTests` (Tabelle, Aufruf mit Pixelgröße und Normale,
-  Runsen kippen die Normale), `game/tests/canopy.gd`.
-
-**Shader-Review (Stand `0fec08b`), im selben Zug:**
-1. `vnoise` hashte über `ehash` (Float-Produkt x·y·(x+y)); ab einigen
-   Dutzend Zellen vom Ursprung verlor `fract` seine Bits. Jetzt `vhash`: der
-   Zellindex wird zuerst auf [0, 17) gefaltet, das Produkt bleibt unter ~10⁴.
-   Ein Ganzzahl-Hash (pcg2d) war die erste Fassung und kostete gemessen
-   +2,5 ms je Bild (Tabelle unten).
-2. Ableitungen nur im gleichförmigen Kontrollfluss: `fwidth` steht genau
-   zweimal oben in `fragment()`; Klüftung, Körnung, Spalten und Kronen
-   bekommen die Pixelgröße übergeben (Wächter
-   `MaterialTests.testNoiseHashAndDerivativesStayDefined`).
-3. Vertex-Normale mit dem Vorzeichen der Pixel-Normale (`-(hU - hD)`), die
-   Godots Schatten-Normal-Bias liest (`RenderContractTests`).
-4. Texelzentrierte Abbildung Welt → Textur in Terrain, Bändern, Meer und
-   Wolkenkörpern (`world_uv`/`grid_uv`, `grid_n`): vorher bis zu einen halben
-   Texel (~8 m) Versatz zum Rand hin.
-5. Felsklüfte: Fugen und Schichtfugen nur, solange `crack_detail > 0`.
-6. Ein Abgriff je Pixel für `relief_tex`, `water_tex` (See-Gate aus `w.g`),
-   `hf_tex` im Vertex; `debug_difference_tex` nur in der Diagnose-Ansicht.
-7. Der Wasser-Block (Kies, Kräuselung, Schimmer, Schaum, zehn
-   Rauschabfragen) läuft nur auf nassen Pixeln.
-8. Die Fluss-Tiefe des Raster-Wassers liest ihr Fenster aus `WaterRender`
-   (`riverDepthLo/Hi`, vorher `smoothstep(0.05, 0.6, …)` im Shader).
-9. Bänder: die Kräuselung quer läuft in Weltmaß (UV.x × Bandbreite aus der
-   Jacobi-Matrix der Bildschirm-Ableitungen), und die Deckkraft des
-   Vertex-Vertrags (auch `fadeUphill`, #187) schrumpft den ganzen Querschnitt,
-   nicht nur das Wasser: vorher blieb bei ausgeblendeten Bändern das nasse
-   Ufer voll breit als leere Rinne liegen.
-10. Feines Rinnen-Detail default-frei über `ReliefRender`
-    (`relief_detail_scale/shade/normal`, vorher Literal-Defaults, die Main.gd
-    nie setzte); der verrutschte `world_uv`-Kommentar steht wieder an seiner
-    Funktion.
-11. Leistung: `triplanar_fbm` überspringt Projektionen unter 2 % Gewicht
-    (stetig über abgesenkte, neu normierte Gewichte); auf flachem und mäßig
-    steilem Land rechnet nur die Draufsicht. Das bezahlt Felsrelief und Hash.
-
-### Frame-Zeiten (Abnahmepunkt 47)
-
-Flusstal-Bühne wie `scripts/graphics-matrix.sh … timing` (Matrix-Kameras,
-Jahr 20.000, `balanced`), 3456×2104, interleaved A B B A (Seed 42 und 20
-zusätzlich B A A B), vor jedem Lauf gewartet, bis kein fremdes Godot mehr
-lief. A = Integrationsstand `ca822ad`, B = dieser Stand. Median über die
-Läufe:
-
-| Seed | Kamera | Betrieb | Läufe | Mittel A → B | p95 A → B | Frames > 33,3 ms |
-| ---: | --- | --- | ---: | --- | --- | --- |
-| 1337 | grazing | Standbild | 2/2 | 24,7 → 24,2 ms | 25,4 → 24,8 ms | 0 / 0 |
-| 42 | grazing | Standbild | 4/4 | 22,7 → 21,8 ms | 23,1 → 22,1 ms | 0 / 0 |
-| 20 | grazing | Standbild | 4/4 | 23,9 → 23,1 ms | 24,4 → 24,0 ms | 0 / 0 |
-| 1337 | detail | Standbild | 2/2 | 18,1 → 18,3 ms | 18,4 → 18,8 ms | 0 / 2 |
-| 1337 | close | Standbild | 2/2 | 13,1 → 12,6 ms | 13,3 → 12,6 ms | 0 / 0 |
-| 1337 | diorama | Standbild | 2/2 | 14,9 → 14,3 ms | 14,9 → 14,4 ms | 0 / 0 |
-| 1337 | grazing | Kamerafahrt | 2/2 | 23,8 → 23,5 ms | 24,2 → 24,0 ms | 0 / 0 |
-
-Die Änderung kostet nichts Messbares; auf der knappen Grazing-Kamera ist sie
-0,5–0,9 ms billiger. `detail` liegt mit +0,2 ms im Rauschen der
-Einzelläufe (dort zwei einzelne Ausreißer-Frames in einem B-Lauf).
-
-Zwischenstände (gleiches Verfahren, 1337, Median Mittel/p95, je drei Läufe):
-
-| Stand | grazing | detail |
-| --- | --- | --- |
-| A (`ca822ad`) | 24,7 / 25,4 ms | 18,7 / 19,3 ms |
-| Ganzzahl-Hash pcg2d | 27,2 / 27,5 ms | 19,6 / 20,4 ms |
-| gefalteter Float-Hash, ohne Triplanar-Sprung | 26,0 / 26,5 ms | 19,5 / 20,2 ms |
-
-Die ersten Läufe dieser Reihe liefen neben fremden Godot-Prozessen und
-Swift-Builds anderer Agenten (p95 auf grazing zwischen 43 und 69 ms im
-selben Stand); sie sind verworfen.
-
-### Bögen
-
-`docs/screenshots/zielbild-174/look-rock-water_seed{1337,42,20}.jpg`: je Seed
-die drei Vorlagen-Presets (F1 Diorama, F2 Tal, F3 Nah, `RS_CAMERA`, Jahr
-20.000), oben vorher, unten nachher. `look-rock-water_lakes.jpg`: flach über
-den großen See von Seed 1337 (Ziel −12/−10, Distanz 14, Yaw 3,14, Pitch 0,25)
-und den Kratersee von Seed 42 (Ziel 16/3,6, Distanz 14, Yaw 0, Pitch 0,2).
-Vorher ist der Stand `0fec08b` mit denselben Kameras; die Integration bis
-`ca822ad` änderte am Bild nur die Wolkenschatten.
-
-Godot-Vertragstests auf diesem Stand grün: `smoke`, `water_uniforms`,
-`water_geometry`, `river_ribbons`, `relief`, `canopy`, `lighting`,
-`ui_layout`, `graphics_study`, `build_stamp_parity`.
-
 ## Gürtel und Entwässerung: Avulsion (#187)
 
 Ausgang: die Zentrumslinien des Gürtels und die D8-Entwässerung liefen
@@ -1609,7 +993,7 @@ Einmal je Schritt, auf dem frischen Abflussfeld, vor der Migration:
   des Laufs monoton; die Zusammenfluss-Zelle zählt zum größeren Fluss. Ein
   Erben über eine Berührung ist damit ausgeschlossen, und ein Fluss, den ein
   Pinselstrich seiner Linie beraubt hat, bekommt im nächsten Schritt wieder
-  eine (Review-Befund 5).
+  eine (Befund 5 des Sim-Reviews zu `0fec08b`, Liste in `9b200936`).
 - **Wo er liegt, sagt die alte Linie.** Jeder alte Knoten, der höchstens
   `0,5 · b + meanderBeltCouplingSlackCells` (4 Zellen) von einer
   Abschnittszelle liegt, gehört dorthin; zusammenhängende Strecken werden in
@@ -1682,10 +1066,10 @@ kleinen Gitter.
    7,2, belt.fixedStamp 1,3 → 1,5 ms); Quellsuche und Knoten-Zuordnung der
    Kopplung laufen parallel (1,4 / 1,1 → 0,9 / 0,3 ms), `attachTributaries`
    prüft nur gegen wandernde Vorfluter (2,9 → 1,2 ms; feste Läufe enden
-   ohnehin am D8-Zusammenfluss). Ergebnis unter e.
+   ohnehin am D8-Zusammenfluss). Ergebnis: 53,4 → 60,7 ms je Schritt (+13,7 %).
 
 Sweeps (24 Seeds, Zeitmittel wie § Zeitmittel-Abnahme, Summe erfüllter
-Punkte 9–13 von 240; „Stand" = Kopplung und Review-Befunde):
+Punkte 9–13 von 240; „Stand" = Kopplung und Befunde des Sim-Reviews zu `0fec08b`):
 
 | Variante | Summe | Matrix-Seeds | Sinuosität (Mittel 1. / 2. Fenster) |
 | --- | --- | --- | --- |
@@ -1706,6 +1090,10 @@ Punkte 9–13 von 240; „Stand" = Kopplung und Review-Befunde):
 Die Zeilen ab „Spielraum 4" bilden ein Plateau von 200 bis 220; Rate 0,03
 statt 0,035/0,04, weil jede Erhöhung vor allem Hals-Cutoffs bringt
 (sichtbare Altarme 13,7 / 15,8 / 18,0).
+
+Das Ergebnis hing an der Schrittweite, mit Kopplung (167 von 240 bei dt 100,
+behoben in § Gürtel im Zeitraffer) wie ohne: mit der alten Kalibrierung 173 von
+240 bei dt 100, Sinuosität 1,71 / 2,21 statt 1,87 / 1,92 bei dt 1000.
 
 ### Kennzahlen vorher / nachher
 
@@ -1743,102 +1131,6 @@ Jahr 20.000 18,4 / 0 / 12,2 % → 4,5 / 9,9 / 18,4 %. Einzelzeitpunkte, stark
 streuend (derselbe Code vor dem Laufzeit-Schritt: 0,0 / 9,2 / 4,2 und
 5,1 / 0 / 0 %).
 
-**d. Punkte 9–13 im Zeitmittel** (24 Seeds, Seeds mit erfülltem Punkt,
-Mittel in Klammern), vorher → nachher:
-
-| Punkt | 10.000–20.000 | 50.000–100.000 |
-| --- | --- | --- |
-| 9 Sinuosität 1,5–2,5 | 18 (1,84) → 18 (1,62) | 20 (1,88) → 16 (1,54) |
-| 10 λ/Breite 10–14 | 15 (12,08) → 17 (12,01) | 12 (10,56) → 16 (11,65) |
-| 11 Gürtel ≥ 3 × Amplitude | 23 (4,98) → 22 (7,10) | 24 (10,39) → 24 (12,95) |
-| 12 Asymmetrie ≥ 2 | 18 (3,00) → 21 (3,04) | 24 (4,19) → 24 (3,81) |
-| 13 ≥ 3 sichtbare Altarme | 16 (4,42) → 21 (14,57) | 18 (4,78) → 22 (10,55) |
-
-Summe 188 → 201 von 240, Matrix-Seeds 29 → 29 von 30. λ ist jetzt auf allen
-Stützstellen messbar (vorher bis 16 von 26 „n. m."): die wandernden
-Abschnitte sind die ganzen Tieflandläufe der großen Flüsse. Matrix-Seeds
-nachher:
-
-| Seed | Fenster | 9 Sinuosität | 10 λ/Breite | 11 Gürtel/Amplitude | 12 Asymmetrie | 13 Altarme sichtbar | davon nass |
-| ---: | --- | --- | --- | --- | --- | --- | --- |
-| 1337 | 10.000–20.000 | 1,57 (1,40–1,96) | 13,4 (11,6–15,4) | 8,0 (6,0–9,5) | 2,85 (2,39–3,53) | 33,7 (28–39) | 6,5 |
-| 1337 | 50.000–100.000 | 1,61 (1,36–1,82) | **14,3** (11,5–18,1) | 14,4 (10,5–20,1) | 3,57 (2,62–5,20) | 23,1 (12–31) | 1,5 |
-| 42 | 10.000–20.000 | 1,54 (1,38–1,71) | 12,1 (10,9–13,0) | 7,9 (6,3–9,9) | 3,02 (2,29–3,73) | 12,0 (8–15) | 0,3 |
-| 42 | 50.000–100.000 | 1,54 (1,27–2,06) | 12,2 (9,7–15,9) | 13,4 (8,3–26,6) | 4,07 (2,35–8,50) | 7,2 (2–14) | 0,9 |
-| 20 | 10.000–20.000 | 1,53 (1,40–1,65) | 11,5 (9,0–16,6) | 6,5 (4,0–8,7) | 2,95 (2,20–3,55) | 21,7 (17–28) | 3,5 |
-| 20 | 50.000–100.000 | 1,50 (1,22–1,79) | 10,9 (7,4–16,3) | 13,1 (8,7–22,2) | 4,10 (2,80–7,78) | 10,8 (5–20) | 1,8 |
-
-Punkt 10 auf Seed 42 im zweiten Fenster (vorher offen, 8,3) ist erfüllt,
-dafür liegt Seed 1337 dort knapp über 14. Punkt 14 (Zerklüftung, Wächter in
-`ZielbildLandformTests`) und Punkt 15 (beide Cutoff-Arten bis Jahr 20.000)
-grün; Hals- / Chute-Cutoffs bis Jahr 100.000: 511 / 95, 233 / 26, 246 / 80
-(vorher 174 / 105, 64 / 43, 55 / 44). Avulsionen je ~100.000 Jahre über 24
-Seeds: Median 270 (50–662); Seed 1337 / 42 / 20: 662 / 240 / 292.
-
-**Im Zeitraffer-Takt (dt 100) hält das nicht.** Dasselbe Ensemble in
-100-Jahr-Schritten: 167 von 240 (Matrix-Seeds 23 von 30), Sinuosität 1,35 /
-1,28 (erfüllt auf 1 / 1 von 24 Seeds), λ/Breite 11,9 / 12,2, Gürtel/Amplitude
-11,0 / 20,7, Asymmetrie 4,19 / 5,45, sichtbare Altarme 11,0 / 8,0. Die
-Kopplung ersetzt Linienstücke, die ihr D8-Abschnitt nicht trägt, bei jeder
-Prüfung; je Zeiteinheit bei dt 100 rund dreimal so viele wie bei dt 1000
-(Seed 1337, 20.000 Jahre: 45.563 gegen 15.566 ersetzte Knoten wandernder
-Größe), die Avulsionen selbst dagegen seltener (109 gegen 196: im großen
-Schritt wandert die Linie weiter vom Abflussfeld des Schrittanfangs weg). Die alte Mechanik ist
-dort ebenfalls nicht abgenommen: ohne Kopplung mit alter Kalibrierung bei
-dt 100 173 von 240, Sinuosität 1,71 / 2,21 statt 1,87 / 1,92 bei dt 1000 —
-sie driftet in die andere Richtung. Die Abnahme der Punkte 9–13 in
-1000-Jahr-Schritten beschreibt also für keinen der beiden Stände den
-Zeitraffer.
-
-**e. Laufzeit** (`simperf --repeat 3`, Produktion, Seed 1337, M4 Max,
-abwechselnd fünf Runden vorher / nachher, Minimum der drei Blöcke):
-53,6 / 60,7 — 52,8 / 60,2 — 53,7 / 60,9 — 52,5 / 59,9 — 53,4 / 61,6 ms je
-Schritt, Median 53,4 → 60,7 (+13,7 % gegen den Integrationsstand; gegen
-`main` nicht interleaved gemessen, der Integrationsstand lag dort zuletzt bei
-+4,5 %, § Zeitmittel-Abnahme). Pass-Tabelle nachher: belt.stamp 7,2 ms,
-belt.migrate 5,5, belt.couple 2,5 (Abschnitte 0,9, Zuordnung 0,3, Strecken
-0,2, Aufbau 1,1), belt.fixedStamp 1,5, belt.attach 1,2. `simperf --hash`
-nachher zweimal `c25268a941dd4beb` (vorher `e505e21e35d719aa`).
-
-**f. Pflichtsuite:** 534 Tests, 60 Messläufe übersprungen, 0 Fehler, 193 s.
-
-### Review-Befunde (Sim-Review zu `0fec08b`), mitgelöst
-
-1. **Alter je Teilschritt:** Bank und Altarm tragen ihr Alter am
-   Schrittende (`dt − (si+1)·sub`), neue Altarme werden am Index verkorkt,
-   verlanden im Entstehungsschritt nur über ihr Alter. Wächter
-   `testBarAgesFollowTheSubsteps`: nach einem 1000-Jahr-Schritt 16 % der
-   jungen Bänke bei Alter 0 (vorher alle), mittleres Alter 370 gegen 347
-   Jahre in zehn 100-Jahr-Schritten.
-2. **Teilschritt-Deckel** 256 → 4096 (Sicherheitsnetz); Kommentar an
-   `meanderBeltRelaxYears` berichtigt.
-3. **Testlücken:** `testBeltIsDeterministic` und die Bank-Alter mit
-   wandernden Läufen (`meanderBeltMinCells` = 100, n = 128).
-4. **`migrates()`** entscheidet mit Kopplung am letzten Innenknoten.
-5. **Pinselstrich löscht den Hauptlauf:** der Fluss wird im nächsten Schritt
-   aus D8 neu getrasst (`testRiverWithoutLineIsRetraced`).
-6. **Frische Bank** nur, wo die Ablage die Zelle bis auf eine Viertel
-   Kanaltiefe an die Bank-Oberkante hebt (ein Zustand statt einer
-   schrittweitenabhängigen Menge); nur dann Bewuchs weg und Tropfen-Sperre.
-7. **Laufzeit:** Alterung und Tropfen-Sperre auf Roh-Puffern parallel, das
-   Bin-Gitter von `applyBeltCutoffs` wiederverwendet; Zug und Kohäsion samt
-   Höhenabtastung entfernt (bit-gleich, beide standen auf 0).
-8. **Aufräumen:** `meanderBeltSmoothYears`, `meanderBeltPull`,
-   `meanderBeltPullDeadband`, `meanderBeltCohesion` entfernt (Spielstand
-   Version 7); `migrateBelt`/`beltMaxRate(config:)` in die Tests verschoben;
-   `Hydraulic.erode(underIce:)` heißt `bedLocked`.
-
-Zwei Mechanik-Wächter pinnen die alte Gürtel-Kalibrierung (Rate 0,02, Kern
-1,5), mit Begründung am Test: `MeanderBeltTests.testMigrationIsStepSizeInvariant`
-misst die Numerik des Schemas (mit 0,03 / 1,0 wachsen die Bögen ∝ Rate/L²
-rund 4,5-mal schneller, und der zeitliche Fehler erster Ordnung wächst mit:
-ohne Störquelle 3,55 Zellen bei 27,8 Zellen Auslenkung) und
-`TerrainAging.testAgingTrajectoryOver100k` (eine Realisierung auf n = 160;
-1337 fällt mit 0,03 in der ersten Hälfte schneller und steht in 100k gleich
-tief, 42 und 20 halten das Kriterium). Der Altarm-Median in
-`ZielbildLandformTests` steht jetzt bei ≥ 15 (kleinstes Dreier-Mittel aus 24
-Seeds 15,3; Median je Seed 14–46, vorher 18–96).
-
 ### Render-Pflaster (`fadeUphill`, Raster-Bank-Schranke)
 
 - `fadeUphill` bleibt: rohe Bänder steigen weiter stellenweise über 30 m an
@@ -1853,23 +1145,9 @@ Seeds 15,3; Median je Seed 14–46, vorher 18–96).
 
 ### Offen
 
-- Zeitraffer-Takt: Punkte 9–13 und die Ersetzungs-Rate der Kopplung hängen
-  an der Schrittweite (oben). Die Projektion auf ein flackerndes D8-Netz
-  ersetzt bei kleinem dt öfter; was fehlt, ist ein D8-Netz, das der
-  gestempelten Rinne verlässlich folgt (der zweite Ansatz, durchgehende
-  Rinne mit monotoner Sohle), oder ein Gedächtnis der Kopplung über mehrere
-  Schritte.
-- Deutlich mehr und kleinere Altarme als vor #187 (Befund 6); ob das im Bild
-  als Ried-Teppich wirkt, ist eine Bildfrage.
-- ~~Laufzeit: Teilschritte wandernder Läufe berechnen Geometrie und Raten über
-  den ganzen Fluss, nicht nur den flachen Abschnitt.~~ Kein Hebel mehr: seit
-  der Kopplung sind wandernde Läufe Hack-Abschnitte von der Quelle bis zum
-  Zusammenfluss, der Gebirgsoberlauf gehört festen Läufen; gezählt über
-  130 Schritte (Seed 1337) sind 93 % aller gestempelten Knoten mobil. Ein
-  Fenster spart damit nichts. Die doppelt gebaute Geometrie aus Zeitplan und
-  Arbeiter wiederzuverwenden brachte gepaart −0,2 ms bei 9 von 16 Paaren,
-  also an der Messgrenze, und wurde deshalb nicht übernommen (Branch
-  `t3/174-belt-perf`, Messreihe dort in `docs/perf-measurements.md` §R).
+Deutlich mehr und kleinere Altarme als vor #187; ob das im Bild als
+Ried-Teppich wirkt, ist eine Bildfrage. Der Zeitraffer-Takt steht im
+nächsten Abschnitt.
 
 ## Gürtel im Zeitraffer (dt 15/100/1000)
 
@@ -1906,31 +1184,16 @@ statistisch erkennbare Unterschiede: vor allem die späte Sinuosität und
 Gürtel/Amplitude sind noch nicht gleichwertig. Dieser Stand ist deshalb kein
 Beleg, dass Zeitraffer und Sprung dieselbe Landschaft liefern.
 
-### Neu gemessene Baseline
-
-Erfüllte Punkte je Fenster, Mittel in Klammern. dt 15 hat nur drei Seeds,
-die anderen Schrittweiten jeweils 24.
-
-| dt | Fenster | 9 Sinuosität | 10 λ/Breite | 11 Gürtel/Amplitude | 12 Asymmetrie | 13 sichtbare Altarme |
-| ---: | --- | --- | --- | --- | --- | --- |
-| 15 | 10k–20k | 0 (1,26) | 1 (13,8) | 3 (15,2) | 3 (4,90) | 3 (13,9) |
-| 100 | 10k–20k | 0 (1,32) | 15 (11,7) | 24 (11,5) | 24 (4,66) | 19 (11,4) |
-| 100 | 50k–100k | 0 (1,25) | 15 (12,9) | 24 (22,4) | 24 (13,00) | 20 (10,3) |
-| 1000 | 10k–20k | 14 (1,56) | 16 (12,2) | 24 (7,2) | 24 (3,10) | 21 (14,2) |
-| 1000 | 50k–100k | 15 (1,54) | 17 (12,9) | 24 (13,0) | 24 (4,16) | 22 (12,7) |
-
-Summe dt 100: 165/240, dt 1000: 201/240. Die Sinuosität von Seed 11 und 777
-im ersten dt-1000-Fenster beträgt ungerundet 1,49547 und 1,49739; beide
-verfehlen Punkt 9. Die gerundete Tabelle allein würde 203/240 vortäuschen.
-
 ### Nach der Korrektur
 
 Erfüllte Punkte je Fenster, Mittel in Klammern; gleiche Seeds und Stützstellen
-wie in der Baseline. Einzelwerte und erfüllte Punkte stehen in
-[`data/belt-dt-174.csv`](data/belt-dt-174.csv). `Anzeige` bezeichnet dort die
+wie in der Baseline. Einzelwerte und erfüllte Punkte, auch die der Baseline
+(`vorher`), stehen in [`data/belt-dt-174.csv`](data/belt-dt-174.csv).
+`Anzeige` bezeichnet dort die
 Genauigkeit älterer Tabellen, `BSTAT` die zusätzlich ausgegebenen neun
-Nachkommastellen. Die beiden grenznahen Baseline-Fälle wurden erneut mit
-`BSTAT` gemessen; die Punktzahl verwendet ihre ungerundeten Werte.
+Nachkommastellen. Die beiden grenznahen Baseline-Fälle (Sinuosität der Seeds
+11 und 777: 1,49547 und 1,49739) wurden erneut mit `BSTAT` gemessen; die
+Punktzahl verwendet ihre ungerundeten Werte.
 
 | dt | Fenster | 9 Sinuosität | 10 λ/Breite | 11 Gürtel/Amplitude | 12 Asymmetrie | 13 sichtbare Altarme |
 | ---: | --- | --- | --- | --- | --- | --- |
@@ -1949,7 +1212,8 @@ Nachkommastellen. Die beiden grenznahen Baseline-Fälle wurden erneut mit
 Die Matrix über beide Fenster steigt bei dt 100 von 21 auf 28/30, bei dt 1000
 von 26 auf 28/30. Die historischen 29/30 aus der älteren Messreihe sind damit
 nicht wieder erreicht; auch dieser Unterschied bleibt sichtbar im Protokoll.
-Der Auen-Wächter bleibt bei seiner Schranke 0,00156: Matrix-Werte dt 1000
+Der Auen-Wächter blieb bei seiner Schranke 0,00156 (heute 0,0017, s. Nachtrag
+2026-11-07): Matrix-Werte dt 1000
 auf Mac 0,001460/0,001551/0,001452, auf Linux
 0,001475/0,001525/0,001459.
 
@@ -2065,28 +1329,6 @@ bleibt damit auf Mac grün (0,001440/0,001536/0,001459), ihre dt-1000-Sinuositä
 verbleibende Sinuositäts-Lücke nicht. Auch diese Variante gehört nicht zum
 übernommenen Stand.
 
-### Wächter und Zustandsvertrag
-
-Der kleine Pflicht-Wächter verwendet sechs Seeds und gemeinsame Proben bei
-4k/6k/8k, mit den numerischen Pins Rate 0,02 und Kernlänge 1,5 aus
-`TestCalibration`. Er prüft die Takt-Mechanik: Spannweite der drei
-Sinuositäts-Mittel unter 0,1 und höchstens Faktor 3 bei den Ersetzungen.
-Auf der Baseline scheitert exakt derselbe Wächter am Ersatz-Verhältnis
-35.120/6.905/1.225, also Faktor 28,7. Er ist deshalb kein bloßer Test des
-neuen Zählers. Seine Laufzeit bleibt unter 20 s.
-Auf dem Produktionsgitter prüft `testRangeLandformMeetsTheAcceptanceSheet` die
-Punkte 9–13 bei dt 1000; dt 15 und 100 misst nur der Zeitmittel-Lauf
-(`testZielbildMeanderTimeMeanDiagnostic`, `RS_DT`).
-
-Numerische Bestands-Fixtures für Alterung, Seewald und Mündungs-Deckkraft
-pinnen ihre alte Kopplung beziehungsweise Profilfolge in `TestCalibration`,
-damit sie weiter ihren eigenen Vertrag prüfen. Keine ihrer Schranken wurde
-gesenkt. `beltCouplingCarry` ist das einzige neue persistente Feld;
-Inventar, Fingerabdruck und WorldSnapshot-Version 10 sind vollständig.
-Ein Snapshot mitten im Kopplungsintervall läuft nach dem Laden mit
-wechselndem dt bit-identisch weiter. Die Parallel-Fenster bleiben unverändert;
-`testBeltFootprintBoundsSubstepsAndEveryMigrationRead` bleibt grün.
-
 ### Mündungen mit der neuen Realisierung
 
 Der Mündungs-Wächter `testRiverBandsReachTheSeaAtFullWidthAndOpacity` läuft
@@ -2111,85 +1353,22 @@ Der Wächter sucht die Wasserlinie wie der Renderer von der Quelle her: von
 hinten fand er bei einer Linie, die ein Stück über den Schelf läuft, eine
 einzelne Inselzelle. Ergebnis: Mac 1 von 12, Linux 0 von 14, keine Spitze.
 
-### Bilder
-
-Alle Aufnahmen verwenden den gleichen integrierten Render-Stand `e6d15ea`,
-Produktions-Einlauf, Seed 1337/42/20, Jahr 20.000, `RS_CAMERA=valley`,
-`--maximized --screen 1`, Viewport 3456×2104. Die Tal-Kamera wählt adaptiv den
-größten Lauf; bei geänderter Entwässerung können sich Ausschnitt und Richtung
-ändern, daher ist dies kein Pixelvergleich.
-
-- Vorher: `/tmp/bdt/before-integrated-images/{1337,42,20}_valley_dt{15,1000}.png`
-- Nachher: `/tmp/bdt/final085-images/{1337,42,20}_valley_dt{15,1000}.png`
-
-Im Zeitraffer sind jetzt große, zusammenhängende Bögen sichtbar; die starke
-Begradigung der Baseline nimmt ab. Seed 1337 zeigt den Gewinn besonders klar.
-Die Aufnahmen belegen trotzdem nicht dieselbe Landschaft: Laufwege, Altarme
-und teilweise der größte Tal-Korridor unterscheiden sich weiterhin. Bei Seed
-20 ist im großen Takt zudem eine auffällige helle Steilstrecke sichtbar.
-Die Bilder bestätigen deshalb die Verbesserung und zugleich die noch offene
-dt-Abnahme; sie rechtfertigen keine uneingeschränkte Freigabe.
-
 ## Felswände
 
 17. Oktober 2026, Basis `aeed3b3`, M4 Max, offizielles Godot 4.7.2,
 `balanced`, Jahr 20.000 mit dem Produktions-Einlauf und 1000-Jahr-Schritten.
-Alle Aufnahmen maximiert bei 3456×2104. Der Befund hat zwei Anteile:
-Die **feinen senkrechten Vorhanglinien erzeugt die Material-Klüftung**.
-Die breiten, glatten Steilflanken existieren bereits im Sim-Höhenfeld.
-Dieser Eingriff ändert deren Form und die Sim-Physik nicht.
-
-### Zerlegung im selben Prozess
-
-(Nachtrag #237: die Rausch-Klüftung ist durch gescannte Materialien ersetzt,
-`CliffsDiagnostic` und `CliffsTiming` sind mit ihr entfernt; der Befund
-unten bleibt als Geschichte stehen, Stand und Kontaktbögen in
-`docs/look/c-materials/`.)
-
-`CliffsDiagnostic.tscn` erbt die echte Anwendung über die Flusstal-Bühne.
-Welt und Kamera bleiben fest, Wasser und Wolken stehen auf Phase 1,0.
-Je Zustand werden 60 Bilder gezeichnet, dann wird der Viewport gespeichert.
-Die Abschaltungen betreffen jeweils nur den genannten Term. Zuerst wurde
-Seed 1337 im Tal zerlegt, danach Seed 20 und 42. Alle drei zeigen denselben
-Zusammenhang. Das Altbild aus einem zweiten Prozess ist auf Seed 1337
-bytegleich zur ersten Aufnahme, alle 21.814.272 RGB-Bytes stimmen überein.
-
-| Gegenprobe | Ergebnis |
-| --- | --- |
-| `detail_enabled = false` | Feine Vorhanglinien bleiben. Die Draufsicht des Erosionsdetails ist nicht deren Hauptquelle. |
-| `relief_enabled = false` | Silhouetten und breite Rippen ändern sich, die feinen senkrechten Linien bleiben. Der Bake erzeugt sie nicht. |
-| `material_joint_depth = 0` und `material_joint_relief = 0` | Feine Linien verschwinden; breite Steilflanken bleiben. |
-| Nur `material_joint_relief = 0`, Seed 42 | Fast derselbe glatte Eindruck wie ganz ohne Klüftung. Die Normalen tragen den Hauptanteil. |
-| Nur `material_joint_depth = 0`, Seed 42 | Das Vorhangmuster bleibt sichtbar. Es ist keine bloße Albedo-Streifung. |
-| Streckung 5 → 1 bei sonst gleichem Shader | Lange Linien zerfallen in kurze Facetten. Die bereits triplanare Projektion streckte das Muster ausdrücklich in Welt-Y. |
-| Neutrales Grau, ohne Detail/Bake/Material/Wald; zusätzlich echte Dreiecksnormalen | Breite Wandformen und einzelne Rasterfacetten bleiben, die feinen Materiallinien fehlen. |
-
-Ein festgelegter Innenausschnitt der rechten Talwand von Seed 1337,
-Pixelrechteck `[2330, 590, 2490, 775)`, vermeidet Schnee, Bewuchs und
-Silhouette. Kennzahl ist der Mittelwert absoluter Grauwertdifferenzen
-benachbarter Pixel in x beziehungsweise y, Grauwert 0…255. Lange vertikale
-Linien ändern sich quer viel stärker als längs. Die Kennzahl ist ein
-Reproduktionssignal für diesen Ausschnitt, kein allgemeines Qualitätsmaß.
-
-| Zustand | quer Δx | längs Δy | Δx/Δy |
-| --- | ---: | ---: | ---: |
-| vorher | 4,974 | 1,122 | 4,435 |
-| ohne feines Erosionsdetail | 4,758 | 1,036 | 4,594 |
-| ohne Bake | 5,830 | 1,156 | 5,045 |
-| ohne Klüftung | 1,418 | 0,454 | 3,125 |
-| nachher | 5,225 | 2,676 | 1,952 |
-
-Beleg: `docs/screenshots/zielbild-174/cliffs_diagnose_seed1337.jpg`.
-Die Bake-Abschaltung verändert die Geometrie und verschiebt deshalb den
-Ausschnitt leicht; die anderen Schalter und vorher/nachher tun das nicht.
+Der Befund, feine senkrechte Linien auf glatten Steilflanken, hat zwei Anteile:
+Die **feinen senkrechten Vorhanglinien erzeugte die Rausch-Klüftung im
+Material**, sie ist mit #237 durch gescannte Materialien ersetzt. Die
+breiten, glatten Steilflanken stehen im Sim-Höhenfeld.
 
 ### Anteil des Höhenfelds
 
-Das Harness exportiert die unveränderten Sim-Höhen als Float32.
-Auswertung mit Weltmaß 112,4789, Gitter 720 und Überhöhung 24. Die zentrale
-Steigung misst über ±1 Zelle auf Land oberhalb Meer + 0,012; die größte
-Kante ist dagegen die direkte Differenz zweier Nachbarzellen. Zellabstand
-15,64 m, eine Welteinheit entspricht hier etwa 100 m.
+Ausgewertet sind die unveränderten Sim-Höhen als Float32 mit Weltmaß 112,4789,
+Gitter 720 und Überhöhung 24. Die zentrale Steigung misst über ±1 Zelle auf
+Land oberhalb Meer + 0,012; die größte Kante ist dagegen die direkte Differenz
+zweier Nachbarzellen. Zellabstand 15,64 m, eine Welteinheit entspricht hier
+etwa 100 m.
 
 | Seed | Steigung p99 | größte zentrale Steigung | Land > 80° | größte direkte Höhenkante |
 | ---: | ---: | ---: | ---: | ---: |
@@ -2205,119 +1384,6 @@ Steilstufen sind echt. Sie erklären einen Teil des blockigen Umrisses,
 aber nicht das feine, nach Abschalten der Klüftung verschwundene Muster.
 Eine Änderung dieser Großform wäre eine gesonderte Sim-/Mesh-Aufgabe und
 wurde hier nicht vorgenommen.
-
-### Änderung und Bildurteil
-
-`MaterialRender.jointStretch` sinkt von 5 auf 1,5. Die zweite Runsen-Oktave
-und die feinen Facetten kreuzen die erste Richtung um 36,87°. Die beiden
-Drehwerte 0,8/0,6 stehen in `MaterialRender`, reisen über
-`MaterialUniforms` und die Brücke und werden default-frei im Shader gelesen.
-Die analytischen Rausch-Ableitungen werden mit der transponierten Drehung
-in die Wandebene zurückgeführt. Anzahl der Rauschabfragen, Kluftabstände,
-Normalentiefe, Materialgewichte und Relief-Bake bleiben gleich.
-
-Verworfen: nur Streckung 1. Sie entfernt die langen Linien, wirkt aber an
-nahen Wänden schuppenartig. Nur Streckung 2 lässt noch mehr parallele
-Bündel stehen. Die gekreuzten Oktaven mit 1,5 brechen die Richtung besser.
-Der zufällig gefundene Präzisionsverlust des Float-Hashs im feinen
-Erosionsfilter wurde nicht verändert: dessen Abschaltung beseitigt den
-hier untersuchten Fehler nicht.
-
-Bögen, jeweils links F1-Diorama, rechts F2-Tal, oben vorher, unten nachher:
-
-- `docs/screenshots/zielbild-174/cliffs_seed1337_vorher-nachher.jpg`
-- `docs/screenshots/zielbild-174/cliffs_seed42_vorher-nachher.jpg`
-- `docs/screenshots/zielbild-174/cliffs_seed20_vorher-nachher.jpg`
-
-Alle Bilder wurden angesehen. Auf 1337 und 42 fällt die Unterbrechung der
-langen Linien besonders an den breiten hellen Wänden auf; auf Seed 20
-auch im Gegenlicht der linken Talwand. Das Ergebnis wirkt kleinteiliger
-gebrochen und weniger wie ein gestreifter Vorhang. In der Nähe bleibt das
-Facettenmuster als prozedurales Relief erkennbar. Die breiten glatten
-Wandflächen und ihre Umrisse bleiben weit von der gebrochenen Großform der
-Vorlage entfernt. Die Änderung ist dafür keine vollständige Lösung.
-
-### Reproduktion
-
-```sh
-GODOT=/Users/piotr/git/river-sim/.tools/godot-macos/Godot.app/Contents/MacOS/Godot
-git show aeed3b3:game/shaders/terrain.gdshader > /tmp/cliffs-before.gdshader
-RS_SEED=1337 RS_STEP=20000 RS_CAMERA=valley RS_QUALITY=balanced \
-  RS_STUDY_VARIANT=baseline RS_STUDY_MODE=still \
-  RS_CLIFF_MODES=before,full,no_detail,no_relief,no_joints,bare,faces \
-  RS_CLIFF_BEFORE=/tmp/cliffs-before.gdshader RS_CLIFF_OUTPUT=/tmp/cliffs-shots \
-  "$GODOT" --path game --maximized --screen 1 \
-  res://studies/flusstal/CliffsDiagnostic.tscn
-```
-
-`before` setzt zusätzlich die historische Material-Streckung 5; die anderen
-Modi verwenden die aktuelle Kalibrierung. Für die ursprüngliche Zerlegung
-auf dem alten Stand das Harness dort mit `full,no_detail,no_relief,no_joints`
-verwenden. Die zusätzliche neutrale Dreiecksansicht ist rein diagnostisch;
-sie verändert keine Produktions-Normale.
-
-### Frame-Zeiten, Punkt 47
-
-A = Shader von `aeed3b3` mit Streckung 5, B = neue Fassung mit 1,5 und
-gekreuzten Oktaven. Beide laufen im **selben Prozess und auf derselben
-unveränderten Welt**. `CliffsTiming.tscn` wechselt je 90 gezeichnete Bilder
-A/B; jede zweite Runde dreht die Reihenfolge um. Runde 0 wärmt beide
-Pipelines, die ersten 12 Bilder jedes Blocks zählen nicht. Je Variante
-bleiben acht Blöcke mit je 78 Bildintervallen. VSync und FPS-Deckel sind
-wie in der Flusstal-Messung aus. Die Tabelle nennt den Median der acht
-Blockmittel beziehungsweise der acht Block-p95, nicht ein zusammengefasstes
-p95 aller Welten.
-
-Grazing verwendet die festen Matrix-Kameras aus `graphics-matrix.sh`;
-der Tal-Lauf das adaptive F2-Preset. Der Kamerabogen fährt je Block dieselben
-Winkel, 0,002 rad je gerendertem Bild, insgesamt 0,18 rad. Das ist eine
-kontrollierte kurze Fahrt für den Shadervergleich, keine Wiederholung der
-gesamten 162-Läufe-Matrix von Punkt 47. Alle gültigen Läufe maximiert bei
-3456×2104, `balanced`, Gitter 720. Vor jedem Start und an jeder Blockgrenze
-wurde auf fremde Godot-Prozesse geprüft. Ein anfänglicher Lauf bei
-6016×3260 mit fremder GPU-Last wurde verworfen; ebenso ein Lauf mit eigenem
-Swift-Build und ein abgebrochener Start während einer fremden Aufnahme.
-
-Die **vollständigen Rohwerte** stehen in
-[`cliffs-frame-times.jsonl`](cliffs-frame-times.jsonl), einschließlich der
-Warmrunde und aller aufsteigend sortierten Einzelintervalle. Nur Runden
-1…8 gehen in die Tabelle ein. Shader-SHA-256, Kameras, Viewport und
-Vergleichszustände stehen dabei. Es werden Frame-Abstände gemessen, keine
-isolierten GPU-Zeitstempel; die shaderbedingte Mehrzeit ergibt sich aus dem
-interleavten Vergleich.
-
-| Seed | Kamera | Betrieb | Mittel A → B | p95 A → B | Frames > 33,3 ms A/B |
-| ---: | --- | --- | --- | --- | ---: |
-| 1337 | grazing | Standbild | 24,09 → 24,17 ms | 24,56 → 24,63 ms | 0 / 0 |
-| 42 | grazing | Standbild | 22,69 → 22,81 ms | 23,27 → 23,41 ms | 0 / 0 |
-| 20 | grazing | Standbild | 23,12 → 23,08 ms | 23,55 → 23,54 ms | 0 / 0 |
-| 1337 | grazing | Kamerabogen | 24,45 → 24,45 ms | 24,83 → 24,97 ms | 0 / 0 |
-| 20 | grazing | Kamerabogen | 22,68 → 22,49 ms | 23,28 → 22,97 ms | 0 / 0 |
-| 20 | valley | Standbild | 14,88 → 14,99 ms | 15,28 → 15,45 ms | 0 / 0 |
-
-Die größte Mehrzeit im Median der Blockmittel beträgt +0,12 ms auf Seed 42.
-Alle gemessenen Grazing-p95 bleiben unter 33,3 ms. Der Vergleich zeigt keine
-Mehrkosten in der Größenordnung von 1 ms. Die Aussage gilt für diese
-Kameras und kurzen Fahrten; sie ersetzt keine vollständige Abnahmematrix.
-
-### Verifikation
-
-Lokaler Extension-Build ausschließlich mit `RS_NO_SHARED_BUILD=1` und dem
-absoluten `scripts/build.sh`-Pfad, jeweils mit „gebaut und signiert“ am
-Ende; Build-Stempel geprüft. Der Projektimport hat die Extension registriert
-und die Ressourcen importiert; Godot stürzte erst beim anschließenden
-Herunterfahren mit Signal 11 ab. Die Bildläufe danach waren erfolgreich.
-
-SimCore-Pflichtsuite in Release mit Swift-5-Sprachmodus: Basis und Endstand
-je 582 Tests, 67 erwartete Mess-Test-Skips, keine Fehler. Nach
-`git rebase t3/issue-174-integration` nochmals bestanden, 212,2 s.
-`MaterialTests` prüft zusätzlich die beiden neuen Tabellenwerte, deren
-default-freie Shader-Deklarationen und die Orthogonalität der Drehung.
-Godot-Verträge über `scripts/godot-test.sh`: `SMOKE_OK`,
-`WATER_UNIFORMS_OK`, `RELIEF_OK`, `CANOPY_OK`, `LIGHTING_OK`.
-Beim Relief-Test meldet der Dummy-Renderer zusätzlich `Invalid image` beim
-Regenerieren, der Vertrag endet mit `RELIEF_OK`; die geprüfte Produktions-
-und Shader-Verdrahtung ist bestanden.
 
 ## Delta (Abnahmepunkt 26)
 
@@ -2534,7 +1600,7 @@ Integrationsstand `e2574d1`), die unteren aus dieser Runde (Integrationsstand
 | dto., dist 2, rad 0,75 | 3/3/6 | 0/2/3 | 0/2/2 | Seed 20 und 42 bis Jahr 2000 ohne Delta |
 | trap 1,0, dist 2, rad 0,75, Mündungen ab 320 Zellen | 5/3/3 | 3/4/3 | 1/4/3 | Barren-Sprenkel auch vor Bächen |
 | dto. plus Erosionsbasis `sea − 0,002` an der Mündung | 9/2/5 | 1/0/3 | 2/1/0 | Seed 20 bei Jahr 20.000 ohne Delta; brach drei Wächter (Generierung) |
-| erste Fassung: trap 1,0, dist 2, rad 0,75, Kreisbarren, 2 Generationen, Mündungen ab 2000 | 6/4/10 | 2/1/5 | 1/4/1 | Inseln 13–145 Zellen, alle Sand; Kosten s. unten |
+| erste Fassung: trap 1,0, dist 2, rad 0,75, Kreisbarren, 2 Generationen, Mündungen ab 2000 | 6/4/10 | 2/1/5 | 1/4/1 | Inseln 13–145 Zellen, alle Sand; +3,0 ms je Schritt, davon 1,7–1,9 in den Pässen |
 
 | Variante (Jahr 20.000) | 1337 | 42 | 20 | Befund |
 | --- | --- | --- | --- | --- |
@@ -2640,7 +1706,7 @@ davon 369/235/445 auf Boden flacher als 0,003; nachher 210/480/1334, davon 0. W�
 `testFlatTerraceBelowAMountainIsNoRockCoast` (vorher rot). Offen bleibt das
 Felsband aus dem Materialmodell (#174 D, Weltsteigung ≥ 1,5 auf konvexen
 Stufen): an der Südküste von Seed 42 steht die Küstenstufe so steil, das
-Band ist heller als vorher, aber da (Bogen unten).
+Band ist heller als vorher, aber da.
 
 **Brandung.** `oceanSurfDepth` 0,02 statt 0,045 (Wassersäule 0,0012 statt
 0,0027): auf den seichten Delta-Flächen lag sonst über die ganze Fläche
@@ -2652,103 +1718,17 @@ höchstens `lagoonMaxRise` (0,003) darüber malt das Raster nicht als See
 (`WaterFieldRenderer`): es liegt unter der Ozean-Ebene und ist Meerwasser im
 Bild.
 
-### Wächter, Gegenproben, Laufzeit
+### Laufzeit
 
-- SimCore-Pflichtsuite (`-c release`, `-swift-version 5`) auf `3bc20cc`:
-  593 Tests, 68 übersprungen (Messläufe), 0 Fehler — darin `DtInvariance`,
-  `RelaxationTests`, `LongRunCollapse`, die Braid- und Playa-Wächter,
-  `FingerprintTests`, `DeltaTests` und die neuen Mündungs- und
-  Küsten-Wächter.
-- Wächter des Passes (`DeltaTests`, Kerbtal-Testwelt):
-  `testMouthBarsBuildIslandsBetweenOpenDistributaries` (≥ 3 Distributäre,
-  Insel ≥ 20 Zellen, nie über dem Scheitel, Mündungsrinne bleibt Wasser),
-  `testZeroTrapFractionLeavesTheTerrainUntouched`,
-  `testSameLoadInFewerStepsBuildsTheSameDelta` (40 × 0,3 gegen 20 × 0,6:
-  gleiche Inselfläche und Ablage ±2 %; rot, solange die Richtung am eigenen
-  Delta-Land hing oder halb gefüllte Zellen nach einem kleinen Schritt
-  stillstanden).
-- Drei Wächter laufen weiter mit `deltaTrapFraction = 0` (Testkonfigs
-  pinnen, was sie nicht prüfen; gemessen mit der ersten Fassung):
-  `TerrainAging.testAgingTrajectoryOver100k`, `testMeanderOxbowSiltsUp`,
-  `testBuiltBandsAndRasterHandOverWithoutGapOrDoubleWater`.
-- `generate` setzt die Delta-Arbeitspuffer mit zurück
-  (`testGenerateOnUsedTerrainYieldsFreshWorld` grün);
-  `deltaMouthCells` ist in `StateInventoryTests` als Arbeitspuffer
-  einsortiert.
-- Godot-Vertrag (Extension lokal gebaut, `build-stamp --check` grün):
-  `smoke.gd`, `water_geometry.gd` (16 Mündungen im Wasser, 0 mit Spalt),
-  `river_ribbons.gd`, `water_uniforms.gd`, `graphics_study.gd`,
-  `build_stamp_parity.gd`, `canopy.gd`, `relief.gd`, `lighting.gd`,
-  `ui_layout.gd` mit ihrer Erfolgsmarke. `river_ribbons.gd` war zwischendurch
-  rot: eine Gürtel-Linie, die an der Wasserlinie gekürzt wurde, verlor ihren
-  Strahler-3-Anschluss (der lag im Stück im Meer); gekürzt wird jetzt nur,
-  wenn er auf dem Rest liegt.
-- Determinismus (auf `3bc20cc`): `simperf --hash` zweimal
-  `08d32575d5cd353a` (Seed 1337), zweimal `0fd978609f8cc241` (Seed 42);
-  Integration `6ffeb97d52f8e8d9` / `9f0fb0e9ad4d8493` — die Physik ändert
-  sich gewollt.
-- Laufzeit, `simperf --repeat 1` (30 Schritte à 100 Jahre nach 10.000 Jahren
-  Einlauf), Integration und Delta abwechselnd, Reihenfolge je Runde
-  getauscht, M4 Max unter Fremdlast:
-  - auf `6a0dfde`, 8 Runden (Lastmittel ~10): Integration 76,6 / 80,3 /
-    65,1 / 63,0 / 59,9 / 62,0 / 59,8 / 59,6 ms je Schritt (Median 62,5),
-    Delta 65,9 / 70,2 / 73,3 / 65,0 / 65,8 / 63,4 / 64,3 / 63,5 (Median
-    65,4); Median der Rundendifferenzen **+2,95 ms**.
-  - auf `3bc20cc`, 16 Runden (Lastmittel 15–17, stark verrauscht):
-    Integration 72,5 / 72,9 / 71,7 / 78,6 / 69,7 / 77,8 / 80,2 / 72,7 /
-    85,3 / 84,8 / 91,5 / 67,6 / 90,3 / 69,5 / 68,9 / 78,3 (Median 75,4),
-    Delta 79,1 / 79,1 / 81,1 / 82,8 / 84,3 / 77,6 / 73,5 / 75,4 / 88,9 /
-    89,6 / 81,7 / 73,4 / 62,9 / 71,2 / 75,9 / 73,9 (Median 78,4); Median der
-    Rundendifferenzen +3,9 ms.
+Kosten im Sim-Schritt: `deltaDeposit` und `deltaYield` zusammen rund 0,7 ms (Ziel war 0,5 ms),
+dazu etwa 2 ms, weil die Welt mit Deltas mehr Mäander-Knoten und Altarme trägt (M4 Max).
+Im ganzen Schritt gemessen: +2,95 ms auf `6a0dfde` (8 Runden), +3,9 ms auf `3bc20cc`
+(16 Runden, stark verrauscht).
 
-  Die beiden Pässe selbst: `deltaDeposit` 0,48–0,70 ms, `deltaYield`
-  (Höhensummen und Mündungssuche, 64 parallele Blöcke) 0,16–0,20 ms bei
-  Lastmittel ~10, unter Lastmittel 16 bis 1,3 ms — zusammen ~0,7 ms, das Ziel
-  0,5 ms ist damit nicht erreicht. Der Rest ist die andere Welt: im
-  Messfenster mehr Mäander-Knoten und Altarme (`6a0dfde`: 11.820 statt 11.596
-  bzw. 226 statt 191, Mediane aus je 4 Läufen, `belt.stamp`/`belt.migrate`
-  +2,1 ms; `3bc20cc`: 11.707 statt 11.437 bzw. 208 statt 203). Die erste
-  Fassung lag bei +3,0 ms, davon 1,7–1,9 ms in den Pässen.
+### Bekannte Grenzen
 
-### Bögen
-
-Maximiert auf dem eingebauten Bildschirm (3456 × 2104, `--screen 1`), Jahr
-20.000, `RS_STEP=20000`, Stand `3bc20cc` + Delta,
-`docs/screenshots/zielbild-174/`:
-
-| Bild | Welt, Kamera |
-| --- | --- |
-| `delta_seed1337_nah.jpg` | Seed 1337, `RS_TARGET="40.91,9.07" RS_DIST=10 RS_PITCH=1.2` (Mündung 621/418, Delta-Lappen mit Lagune) |
-| `delta_seed1337_nah-2.jpg` | Seed 1337, `RS_TARGET="-46.38,15.57" RS_DIST=10 RS_PITCH=1.2` (63/459) |
-| `delta_seed1337_close.jpg` | Seed 1337, `RS_CAMERA=close` |
-| `delta_seed1337_valley.jpg` | Seed 1337, `RS_CAMERA=valley` |
-| `delta_seed42_nah.jpg` | Seed 42, `RS_TARGET="-11.97,22.29" RS_DIST=10 RS_PITCH=1.2` (283/502) |
-| `delta_seed20_nah.jpg` | Seed 20, `RS_TARGET="-13.53,-17.60" RS_DIST=10 RS_PITCH=1.2` (273/247) |
-| `delta_muendung_vorher-nachher.jpg` | Seed 1337 (oben) und 42 (unten), `RS_CAMERA=close`: links `6a0dfde`, rechts jetzt (Ausschnitte; die Welten unterscheiden sich, weil das Delta die Physik ändert) |
-| `delta_felskueste_seed42_vorher-nachher.jpg` | Seed 42, `RS_CAMERA=diorama`, Südküste: oben `6a0dfde`, unten jetzt |
-
-Selbst angesehen: die Flüsse laufen voll breit bis an die Wasserlinie, ohne
-Sand über dem Gerinne; vor den großen Mündungen liegen tropfenförmige
-Barren-Inseln mit Sandrand, größere mit Bewuchs in der Mitte, dazwischen
-türkise Meerwasser-Rinnen; auf Seed 1337 ein Delta-Lappen mit Inseln und
-Rinnen. Keine Rauten und Treppen im Sand, kein grauer Küstenstreifen, keine
-Geröll-Fläche auf flachen Terrassen. Ehrliche Grenzen:
-
-- Ein vielarmiger, gelappter Vogelfuß wie in Vorlage B ist es nicht. Die
-  Deltas bleiben klein (bestes je Welt 27–260 Inselzellen ≈ 0,007–0,06 km²),
-  weil die Mündungen wandern (s. Lösung) und jeder Lappen jung ist; alte
-  Lappen tragen die Wellen ab.
-- Inseln, die an einer Rinne liegen, haben dort gerade Kanten (die Rinnen
-  sind gerade Strecken); im Meer vor alten Mündungen stehen einzelne
-  Barren-Inseln ohne Lauf dahinter.
-- Neben einigen Mündungen malt das D8-Raster einen dunklen Wasserfleck (ein
-  zweiter D8-Abfluss über die Deltaebene ohne Band), und quert ein Fluss eine
-  Lagune, liegt sein Band über der Schwelle als gerader dunkler Streifen
-  (Seed 1337, `delta_seed1337_nah.jpg`). Seichte Lagunen und Delta-Flächen
-  tragen stellenweise noch Brandungsschaum. Biegt ein Lauf direkt an der Wasserlinie, verengt der
-  Krümmungs-Deckel das Band dort zackig (Seed 20); im Wächter 2 von 15
-  Mündungen, keine läuft spitz aus.
-- An steilen Küstenstufen bleibt das Felsband des Materialmodells (#174 D).
+Inseln an einer Rinne haben dort gerade Kanten, weil die Rinnen gerade Strecken sind.
+Im Meer vor alten Mündungen stehen einzelne Barren-Inseln ohne Lauf dahinter.
 
 ## Übergänge im Zeitraffer (Befund zu Punkt 50, 2026-10-18)
 
@@ -2820,16 +1800,6 @@ blenden aus. **Bleibt:** das Bett gräbt die Sim mit τ = 10 J. in ~0,3 s ein
 (Höhe 3–5×, Farbe 2,5×): ein feines Linienmuster in der ersten
 Drittelsekunde. Das ist Physik (Gürtel-Stempel) und bleibt, bis der Eigner es
 anders urteilt.
-
-**Kosten** (gepaart, M4 Max): Sim-Schritt bit-gleich (`simperf --hash`
-`31835ab8b1a85069`), +0,15 ms Median der Paardifferenz (0,3 %, 2/8 schneller:
-Rauschen). Frame-Aufbereitung im Hintergrund-Thread: Band-Bau +1,0 ms (+2,5 %),
-je Overlay-Upload im Mittel +1,3 ms (≈ 4 % von ~31 ms), siehe
-`docs/perf-measurements.md` §T. Wächter: `TimelapseTransitionTests`
-(Geburtsjahr nur an eingesetzten Knoten, NaN-frei, Einwachsen, Ausnahme im
-fertigen Fluss, Versiegen und Pinsel-Abbruch, Wald-Rückzug dt-invariant) und
-`CanopyTests.testForestRegrowsOverSimYears` (Rückzug nur über Zeit, über
-Wasser sofort).
 
 ## Durchgehende Flüsse (Befund des Eigners, 2026-10-18)
 
@@ -2923,117 +1893,16 @@ Band-Zellen. Die Ursache liegt im Kopplungstakt; ihn zu verkürzen ändert die
 Physik und die dt-Matrix (§ Gürtel im Zeitraffer) und ist hier nicht Teil
 des Fixes.
 
-### Kosten
+## Abnahme (2026-10-18)
 
-Interleaved A/B im selben Checkout, M4 Max, Produktion, Seed 1337, Jahr
-4.000, Median aus 25, drei Runden: Wasserfeld 11,1–11,5 → 13,9–14,4 ms in
-der Kostenmessung, je Stufe gemessen (13,0 → 14,2 ms): Abzweige +0,4 ms,
-Bank-Schranke +0,4 ms (mehr Raster-Fluss auf Bänken), Rest Rauschen.
-Band-Bau 10,1–10,3 → 10,3–10,7 ms. Beides läuft im Hintergrund-Thread je
-Overlay-Upload (Takt 0,3 s). Wächter: `RiverContinuityTests` auf einer
-Kunstwelt (V-Tal mit Meer, unabhängig von der System-libm): ein Abzweig ist
-bis ins Meer Wasser (ohne die Abzweige rot), die Abkürzung zurück zum selben
-Band bleibt trocken (ohne den Band-Vergleich rot), ein Zubringer-Ende folgt
-seinem D8-Empfänger in das Band des Hauptlaufs. Ein erster Wächter auf
-gealterten Welten prüfte auf dem Linux-Runner nichts: dort trugen die
-Testwelten keinen Abzweig ins Meer.
+Der Eigner hat den Stand `442eed1` abgenommen. Zwei Messwerte von damals:
 
-## Abnahme-Stand vor dem Merge (2026-10-18)
+- Der Sim-Schritt kostete 1,125-mal so viel wie vor #174 (Grenze 1,15, zehn Paare, M4 Max).
+- Die Aue war mit Gürtel 3 bis 8 % rauer als ohne (Punkt 14, Tieflandzellen abseits von Gerinne und
+  offenem Wasser). Die Schwellen-Kappung hebt den Wert seither etwas (Nachtrag 2026-11-07). Das sind die Bänke und Scroll-Rippen, die
+  Punkt 20 verlangt; der Eigner hat sie so angenommen.
 
-Stand `442eed1` (Integrationszweig #180), M4-Max-Referenz-Mac, Produktions-
-Config. K = Kennzahl, B = Bildurteil; die B-Punkte sind hier meine Prüfung
-an den Bögen. Das Urteil des Projekteigners (Punkt 50) folgt unten.
-
-**Pflichtsuite** 628 Tests, 0 Fehler, auf macOS und auf Linux (Docker
-`swift:6.3.3-jammy`, rechnet bit-gleich wie der CI-Runner); Godot-Verträge
-`smoke`, `water_geometry`, `river_ribbons`, `water_uniforms`, `lighting`,
-`relief`, `canopy`, `ui_layout`, `build_stamp_parity`, `graphics_study` grün.
-
-**Punkt 47 — Frame-Zeiten** (`scripts/graphics-matrix.sh … timing`, alle
-neun Kameras × drei Seeds × drei Stadien, Standbild und Kamerafahrt, 162
-Läufe, Viewport 3456×2104, `balanced`; Rohdaten
-[`data/frame-times-point47-2026-10-18.jsonl`](data/frame-times-point47-2026-10-18.jsonl)):
-
-| Betrieb | Läufe | größtes Mittel | größtes p95 | größtes p99 | Frames > 33,3 ms |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Standbild | 81 | 24,6 ms | 24,7 ms (grazing, 1337, 100k) | 24,7 ms | 0 |
-| Kamerafahrt | 81 | 25,1 ms | 26,4 ms (backlight, 1337, 100k) | 26,4 ms | 0 |
-
-Größtes p95 je Kamera (Standbild / Fahrt): overview 14,9 / 15,3, detail
-20,2 / 20,1, grazing 24,7 / 24,9, backlight 23,3 / 26,4, coast 19,7 / 20,8,
-snow 23,2 / 21,9, diorama 16,3 / 15,3, valley 17,3 / 17,2, close 17,7 / 20,7 ms.
-**Erfüllt**, Marge rund 7 ms (2026-10-12: größtes p95 30,0 / 30,2 ms).
-Danach kam nur noch die Material-Änderung „Schnee an Steilflanken" (CPU,
-zwei `smoothstep` je Zelle), im Shader nichts.
-
-**Punkt 48 — Sim-Schritt** (`simperf`, `main` `55323b5` gegen den
-Integrationszweig, zehn Paare mit wechselnder Reihenfolge, Last 4,5–7,4):
-`main` 50,25 ms, Integration 56,50 ms, Median der Verhältnisse **1,125**
-(alle zehn zwischen 1,119 und 1,132). **Erfüllt** (≤ +15 %). Seit der
-letzten Messung (+15,2 %) hinzugekommen: Gürtel-Läufe parallel (−1,35 ms),
-Perf-Runde 7 (−3,25 ms), Gürtel-Kopplung im 1000-Jahr-Takt (+1,1 ms bei
-dt 100, −2,4 ms bei dt 15), Lawinen-Abgang des Firns (+2,4 ms).
-
-**Punkt 49 — Determinismus:** `simperf --hash` je zweimal gleich: Seed
-1337 `31835ab8b1a85069`, 42 `d47d5fce7d71d14d`, 20 `68048e685236dd61`
-(Werte dieser Maschine).
-
-| Punkte | Stand |
-| --- | --- |
-| 1–4 Großform | erfüllt (Pflicht-Wächter `ZielbildLandformTests`) |
-| 5–7 Kamm, Täler, kein Rock | im Bild erfüllt; die lange Wand im Nordwesten von Seed 1337 kommt aus der Generierung (eisfreier Arm zeigt sie gleich) |
-| 8 LongRunCollapse | erfüllt |
-| 9–13 Mäander | Sprung (dt 1000) 209 / 240 auf 24 Seeds, Zeitraffer-Takt dt 100 223 / 240, dt 15 auf den Matrix-Seeds 15 / 15 (erstes Fenster); gerichtete Rest-Differenz zwischen den Takten (§ Gürtel im Zeitraffer) |
-| 14 Aue nicht zerklüfteter | wörtlich nicht, im Sinn des Punkts ja (keine Kruste); Messung unten |
-| 15–18 Cutoffs, `barAge`, dt-Wächter, Braid/Playa | erfüllt |
-| 19–25 Mäander im Bild | erfüllt (Zeitraffer wandert sichtbar, Scroll-Bars, Bänke, Tiefenfarbe), Bildurteil des Eigners offen |
-| 26 Delta | erfüllt; Deltas wachsen mit dem Alter (§ Delta, Wachstum über die Zeit) |
-| 27–29 Fahne, Strand/Fels, Altarme | erfüllt |
-| 30 Wasser-Verträge | erfüllt |
-| 31–35 Fels, Halden, Talboden, Rohboden, Schnee | erfüllt; Schnee seit 442eed1 nicht mehr auf Steilflanken |
-| 36 Gletscherzungen | seit 442eed1 bläulich und vom Schnee getrennt (vorher nicht erfüllt) |
-| 37–39 Wolken, Wald, Verträge | erfüllt |
-| 40 Wald ≤ ~22 % | 12,6–19,2 % ab Jahr 20.000; Seed 42 in Jahr 2000 23,2 % |
-| 41–46 Bedienung | erfüllt; vom Eigner mit Punkt 50 abgenommen |
-| 47–49 | erfüllt (oben) |
-| 50 Eigner-Urteil | 2026-10-18 abgenommen, mit einem Befund (Übergänge im Zeitraffer, s. u.) |
-
-**Punkt 14 im Einzelnen.** Gleiche Welt mit und ohne Gürtel, Jahr 20.000,
-mittlerer Betrag des Laplace (Höhe je Zelle). „Tiefland" ist die Kennzahl des
-Wächters (alle Tieflandzellen, mit Gerinne); „Aue" lässt Zellen weg, deren
-5-Punkt-Stencil eine Gerinnezelle (`isChannel`) oder offenes Wasser
-(`hf − h > 0,001`) berührt, misst also die Fläche neben dem Fluss:
-
-| Seed | Tiefland mit / ohne Gürtel | Aue mit / ohne Gürtel (Mac) | Aue mit / ohne Gürtel (Linux) |
-| ---: | --- | --- | --- |
-| 1337 | 0,001466 / 0,001329 | 0,000813 / 0,000765 (+6,3 %) | 0,000803 / 0,000759 (+5,8 %) |
-| 42 | 0,001562 / 0,001537 | 0,000853 / 0,000832 (+2,5 %) | 0,000870 / 0,000828 (+5,1 %) |
-| 20 | 0,001577 / 0,001371 | 0,000802 / 0,000745 (+7,7 %) | 0,000773 / 0,000748 (+3,3 %) |
-
-Auch ohne das Gerinne bleibt die Aue mit Gürtel 3–8 % zerklüfteter. Der Rest
-ist das Relief, das Punkt 20 verlangt: Gleithang-Bänke und Scroll-Rippen
-(Rücken und Senken quer zum Lauf, wie in echten Mäandergürteln). Der
-Fehlerfall, gegen den Punkt 14 steht, war der geparkte
-`floodplainAggradation` mit dem 2,7-fachen Wert; davon ist die Aue weit
-entfernt. Die Punkte 14 (wörtlich) und 20 ziehen hier in entgegengesetzte
-Richtungen; die Entscheidung, ob die Rippen so bleiben, gehört zum Urteil des
-Projekteigners (Punkt 50).
-
-**Punkt 50 — Urteil des Projekteigners** (2026-10-18). Der Eigner hat die
-Sim mit Schnee an Steilflanken 1,4/2,2 (Eis 1,6/2,6) in allen drei
-Kamera-Presets angesehen. Sein Urteil zu den Bildern: zufrieden, die
-Gürtel-Rippen aus Punkt 14 bleiben also. Die Bildtafeln dazu sind neu
-aufgenommen: `screenshots/zielbild-174/presets_20k.jpg` und `presets_100k.jpg`
-(Zeilen Diorama/Tal/Nah gegen die Vorlagen C/B/A, Spalten Vorlage, Seed 1337,
-42, 20, maximiert 3456×2104). Zwei offene Punkte hat der Eigner benannt:
-
-- **Übergänge im Zeitraffer** (Befund): bei 30 und 60 J./Sek. „sieht der Fluss
-  in einer Sekunde so aus und in der anderen komplett anders". Gemessen ist das
-  die Kopplung Gürtel ↔ D8 im 1000-Jahr-Takt, die alle Läufe zugleich neu setzt
-  (Bandwechsel 4–5×, Wald 11–18× eines normalen Takts). Behoben im
-  Render, die Physik bleibt bit-gleich: § Übergänge im Zeitraffer oben.
-- **Performance**: noch nicht gut genug, wird iterativ weiter verbessert.
-
+Die Tabelle je Abnahmepunkt steht in `9b200936`.
 
 ## Mäanderform gegen Felddaten (#290)
 
@@ -3204,8 +2073,25 @@ Innerhalb der Feldspannen bzw. ohne Widerspruch:
   β95 von 2,87 bis 5,59; die kahle Klasse im jungen Fenster (β95 2,87) liegt
   dabei UNTER dem Feldwert kahl (4,43).
 
-Kein Wächter: die Messung zeigt Abweichungen der Mechanik, keinen Stand, den
-die Pflichtsuite festhalten sollte. Eine Krümmungs-Sättigung und ein
-Bewuchs-Koeffizient in `beltRatesAndErodibility` sind das Folge-Issue, das
-#290 nennt; beide verschieben die Kalibrierung von Paket B (Rate,
-Sinuosität, Altarme) und brauchen dessen Zeitmittel-Abnahme erneut.
+Bewusst kein Wächter: das ist eine Abweichung der Mechanik, kein Stand zum
+Festhalten.
+
+**#303 (Krümmungs-Sättigung und Auwald-Kohäsion): gebaut, gemessen, am
+19.12.2026 vom Eigner verworfen.** Zeitmittel der Punkte 9–13 über 24 Seeds,
+Anteil der Bögen mit C̄ > 0,3 in beiden Fenstern:
+
+| Fassung | Punkte von 240 | C̄ > 0,3 |
+| --- | ---: | ---: |
+| Stand 19.12.2026 | 222 | 27 / 25 % |
+| Sättigung ab 0,4, Kohäsion 0,5, `meanderBeltRate` 0,05 | 225 | 31 / 26 % |
+| Sättigung ab 0,3, Kohäsion 0,5, `meanderBeltRate` 0,03 | 189 | 21 / 17 % |
+
+Dieselbe Mechanik streut je Realisierung um etwa ±4 Punkte. Die Fassung ab 0,4
+hält also das Bild, senkt den Anteil aber nicht. Die ab 0,3 senkt ihn und
+kostet 33 Punkte. Der Anteil folgt aus Sinuosität und Wellenlänge, nicht aus
+dem Ratengesetz. Verworfen sind auch zwei Bauformen: Sättigung auf der
+Erodierbarkeit statt nur auf dem Wachstum hob den Anteil von 27 auf 35 %, weil
+sie die Glättung mitbremst. Ein rein multiplikativer Bewuchs-Faktor hob β50
+unter Auwald nicht (2,33 gegen kahl 2,27, Rauschen). Ein neuer Anlauf bräuchte
+längere Wellen über den Kern und eine Kohäsion, die das Ufer unter Wald bei
+kleiner Krümmung ganz hält.
