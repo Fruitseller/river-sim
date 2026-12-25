@@ -142,7 +142,6 @@ impl Pose {
     }
 }
 
-/// `rr film <export> --list datei.json --out ordner [--samples N] [--only name,…] [--stills 1] [--crf N]`
 pub fn run(args: &Args) -> anyhow::Result<()> {
     let list = args.opt("list").context("--list datei.json fehlt")?;
     let film: Film = serde_json::from_str(&std::fs::read_to_string(list).context(list.to_string())?)?;

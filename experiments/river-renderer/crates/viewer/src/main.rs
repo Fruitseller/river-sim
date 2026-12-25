@@ -1,21 +1,4 @@
-//! `rr`: Kommandozeile des River Renderers (Issue #344).
-//!
-//! ```text
-//! rr shot    <export> --out bild.png [--size BxH] [--set name=wert]… [--accumulate N]
-//!            [--time sekunden] [--eye x,y,z --look x,y,z | --orbit x,z,abstand,yaw,pitch]   (eigene Kamera, auch bench, path)
-//!            [--after <export>[,<export>…]]   frühere Stände derselben Welt: ihr Wald wächst weiter
-//!            [--brush x,z,radius,höhe[/…]]    Pinselstriche, die der Stand noch nicht kennt (auch bench, path)
-//! rr bench   <export> [--seconds N] [--size BxH] [--path name] [--window 1 [--vsync 1]] [--json datei]
-//! rr path    <export> [--path name|datei.json] [--out ordner] [--mp4 datei]
-//! rr flicker <export> [--path name] [--reference N] [--json datei] [--map bild.png]
-//! rr glide   <Stand> --to <Stand>[,<Stand>…] [--gap 2.5] [--mp4 datei] [--curve datei.csv]   Zeitraffer als Film und Kurve
-//! rr steady  <export> --path name <name>=<ordner|mp4>… [--sections 0,5,9]
-//! rr locked  <befehl…>
-//! rr side    <links.png> <rechts.png> --out bild.jpg [--width 1600]
-//! rr synth   <ordner> [--n 256]
-//! ```
-//! `<export>` ist ein Export-Ordner oder `synth` (kleine Testszene im Temp-Ordner).
-//! Allgemein: `--shaders <ordner>` (Vorgabe: shaders/ des Checkouts bzw. `RR_SHADERS`).
+//! `rr`: Kommandozeile des River Renderers (Issue #344). Befehle und Schalter: `USAGE`.
 
 mod bench;
 mod film;
@@ -136,22 +119,37 @@ impl Args {
     }
 }
 
-const USAGE: &str =
-    "rr shot    <export> --out bild.png [--size BxH] [--set name=wert]... [--accumulate N] [--time S] [--after <export>[,<export>...]]
-           [--eye x,y,z --look x,y,z | --orbit x,z,abstand,yaw,pitch] [--mood nachmittag|abend|morgen|sturm|tag|gegenlicht|schauer]
-           [--look klar|natur|diorama] [--quality spiel|film] (auch bench, path; --mood, --look und --quality überall)
-rr bench   <export> [--seconds N] [--warmup N] [--path name] [--window 1 [--vsync 1]] [--wall 1] [--sun von:bis] [--json datei]
-rr path    <export> [--path name|datei.json] [--out ordner] [--mp4 datei [--mp4-width B] [--crf N]] [--big 1] [--accumulate N]
-rr film    <export> --mood abend --list paths/film-abend.json --out ordner [--samples N] [--only name,...] [--stills 1] [--crf N]
-rr flicker <export> [--path name] [--reference N] [--json datei] [--map bild.png]
-rr steady  <export> --path name <name>=<ordner|mp4>... [--sections 0,5,9] [--every N] [--json datei]
-rr locked  <befehl…>                    (fremden Befehl unter der gemeinsamen Sperre /tmp/rr-schwer.lock ausführen)
-rr foreign [pid]                        (Zahl laufender fremder Renderer, ohne Verwandte von pid)
-    Fahrten (paths/*.json, `kamera` = stehende Kamera, auch mit --orbit): [--fps N] [--from s] [--to s]; path auch [--sun von:bis]
-rr glide   <Stand> --to <Stand>[,<Stand>...] [--gap S] [--fps N] [--mp4 datei] [--curve datei.csv] [--orbit ...]
+const USAGE: &str = "\
+rr shot    <export> --out bild.png [--accumulate N] [--time S]
+rr path    <export> [--out ordner [--big 1]] [--mp4 datei [--mp4-width B] [--crf N]] [--accumulate N] [--time S] [--sun von:bis]
+rr bench   <export> [--seconds N] [--warmup N] [--sun von:bis] [--wall 1] [--window 1 [--vsync 1]] [--json datei]
+rr flicker <export> [--reference N] [--json datei] [--map bild.png]
+rr film    <export> --list paths/film-abend.json --out ordner [--samples N] [--only name,...] [--stills 1] [--crf N]
+rr glide   <Stand> --to <Stand>[,<Stand>...] [--gap S] [--fps N] [--mp4 datei [--crf N]] [--curve datei.csv] [--timings]
+rr glide   <Stand> --to <Stand> --stills ordner   (Standbilder des Übergangs)
+rr steady  <export> <name>=<ordner|mp4>... [--sections 0,5,9] [--every N] [--json datei]
 rr side    <links.png> <rechts.png> --out bild.jpg [--width 1600]
 rr synth   <ordner> [--n 256]
-<export> = Export-Ordner oder `synth`; --shaders <ordner> überschreibt shaders/";
+rr locked  <befehl…>      (fremden Befehl unter der gemeinsamen Sperre /tmp/rr-schwer.lock ausführen)
+rr foreign [pid]          (Zahl laufender fremder Renderer, ohne Verwandte von pid)
+<export> = Export-Ordner oder `synth` (kleine Testszene im Temp-Ordner)
+
+Kamera (shot, path, bench, flicker):
+  --size BxH                       auch film, glide, steady
+  --orbit x,z,abstand,yaw,pitch    auch glide, steady
+  --eye x,y,z --look x,y,z
+  --after <export>[,<export>...]   frühere Stände derselben Welt: ihr Wald wächst weiter; auch film
+  --brush x,z,radius,höhe[/...]    Pinselstriche, die der Stand noch nicht kennt; auch film
+Fahrt (path, bench, flicker, steady):
+  --path name|datei.json|kamera    paths/*.json, Vorgabe `fluss`; `kamera` steht `--to` Sekunden lang still.
+                                   `bench` ohne --path: stehende Kamera
+  --fps N --from S --to S
+Bild (alles, was rendert):
+  --set name=wert                  Schalter des Renderers, mehrfach
+  --mood nachmittag|abend|morgen|sturm|tag|gegenlicht|schauer
+  --look klar|natur|diorama
+  --quality spiel|film
+  --shaders ordner                 Vorgabe: RR_SHADERS bzw. shaders/ des Checkouts";
 
 fn main() -> anyhow::Result<()> {
     let mut raw = std::env::args().skip(1);

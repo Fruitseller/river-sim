@@ -3,10 +3,7 @@
 //! in dem der vorige erreicht ist, und gleitet `--gap` Sekunden lang linear in seine Form. Die
 //! Sim-Höhe läuft dabei stetig mit.
 //!
-//! `rr glide <Stand 1> --to <Stand 2>[,<Stand 3>…] [--gap 2.5] [--fps 60] [--mp4 datei]
-//! [--curve datei.csv] [--timings] [--orbit …]`
-//!
-//! Die Kurve nennt je Bild, wie viel sich gegen das vorige ändert: mittlere Differenz (0…255) und
+//! Die Kurve (`--curve`) nennt je Bild, wie viel sich gegen das vorige ändert: mittlere Differenz (0…255) und
 //! Anteil der Pixel über 8. Ein Tick ist eine Spitze am Tausch (Spalte `swap`), Stillstand ein
 //! Wert nahe null dazwischen. `--timings` nennt dazu die GPU-Zeit je Pass (Median der Bilder im
 //! Übergang).
