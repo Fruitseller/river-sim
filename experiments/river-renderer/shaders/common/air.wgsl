@@ -7,6 +7,7 @@
 //   apply_air_weighted(farbe, welt, w)     Streulicht nur zum Anteil w, wenn der
 //                                          Rest der Farbe (gebrochener Grund aus
 //                                          `scene_color`) seine Luft schon trägt
+//   apply_air_mirrored(farbe, spiegel, welt)  nur die Luft hinter dem Spiegel
 #import "common/light_fields.wgsl"
 
 @group(4) @binding(15) var air_scatter: texture_3d<f32>;

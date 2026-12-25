@@ -2619,10 +2619,11 @@ fn clouds_shade_the_ground() {
     assert!(shaded < free - 1.0, "mit Wolken {shaded}, ohne {free}");
 }
 
-/// `sea_mirror` ändert nur das Spiegelbild der See, nicht Land und Ufer.
+/// `sea_mirror` ändert nur das Spiegelbild der See, nicht das Land, und sein Mittel bleibt zwischen dem Land
+/// und dem Himmel, die der eine Strahl je Bildpunkt einzeln trifft.
 #[test]
 fn a_soft_mirror_changes_only_the_open_sea() {
-    let sets = ["mood=tag", "clouds=0", "cloud_banks=0", "bloom=0", "water_spray=0", "life=0"];
+    let sets = ["mood=tag", "clouds=0", "cloud_banks=0", "bloom=0", "water_spray=0", "life=0", "vegetation=0"];
     let Some(mut t) = rig("spiegelbild", &sets) else { return };
     let mut camera = t.camera;
     // Flach über das Meer: Von oben spiegelt es kaum.
@@ -2633,11 +2634,13 @@ fn a_soft_mirror_changes_only_the_open_sea() {
         .map(|k| camera.ray([k % SIZE[0], k / SIZE[0]].map(|v| v as f32 + 0.5), SIZE))
         .map(|ray| ground.trace(eye, ray, 300.0).map(|t| ground.is_sea(eye + ray * t)))
         .collect();
-    let mut shot = |soft: f32| {
+    let mut shot = |soft: f32, land: f32| {
         t.r.switches.set("sea_mirror", soft).unwrap();
+        t.r.switches.set("water_terrain_reflection", land).unwrap();
         t.frame(&camera)
     };
-    let (sharp, soft) = (shot(0.0), shot(1.0));
+    let (sharp, soft, sky, again) = (shot(0.0, 1.0), shot(1.0, 1.0), shot(1.0, 0.0), shot(0.0, 1.0));
+    assert!(sharp == again, "Das Bild ändert sich auch ohne den Schalter");
     let differ = |k: &usize| (0..3).any(|c| sharp[4 * k + c].abs_diff(soft[4 * k + c]) > 2);
     let share = |sea: bool| {
         let all: Vec<usize> = (0..hits.len()).filter(|&k| hits[k] == Some(sea)).collect();
@@ -2645,7 +2648,16 @@ fn a_soft_mirror_changes_only_the_open_sea() {
         all.iter().filter(|k| differ(k)).count() as f32 / all.len() as f32
     };
     let (sea, land) = (share(true), share(false));
-    assert!(sea > 0.02, "Vom Meer ändert sich nur {sea}");
+    // Wo der eine Strahl Land traf: dort steht im Kegel Land und Himmel gemischt.
+    let mirrored: Vec<usize> = (0..hits.len())
+        .filter(|&k| hits[k] == Some(true) && (0..3).any(|c| sky[4 * k + c].abs_diff(sharp[4 * k + c]) > 2))
+        .collect();
+    let mean = |px: &[u8]| mirrored.iter().map(|&k| px[4 * k + 1] as f64).sum::<f64>() / mirrored.len() as f64;
+    let (sharp, soft, sky) = (mean(&sharp), mean(&soft), mean(&sky));
+    // Gemessen auf lavapipe: 28 % des Meers ändern sich, Strahl 99, Kegel 108, Himmel 136.
+    assert!(sea > 0.14, "Vom Meer ändert sich nur {sea}");
+    assert!(mirrored.len() > 1000, "Nur {} Punkte spiegeln Land", mirrored.len());
+    assert!(0.95 * sharp < soft && soft < 0.5 * (sharp + sky), "Strahl {sharp}, Kegel {soft}, Himmel {sky}");
     assert!(land < 0.01, "Vom Land ändert sich {land}");
 }
 

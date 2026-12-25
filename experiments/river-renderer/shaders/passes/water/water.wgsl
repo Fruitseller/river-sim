@@ -1721,8 +1721,9 @@ fn fs_main(in: FullscreenOut) -> Out {
                 // Berge und Wolken im Spiegel sähe man nicht.
                 let spread = max(wavy.spread, 0.45 * at_sea * se.on);
                 // Die offene See nimmt dafür den Abstand zur Küste: `se.on` endet, wo die Simulation nicht mehr rechnet,
-                // und dieser Rand wandert mit der Kamera. Auch Tümpel auf Meereshöhe sind `at_sea`, aber nicht offen.
-                // Deltas kennt `coast` nur als Land, ihr Rand steht aber unter Wasser: Der Übergang liegt hinter ihnen.
+                // und dieser Rand wandert mit der Kamera. Auch Tümpel auf Meereshöhe sind `at_sea`, aber weiter
+                // im Land nicht offen. Deltas kennt `coast` nur als Land, ihr Rand steht aber unter Wasser: Der Übergang
+                // liegt hinter ihnen.
                 let open_sea_share = at_sea * smoothstep(-1.3, -1.1, mix(4.0, coast.x, inside));
                 // Der Verlauf ist breit: Wo die Öffnung auf kurzer Strecke enger wird, steht das als heller Ring um die Mündungen.
                 let sea_spread = max(wavy.spread, 0.36 * at_sea * inside * smoothstep(12.0, 0.7, coast.x));
