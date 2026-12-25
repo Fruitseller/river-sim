@@ -743,6 +743,7 @@ impl State {
                 self.ui.release(None);
                 self.keys.clear();
                 self.turning = false;
+                self.control_click = ControlClick::default();
             }
             _ => {}
         }
@@ -817,7 +818,7 @@ impl State {
         let g = &mut self.game;
         let pressed = event.state == ElementState::Pressed;
         // Das Loslassen eines Buchstabens kommt mit Cmd nicht an, er bliebe als gehaltene Richtung liegen.
-        let command = commands(self.modifiers, self.turning);
+        let command = commands(self.modifiers, self.control_click.0);
         if let PhysicalKey::Code(code) = event.physical_key {
             if pressed && !command {
                 self.keys.insert(code)
@@ -915,14 +916,15 @@ impl State {
     }
 }
 
-/// Macht Cmd (macOS) oder Strg aus dem Buchstaben einen Befehl? Beim Drehen gehört Strg zur Maus: S fährt dann rückwärts
-/// und überschreibt nicht den Spielstand.
-fn commands(held: ModifiersState, turning: bool) -> bool {
-    held.super_key() || held.control_key() && !turning
+/// Macht Cmd (macOS) oder Strg aus dem Buchstaben einen Befehl? Solange ein Strg+Klick dreht, gehört Strg zur Maus: S
+/// fährt dann rückwärts und überschreibt nicht den Spielstand. Beim Drehen mit der rechten Taste bleibt Strg+S ein Befehl.
+fn commands(held: ModifiersState, control_click: bool) -> bool {
+    held.super_key() || held.control_key() && !control_click
 }
 
 /// Strg+Klick ist auf dem Mac der Klick mit der rechten Taste. winit meldet ihn als linken, anders als Godot: Ohne das
 /// hier formt, wer so drehen will. Auf anderen Systemen hat Strg im Spiel mit der Maus keine Bedeutung.
+/// Wahr, solange so ein Klick dreht.
 #[derive(Default)]
 struct ControlClick(bool);
 
@@ -930,10 +932,14 @@ impl ControlClick {
     /// Gilt das der rechten Taste? Was mit Strg beginnt, dreht bis zum Loslassen, auch wenn Strg vorher hochgeht. Über der
     /// Oberfläche, also nicht `free`, bleibt es ein Klick.
     fn turns(&mut self, button: MouseButton, state: ElementState, control: bool, free: bool) -> bool {
-        if (button, state) == (MouseButton::Left, ElementState::Pressed) {
-            self.0 = control && free;
+        match (button, state) {
+            (MouseButton::Left, ElementState::Pressed) => {
+                self.0 = control && free;
+                self.0
+            }
+            (MouseButton::Left, ElementState::Released) => std::mem::take(&mut self.0),
+            _ => button == MouseButton::Right,
         }
-        button == MouseButton::Right || button == MouseButton::Left && self.0
     }
 }
 
@@ -1003,13 +1009,22 @@ mod tests {
         assert_eq!((budget("--still aus"), budget("--set water_sim_budget=9 --still aus")), (0.0, 9.0));
     }
 
-    /// Wer mit Strg+Klick dreht und dabei mit S rückwärts fährt, speichert nicht.
+    /// Wer mit Strg+Klick dreht und dabei mit S rückwärts fährt, speichert nicht. Mit der rechten Taste und nach dem
+    /// Loslassen speichert Strg+S wie sonst.
     #[test]
-    fn a_letter_moves_while_control_turns_the_view() {
-        let (none, control, cmd) = (ModifiersState::empty(), ModifiersState::CONTROL, ModifiersState::SUPER);
-        assert!(commands(control, false) && commands(cmd, false) && !commands(none, false));
-        assert!(!commands(control, true), "Strg+S speichert beim Drehen");
-        assert!(commands(cmd, true), "Cmd+S speichert immer");
+    fn a_letter_moves_while_a_control_click_turns() {
+        use ElementState::{Pressed, Released};
+        let control = ModifiersState::CONTROL;
+        let mut c = ControlClick::default();
+        let mut saves = |button, state| {
+            assert!(c.turns(button, state, true, true));
+            commands(control, c.0)
+        };
+        assert!(saves(MouseButton::Right, Pressed) && saves(MouseButton::Right, Released));
+        assert!(!saves(MouseButton::Left, Pressed), "Strg+S überschreibt beim Drehen den Spielstand");
+        assert!(saves(MouseButton::Left, Released) && saves(MouseButton::Right, Pressed));
+        assert!(commands(ModifiersState::SUPER, true), "Cmd+S speichert immer");
+        assert!(!commands(ModifiersState::empty(), false));
     }
 
     /// Wer mit Strg klickt, dreht vom Druck bis zum Loslassen, egal wann Strg hochgeht. Drücken und Loslassen
