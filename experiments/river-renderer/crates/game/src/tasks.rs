@@ -552,21 +552,18 @@ impl Tasks {
     }
 
     /// Platz für die nächste Sicherung. Sind alle belegt, weicht von selbst nur eine Insel, auf der bloß Zeit verging,
-    /// zuerst eine wartende, und mit einem Tausch auch, was ohnehin endet: der Stand vor dem letzten Sprung, der Versuch
-    /// davor, und mit F9 der, den der Spielstand auch hat. Eine andere geformte erst, wenn der Spieler sie hergibt. Und
-    /// alle erst, wenn die neue geschrieben ist ([`Tasks::end_save`]).
+    /// zuerst eine wartende, und mit F9 die, die der Spielstand auch hat. Eine andere geformte erst, wenn der Spieler sie
+    /// hergibt. Zuletzt, was mit dem Tausch ohnehin endet, der Stand vor dem letzten Sprung oder der Versuch davor:
+    /// Scheitert der Tausch, fehlte dieser Weg. Und alle erst, wenn die neue geschrieben ist ([`Tasks::end_save`]).
     fn spare(&self, worth: Worth) -> Option<usize> {
         let to = self.change.and_then(|change| self.target(change));
-        let ends = |way, l: &Left| {
-            let last = way == Way::Last && !l.outlasts(Some(self.line), self.shaped);
-            self.change.is_some_and(|change| last || self.loads(change, l))
-        };
-        let yields = |(way, l): &(Way, Left)| {
-            Some(l.slot) != to && l.worth <= worth && (l.worth < Worth::Built || ends(*way, l))
-        };
+        let may = |l: &Left| Some(l.slot) != to && l.worth <= worth;
+        let yields = |l: &Left| l.worth < Worth::Built || self.change.is_some_and(|change| self.loads(change, l));
+        let ends = |l: &Left| self.change.is_some() && !l.outlasts(Some(self.line), self.shaped);
         self.empty()
-            .or_else(|| self.listed().filter(yields).last().map(|(_, l)| l.slot))
+            .or_else(|| self.listed().map(|(_, l)| l).filter(|l| may(l) && yields(l)).last().map(|l| l.slot))
             .or(self.given.flatten().filter(|slot| Some(*slot) != to))
+            .or_else(|| self.last.filter(|l| may(l) && ends(l)).map(|l| l.slot))
     }
 
     /// Aus dem Platz lädt dieser Tausch.
@@ -1154,6 +1151,8 @@ mod tests {
             }
             let less = change.is_some() && was.iter().any(|(_, l, _)| l.worth > worth);
             assert!(kept || less || bare || worth < Worth::Built, "{what}: eine geformte Welt weicht ungesichert");
+            // Was der Spieler hergab, soweit es nicht eben die ist, in die es geht.
+            let offered = w.t.given.flatten().filter(|slot| change.is_none() || w.disk[*slot] != Some(to));
             let mut written = false;
             if kept {
                 let slot = w.t.begin_backup(worth).unwrap();
@@ -1164,7 +1163,7 @@ mod tests {
                 let may = |(way, l, on): &(Way, Left, Place)| {
                     let given = gives == Some(*on) || w.spared.contains(on);
                     let trial = *way == Way::Last && (l.past || w.struck && on.0 == w.here.0);
-                    let ends = change.is_some() && trial || loads && *on == w.game;
+                    let ends = change.is_some() && trial && offered.is_none() || loads && *on == w.game;
                     l.worth < Worth::Built || was_free.is_none() && (given || ends)
                 };
                 assert!(on.is_none_or(may), "{what}: ungefragt über {on:?}");
@@ -1222,9 +1221,14 @@ mod tests {
 
             // Eine geformte Welt geht nur auf zwei Arten verloren: Der Spieler kam aus ihr, baute an derselben Insel weiter und
             // geht wieder. Oder er gab sie her. Das gilt erst, wenn die im Bild gesichert ist und geht, und davor nur, wenn
-            // sonst kein Platz für sie frei war.
-            for (way, _, place) in was.iter().filter(|(_, l, _)| l.worth == Worth::Built && !l.past) {
+            // sonst kein Platz für sie frei war. Der Stand vor dem letzten Sprung bleibt so lange auch, wenn er eine hergab.
+            for (way, l, place) in was.iter().filter(|(_, l, _)| l.worth == Worth::Built) {
                 let there = w.t.listed().any(|(_, o)| w.disk[o.slot] == Some(*place));
+                if l.past {
+                    let stays = !goes && offered.is_some_and(|slot| slot != l.slot);
+                    assert!(there || !stays, "{what}: {place:?} ist fort, und der Tausch gelang nicht");
+                    continue;
+                }
                 let ends = goes || written && change.is_some() && was_free.is_none();
                 let trial = ends && shaped_on && place.0 == left.0 && *way == Way::Last;
                 let given =

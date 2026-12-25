@@ -645,8 +645,9 @@ impl Game {
         self.end_stroke();
         let (guarded, wish) = (self.guarded(), Wish::Jump(years));
         let crowded = guarded.is_ok() && self.tasks.crowded(self.worth(), wish);
-        let bare = crowded || guarded.is_err() && self.worth() == Worth::Built && !self.tasks.answered();
-        if bare && !self.returns(wish) && self.ask(wish, &guarded) {
+        let (built, returns) = (self.worth() == Worth::Built, self.returns(wish));
+        let bare = crowded || guarded.is_err() && built && !self.tasks.answered();
+        if bare && !returns && self.ask(wish, &guarded) {
             return;
         }
         // Erst sichern, dann springen: Die Simulation arbeitet der Reihe nach.
@@ -656,10 +657,12 @@ impl Game {
                 self.back_up();
                 None
             }
-            Ok(()) => Some("Alle Plätze für Sicherungen sind belegt".into()),
+            // Um eine Insel ohne Striche ist es nicht schade.
+            Ok(()) => built.then(|| "Alle Plätze für Sicherungen sind belegt".into()),
             Err(e) => Some(e),
         };
-        self.unsaved.take_if(|_| self.scripted);
+        // Steht die Welt genau so im Spielstand, führt F9 vor den Sprung.
+        self.unsaved.take_if(|_| self.scripted || returns);
         self.tasks.begin_jump(l.year, years);
         self.source.send(Command::Jump(years));
     }
@@ -2622,6 +2625,7 @@ mod tests {
 
     /// Auf allen Plätzen liegen geformte Inseln: Vor jedem Weg, der einen braucht, fragt das Spiel, welche weicht. Abbrechen
     /// ändert nichts, und scheitert das Schreiben, liegt jede noch da. Auch die im Bild sichert es erst nach einer Antwort.
+    /// Springt es ohne Sicherung, sagt es das nur, wenn damit etwas verloren ist.
     #[test]
     fn full_places_ask_which_world_goes() {
         let Some(_turn) = crate::gpu_turn() else { return };
@@ -2712,6 +2716,34 @@ mod tests {
             }
             reply(&mut game, stroke(2));
             assert_eq!((asks(&game), took()), (0, vec![]), "{answer}: fragt noch einmal");
+        }
+
+        // Ein Sprung ohne Sicherung: Verloren ist nur die geformte Welt, die auch F9 nicht bringt.
+        for (what, lost) in [("unberührt", false), ("im Spielstand", false), ("darauf verzichtet", true)] {
+            let (mut here, now) = (Stamp { world: 1, state: 0, year: 0.0 }, Instant::now());
+            game.tasks = Tasks::default();
+            game.tasks.adopt(&every.iter().map(|&slot| (slot, true)).collect::<Vec<_>>(), false);
+            game.tasks.meet(here, false, now);
+            if what != "unberührt" {
+                game.tasks.touch();
+                here.state = 1;
+            }
+            game.latest = Some(here);
+            if what == "im Spielstand" {
+                game.tasks.begin_save(0.0);
+                game.tasks.end_save(true);
+                game.tasks.secured(here, now);
+            }
+            game.act(Action::Jump(100.0));
+            assert_eq!(asks(&game) > 0, lost, "{what}");
+            game.act(Action::Yield(Yield::Shown));
+            assert_eq!(took(), [Command::Jump(100.0)], "{what}");
+            let (stamp, trigger) = (Stamp { world: 1, state: 2, year: 100.0 }, Trigger::JumpEnd);
+            let fields = Vec::new();
+            reply(&mut game, Packet::Fast { stamp, trigger, heights: heights.clone(), filled: None, fields });
+            let why = ". Davor geht es nicht zurück: Alle Plätze für Sicherungen sind belegt";
+            let says = format!("Zeitsprung zu Ende: Jahr 100{}", if lost { why } else { "" });
+            assert_eq!((notice(&game), game.hud().notice.unwrap().error), (says, lost), "{what}");
         }
         let _ = (std::fs::remove_file(log), std::fs::remove_dir_all(folder));
     }

@@ -149,10 +149,12 @@ stehen in `tasks.rs`:
 - Ein Tausch geht erst hinaus, wenn die Sicherung und ein F5 davor geschrieben sind (`Tasks::change_due`). Scheitert
   eins davon, etwa an einer vollen Platte, bleibt die Welt. Ein Zeitsprung läuft trotzdem, die Meldung an seinem Ende
   sagt, dass es davor nicht zurückgeht.
-- Geschrieben wird auf einen freien Platz, sonst auf den einer Insel, auf der nur Zeit verging, oder dorthin, wo ohnehin
-  ein Weg endet, nie aber auf den, aus dem gerade geladen wird. Ein Weg wird eine Sicherung erst, wenn die andere Welt im
-  Bild oder die Zeit vergangen ist. Fehlt deren Datei, ist sie beschädigt oder bricht der Sprung vor dem ersten Jahr
-  ab, bleibt alles, wie es war.
+- Geschrieben wird auf einen freien Platz, sonst auf den einer Insel, auf der nur Zeit verging, dann auf den, den der
+  Spieler hergab, und zuletzt dorthin, wo mit dem Tausch ohnehin ein Weg endet. Nie aber auf den, aus dem gerade geladen
+  wird. Ein Weg wird eine Sicherung erst, wenn die andere Welt im Bild oder die Zeit vergangen ist. Fehlt deren Datei, ist
+  sie beschädigt oder bricht der Sprung vor dem ersten Jahr ab, bleibt alles, wie es war. Nur bei sechs belegten Plätzen
+  ist fort, worauf die Sicherung geschrieben wurde: eine Insel ohne Striche, die hergegebene oder, wenn das Spiel nicht
+  fragen musste, der Stand vor dem letzten Sprung.
 - Jede Welt zählt nach dem, was mit ihr verloren ginge (`Worth`): nichts, wenn sie ist, wie ihr Seed sie macht, dann die
   vergangene Zeit, dann die Striche. Das Geringere überschreibt nie das Größere.
 - Ein Sprung oder Wechsel braucht zwei Plätze, für die Welt davor und die danach (`Tasks::crowded`). Fehlt einer, wählt
