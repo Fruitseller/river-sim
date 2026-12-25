@@ -492,6 +492,40 @@ impl Front {
     }
 }
 
+/// Das Warten auf das nächste Bild. Geschlafen wird in der Ereignisschleife statt in `Pace::wait`: Solange dort ein Bild
+/// wartet, stellt winit nichts zu. So kommt, was bis kurz vor seinem Beginn getippt und gezogen wird, noch hinein.
+#[derive(Default)]
+struct Rest {
+    /// Seit dem letzten `over` entstand ein Bild.
+    drawn: bool,
+    /// Seit wann die Schleife schläft, und wie lange sie es vor diesem Bild schon tat.
+    asleep: Option<Instant>,
+    slept: Duration,
+}
+
+impl Rest {
+    /// Bis dahin schläft die Schleife, `None` = das Bild ist dran.
+    fn until(&mut self, spare: Option<Duration>, now: Instant) -> Option<Instant> {
+        self.asleep = spare.map(|_| now);
+        spare.map(|left| now + left)
+    }
+
+    fn woke(&mut self, now: Instant) {
+        self.slept += self.asleep.take().map_or(Duration::ZERO, |t| now - t);
+    }
+
+    /// Ein Bild beginnt. Liefert, wie lange die Schleife davor schlief.
+    fn frame(&mut self) -> Duration {
+        self.drawn = true;
+        std::mem::take(&mut self.slept)
+    }
+
+    /// Einmal nach jedem Bild wahr.
+    fn over(&mut self) -> bool {
+        std::mem::take(&mut self.drawn)
+    }
+}
+
 struct State {
     window: Arc<Window>,
     screen: Screen,
@@ -509,11 +543,7 @@ struct State {
     presence: presence::Presence,
     /// Seit wann niemand das Fenster sieht.
     hidden: Option<Instant>,
-    /// Seit dem letzten Aufruf von `about_to_wait` entstand ein Bild.
-    drawn: bool,
-    /// Die Ereignisschleife schläft bis kurz vor dem nächsten Bild: seit wann, und wie lange davor schon.
-    asleep: Option<Instant>,
-    slept: Duration,
+    rest: Rest,
     /// Bilder und Zeit seit der letzten Anzeige der Bildzeit.
     counted: (u32, Instant),
     /// Jetzt beenden.
@@ -536,7 +566,7 @@ impl ApplicationHandler for App {
 
     fn new_events(&mut self, _: &ActiveEventLoop, _: StartCause) {
         if let Some(s) = &mut self.state {
-            s.slept += s.asleep.take().map_or(Duration::ZERO, |t| t.elapsed());
+            s.rest.woke(Instant::now());
         }
     }
 
@@ -546,12 +576,12 @@ impl ApplicationHandler for App {
             WindowEvent::CloseRequested => s.close(self.script.is_some()),
             WindowEvent::RedrawRequested => {
                 // Vor allem anderen: Was danach kommt, gehört zum nächsten Bild.
+                let slept = s.rest.frame();
                 if let Some(pace) = &mut s.game.pace {
                     let since = Instant::now();
                     pace.wait();
-                    s.game.journal.stage("Takt", std::mem::take(&mut s.slept) + since.elapsed());
+                    s.game.journal.stage("Takt", slept + since.elapsed());
                 }
-                s.drawn = true;
                 let now = Instant::now();
                 if let Some(script) = &mut self.script
                     && let Step::Done = script.step(&mut s.game, s.screen.size(), now)
@@ -593,9 +623,11 @@ impl ApplicationHandler for App {
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
         if let Some(s) = &mut self.state {
             let seen = s.presence.seen();
-            // Im Warten weckt jede Eingabe. Abgeholt wird trotzdem nur einmal je Bild, gleich danach: Der nächste Hieb
-            // zielt auf den Boden, der zu sehen ist, und ein großes Paket verzögert keinen Bildbeginn.
-            if std::mem::take(&mut s.drawn) || !seen {
+            // Jede Eingabe weckt. Pakete holt im Warten trotzdem niemand ab, nur gleich nach dem Bild und das nächste
+            // Bild selbst: Ein großes Paket verzögert so keinen Bildbeginn.
+            if !seen {
+                s.game.receive();
+            } else if s.rest.over() {
                 s.game.receive();
             }
             if s.presence.watch(seen && s.game.active()) {
@@ -605,15 +637,14 @@ impl ApplicationHandler for App {
                 if s.hidden.take().is_some() {
                     s.game.hide(false);
                 }
-                // Geschlafen wird hier statt in `Pace::wait`: Was bis zum Beginn des nächsten Bilds getippt und gezogen
-                // wird, kommt noch hinein.
-                if let Some(left) = s.game.pace.as_mut().and_then(|p| p.spare()) {
-                    let now = Instant::now();
-                    s.asleep = Some(now);
-                    el.set_control_flow(ControlFlow::WaitUntil(now + left));
-                    return;
-                }
-                s.window.request_redraw();
+                let spare = s.game.pace.as_mut().and_then(|p| p.spare());
+                el.set_control_flow(match s.rest.until(spare, Instant::now()) {
+                    Some(at) => ControlFlow::WaitUntil(at),
+                    None => {
+                        s.window.request_redraw();
+                        ControlFlow::Poll
+                    }
+                });
             } else {
                 // Nicht im Leerlauf drehen; ein Ereignis weckt sofort.
                 s.game.hide(true);
@@ -630,9 +661,7 @@ impl ApplicationHandler for App {
                     el.exit();
                 }
                 el.set_control_flow(ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(100)));
-                return;
             }
-            el.set_control_flow(ControlFlow::Poll);
         }
     }
 }
@@ -673,9 +702,7 @@ impl State {
             turning: false,
             front,
             hidden: None,
-            drawn: false,
-            asleep: None,
-            slept: Duration::ZERO,
+            rest: Rest::default(),
             counted: (0, Instant::now()),
             quit: false,
         })
@@ -1025,6 +1052,26 @@ mod tests {
         // Noch einmal weg.
         f.focus(false, at(500));
         assert!(f.fetched());
+    }
+
+    /// Eingaben wecken die Schleife zwischendurch: Sie schläft weiter bis zum selben Bild, und dessen „Takt“ zählt genau die
+    /// verschlafene Zeit, ohne die Arbeit dazwischen und ohne die des vorigen Bilds.
+    #[test]
+    fn the_loop_sleeps_until_the_frame_and_counts_it_once() {
+        let start = Instant::now();
+        let (ms, at) = (Duration::from_millis, |ms| start + Duration::from_millis(ms));
+        let mut rest = Rest::default();
+        assert!(!rest.over(), "noch kein Bild");
+        for frame in [0, 100] {
+            for (asleep, woke) in [(0, 4), (5, 9), (9, 15)].map(|(a, w)| (frame + a, frame + w)) {
+                assert_eq!(rest.until(Some(ms(frame + 15 - asleep)), at(asleep)), Some(at(frame + 15)));
+                rest.woke(at(woke));
+            }
+            assert_eq!(rest.until(None, at(frame + 15)), None, "jetzt ist das Bild dran");
+            rest.woke(at(frame + 16));
+            assert_eq!(rest.frame(), ms(4 + 4 + 6));
+            assert!(rest.over() && !rest.over(), "einmal je Bild");
+        }
     }
 
     /// `--set` gilt über Stimmung und Güte, gleich was zuerst dasteht: `rr` macht es ebenso.
