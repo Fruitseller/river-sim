@@ -79,12 +79,13 @@ swift test -c release --package-path SimCore                                   #
 
   ```sh
   . experiments/river-renderer/scripts/gate.sh   # § Schwere Jobs
-  RR_PARALLEL=1 heavy 2 docker run --rm -v "$PWD":/src:ro -v "rs-build-$(basename "$PWD")":/build \
-      swift:6.3.3-jammy bash -c "cd /src && swift test -c release --package-path SimCore \
-      --scratch-path /build --filter <methode>"
+  RR_PARALLEL=1 heavy 2 docker run --rm -v "$PWD":/src:ro swift:6.3.3-jammy bash -c \
+      "cd /src && swift test -c release --package-path SimCore --scratch-path /tmp/build \
+       --filter <methode>"
   ```
 
-  Das Volume `rs-build-…` gehört diesem Arbeitsbaum, danach löschen (`docker volume rm`).
+  Gebaut wird im Container, jeder Lauf für sich und jedes Mal neu. Mehrere Methoden deshalb in
+  einem Lauf: `--filter 'testA|testB'`.
 
   Kippt ein Mechanik-Wächter nur dort, wird gepinnt (§ Konfiguration, Testkonfigs), nicht die
   Schranke gesenkt.
