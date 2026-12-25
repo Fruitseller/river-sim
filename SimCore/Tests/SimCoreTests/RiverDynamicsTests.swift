@@ -498,9 +498,9 @@ final class RiverDynamicsTests: XCTestCase {
             XCTAssertLessThan(arm.maxHeight(), 1.0, "Terrain-Runaway unter Braiding (seed \(seed))")
             // „Eingeebnet" wird über das ROBUSTE Relief geprüft (p95 − Median der
             // Landhöhen), nicht über max − min: das hinge an der einen höchsten
-            // Zelle. Schwächster der 16 Seeds im 30k-Lauf mit Pass: 0.0674
-            // (8675309). Die Schwelle 0.05 liegt ~26 % darunter und ist
-            // `reliefTarget`: darunter griffe ohnehin die Relief-Untergrenze ein.
+            // Zelle. Schwächster der 16 Seeds am Ende der letzten Gabel (Jahr
+            // 38.000): 0.0688 (8675309). Die Schwelle 0.05 liegt 27 % darunter und
+            // ist `reliefTarget`: darunter griffe ohnehin die Relief-Untergrenze ein.
             XCTAssertGreaterThan(arm.landReliefRobust(), 0.05,
                                  "Terrain eingeebnet unter Braiding (seed \(seed))")
         }

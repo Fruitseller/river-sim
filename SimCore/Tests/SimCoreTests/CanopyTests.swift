@@ -223,14 +223,7 @@ final class CanopyTests: XCTestCase {
     /// steht der Wald genau dort, wo Terrain, Material und Schutzmaske des
     /// FRAMES ihn hinlegen — aus nichts Gecachtem. Vorher läuft die Sim, damit
     /// das Gedächtnis der Waldmaske (#167) etwas hält, das der Pinsel
-    /// verwerfen muss.
-    ///
-    /// Bewusst KEIN Vergleich gegen einen frischen Render-Zustand (wie bei der
-    /// Schutzmaske, s. dort): der Frame deckelt den Band-Neubau an der
-    /// Zentrumslinien-Bewegung, ein Pinsel bewegt die Linien nicht — die
-    /// Bänder des gebrauchteren Zustands sind legitim andere. Statt dessen die
-    /// Neuberechnung aus den Eingaben DES Frames; `.edited` leert das
-    /// Gedächtnis, `regrow` übernimmt also genau dieses Ziel.
+    /// verwerfen muss: `.edited` leert es, `regrow` übernimmt genau das Ziel.
     func testBrushStrokeLeavesNoStaleForest() {
         let terrain = aged()
         let render = RenderState()
@@ -313,15 +306,14 @@ final class CanopyTests: XCTestCase {
         }
     }
 
-    /// Kommt Wasser (oder geht die Vegetation zurück), ist der Wald sofort weg,
-    /// auch ohne verstrichene Sim-Zeit.
+    /// Ohne verstrichene Sim-Zeit ist der Wald sofort weg, wo Wasser kommt oder die
+    /// Vegetation zurückgeht; nachwachsen kann er nicht.
     func testForestVanishesAtOnce() {
-        let target: [UInt8] = [0, 40, 255]
-        var memory: [Float] = [1, 1, 1]
-        let out = ForestCanopyMask.regrow(&memory, toward: target, dtYears: 0,
+        var memory: [Float] = [1, 1, 1, 0]
+        let out = ForestCanopyMask.regrow(&memory, toward: [0, 40, 255, 200], dtYears: 0,
                                           tau: CanopyRender.regrowYears)
-        XCTAssertEqual(out, target)
-        XCTAssertEqual(memory, target.map { Float($0) / 255 })
+        XCTAssertEqual(out, [0, 40, 255, 0])
+        XCTAssertEqual(memory, [0, 40.0 / 255, 1, 0])
     }
 
     /// Im Render-Takt: nach einem Sim-Schritt steht über sichtbarem Wasser
@@ -365,6 +357,14 @@ final class CanopyTests: XCTestCase {
     }
 
     // MARK: - Galeriewald
+
+    /// Der Bandkern der Waldsperre (`RiverRibbonRenderer.bandVisibleCoverage`)
+    /// rechnet die sichtbare Bandbreite mit diesem Fenster: ohne Präsenz sperrt
+    /// ein Band nichts, mit voller seine ganze Breite.
+    func testBandCoreWindowCoversTheFullRange() {
+        XCTAssertEqual(WaterRender.ribbonVisibleWidth(0), 0)
+        XCTAssertEqual(WaterRender.ribbonVisibleWidth(1), 1)
+    }
 
     /// Galeriewald: an Wasser auf magerer Wiese steht Wald, weit weg nicht.
     func testRiparianForestLinesTheWater() {

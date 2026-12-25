@@ -8,7 +8,8 @@ import XCTest
 ///
 /// Dass die NUMMERN der Werkzeuge im Spiel zu den `case` passen, prüft
 /// `every_tool_shapes_the_real_world` (`crates/sim/tests/live.rs`) über die Brücke. Das
-/// Profil (1 − d²)^p, an dem auch der Pinsel-Ausblick des Spiels hängt, prüft
+/// Profil (1 − d²)^p, an dem auch der Pinsel-Ausblick des Spiels hängt, prüft für Heben
+/// und Senken `assertSculpt`, für Einebnen und Spitzhacke
 /// `the_outlook_is_what_the_simulation_does` (`crates/game/src/tools.rs`).
 final class ToolContractTests: XCTestCase {
 
@@ -55,7 +56,7 @@ final class ToolContractTests: XCTestCase {
     /// Heben und Senken sind DERSELBE Aufruf mit gespiegeltem `dir`: ein Helfer,
     /// zwei Tests — `sign` ist die erwartete Wirkrichtung auf Höhe UND Tektonik
     /// (die Kopplung unterscheidet `sculpt` von jedem anderen Werkzeug und pinnt
-    /// das `dir`-Vorzeichen).
+    /// das `dir`-Vorzeichen). Zum Rand hin läuft der Hieb mit (1 − d²)² aus.
     private func assertSculpt(_ tool: BrushTool, sign: Double,
                               file: StaticString = #filePath, line: UInt = #line) {
         let t = makeTerrain()
@@ -67,6 +68,12 @@ final class ToolContractTests: XCTestCase {
         XCTAssertGreaterThan((t.upliftBase[centerIndex] - u0) * sign, 0,
                              "\(tool) muss in die Tektonik koppeln (sculpt, dir: \(sign))",
                              file: file, line: line)
+        let center = t.h[centerIndex] - before[centerIndex]
+        for di in 1..<6 {
+            let k = centerIndex + di, d = Double(di) / 6
+            XCTAssertEqual((t.h[k] - before[k]) / center, pow(1 - d * d, 2), accuracy: 1e-9,
+                           "\(tool): Profil bei d = \(d)", file: file, line: line)
+        }
         assertUntouchedOutside(t.h, before: before, center: (gx, gz),
                                radiusWorld: radius, cfg: cfg, file: file, line: line)
     }

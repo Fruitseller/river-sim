@@ -269,6 +269,40 @@ final class WorldSnapshotTests: XCTestCase {
         XCTAssertThrowsError(try WorldSnapshot.peekConfig(at: path))
     }
 
+    /// Config im Spielstand: Ein ENTFERNTES Feld macht alte Dateien nicht
+    /// unlesbar, seine Schlüssel werden übergangen (Issue #251, die sieben des
+    /// geparkten Auen-Passes). Ein FEHLENDES Feld bekommt keinen stillen
+    /// Default, das Laden bricht ab und nennt es (#222).
+    func testConfigIgnoresRemovedKeysAndRejectsMissingOnes() throws {
+        let encoder = PropertyListEncoder()
+        encoder.outputFormat = .binary
+        var config = SimConfig()
+        config.kRock = 1.0 / 3.0            // nicht der Default, muss überleben
+        let written = try PropertyListSerialization.propertyList(
+            from: try encoder.encode(config), options: [], format: nil) as! [String: Any]
+        func decode(_ keys: [String: Any]) throws -> SimConfig {
+            try PropertyListDecoder().decode(SimConfig.self, from: try PropertyListSerialization.data(
+                fromPropertyList: keys, format: .binary, options: 0))
+        }
+
+        let removed: [String: Any] = [
+            "floodplainEnabled": false, "floodplainMinArea": 500.0,
+            "floodplainMaxElev": 0.50, "floodplainDepth": 0.016,
+            "floodplainDepthK": 0.020, "floodplainWidthK": 1.8,
+            "floodplainFillYears": 2500.0,
+        ]
+        for key in removed.keys { XCTAssertNil(written[key], "\(key) steht wieder in der Config") }
+        XCTAssertEqual(try decode(written.merging(removed) { $1 }), config,
+                       "Config mit den entfernten Auen-Schlüsseln lädt nicht unverändert")
+
+        var stripped = written
+        XCTAssertNotNil(stripped.removeValue(forKey: "meanderBeltSillCutDepths"), "Feldname geändert?")
+        XCTAssertThrowsError(try decode(stripped)) { error in
+            XCTAssertTrue("\(error)".contains("meanderBeltSillCutDepths"),
+                          "Fehler nennt den fehlenden Schlüssel nicht: \(error)")
+        }
+    }
+
     /// Lade-Grenze der Welt-Invariante (Issue #270): eine Datei mit
     /// ungültigem Gitter, einem Mäander-Knoten außerhalb des Gitters oder
     /// einem nicht-endlichen Abfluss wird beim Laden abgelehnt

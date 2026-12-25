@@ -441,22 +441,25 @@ final class WaterRendererTests: XCTestCase {
 
   /// Der Blur verbreitert Fluss und See nur, er nimmt keiner Zelle Wasser. Die
   /// Richtung (Kanäle 2 und 3, liest `crates/columns`) fasst er nicht an; auf
-  /// trockenem Land zeigt sie zum D8-Empfänger.
+  /// trockenem Land zeigt sie zum D8-Empfänger, ohne Empfänger nirgendhin. Alle
+  /// Läufe teilen die Arbeitspuffer, ohne Bänder hinterlässt keiner dem nächsten etwas.
   func testBlurOnlyWidensWaterAndDryCellsPointDownstream() {
     let terrain = agedTerrain(years: 4000)
     let n = terrain.cfg.n
-    let soft = WaterFieldRenderer().bytes(terrain, bandChannelFlags: [], bandCoverage: [])
-    let sharp = WaterFieldRenderer().bytes(
-      terrain, bandChannelFlags: [], bandCoverage: [], blurred: false)
-    var narrowed = 0, turned = 0, sloping = 0, wrong = 0
+    let renderer = WaterFieldRenderer()
+    let soft = renderer.bytes(terrain, bandChannelFlags: [], bandCoverage: [])
+    let sharp = renderer.bytes(terrain, bandChannelFlags: [], bandCoverage: [], blurred: false)
+    XCTAssertEqual(renderer.bytes(terrain, bandChannelFlags: [], bandCoverage: []), soft,
+                   "Rest eines früheren Laufs in den Arbeitspuffern")
+    var narrowed = 0, turned = 0, sloping = 0, still = 0, wrong = 0
     for k in 0..<terrain.cfg.count {
       let o = k * 4
       for channel in 0..<2 where soft[o + channel] < sharp[o + channel] { narrowed += 1 }
       if soft[o + 2] != sharp[o + 2] || soft[o + 3] != sharp[o + 3] { turned += 1 }
       let r = Int(terrain.receiver[k])
-      guard sharp[o] == 0, sharp[o + 1] == 0, r >= 0 else { continue }
-      sloping += 1
-      let dx = Double(r % n - k % n), dz = Double(r / n - k / n)
+      guard sharp[o] == 0, sharp[o + 1] == 0 else { continue }
+      if r >= 0 { sloping += 1 } else { still += 1 }
+      let dx = r >= 0 ? Double(r % n - k % n) : 0, dz = r >= 0 ? Double(r / n - k / n) : 0
       if sharp[o + 2] != byte01(dx * 0.5 + 0.5) || sharp[o + 3] != byte01(dz * 0.5 + 0.5) { wrong += 1 }
     }
     // Ein Pass trägt eine Zelle weit: Der Fluss behält seinen Kern, der See überdeckt den
@@ -475,6 +478,7 @@ final class WaterRendererTests: XCTestCase {
     XCTAssertEqual(narrowed, 0, "Der Blur nimmt Zellen Wasser")
     XCTAssertEqual(turned, 0, "Der Blur ändert die Richtung")
     XCTAssertGreaterThan(sloping, 1000, "Testaufbau: zu wenig trockenes Land")
+    XCTAssertGreaterThan(still, 1000, "Testaufbau: zu wenige Zellen ohne Empfänger")
     XCTAssertEqual(wrong, 0, "Richtung zeigt nicht zum Empfänger")
   }
 
@@ -485,7 +489,8 @@ final class WaterRendererTests: XCTestCase {
     XCTAssertEqual(bilinearGrid(field, -3, 9, n: 2), 30, "außerhalb gilt der Rand")
   }
 
-  /// Ein Altarm mit Wasser über dem Bett steht im Wasserfeld.
+  /// Ein Altarm mit Wasser über dem Bett steht im Wasserfeld, aber nicht bis an die
+  /// Hals-Enden (`oxbowNodeRange`).
   func testOxbowIsStampedIntoTheWaterField() {
     let n = 48
     let terrain = Terrain(allocating: renderConfig(n: n), seed: 1337)
@@ -500,6 +505,7 @@ final class WaterRendererTests: XCTestCase {
     let middle = (20 * n + 22) * 4
     XCTAssertEqual(dry[middle], 0, "Testaufbau")
     XCTAssertGreaterThan(wet[middle], 0)
+    for i in [10, 11] { XCTAssertEqual(wet[(20 * n + i) * 4], 0, "Hals-Ende \(i) gemalt") }
   }
 
   // MARK: Mündung ins Meer (Befund #174, „Flüsse erreichen das Meer nicht")

@@ -49,8 +49,9 @@ final class HeightBandTests: XCTestCase {
         XCTAssertEqual(b1.snowStart, b0.snowStart, accuracy: 0.005,
             "Schneegrenze wandert mit dem Terrain statt mit dem Klima "
             + "(\(b0.snowStart) → \(b1.snowStart))")
-        // 2) Dafür schrumpft die Fläche (ein fester Landanteil wäre 1.0), und sie
-        //    verschwindet nicht: Die Gipfel bleiben über der Isotherme.
+        // 2) Dafür schrumpft die Fläche (ein fester Landanteil wäre 1.0, gemessen auf
+        //    macOS 0.0594 → 0.0286, also 0.48), und sie verschwindet nicht: Die Gipfel
+        //    bleiben über der Isotherme.
         XCTAssertLessThan(snow1, snow0 * 0.90,
             "Schneefläche folgt der abtragenden Insel nicht (\(snow0) → \(snow1))")
         XCTAssertGreaterThan(snow1, 0.002, "Schneezone praktisch leer: \(snow1)")
@@ -77,6 +78,10 @@ final class HeightBandTests: XCTestCase {
         XCTAssertEqual(b.snowAmount(b.snowFull), 1, accuracy: 1e-12)
         XCTAssertEqual(b.vegetationAltitudeFactor(b.vegFull), 1)
         XCTAssertEqual(b.vegetationAltitudeFactor(b.vegNone), 0, accuracy: 1e-12)
+        // NaN heißt nichts, nicht voller Fels oder Schnee.
+        XCTAssertEqual(b.rockAmount(.nan), 0)
+        XCTAssertEqual(b.snowAmount(.nan), 0)
+        XCTAssertEqual(b.vegetationAltitudeFactor(.nan), 0)
     }
 
     /// Entartete Eingaben dürfen keine Sprungfunktion und keine NaN erzeugen:
@@ -138,7 +143,7 @@ final class HeightBandTests: XCTestCase {
 
     /// Der parallele Zählpass (16 Blöcke ab 65.536 Zellen) liefert exakt die
     /// Quantile der seriellen Zählung (Review #307). Zellzahl nicht durch 16
-    /// teilbar; dicht: Meer, NaN, ±inf und Werte ≥ sea + span gemischt;
+    /// teilbar; dicht: Meer, NaN, ±inf und Werte ≥ sea + span bis 1e300 gemischt;
     /// dünn: Land nur an den Blockgrenzen, damit jede doppelt oder gar nicht
     /// gezählte Grenzzelle ein Quantil verschiebt.
     func testParallelLandHeightQuantilesMatchSerialCount() {
@@ -178,11 +183,17 @@ final class HeightBandTests: XCTestCase {
             case 1: dense[k] = .infinity
             case 2: dense[k] = -.infinity
             case 3: dense[k] = sea + 2.0 + 10 * r
+            case 4: dense[k] = 1e300
             default: dense[k] = sea - 0.5 + 3.0 * r
             }
         }
         XCTAssertNotNil(serial(dense))
         XCTAssertEqual(Terrain.landHeightQuantiles(heights: dense, sea: sea, probs: probs), serial(dense))
+        // Unbrauchbare Fragen haben keine Antwort.
+        for unusable in [[], [Double.nan], [-0.1], [1.5], [0.8, 0.2]] {
+            XCTAssertNil(Terrain.landHeightQuantiles(heights: dense, sea: sea, probs: unusable), "\(unusable)")
+        }
+        XCTAssertNil(Terrain.landHeightQuantiles(heights: dense, sea: -.infinity, probs: probs))
 
         var sparse = [Double](repeating: 0.0, count: cnt)
         var land = 0

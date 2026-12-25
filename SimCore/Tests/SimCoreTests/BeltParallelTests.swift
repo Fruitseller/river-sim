@@ -152,12 +152,14 @@ final class BeltParallelTests: XCTestCase {
 
         // 6. BeltSchedule mit BeltRWFootprint: Exklusivität + Reihenfolge + Kritischer Pfad.
         let rws: [Terrain.BeltRWFootprint] = (0..<24).map { i in
-            let x = Double(i % 6) * 12, z = Double(i / 6) * 12
+            let x = Double(i % 6) * 8, z = Double(i / 6) * 8
             let fp = MeanderState.BeltFootprint(minX: x - 6, maxX: x + 10, minZ: z - 6, maxZ: z + 10, maxSubsteps: 1)
             return Terrain.BeltRWFootprint(fp: fp,
                                            writeHulls: [hullBox(x, x + 5, z, z + 5)],
                                            readHulls: [hullBox(x - 5, x + 10, z - 5, z + 10)])
         }
+        XCTAssertTrue(rws.indices.contains { i in rws[..<i].contains { $0.conflicts(with: rws[i]) } },
+                      "Testaufbau: kein Konflikt")
         let schedule = Terrain.BeltSchedule(count: rws.count,
                                             weights: (0..<rws.count).map { 1 + ($0 % 5) * 3 },
                                             conflicts: { rws[$0].conflicts(with: rws[$1]) })

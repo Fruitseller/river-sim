@@ -14,12 +14,14 @@ final class PerfFlagAB: XCTestCase {
 
         let a = Terrain(config: reference, seed: 1337)
         let b = Terrain(config: skipping, seed: 1337)
+        XCTAssertNotEqual(a.h, b.h, "der Schalter wirkt in der Generierung nicht")
         for _ in 1...10 {
             a.step(dtYears: 1000)
             b.step(dtYears: 1000)
         }
-        // Schranke 0.005 = eine Größenordnung über der gemessenen Abweichung, weit
-        // unter dem Effekt eines echten Etat-Fehlers (der Tropfen-Etat auf
+        XCTAssertNotEqual(a.h, b.h, "der Schalter wirkt im Zeitschritt nicht")
+        // Schranke 0.005: gemessen weicht die Landhöhe um 4.4e-4 ab, die Landzellenzahl
+        // um 1.5e-3. Ein echter Etat-Fehler läge weit darüber (der Tropfen-Etat auf
         // Land ist die Kalibrier-Basis, s. `SimConfig`-Logbuch zu #10).
         // Mit Absolutboden: ginge die Welt (fast) ganz unter, liefe `meanA`
         // gegen 0 und eine rein relative Toleranz degenerierte zu `accuracy: 0`.

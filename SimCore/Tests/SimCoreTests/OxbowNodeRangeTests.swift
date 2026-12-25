@@ -19,4 +19,16 @@ final class OxbowNodeRangeTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(range.count, 3)
         }
     }
+
+    /// Alle drei Leser nehmen die Auswahl aus dem Helfer und trimmen nicht selbst. Am Bild
+    /// fiele das kaum auf: Es geht um ein bis drei Knoten am Hals.
+    func testAllThreeReadersUseTheSharedSelection() throws {
+        for file in ["WaterFieldRenderer", "RiverRibbonRenderer", "BarMaterial"] {
+            let source = try RepoSource.probe("SimCore/Sources/SimRender/\(file).swift")
+            XCTAssertTrue(source.contains("oxbowNodeRange(count:"), "\(file) liest die Auswahl nicht aus dem Helfer")
+            for own in ["oxbowMaximumTrimmedNodes", "oxbowMinimumNodes"] {
+                XCTAssertFalse(source.contains(own), "\(file) trimmt selbst (\(own))")
+            }
+        }
+    }
 }

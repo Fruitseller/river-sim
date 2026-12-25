@@ -203,7 +203,28 @@ final class TerrainAPITests: XCTestCase {
 
     // MARK: - recomputeFlowAfterEdit()
 
-    /// Was der Nach-Strich-Auffrischer (Issue #93) nachzieht: Entwässerung,
+    /// Der Nach-Strich-Auffrischer (Issue #93) ist eine feste Reihenfolge von
+    /// vier Pässen; von Hand gerufen ergeben sie dieselbe Welt, Bit für Bit.
+    func testRecomputeFlowAfterEditMatchesTheHandWrittenSequence() {
+        let auto = Terrain(config: cfg(), seed: 1337), byHand = Terrain(config: cfg(), seed: 1337)
+        for t in [auto, byHand] {
+            t.step(dtYears: 500)
+            t.sculpt(gx: 48, gz: 48, radiusWorld: 12, dir: 1, strength: 20)
+        }
+        let before = byHand.fingerprint()
+        XCTAssertEqual(auto.fingerprint(), before, "Vorbedingung: beide Welten stehen gleich")
+
+        auto.recomputeFlowAfterEdit()
+        byHand.computeFlow()
+        byHand.snapWaterLevel()
+        byHand.updateClimate(dt: 0)
+        byHand.updateHeightBands()
+
+        XCTAssertNotEqual(byHand.fingerprint(), before, "Testaufbau: der Strich ändert nichts")
+        XCTAssertEqual(auto.fingerprint(), byHand.fingerprint(), "andere Reihenfolge oder ein Pass fehlt")
+    }
+
+    /// Was er nachzieht: Entwässerung,
     /// Seespiegel, Temperatur und Höhenbänder. Sim-Zeit und Schneebilanz bleiben
     /// unangetastet (der Strich ist kein Zeitschritt, `dt = 0` lässt die Bilanz
     /// exakt stehen).
