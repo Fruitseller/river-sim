@@ -601,7 +601,7 @@ fn a_failed_jump_is_not_caught_up() {
     let (packets, out) = mpsc::channel();
     let fake = Fake { year: LAST_YEAR, ..Fake::default() };
     let mut engine = Engine::new(fake, Outbox { packets, waiting: Arc::default() });
-    for command in [Command::Rate(100.0), Command::Jump(10.0)] {
+    for command in [Command::Rate(100.0), Command::Jump(5000.0)] {
         assert!(engine.apply(command).is_ok());
     }
     let before = Instant::now().checked_sub(Duration::from_secs(60)).unwrap();

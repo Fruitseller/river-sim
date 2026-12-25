@@ -652,16 +652,16 @@ fn leave(ctx: &Context, hud: &Hud, state: &mut State, out: &mut Vec<Request>) {
             }
             (_, Some(jump)) if jump.struck => {
                 "Beides bricht den Zeitsprung ab. Ohne Speichern liegt beim nächsten Start die Welt mitten daraus im Menü \
-                 Zeitsprung. Die davor gibt es dann nur noch, wenn sie im Spielstand steht."
+                 Zeitsprung. Die davor bleibt nur, wenn sie im Spielstand steht und du nicht speicherst."
             }
             _ if hud.unguarded => "Ohne Speichern ist verloren, was seit dem letzten F5 geschah.",
             (_, Some(_)) => {
-                "Speichern bricht den Zeitsprung ab. Ohne Speichern liegt beim nächsten Start die Welt davor im Menü \
-                 Zeitsprung, falls sie verändert war und nicht im Spielstand steht."
+                "Speichern bricht den Zeitsprung ab, die Welt davor ist dann fort. Ohne Speichern liegt sie beim nächsten \
+                 Start im Menü Zeitsprung, falls sie verändert war und nicht im Spielstand steht."
             }
             _ if hud.rewind.iter().any(|entry| entry.ends == Ends::Quitting) => {
                 "Ohne Speichern liegt eine veränderte Welt beim nächsten Start im Menü Zeitsprung. Der Stand vor dem letzten \
-                 Sprung ist dann fort."
+                 Sprung bleibt nur, wenn er im Spielstand steht und du nicht speicherst."
             }
             _ => "Ohne Speichern liegt eine veränderte Welt beim nächsten Start im Menü Zeitsprung.",
         };

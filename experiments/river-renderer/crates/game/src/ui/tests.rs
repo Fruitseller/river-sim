@@ -756,8 +756,13 @@ fn escape_leads_back_step_by_step() {
 fn the_last_question_tells_where_the_world_goes() {
     for (what, menu, lost, says) in [
         ("Ruhe", true, false, "beim nächsten Start im Menü Zeitsprung."),
-        ("nach einem Sprung", true, false, "Der Stand vor dem letzten Sprung ist dann fort."),
-        ("Sprung", true, false, "die Welt davor im Menü Zeitsprung"),
+        ("nach einem Sprung", true, false, "bleibt nur, wenn er im Spielstand steht und du nicht speicherst."),
+        (
+            "Sprung",
+            true,
+            false,
+            "die Welt davor ist dann fort. Ohne Speichern liegt sie beim nächsten Start im Menü Zeitsprung",
+        ),
         ("Strich darin", true, false, "die Welt mitten daraus im Menü Zeitsprung"),
         ("Sprung ohne Weg zurück", false, false, "Die Welt davor gibt es nicht mehr."),
         ("Tausch", false, false, "wenn die andere Welt da ist"),

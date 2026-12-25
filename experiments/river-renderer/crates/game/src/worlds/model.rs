@@ -19,6 +19,8 @@ pub struct Stand {
     world: u32,
     /// Und in dieser für den Spieler: Aus einer Datei geht es in derselben weiter, nur über das Ende des Spiels nicht.
     line: u32,
+    /// Aus diesem ging er hervor.
+    parent: Option<u32>,
 }
 
 /// Ein Ordner, in den der Test hineinsehen kann.
@@ -329,6 +331,11 @@ pub struct Walk<D> {
     wants: bool,
     /// Als er „Beenden“ wählte, war für die Welt im Bild noch Platz, und niemand legte seitdem etwas in den Ordner.
     promised: bool,
+    /// Las er in dieser Welt schon, dass sie auch beim Beenden keinen Platz bekommt?
+    warned: bool,
+    /// Sah das Spiel in dieser Sitzung schon nach, ob die Welt im Bild Platz hat? Im ersten Bild, und davor tut im Spiel
+    /// niemand etwas.
+    began: bool,
     /// Was in diesem Schritt geschah.
     passed: bool,
     ended: bool,
@@ -362,7 +369,7 @@ impl<D: Files> Walk<D> {
         let mut mine = [false; PLACES];
         let mut new = |built| {
             let id = stands.len() as u32;
-            stands.push(Stand { id, island: 100 + id, year: f64::from(id), built, world: 0, line: 0 });
+            stands.push(Stand { id, island: 100 + id, year: f64::from(id), built, world: 0, line: 0, parent: None });
             stands[id as usize]
         };
         for &(slot, built) in places {
@@ -408,6 +415,8 @@ impl<D: Files> Walk<D> {
             forgone: None,
             wants: false,
             promised: false,
+            warned: false,
+            began: false,
             passed: false,
             ended: false,
             leads: Vec::new(),
@@ -438,7 +447,7 @@ impl<D: Files> Walk<D> {
         let save = save.filter(|_| with_save);
         self.worlds.begin(1337, save.map(|_| true), false, &found);
         (self.jumping, self.cancelled, self.running, self.late, self.blind) = (None, false, false, false, false);
-        (self.safe, self.before, self.bare, self.struck) = (save, None, false, 0);
+        (self.safe, self.before, self.bare, self.struck, self.began) = (save, None, false, 0, false);
         self.known = save;
         // Die neue Sitzung weiß nicht, welche Dateien aus derselben Welt stammen.
         for id in places.into_iter().chain([self.known]).flatten() {
@@ -463,8 +472,9 @@ impl<D: Files> Walk<D> {
     }
 
     fn new_stand(&mut self, island: u32, year: f64, built: bool) {
-        self.at = self.stands.len() as u32;
-        self.stands.push(Stand { id: self.at, island, year, built, world: self.world, line: self.line });
+        let id = self.stands.len() as u32;
+        let parent = Some(std::mem::replace(&mut self.at, id)).filter(|parent| *parent < id);
+        self.stands.push(Stand { id, island, year, built, world: self.world, line: self.line, parent });
     }
 
     /// Was im Bild steht.
@@ -482,14 +492,22 @@ impl<D: Files> Walk<D> {
     /// Eine andere Welt kommt an.
     fn meet_world(&mut self) {
         self.world += 1;
-        (self.struck, self.from) = (0, self.at);
+        (self.struck, self.from, self.warned) = (0, self.at, false);
         self.owed.remove(&self.at);
+        self.yielded.remove(&self.at);
         self.meet();
     }
 
     /// Ist das der Stand `from` der Welt im Bild oder ein späterer?
     fn follows(&self, id: u32, from: u32) -> bool {
         id == from || id > from && self.stands[id as usize].world == self.world
+    }
+
+    /// Ist `id` der Stand `of`, oder ging er in derselben Welt aus ihm hervor?
+    fn descends(&self, id: u32, of: u32) -> bool {
+        let line = self.stands[of as usize].line;
+        let up = |id: &u32| self.stands[*id as usize].parent;
+        std::iter::successors(Some(id), up).take_while(|id| self.stands[*id as usize].line == line).any(|id| id == of)
     }
 
     /// Der Spieler ging aus der Welt im Bild, oder sie sprang: Eine Datei muss sie haben. `None`: Er wollte es so.
@@ -643,8 +661,22 @@ impl<D: Files> Walk<D> {
         Ok(true)
     }
 
+    /// Der Spielstand, wenn er eine andere Welt hat als die im Bild, und keine Sicherung aus ihm hervorging: Den ersetzt
+    /// kein F5 ungefragt. Ein älterer Stand und ein anderer Versuch derselben Welt haben nicht, was dort steht. `given`:
+    /// Einer, den der Spieler gerade hergibt, zählt auch nicht.
+    fn only(&self, given: bool) -> Option<u32> {
+        let (save, places, _) = self.worlds.disk.holds();
+        let id = save.filter(|id| self.known == Some(*id) && self.stands[*id as usize].line != self.line)?;
+        let given = given && self.worlds.given.is_some();
+        let heir = |on: u32| self.descends(on, id) && !(given && self.gave.contains_key(&on));
+        (!self.worlds.all.iter().filter_map(|l| places[l.slot]).any(heir)).then_some(id)
+    }
+
     /// Die Datei steht.
     fn save(&mut self, spot: Spot) {
+        if spot == Spot::Save {
+            self.owed.extend(self.only(true));
+        }
         self.wants &= spot != Spot::Save;
         if spot == Spot::Save && !std::mem::replace(&mut self.stands[self.at as usize].built, true) {
             self.by_f5.insert(self.at);
@@ -676,7 +708,10 @@ impl<D: Files> Walk<D> {
                 Do::Load(spot) => self.queue.push_back(Command::Load(spot)),
                 Do::Save(spot) => self.queue.push_back(Command::Save(spot)),
                 Do::Run(on) => self.running = on,
-                Do::Tell(text, error, _) => self.said.push((text, error)),
+                Do::Tell(text, error, _) => {
+                    self.warned |= text.contains("bekommt keinen Platz");
+                    self.said.push((text, error));
+                }
                 Do::Event(_) => {}
             }
         }
@@ -793,9 +828,7 @@ impl<D: Files> Walk<D> {
             Blind if !self.blind => self.blind = true,
             Quit | SaveAndQuit if self.worlds.leaving == Leaving::No => {
                 let free = self.worlds.free();
-                let room = self.worlds.room(self.worlds.worth(), When::Closes);
-                self.promised =
-                    room.is_some_and(|slot| self.worlds.mine[slot] == self.worlds.disk.head(Spot::Place(slot)));
+                self.promised = self.has_room();
                 self.worlds.leave(step == SaveAndQuit);
                 self.wants = step == SaveAndQuit && self.worlds.leaving();
                 if free && self.worlds.leaving() {
@@ -823,7 +856,8 @@ impl<D: Files> Walk<D> {
                 match new {
                     Some(id) => {
                         self.lines += 1;
-                        let stand = Stand { id, island: 7, year: 0.5, built: true, world: 0, line: self.lines };
+                        let line = self.lines;
+                        let stand = Stand { id, island: 7, year: 0.5, built: true, world: 0, line, parent: None };
                         self.stands.push(stand);
                         self.worlds.disk.write(spot, &stand);
                         self.owed.extend((step == Foreign).then_some(id));
@@ -863,7 +897,10 @@ impl<D: Files> Walk<D> {
     fn frame(&mut self) -> Check {
         self.carry_out()?;
         let calm = !self.queue.contains(&Command::Stroke);
+        let w = &self.worlds;
+        self.began |= w.asked.is_none() && w.free() && w.saving.is_empty() && !w.leaving();
         self.worlds.tick(calm, &self.view());
+        self.warned |= matches!(self.worlds.asked, Some((Wish::Keep, None)));
         self.carry_out()?;
         if self.worlds.leaving() && !self.ended && self.worlds.exit(&self.view()) {
             check!(!self.wants, "„Speichern und beenden“ endet ohne Spielstand");
@@ -873,16 +910,29 @@ impl<D: Files> Walk<D> {
         Ok(())
     }
 
+    /// Ist für die Welt im Bild beim Beenden noch Platz, und legte dort niemand etwas hin, von dem das Spiel nichts weiß?
+    fn has_room(&self) -> bool {
+        let room = self.worlds.room(self.worlds.worth(), When::Closes);
+        room.is_some_and(|slot| self.worlds.mine[slot] == self.worlds.disk.head(Spot::Place(slot)))
+    }
+
     /// Das Programm endet, wie in `Game::finish`. `asked`: Der Spieler wählte „Beenden“, sonst nahm er das Dock. Ist `pick`
     /// durch vier teilbar, scheitert, was noch zu schreiben ist.
     fn dock(&mut self, pick: usize, asked: bool) -> Check {
         self.carry_out()?;
         // Sie weicht oder springt schon, oder der Spieler hat das Ende bestätigt: Es zählt, was er dabei sah.
         let settled = asked || self.queue.iter().any(|c| !matches!(c, Command::Stroke | Command::Save(_)));
+        let promised = if asked { self.promised } else { self.has_room() };
+        let expected = self.worlds.room(self.worlds.worth(), When::Closes).is_some();
+        let questioned = self.worlds.asked.is_some();
         self.worlds.finish(&self.view());
-        // Neben einem anderen Spiel, und wo nirgends Platz ist, bleibt sie ungesichert. Das Menü warnt davor.
+        // Neben einem anderen Spiel, und wo nirgends Platz ist, bleibt sie ungesichert. Davor warnt der Dialog zum Beenden,
+        // und das Dock zeigt keinen: Da muss er es vorher gelesen haben, sobald sie im Bild war, oder die Frage, welche weicht,
+        // steht gerade offen. Dass jemand anderes einen Platz nahm, merkt das Spiel vielleicht erst jetzt.
+        let taken = expected || self.strange.iter().any(Option::is_some);
+        let told = asked || self.warned || questioned || !self.began || self.late || taken;
         let nowhere = self.foreign.is_some()
-            || self.worlds.room(self.worlds.worth(), When::Closes).is_none() && !(asked && self.promised);
+            || self.worlds.room(self.worlds.worth(), When::Closes).is_none() && !promised && told;
         self.carry_out()?;
         let mut ok = !self.worlds.gone();
         // Einen Sprung oder Wechsel, der noch nicht begann, lässt die Simulation aus.
@@ -946,7 +996,9 @@ impl<D: Files> Walk<D> {
         // Ebenso, wenn damit oder mit ihrer Sicherung die Welt im Bild fort ist und nur noch der Stand vor ihrem letzten
         // Sprung daliegt.
         let kept = self.worlds.going.as_ref().and_then(|going| going.kept).map(|l| l.slot);
-        if robbed || self.worlds.own.map(|own| own.slot).or(kept).is_some_and(|slot| self.stale(slot)) {
+        if robbed && self.worlds.reloads()
+            || self.worlds.own.map(|own| own.slot).or(kept).is_some_and(|slot| self.stale(slot))
+        {
             let places = self.worlds.disk.holds().1;
             let past = self.worlds.all.iter().filter(|l| l.past).filter_map(|l| places[l.slot]);
             past.for_each(|id| _ = self.owed.remove(&id));
@@ -1045,20 +1097,18 @@ impl<D: Files> Walk<D> {
             self.shaped = false;
             self.behind.clear();
         }
-        // Hat nur noch der Spielstand eine Fassung einer anderen Welt, ersetzt ihn kein F5 ungefragt.
-        let only = |id: &u32| {
-            let line = self.stands[*id as usize].line;
-            let twin = |id: u32| self.stands[id as usize].line == line && self.stands[id as usize].built;
-            line != self.line && !self.worlds.all.iter().filter_map(|l| places[l.slot]).any(twin)
-        };
-        let save = self.worlds.disk.holds().0.filter(|id| self.known == Some(*id) && self.worlds.free());
-        self.owed.extend(save.filter(only));
+        if self.worlds.free() {
+            self.owed.extend(self.only(false));
+        }
         let lost: Vec<_> = self.owed.iter().copied().filter(|id| !self.found(*id)).collect();
         for id in lost {
             check!(self.yielded.contains(&id) || self.forgone == Some(id), "{id} ist fort");
             self.owed.remove(&id);
         }
-        if self.worlds.given.is_none() && self.queue.iter().all(|c| !matches!(c, Command::Save(_))) {
+        // Wollte er mit F5 beenden, und es wurde nichts daraus, behält er, was er dafür hergab.
+        let stayed = self.wants && !self.worlds.leaving();
+        self.wants &= !stayed;
+        if stayed || self.worlds.given.is_none() && self.queue.iter().all(|c| !matches!(c, Command::Save(_))) {
             self.gave.clear();
         }
         self.forgone.take_if(|_| self.worlds.saving.is_empty() && !self.worlds.forgoes);
@@ -1067,7 +1117,9 @@ impl<D: Files> Walk<D> {
             let l = self.worlds.all.iter().find(|l| l.slot == *slot);
             self.worlds.blocked[*slot]
                 || self.strange[*slot].is_some()
-                || l.is_some_and(|l| l.worth == Worth::Built || self.worlds.last == Some(l.way))
+                || l.is_some_and(|l| {
+                    l.worth == Worth::Built || self.worlds.last == Some(l.way) && l.worth > Worth::Fresh
+                })
         };
         let open = (0..SLOTS).filter(|slot| !held(slot)).count();
         let owned = self.worlds.disk.owned().is_ok();

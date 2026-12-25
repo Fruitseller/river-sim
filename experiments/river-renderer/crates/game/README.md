@@ -54,17 +54,17 @@ der Pause, und die Schärfe geht zurück auf die Bildmitte. Ein Klick formt trot
 holt den Pinsel für 2 s zurück, `Tab` ganz.
 
 **Zurück in eine andere Welt.** Vor jedem Zeitsprung, vor `F9` und vor einer neuen Insel sichert das Spiel die Welt
-neben dem Spielstand. Nur eine Insel ohne Strich lässt es aus, wenn alle Plätze Wichtigerem gehören. Unten im Menü
-Zeitsprung steht jede Welt, in die es zurückgeht, mit ihrem Alter, die jüngste oben:
+neben dem Spielstand. Fehlt ein Platz, lässt es nur zwei aus: eine Insel ohne Strich, und eine Welt, die genau so im
+Spielstand steht. Unten im Menü Zeitsprung steht jede Welt, in die es zurückgeht, mit ihrem Alter, die jüngste oben:
 
 - „Zurück ins Jahr 1.200“ führt vor den letzten Sprung oder vor ein `F9` in derselben Welt. Auch dieser Weg sichert
   zuerst, deshalb führt er danach wieder her („Vor ins Jahr 2.200“), samt allem, was dort gebaut ist.
 - „Insel 1337, Jahr 1.200“ führt in eine andere Welt. Die Insel darf dieselbe sein: Jede Sitzung beginnt auf 1337, und
   jede kann dort etwas anderes bauen. Lesen sich zwei Einträge gleich, steht das Alter genauer da („vor 3 Min. 20 Sek.“),
   notfalls eine Nummer.
-- Auch der Spielstand, den ein `F5` ersetzt, steht danach hier, wenn das Spiel ihn nicht kannte oder nur er eine Welt
-  hatte: Jede Sitzung beginnt mit einer Insel, auch wenn ein Spielstand daliegt. Eine ältere Fassung der Welt im Bild
-  ersetzt `F5` einfach.
+- Auch der Spielstand, den ein `F5` ersetzt, steht danach hier, wenn das Spiel ihn nicht kannte oder nur er den Stand
+  einer anderen Welt hatte: Jede Sitzung beginnt mit einer Insel, auch wenn ein Spielstand daliegt. Eine andere Fassung
+  der Welt im Bild ersetzt `F5` einfach, außer nur `F9` führte vor ihren Sprung zurück.
 
 **Eine geformte Welt weicht nur auf zwei Arten.** Entweder der Spieler gibt sie her, oder ihr Weg endet, und das sagt
 das Menü vorher („gilt bis zum nächsten Sprung …“). So endet der Stand vor dem letzten Sprung mit dem nächsten, und auch
@@ -82,8 +82,10 @@ Hat eine frisch geformte Welt gar keinen Platz, kommt die Frage von selbst, soba
 sie erst nach 0,7 s, vorher galten sie dem Gelände. Gleich nach einem Zeitsprung kommt sie nicht, erst beim nächsten
 Strich oder nach fünf Minuten. „Abbrechen“ und Esc stellen das Fragen bis zum nächsten Strich ab, „Keine“ für diese
 Welt. In beiden Fällen, und auch wenn das Spiel vor der Antwort endet, kommt sie beim Beenden auf einen siebten Platz.
-Ist auch der noch vom letzten Mal belegt, fragt das Spiel gleich am Anfang, bevor etwas entsteht, und gibt der Spieler
-dann eine her, gilt das bis zum Beenden. Wer dann keine hergibt, behält die neue nur mit `F5`, und das sagt das Spiel.
+Ist auch der noch vom letzten Mal belegt, fragt das Spiel gleich am Anfang, bevor etwas entsteht. Gibt der Spieler dann
+eine her, gilt das, bis die neue gesichert ist, auf deren Platz oder mit `F5`. Sonst hält die neue nur `F5` fest. Das sagt
+das Spiel, und in jeder weiteren Welt ohne Platz gleich zu Beginn wieder, auch in einer, die noch genau so im Spielstand
+steht und nach der es deshalb nicht fragt.
 
 Eine Insel ohne einen einzigen Strich weicht ungefragt, auch wenn auf ihr die Zeit lief. Ein Klick in den Himmel ist
 kein Strich, eine Welt mit `F5` gilt als geformt. Wer das Fenster ohne `F5` schließt, findet die Welt beim nächsten
@@ -164,13 +166,15 @@ Druck auf F5 zurück, nennt die Meldung auch dessen Jahr.
 ## Sicherungen
 
 Vor einem Tausch der Welt und vor einem Zeitsprung schreibt das Spiel eine Sicherung, rund 100 MB und eine halbe
-Sekunde. Es gibt sechs Plätze (`zurueck-a.rsworld` bis `-f`) und einen siebten fürs Beenden (`-g`). Sonst kommt dorthin
-nur, wofür der Spieler die Welt auf ihm hergab, und beim Start ein aufgehobener Spielstand, der noch keinen Platz hat.
-Zu jedem belegten führt eine Zeile im Menü, außer zu dem mit der Welt im Bild. Die Regeln stehen in `worlds.rs`:
+Sekunde. Steht die Welt genau so im Spielstand und fehlt ein Platz, genügt der. Es gibt sechs Plätze (`zurueck-a.rsworld`
+bis `-f`) und einen siebten fürs Beenden (`-g`). Sonst kommt dorthin nur, wofür der Spieler die Welt auf ihm hergab, die
+neue Fassung einer Welt, die er von dort holte, und beim Start ein aufgehobener Spielstand, der noch keinen Platz hat. Zu
+jedem belegten führt eine Zeile im Menü, außer zu dem mit der Welt im Bild. Die Regeln stehen in `worlds.rs`:
 
 - **Erst schreiben, dann gehen.** Sprung und Tausch gehen erst hinaus, wenn die Sicherung geschrieben ist, und auch ein
-  F5 davor (`Stage`). Scheitert eins davon, bleibt die Welt im Bild. Nur ein Sprung auf einer Insel ohne Strich beginnt
-  trotzdem. Scheiterte das Schreiben, sagt es die Meldung am Ende. Fehlte bloß ein Platz, sagt es nichts.
+  F5 davor (`Stage`). Scheitert eins davon, bleibt die Welt im Bild. Nur ein Sprung beginnt trotzdem, wenn die Insel
+  keinen Strich trägt oder genau so im Spielstand steht. Trägt sie keinen, sagt die Meldung am Ende, dass das Schreiben
+  scheiterte. Fehlte bloß ein Platz, sagt sie nichts.
 - **Nichts Fremdes anrühren.** Vor jedem Schreiben, Datieren und Löschen sieht das Spiel nach, was dort liegt
   (`Worlds::look`). Es merkt sich je Platz und für den Spielstand den Kopf der Datei, darin stehen Länge und Prüfsumme.
   Hat jemand anderes eine ersetzt, gelöscht oder auf einen freien Platz etwas gelegt, bleibt das liegen, und die Welt,
@@ -186,13 +190,15 @@ Zu jedem belegten führt eine Zeile im Menü, außer zu dem mit der Welt im Bild
 - Ein Sprung oder Wechsel braucht zwei Plätze, für die Welt davor und die danach (`Worlds::crowded`). Fehlt einer, wählt
   der Spieler, und die Wahl gilt nur für diesen einen Versuch: Die hergegebene bleibt im Menü und auf der Platte, bis die
   andere geschrieben ist.
-- Welche Einträge dieselbe Welt sind, sagt eine laufende Nummer (`Left::line`), nicht die Insel und das Jahr. Ob ein
-  Stand gesichert ist, sagen der Zustand der Simulation und die Zahl der Hiebe bis dahin (`Moment`). Die Simulation meldet
+- Welche Einträge dieselbe Welt sind, sagt eine laufende Nummer (`Left::line`), nicht die Insel und das Jahr. Ob einer
+  aus dem hervorging, was im Spielstand steht, sagt sie nicht, dafür gibt es ein Zeichen (`Left::heir`). Ob ein Stand
+  gesichert ist, sagen der Zustand der Simulation und die Zahl der Hiebe bis dahin (`Moment`). Die Simulation meldet
   einen Hieb erst später, für die Datei zählt er sofort.
-- Kennt die Sitzung den Spielstand nicht, oder hat nur er eine andere Welt als die im Bild (`Worlds::lone`), hebt das F5
-  ihn auf: Er bekommt zuerst einen zweiten Namen (`welt-davor.rsworld`) und nach dem Schreiben einen Platz. Ist keiner
-  frei, fragt das Spiel. Auf FAT und exFAT geht ein zweiter Name nicht, dort kopiert es die Datei, rund 100 MB, und
-  solange steht das Bild. Auf einem langsamen Stick kann das einige Sekunden dauern, gemessen ist es nicht.
+- Kennt die Sitzung den Spielstand nicht, oder steht darin eine andere Welt als die im Bild und ging keine Sicherung
+  aus ihm hervor (`Worlds::lone`), hebt das F5 ihn auf: Er bekommt zuerst einen zweiten Namen (`welt-davor.rsworld`)
+  und nach dem Schreiben einen Platz. Ist keiner frei, fragt das Spiel. Auf FAT und exFAT geht ein zweiter Name nicht,
+  dort kopiert es die Datei, rund 100 MB, und solange steht das Bild. Auf einem langsamen Stick kann das einige
+  Sekunden dauern, gemessen ist es nicht.
 - Mit dem Spielstand liegen höchstens acht Dateien da, rund 870 MB, während des Schreibens eine neunte: Die alte Fassung
   weicht erst, wenn die neue ganz dasteht. Dazu kommen höchstens neun `welt-davor…`, wenn ein zweites Spiel dort
   speichert. Der nächste Start gibt ihnen einen Platz, sobald einer frei ist.
@@ -222,11 +228,12 @@ Zu jedem belegten führt eine Zeile im Menü, außer zu dem mit der Welt im Bild
 - Abläufe wie `--check`, `--lapse` und `--demo` sichern, ordnen und löschen nichts und halten den Ordner nicht. Das
   Spiel daneben merkt nichts von ihnen.
 
-Gegen Absturz und Stromausfall sichert sich eine veränderte Welt außerdem von selbst, wenn die letzte Datei fünf Minuten
-alt ist (`worlds::AUTOSAVE`). Sie nimmt einen freien Platz und behält ihn. Ist keiner frei, weicht eine Insel, auf
-der nur Zeit verging, nie aber „Zurück ins Jahr …“, und für eine geformte Welt fragt das Spiel. Solange eine Frage offen
-ist, sichert sich nichts von selbst, auch nicht im laufenden Zeitraffer. Stirbt das Spiel beim Schreiben, bleibt ein
-Bruchstück neben der heilen Datei liegen, der nächste Start räumt es weg (`saves::sweep`).
+Gegen Absturz und Stromausfall sichert sich eine veränderte Welt außerdem von selbst, wenn die letzte Datei fünf
+Minuten alt ist (`worlds::AUTOSAVE`). Sie nimmt einen freien Platz und behält ihn. Ist keiner frei, weicht eine Insel,
+auf der nur Zeit verging, nie aber „Zurück ins Jahr …“, außer es führt auf eine unberührte Insel, und für eine
+geformte Welt fragt das Spiel. Solange eine Frage offen ist, sichert sich nichts von selbst, auch nicht im laufenden
+Zeitraffer. Stirbt das Spiel beim Schreiben, bleibt ein Bruchstück neben der heilen Datei liegen, der nächste Start
+räumt es weg (`saves::sweep`).
 
 Gemessen mit der echten Simulation auf der agentbox (Gitter 720, 2026-12-24, Median und Maximum):
 

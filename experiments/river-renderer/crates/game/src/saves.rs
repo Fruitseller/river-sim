@@ -17,7 +17,8 @@ pub fn file() -> PathBuf {
 /// Ohne Sprung passt noch eine fünfte. Danach fragt das Spiel, welche weicht.
 pub const SLOTS: usize = 6;
 /// Und einer dazu fürs Beenden: Das Dock und das Abmelden fragen nicht, welche weicht. Sonst kommt dorthin nur, wofür der
-/// Spieler die Welt auf ihm hergab, und beim Start ein aufgehobener Spielstand ohne Platz.
+/// Spieler die Welt auf ihm hergab, die neue Fassung einer Welt, die er von dort holte, und beim Start ein aufgehobener
+/// Spielstand ohne Platz. Eine Welt, die genau so im Spielstand steht, braucht keinen.
 pub const RESERVE: usize = SLOTS;
 /// Alle zusammen.
 pub const PLACES: usize = SLOTS + 1;

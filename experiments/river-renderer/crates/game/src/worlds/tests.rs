@@ -217,6 +217,30 @@ fn losses_once_found_stay_fixed() {
         ("die Simulation fällt im Sprung aus", 1, "Stroke Calm Jump Sim Sim Dies Quit"),
         ("und während eine Sicherung schreibt", 5, "Stroke Sim Answer Dies Dock:1"),
         ("das Bild fällt aus, dann Beenden", 1, "Stroke Calm Island Sim Sim Blind Quit"),
+        ("eine für das F5 hergegeben, ein Strich, und Beenden", 6, "Stroke F5 Answer Stroke Quit:1"),
+        ("eine hergegeben, ein Sprung, ein Strich, und Beenden", 6, "Calm Answer Jump Stroke Quit:1"),
+        (
+            "F5 auf der nächsten Insel, und die Sicherungen sind älter als der Spielstand",
+            0,
+            "Stroke Jump Calm F5 Calm Rewind Calm Stroke Island Calm Stroke F5 Calm",
+        ),
+        (
+            "ebenso, und kein Platz ist frei",
+            5,
+            "Delete Stroke Jump Answer Calm Stroke Sim Answer:6 F5 Calm Stroke Island Answer:5 Calm Stroke Sim Answer:6 F5 Calm",
+        ),
+        ("nirgends Platz, Esc, F9 und ein Sprung", 6, "Calm Answer:8 F9 Calm Jump Calm Dock:1"),
+        ("„Keine“, F9 und ein Sprung", 6, "Calm Answer:7 F9 Calm Jump Calm Dock:1"),
+        ("nirgends Platz, Esc, und die nächste Insel", 6, "Calm Answer:8 Island Calm Stroke Dock:1"),
+        ("und ein Strich gleich nach F9", 6, "Calm Answer:8 F9 Calm Stroke Dock:1"),
+        ("eine hergegeben, F5, und ein Sprung wird abgebrochen", 6, "Calm Answer F5 Jump Stroke Cancel Dock:1"),
+        ("eine hergegeben, und das erste von zwei F5 scheitert", 6, "Calm Answer F5 F5 Fails Stroke Dock:1"),
+        (
+            "eine für den Sprung hergegeben, der abbricht, und nur sie ging aus dem Spielstand hervor",
+            5,
+            "Dock:5 Stroke Island Answer Calm Stroke Jump Answer:5 Cancel F5 Calm",
+        ),
+        ("„Speichern und beenden“ scheitert, eine war hergegeben", 5, "Stroke Sim SaveAndQuit Answer Fails Wait Calm"),
     ] {
         let mut walk = STARTS[start].walk();
         let played = steps(all).into_iter().try_for_each(|(step, pick)| match walk.step(step, pick) {
@@ -237,7 +261,8 @@ fn the_player_reads_what_happened() {
     for (start, all, says, error) in [
         (0, "Stroke Jump Calm", format!("Zeitsprung zu Ende: Jahr 100. {QUITS}"), false),
         (0, "Stroke Island Calm", format!("Neue Insel 1001. {BACK}"), false),
-        (0, "Stroke Jump Calm Rewind Calm", format!("Wieder im Jahr 0, angehalten. {ENDS}"), false),
+        (0, "Stroke Jump Calm Rewind Calm", format!("Wieder im Jahr 0, angehalten. {BACK}"), false),
+        (0, "Island Calm", format!("Neue Insel 1001. {ENDS}"), false),
         (1, "Stroke Calm F9 Calm", format!("Geladen: Jahr 0, angehalten. {BACK}"), false),
         (0, "F9", "Noch kein Spielstand. Erst speichern (F5)".into(), false),
         (0, "F5 Calm", "Gespeichert: Jahr 0, 100 MB".into(), false),
@@ -248,6 +273,15 @@ fn the_player_reads_what_happened() {
             "Gespeichert: Jahr 0, 100 MB. Der Spielstand davor ist aufgehoben, im Menü Zeitsprung".into(),
             false,
         ),
+        // Den Spielstand von nach dem Sprung hat sonst nichts: Die Insel im Menü ist älter.
+        (
+            0,
+            "Stroke Jump Calm F5 Calm Rewind Calm Stroke Island Calm Stroke F5 Calm",
+            "Gespeichert: Jahr 0, 100 MB. Der Spielstand davor ist aufgehoben, im Menü Zeitsprung".into(),
+            false,
+        ),
+        // Die hier ging aus ihm hervor.
+        (0, "Stroke F5 Calm Stroke Island Calm Stroke F5 Calm", "Gespeichert: Jahr 0, 100 MB".into(), false),
         (7, "F5 Calm", "Gespeichert: Jahr 0, 100 MB. Der davor liegt daneben, als 0".into(), false),
         (0, "F5 Fails", "Platte voll".into(), true),
         // Ohne Sicherung, weil er es so wollte: kein Wort mehr davon.
@@ -425,8 +459,12 @@ fn a_world_given_up_stays_until_the_new_one_lies() {
     assert!(there(&walk) && walk.worlds.choice().is_none(), "sie bleibt hergegeben");
     more(&mut walk, "Sim");
     assert!(!there(&walk) && walk.worlds.ways().len() == 5);
-    // Für einen Wechsel hergegeben, der dann ausfällt: Für die Welt im Bild fragt es neu.
-    for all in ["Stroke Island Answer Sim Fails Wait", "Stroke Jump Answer Quit Sim Fails Wait"] {
+    // Für einen Wechsel hergegeben, der dann ausfällt, oder für „Speichern und beenden“: Für die Welt im Bild fragt es neu.
+    for all in [
+        "Stroke Island Answer Sim Fails Wait",
+        "Stroke Jump Answer Quit Sim Fails Wait",
+        "Stroke Sim SaveAndQuit Answer Fails Wait",
+    ] {
         let walk = play(5, all);
         assert!(there(&walk) && walk.worlds.choice().is_some() && walk.worlds.saving.is_empty(), "{all}");
     }
@@ -455,8 +493,32 @@ fn no_answer_only_ends_the_asking() {
     assert_eq!(walk.worlds.choice(), None);
     more(&mut walk, "Stroke Sim");
     assert!(walk.worlds.choice().is_some());
-    // Steht die Welt im Bild im Spielstand, ist noch nichts zu fragen.
-    assert_eq!(play(6, "Crash:3 Calm Wait").worlds.choice(), None);
+}
+
+/// Hat eine Welt auch beim Beenden keinen Platz, liest er das in ihrem ersten Bild, und nur einmal: Das Dock fragt nicht.
+#[test]
+fn a_world_without_any_place_says_so_before_it_is_shaped() {
+    let warns = |walk: &Walk<Memory>| {
+        let what = "Diese Welt bekommt keinen Platz, auch beim Beenden nicht. Fest hält sie nur F5";
+        walk.said.iter().filter(|(text, error)| *error && text == what).count()
+    };
+    for (all, count) in [
+        // Hier sagt es die Frage, und nach Esc oder „Keine“ die Antwort darauf.
+        ("Calm", 0),
+        ("Calm Answer:8 Wait Lapse", 1),
+        ("Calm Answer:8 Island Calm Wait", 2),
+        ("Calm Answer:8 F9 Calm Wait", 2),
+        ("Calm Answer:7 F9 Calm Jump Calm", 2),
+        ("Calm Answer:8 Island Calm F9 Calm", 3),
+        // Steht die Welt im Bild im Spielstand, ist noch nichts zu fragen.
+        ("Crash:3 Calm Wait", 1),
+        // Er gab eine her.
+        ("Calm Answer Calm Stroke Sim", 0),
+    ] {
+        let walk = play(6, all);
+        assert_eq!((warns(&walk), walk.worlds.choice().is_some()), (count, all == "Calm"), "{all}");
+    }
+    assert_eq!(warns(&play(5, "Stroke Sim Answer:7 Island Calm")), 0, "beim Beenden ist noch ein Platz da");
 }
 
 /// Zwischen Frage und Antwort begann etwas anderes: Das geht vor.
@@ -474,8 +536,9 @@ fn an_answer_does_not_start_a_second_change() {
     assert_eq!((&walk.worlds.todo[..], walk.worlds.choice()), (&[says][..], None));
 }
 
-/// Was der Dialog zum Beenden mitten in einem Sprung weiß, und was der nächste Start danach wirklich anbietet: ohne einen
-/// Strich die Welt davor, wenn eine Datei sie hat, sonst die mitten daraus.
+/// Was der Dialog zum Beenden mitten in einem Sprung weiß, und was der nächste Start danach wirklich anbietet. „Beenden“:
+/// ohne einen Strich die Welt davor, wenn eine Datei sie hat, sonst die mitten daraus. Nach „Speichern und beenden“ steht
+/// die mitten daraus im Spielstand, und die davor ist fort.
 #[test]
 fn a_jump_says_what_quitting_leaves() {
     for (start, all, bare, struck, lies) in [
@@ -484,18 +547,28 @@ fn a_jump_says_what_quitting_leaves() {
         (5, "Stroke Jump Answer:6 Sim Sim", true, false, &["Jahr 50"]),
         (5, "Stroke Jump Answer:6 Sim Sim Stroke", true, true, &["Jahr 50"]),
         // Die davor steht im Spielstand.
+        (0, "Stroke F5 Calm Jump Sim Sim", false, false, &[]),
         (5, "Stroke F5 Answer:6 Calm Jump Sim", false, false, &[]),
         (5, "Stroke F5 Answer:6 Calm Jump Sim Stroke", false, true, &["Jahr 50"]),
         (7, "Stroke Jump Answer Sim", true, false, &[]),
     ] {
-        let mut walk = play(start, all);
-        let jump = walk.worlds.jump().unwrap();
-        assert_eq!((jump.bare, jump.struck), (bare, struck), "{all}");
-        more(&mut walk, "Quit");
-        walk.rests().unwrap();
-        let mut names: Vec<_> = walk.worlds.ways().into_iter().map(|entry| entry.name).collect();
-        names.retain(|name| name.starts_with("Insel 1337"));
-        assert_eq!(names, lies.iter().map(|year| format!("Insel 1337, {year}")).collect::<Vec<_>>(), "{all}");
+        for (how, lies) in [(Step::Quit, lies), (Step::SaveAndQuit, &[])] {
+            let mut walk = play(start, all);
+            let jump = walk.worlds.jump().unwrap();
+            assert_eq!((jump.bare, jump.struck), (bare, struck), "{all}");
+            assert_eq!(walk.step(how, 0), Ok(true), "{all}");
+            walk.rests().unwrap();
+            if let Some(answers) = walk.answers() {
+                // Für den Spielstand davor fehlt ein Platz: „Keine“.
+                walk.step(Step::Answer, answers.len() - 2).unwrap();
+                walk.rests().unwrap();
+            }
+            assert_eq!(walk.sessions, 2, "{how:?} nach {all}");
+            let mut names: Vec<_> = walk.worlds.ways().into_iter().map(|entry| entry.name).collect();
+            names.retain(|name| name.starts_with("Insel 1337"));
+            let lies: Vec<_> = lies.iter().map(|year| format!("Insel 1337, {year}")).collect();
+            assert_eq!(names, lies, "{how:?} nach {all}");
+        }
     }
 }
 
