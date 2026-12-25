@@ -116,10 +116,16 @@ impl Power {
         })
     }
 
-    fn enough(&self) -> bool {
-        let least = std::env::var("RR_MIN_BATT").ok().and_then(|v| v.parse().ok()).unwrap_or(25);
+    /// `least`: Akkugrenze in %.
+    fn enough(&self, least: u32) -> bool {
         self.on_mains != Some(false) && self.battery_percent.is_none_or(|p| p >= least)
     }
+}
+
+/// Akkugrenze in % (`RR_MIN_BATT`).
+fn least(set: Option<std::ffi::OsString>) -> anyhow::Result<u32> {
+    let Some(text) = set else { return Ok(25) };
+    text.to_str().and_then(|t| t.parse().ok()).with_context(|| format!("RR_MIN_BATT={text:?} ist keine Zahl in %"))
 }
 
 /// Prozessliste: pid → (Eltern-pid, Befehl samt Argumenten).
@@ -164,16 +170,18 @@ pub fn foreign(root: u32) -> usize {
         .count()
 }
 
-/// Die Schleuse zu den Exporten, die in den Argumenten vorkommen.
-fn gate(args: &[String], over: Option<std::ffi::OsString>) -> Option<PathBuf> {
-    if let Some(path) = over {
-        return Some(PathBuf::from(path)).filter(|p| p.is_file());
+/// Die genannte Schleuse, sonst die zu den Exporten, die in den Argumenten vorkommen. Leer genannt heißt: keine.
+fn gate(args: &[String], over: Option<std::ffi::OsString>) -> anyhow::Result<Option<PathBuf>> {
+    if let Some(path) = over.map(PathBuf::from) {
+        let none = path.as_os_str().is_empty();
+        anyhow::ensure!(none || path.is_file(), "RR_GATE: {} gibt es nicht (leer = ohne Schleuse)", path.display());
+        return Ok((!none).then_some(path));
     }
     let root = |arg: &String| {
         let path = std::path::absolute(arg).ok()?;
         path.ancestors().find(|p| p.file_name().is_some_and(|n| n == "exports")).map(Path::to_path_buf)
     };
-    args.iter().filter_map(root).map(|r| r.join("_abgabe/schwer.sh")).find(|p| p.is_file())
+    Ok(args.iter().filter_map(root).map(|r| r.join("_abgabe/schwer.sh")).find(|p| p.is_file()))
 }
 
 /// Misst der Befehl Zeiten? Dann muss er allein laufen (`RR_MESSUNG=1` der Schleuse).
@@ -190,7 +198,7 @@ pub fn heavy() -> anyhow::Result<Guard> {
     }
     // Hält kein Vorfahr einen Platz, geht es durch die Schleuse.
     let args: Vec<String> = std::env::args().collect();
-    if let Some(gate) = gate(&args[1..], std::env::var_os("RR_GATE")) {
+    if let Some(gate) = gate(&args[1..], std::env::var_os("RR_GATE"))? {
         use std::os::unix::process::CommandExt;
         let mut job = std::process::Command::new(&gate);
         job.arg(std::env::current_exe()?).args(&args[1..]);
@@ -200,6 +208,7 @@ pub fn heavy() -> anyhow::Result<Guard> {
         // Ersetzt diesen Prozess; kehrt nur bei einem Fehler zurück.
         return Err(job.exec()).with_context(|| format!("Schleuse {} nicht startbar", gate.display()));
     }
+    let least = least(std::env::var_os("RR_MIN_BATT"))?;
     let mut mark: Option<Waiting> = None;
     let mut told = String::new();
     loop {
@@ -209,7 +218,7 @@ pub fn heavy() -> anyhow::Result<Guard> {
             return Ok(Guard { held: false });
         }
         let power = Power::now();
-        let (reason, pause) = if !power.enough() {
+        let (reason, pause) = if !power.enough(least) {
             (format!("{}, unter der Grenze", power.describe()), 30)
         } else {
             match std::fs::create_dir(LOCK) {
@@ -257,11 +266,24 @@ mod tests {
         let text = "Now drawing from 'AC Power'\n -InternalBattery-0 (id=237)\t11%; charging; present: true\n";
         let p = Power::parse(text, Some(" standby 1\n powermode            2\n"));
         assert_eq!((p.battery_percent, p.on_mains, p.mode), (Some(11), Some(true), Some(2)));
-        assert!(!p.enough());
+        assert!(!p.enough(25) && p.enough(11));
         let p = Power::parse("Now drawing from 'Battery Power'\n -x\t100%; discharging\n", None);
         assert_eq!((p.battery_percent, p.on_mains), (Some(100), Some(false)));
-        assert!(!p.enough(), "ohne Netzteil nie");
-        assert!(Power::default().enough(), "ohne pmset (Linux) keine Grenze");
+        assert!(!p.enough(0), "ohne Netzteil nie");
+        assert!(Power::default().enough(100), "ohne pmset (Linux) keine Grenze");
+    }
+
+    /// Vertippt liefe der schwere Job sonst ohne Schleuse oder unter der falschen Grenze.
+    #[test]
+    fn a_mistyped_guard_stops_the_job() {
+        assert_eq!(least(None).unwrap(), 25);
+        assert_eq!(least(Some("40".into())).unwrap(), 40);
+        for text in ["", "40%", "vierzig"] {
+            assert!(least(Some(text.into())).is_err(), "{text}");
+        }
+        assert_eq!(gate(&[], Some("".into())).unwrap(), None);
+        let said = gate(&[], Some("/gibt/es/nicht.sh".into())).unwrap_err().to_string();
+        assert!(said.contains("/gibt/es/nicht.sh"), "{said}");
     }
 
     #[test]
@@ -270,11 +292,10 @@ mod tests {
         let gate_dir = root.join("exports/_abgabe");
         std::fs::create_dir_all(&gate_dir).unwrap();
         let args = ["shot".to_string(), root.join("exports/1337-nah").display().to_string()];
-        assert_eq!(gate(&args, None), None);
+        assert_eq!(gate(&args, None).unwrap(), None);
         std::fs::write(gate_dir.join("schwer.sh"), "").unwrap();
-        assert_eq!(gate(&args, None), Some(gate_dir.join("schwer.sh")));
-        assert_eq!(gate(&["shot".into(), "synth".into()], None), None);
-        assert_eq!(gate(&args, Some(root.join("fehlt").into())), None);
+        assert_eq!(gate(&args, None).unwrap(), Some(gate_dir.join("schwer.sh")));
+        assert_eq!(gate(&["shot".into(), "synth".into()], None).unwrap(), None);
         std::fs::remove_dir_all(root).unwrap();
     }
 

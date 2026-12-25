@@ -5,8 +5,8 @@
 #
 # <GiB> ist der ehrliche Schreibbedarf; ein gesetztes RR_WRITE_GB gilt stattdessen.
 # RR_GATE: Schleusen-Skript, muss gesetzt sein, sonst bricht das Skript ab. Ist es
-# leer (RR_GATE=) oder fehlt die Datei, läuft der Befehl direkt. RR_WER: Name, unter dem die
-# Schleuse den Aufrufer freigibt; kommt aus der Umgebung, hier steht keiner fest.
+# leer (RR_GATE=), läuft der Befehl direkt; fehlt die Datei, läuft nichts. RR_WER: Name, unter dem
+# die Schleuse den Aufrufer freigibt; kommt aus der Umgebung, hier steht keiner fest.
 #
 # RR_MESSUNG=1: der Job misst Zeiten und läuft allein. RR_PARALLEL=1: er misst keine und
 # darf neben einem anderen laufen (zweiter Platz der Schleuse).
@@ -20,10 +20,13 @@
 heavy() {
     local gib=$1
     shift
-    if [ -n "$RR_GATE" ] && [ -f "$RR_GATE" ]; then
+    if [ -z "$RR_GATE" ]; then
+        "$@"
+    elif [ -f "$RR_GATE" ]; then
         RR_WER=${RR_WER:-} RR_WRITE_GB=${RR_WRITE_GB:-$gib} bash "$RR_GATE" "$@"
     else
-        "$@"
+        echo "RR_GATE: $RR_GATE gibt es nicht (leer = ohne Schleuse)" >&2
+        return 2
     fi
 }
 

@@ -376,7 +376,7 @@ fn run(options: Options) -> anyhow::Result<()> {
 }
 
 /// Bildzeiten taugen nur ohne fremde Last: Liegt neben dem Export die Schleuse der
-/// Entwickler (`exports/_abgabe/schwer.sh`, sonst `RR_GATE`), startet die Prüfung sich
+/// Entwickler (`exports/_abgabe/schwer.sh`) oder nennt `RR_GATE` eine, startet die Prüfung sich
 /// durch sie neu und meldet sich als Messung an. `RR_MESSUNG=1` heißt: schon geschehen.
 /// Das Spiel selbst kennt keine Sperre.
 #[cfg(unix)]
@@ -390,8 +390,11 @@ fn measure_alone(world: Option<&std::path::Path>) -> anyhow::Result<()> {
         let root = path.ancestors().find(|p| p.file_name().is_some_and(|n| n == "exports"))?;
         Some(root.join("_abgabe/schwer.sh"))
     };
-    let gate = std::env::var_os("RR_GATE").map(PathBuf::from).or_else(beside);
-    let Some(gate) = gate.filter(|g| g.is_file()) else { return Ok(()) };
+    let set = std::env::var_os("RR_GATE").map(PathBuf::from);
+    if let Some(set) = set.as_ref().filter(|s| !s.as_os_str().is_empty()) {
+        anyhow::ensure!(set.is_file(), "RR_GATE: {} gibt es nicht (leer = ohne Schleuse)", set.display());
+    }
+    let Some(gate) = set.or_else(beside).filter(|g| g.is_file()) else { return Ok(()) };
     let mut job = std::process::Command::new(&gate);
     job.arg(std::env::current_exe()?).args(std::env::args_os().skip(1)).env("RR_MESSUNG", "1");
     // Ersetzt diesen Prozess; kehrt nur bei einem Fehler zurück.

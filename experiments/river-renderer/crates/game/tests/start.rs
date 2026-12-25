@@ -25,3 +25,20 @@ fn a_broken_save_ends_the_program() {
         assert!(!shots.exists(), "lief trotzdem an");
     }
 }
+
+/// Vertippt liefe die Messung sonst neben anderen schweren Jobs.
+#[test]
+#[cfg(unix)]
+fn a_missing_gate_stops_the_measurement() {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let run = std::process::Command::new(env!("CARGO_BIN_EXE_riversim"))
+        .args(["--lapse", "1"])
+        .env("RR_GATE", "/gibt/es/nicht.sh")
+        .env("RR_LOG", dir.join("schleuse.log"))
+        .env_remove("RR_MESSUNG")
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&run.stderr);
+    assert_eq!(run.status.code(), Some(1), "{said}");
+    assert!(said.contains("RR_GATE: /gibt/es/nicht.sh gibt es nicht"), "{said}");
+}
