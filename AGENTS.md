@@ -9,10 +9,9 @@ Simulationskern in Swift (`SimCore`).
 Projektsprache ist **Deutsch**: Code-Kommentare, Doc-Kommentare und alle Dokumente. Ausnahme:
 **Git-Commit-Nachrichten sind englisch.**
 
-Messprotokolle unter `docs/` von vor dem 24.12.2026 nennen Godot-Pfade und -Schalter, ebenso noch
-Kommentare in `SimCore/Sources` (`SimNode`, `game/…`, `*.gdshader`, gelöschte Wächter wie
-`CalibrationRegistryTests`; `ROADMAP.md` § Toter/geparkter Code). Diese Dateien stehen noch in
-`e6439904` (`git show e6439904:<pfad>`).
+Messprotokolle unter `docs/` von vor dem 25.12.2026 nennen Godot-Pfade und -Schalter, dazu Typen und
+Wächter aus `SimRender`, die nur Godot dienten (`ROADMAP.md` § Toter/geparkter Code). Diese Dateien
+stehen noch in `e6439904` (`git show e6439904:<pfad>`).
 
 ## Befehle
 
@@ -267,9 +266,9 @@ Wasserfläche samt Bett und Strömung baut der Renderer aus einer eigenen Quelle
 
 **Render-Kalibrierung** steht in `SimCore` neben der Physik, aber nicht in `SimConfig`:
 `WaterRender`, `CanopyRender`, `MaterialRender`, `RenderContract` (`heightScale`). Das sind keine
-Physik-Regler. Was SimRender davon liest, prüfen Verhaltenstests, die seine Renderer ausführen. Ein
-Teil der Werte ging nur an die Godot-Shader und hat keinen Abnehmer mehr (`ROADMAP.md`
-§ Toter/geparkter Code).
+Physik-Regler. Was SimRender davon liest, prüfen Verhaltenstests, die seine Renderer ausführen. Nur
+Tests lesen `streamGateCells`, `riverMask` und `lakeMask`: Sie sind dort die Messlatte dafür, ob eine
+Zelle als Wasser gilt.
 
 Zum Vergleich im selben Build liest SimRender die Umgebungsvariable `RS_WIDEN_DIAMOND` (alte
 Raute statt Scheibe beim Verbreitern der Flüsse im Wasserfeld). Sie wirkt auch im Rust-Spiel.

@@ -558,24 +558,12 @@ Messreihen `docs/dt-invariance-measurements.md`):
   Begründung und Kanten: `docs/world-save-format.md`.
 
 **Toter/geparkter Code (aufräumen oder bewusst behalten):**
-- **Render-Kalibrierung der Godot-Shader** (offen, eigener PR): Mit Godot (#398) sind die Abnehmer
-  weg, der Swift-Code steht noch. Ohne Leser sind `CalibrationRegistry` und alles, was nur darüber
-  hinausging: `ReliefRender` ganz, `WaterRender` (z. B. `fresnelExponent`, `oceanSurfDepth`),
-  `CanopyRender`, `MaterialRender` und `SprayRender` zum Teil. Nur noch Tests lesen
-  `WaterRender.ribbonFadeOpacity` und den GPU-Schwanz in `WaterTailPlan` (`blurMasks()`,
-  `primeBlend`, `blurPassCount`). Ohne Abnehmer im Spiel sind auch der GPU-Weg in `RenderState`
-  (`deferWaterTail`, `waterBlend`), alle Auslöser in `FrameTrigger` außer `.settled`, der Regler
-  `renderGrid` und `TerrainDiagnostics`. **Weiter gerechnet, aber vom Spiel nicht gelesen:** jeder
-  Band-Bau bestimmt die Gischt-Quellen (`RiverSpray.emitters`, `mesh.spray`), den Korridor
-  (`RiverCorridor`, `mesh.corridor`, `mesh.profile`) sowie Farben, UVs und Lauf-Größen des
-  Band-Meshes (`colors`, `uvs`, `uv2s`, `flows`; davon lebt nur noch die Gischt-Auswahl).
-  Die Band-Deckung aus demselben Bau wird weiter gebraucht (Wasserfeld, Schutz- und Waldmaske).
-  Was der Ausbau spart, ist ungemessen; die Zahlen kommen mit dem Aufräum-PR. Im selben Zug gehen
-  die Kommentare in `SimCore/Sources`, die gelöschte Dateien und Typen (`SimNode`,
-  `Main.apply_calibration`, `game/…`, `*.gdshader`) oder gelöschte Wächter nennen
-  (`CalibrationRegistryTests`, `ReliefUniformsTests`, `DiagStatsContractTests`,
-  `testMainUsesTheFrameTriggerValues`).
-  Bedingung: `simperf --hash` und alle Felder, die die Brücke liefert, bleiben bit-gleich.
+- ERLEDIGT (Dez 2026): der Swift-Code, den nur Godot las, ist ENTFERNT: `CalibrationRegistry`,
+  `ReliefRender`, `SprayRender`, `RiverCorridor`, `RiverSpray`, `TerrainDiagnostics`, `WaterTailPlan`,
+  die Auslöser und Drosseln in `RenderState` (`FrameTrigger`, `renderGrid`, `waterBlend`), der alte
+  Stempel-Weg des Wasserfelds und das Band-Mesh samt Farben, UVs und Kantenhöhen. Vom
+  `RiverRibbonRenderer` bleibt, welche Zellen ein Band deckt (`RiverBands`). `simperf --hash` und alle
+  Felder der Brücke blieben bit-gleich. Holen aus `e6439904`.
 - ERLEDIGT (Aug 2026): `streamPower` (detachment-limitierte Grid-Inzision) und
   `thermalPass` (Schwellen-Talus) ENTFERNT — beide waren seit ihrer Ablösung
   unreferenziert. Im Produktionspfad übernimmt die fluviale Makro-Inzision
