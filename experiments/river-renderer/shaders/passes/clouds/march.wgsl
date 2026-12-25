@@ -41,20 +41,38 @@ fn cloud_normal(p: vec3<f32>, e: f32) -> vec3<f32> {
     return -normalize(g + vec3<f32>(1e-5));
 }
 
-fn cumulus(origin: vec3<f32>, dir: vec3<f32>, limit: f32) -> Layer {
-    var out = Layer(vec3<f32>(0.0), 1.0, 0.0);
-    let base = cloud_base();
-    let top = base + CLOUD_THICK;
-    var enter = 0.0;
-    var leave = limit;
+// Der Strahl in der Schicht zwischen den Höhen `base` und `top`: Eintritt und Austritt, spätestens
+// `limit`. Verfehlt er sie, ist der Austritt nicht größer als der Eintritt.
+fn slab(origin: vec3<f32>, dir: vec3<f32>, base: f32, top: f32, limit: f32) -> vec2<f32> {
     if (abs(dir.y) > 1e-4) {
         let a = (base - origin.y) / dir.y;
         let b = (top - origin.y) / dir.y;
-        enter = max(min(a, b), 0.0);
-        leave = min(max(a, b), limit);
-    } else if (origin.y < base || origin.y > top) {
-        return out;
+        return vec2<f32>(max(min(a, b), 0.0), min(max(a, b), limit));
     }
+    return vec2<f32>(0.0, select(limit, 0.0, origin.y < base || origin.y > top));
+}
+
+// Legt die Luft davor, in der mittleren Entfernung `seen / weight` des Gesehenen. Ab `fade_from` ·
+// CLOUD_FAR verschwinden die Wolken zum Horizont im Dunst.
+fn behind_air(layer: Layer, seen: f32, weight: f32, origin: vec3<f32>, dir: vec3<f32>, fade_from: f32) -> Layer {
+    var out = layer;
+    if (weight > 0.0) {
+        out.dist = seen / weight;
+        let a = air_between(origin + dir * out.dist);
+        let fade = 1.0 - smoothstep(fade_from * CLOUD_FAR, CLOUD_FAR, out.dist);
+        let cover = (1.0 - out.transmit) * fade;
+        out.light = (out.light * a.transmit) * fade + a.scatter * cover;
+        out.transmit = 1.0 - cover;
+    }
+    return out;
+}
+
+fn cumulus(origin: vec3<f32>, dir: vec3<f32>, limit: f32) -> Layer {
+    var out = Layer(vec3<f32>(0.0), 1.0, 0.0);
+    let base = cloud_base();
+    let span = slab(origin, dir, base, base + CLOUD_THICK, limit);
+    let enter = span.x;
+    let leave = span.y;
     if (leave <= enter) {
         return out;
     }
@@ -156,17 +174,7 @@ fn cumulus(origin: vec3<f32>, dir: vec3<f32>, limit: f32) -> Layer {
             break;
         }
     }
-    if (weight > 0.0) {
-        let mid = seen / weight;
-        out.dist = mid;
-        let a = air_between(origin + dir * mid);
-        // Zum Horizont verschwinden die Wolken im Dunst.
-        let fade = 1.0 - smoothstep(0.6 * CLOUD_FAR, CLOUD_FAR, mid);
-        let cover = (1.0 - out.transmit) * fade;
-        out.light = (out.light * a.transmit) * fade + a.scatter * cover;
-        out.transmit = 1.0 - cover;
-    }
-    return out;
+    return behind_air(out, seen, weight, origin, dir, 0.6);
 }
 
 // Wolkentürme: groß, weit weg, mit weichem Rand. Das Licht dringt tief ein: vier Ordnungen der
@@ -189,17 +197,9 @@ fn tower_scatter(depth: f32, mu: f32) -> f32 {
 fn towers(origin: vec3<f32>, dir: vec3<f32>, limit: f32) -> Layer {
     var out = Layer(vec3<f32>(0.0), 1.0, 0.0);
     let base = cloud_base();
-    let top = base + TOWER_THICK;
-    var enter = 0.0;
-    var leave = limit;
-    if (abs(dir.y) > 1e-4) {
-        let a = (base - origin.y) / dir.y;
-        let b = (top - origin.y) / dir.y;
-        enter = max(min(a, b), 0.0);
-        leave = min(max(a, b), limit);
-    } else if (origin.y < base || origin.y > top) {
-        return out;
-    }
+    let span = slab(origin, dir, base, base + TOWER_THICK, limit);
+    var enter = span.x;
+    let leave = span.y;
     // Im Kreis um die Insel (`tower_clearing`) steht keiner: gleich an seinen Rand.
     let away = origin.xz - (frame.field_rect.xy + 0.5 * frame.field_rect.w);
     let free = 0.8 * frame.field_rect.w;
@@ -298,16 +298,7 @@ fn towers(origin: vec3<f32>, dir: vec3<f32>, limit: f32) -> Layer {
             break;
         }
     }
-    if (weight > 0.0) {
-        let mid = seen / weight;
-        out.dist = mid;
-        let a = air_between(origin + dir * mid);
-        let fade = 1.0 - smoothstep(0.65 * CLOUD_FAR, CLOUD_FAR, mid);
-        let cover = (1.0 - out.transmit) * fade;
-        out.light = (out.light * a.transmit) * fade + a.scatter * cover;
-        out.transmit = 1.0 - cover;
-    }
-    return out;
+    return behind_air(out, seen, weight, origin, dir, 0.65);
 }
 
 fn banks(origin: vec3<f32>, dir: vec3<f32>, limit: f32, offset: f32) -> Layer {
