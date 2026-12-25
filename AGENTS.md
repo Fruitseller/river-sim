@@ -114,6 +114,7 @@ SimCore/.build/release/simperf --hash       # Fingerabdruck aller Zustandsfelder
   (System-libm).
 - Vergleichbar sind nur `--hash`-Werte untereinander, nicht mit einer Welt aus dem Spiel: Der
   Harness fährt `--warmup` statt des Einlaufs von 3000 Jahren.
+
 **Bildzeiten** misst `rr bench` (README und `docs/ARCHITECTURE.md` § Messen im Renderer-Ordner),
 `riversim --lapse` den Zeitraffer im Fenster. Bildzeit und Aussehen hängen an der Pixelzahl: in der
 Größe messen und urteilen, in der gespielt wird (maximiertes Fenster oder `--size`), und

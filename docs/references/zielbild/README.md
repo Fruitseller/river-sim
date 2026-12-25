@@ -22,11 +22,11 @@ eine Lehrbuch-Skizze zu Prallhang/Gleithang mit asymmetrischen Querprofilen.
 
 Echte Aufnahmen dieser Anwendung (Seed 1337, Jahr 20.000, maximiert, ohne UI),
 vom Projekteigner mit ChatGPT aufgehübscht. Anders als a–c zeigen sie UNSERE
-Welt, nur schöner dargestellt. Sie sind der Maßstab für den visuellen
-Hill-Climber (blinder Paarvergleich durch ein Bewertungsmodell).
+Welt, nur schöner dargestellt. Der visuelle Hill-Climber (blinder Paarvergleich
+durch ein Bewertungsmodell, beendet) nahm sie als Maßstab.
 
 | Datei | Rolle | Zeigt |
 | --- | --- | --- |
 | `d-insel-diorama-schoen.jpg` | **Formziel** (Kamera F1, Diorama) | Aufbau wie im Spiel: Kamm mit Schnee in Rinnen, mäandrierender Hauptfluss, Delta rechts. Wasser liegt eingeschnitten im Gelände, Wald als Flächen mit Lichtungen, Fels mit Graten, Brandungssaum, türkiser Flachwasserverlauf, tiefe warme Sonne, Dunst |
 | `e-tal-kueste-schoen.jpg` | **nur Material und Licht**, KEIN Formziel | Wasserfarbe, Strände, Wald, Fels, Licht. Die Formen sind frei erfunden (fast senkrechte Fjordwände, physikalisch unmögliche Parallel-Flüsse) und weder vom Höhenfeld noch von der Erosion erreichbar; ein Bewerter vergleicht hier keine Formen |
-| `f-nah-flussschleife-schoen.jpg` | **Darstellungsziel** Nahsicht (`RS_STEP=20000 RS_TARGET=17,10 RS_PITCH=0.55 RS_YAW=0 RS_DIST=16`) | Eingeschnittenes Flussbett mit Ufer, Kiesbänke, Stromschnellen, Wald als Gruppen, Felsrippen statt Knete, Brandung. Die Flussläufe hat das Bildmodell fast unverändert übernommen; ihre unnatürliche Führung (Schlingen, die fast Ringe bilden, Parallel-Arme, ein Lauf entlang der Küste) stammt aus der Simulation. Der Bewerter belohnt sie deshalb NICHT als Ziel |
+| `f-nah-flussschleife-schoen.jpg` | **Darstellungsziel** Nahsicht (`riversim --still`, Jahr 20.000, `--orbit 17,10,16,0,0.55`) | Eingeschnittenes Flussbett mit Ufer, Kiesbänke, Stromschnellen, Wald als Gruppen, Felsrippen statt Knete, Brandung. Die Flussläufe hat das Bildmodell fast unverändert übernommen; ihre unnatürliche Führung (Schlingen, die fast Ringe bilden, Parallel-Arme, ein Lauf entlang der Küste) stammt aus der Simulation. Der Bewerter belohnt sie deshalb NICHT als Ziel |

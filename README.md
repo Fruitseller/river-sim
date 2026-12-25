@@ -98,19 +98,8 @@ in der die Werkzeuge gehen, aber nichts erodiert.
 
 ## Tests
 
-Die Simulation läuft ohne Grafik und wird headless getestet:
-
-```sh
-swift test -c release --package-path SimCore
-```
-
-Die Rust-Seite, die erste Zeile ohne Swift und ohne GPU:
-
-```sh
-cd experiments/river-renderer
-cargo test --release
-cargo test --release -p simbridge -p sim -p scene -p game -p renderer --features game/bridge   # mit der echten Simulation
-```
+Die Simulation läuft ohne Grafik und wird headless getestet, der Renderer zum größten Teil
+ohne GPU. Die Befehle stehen in [AGENTS.md](AGENTS.md) § Befehle.
 
 ## Lizenz
 
