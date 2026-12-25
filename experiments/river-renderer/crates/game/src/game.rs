@@ -1434,7 +1434,7 @@ impl Game {
                     // Ein volles Paket enthält alle Hiebe der Pakete vor ihm.
                     let cut = std::mem::take(&mut self.cut);
                     let parted = std::mem::replace(&mut self.parted, true);
-                    let struck = self.strokes.last().filter(|_| !parted).map(|(_, s)| over_grid(s, &scene));
+                    let struck = same.and(self.strokes.last()).filter(|_| !parted).map(|(_, s)| over_grid(s, &scene));
                     if same.is_some() {
                         attach(&mut scene, "cut", &cut);
                         attach(&mut scene, "struck", &struck.unwrap_or_default());
@@ -1901,8 +1901,12 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn island(name: &str) -> scene::Scene {
+        island_of(name, 64)
+    }
+
+    fn island_of(name: &str, n: usize) -> scene::Scene {
         let dir = std::env::temp_dir().join(format!("riversim-insel-{name}-{}", std::process::id()));
-        scene::synth::write(&dir, 64).unwrap();
+        scene::synth::write(&dir, n).unwrap();
         let scene = scene::Scene::load(&dir).unwrap();
         std::fs::remove_dir_all(dir).unwrap();
         scene
@@ -3020,6 +3024,25 @@ pub(crate) mod tests {
         game.install(second);
         let (_, held) = build(&mut game, 4);
         assert!(same(held, [0.0; 2]), "ohne Strich: {held:?}");
+        let _ = std::fs::remove_file(log);
+    }
+
+    /// Ein Strich endet mit seiner Welt. Sein Raster passt nicht in eine kleinere, die geladen wird, bevor ein Stand ihn
+    /// enthält.
+    #[test]
+    fn a_stroke_does_not_reach_into_a_smaller_world() {
+        let Some(_turn) = crate::gpu_turn() else { return };
+        let scene = island("kleiner");
+        let mut heights = scene.buffer("heights").unwrap().f32s().unwrap();
+        let (mut game, packets, log) = playing(scene, "kleiner");
+        *heights.last_mut().unwrap() += 0.01;
+        let (stamp, trigger) = (Stamp { world: 1, state: 1, year: 0.0 }, Trigger::Stroke);
+        let heights = heights.into();
+        packets.send(Packet::Fast { stamp, trigger, heights, filled: None, fields: Vec::new() }).unwrap();
+        let (stamp, scene) = (Stamp { world: 2, state: 2, year: 0.0 }, island_of("kleiner", 32));
+        packets.send(Packet::Full { stamp, trigger, scene }).unwrap();
+        game.receive();
+        assert!(game.strokes.len() == 1 && game.latest.unwrap().world == 2, "Strich oder neue Welt fehlt");
         let _ = std::fs::remove_file(log);
     }
 
