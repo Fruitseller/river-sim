@@ -8198,12 +8198,8 @@ public final class Terrain {
         landHeightQuantiles(heights: heights, sea: sea).high
     }
 
-    /// **Hochseitenrelief** = p95 − Median: wie weit steht das hohe Land über dem
-    /// typischen? Identisch zu `landReliefRobust()` — das Regelsignal des Servos.
-    public func landReliefHigh() -> Double { landReliefRobust() }
-
     /// **Talseitenrelief** = Median − p05: wie tief liegt das tiefe Land unter dem
-    /// typischen? Die Gegenprobe zum Hochseitenrelief (Issue #26): eine
+    /// typischen? Die Gegenprobe zum Hochseitenrelief `landReliefRobust` (Issue #26): eine
     /// eingeebnete Platte, in die sich Rinnen schneiden, differenziert sich
     /// ZUERST nach UNTEN — das Hochseitenrelief bleibt dabei lange bei ~0 und
     /// täuscht „keine Erholung" vor, während umgekehrt ein paar Rand- oder
@@ -8327,18 +8323,9 @@ public final class Terrain {
         return cfg.reliefServoPer100y * min(1, deficit / cfg.reliefServoBand)
     }
 
-    /// Aktuell wirkende Hebungsrate (pro 100 Jahre) der abklingenden Tektonik:
-    /// `U(t) = U_floor + (U₀ − U_floor)·e^(−t/τ)` (docs/research-terrain-aging.md §3).
-    /// Nur Tests lesen sie — `step()` integriert die Rate exakt über den
-    /// Zeitschritt (`upliftAmount`), statt sie am Schrittanfang zu sampeln.
-    public func upliftDecayRatePer100y() -> Double {
-        let u0 = cfg.upliftDecayStartPer100y, uFloor = cfg.upliftDecayFloorPer100y
-        guard cfg.upliftDecayYears > 0 else { return u0 }
-        return uFloor + (u0 - uFloor) * exp(-years / cfg.upliftDecayYears)
-    }
-
     /// Über das ABSOLUTE Zeitintervall `[a, b]` (Sim-Jahre) exakt integrierte
-    /// abklingende Hebung, in Höheneinheiten bei `upliftBase == 1`:
+    /// abklingende Hebung `U(t) = U_floor + (U₀ − U_floor)·e^(−t/τ)`
+    /// (docs/research-terrain-aging.md §3), in Höheneinheiten bei `upliftBase == 1`:
     ///
     ///     ∫ U(t) dt / 100 = [U_floor·(b−a) + (U₀ − U_floor)·τ·(e^(−a/τ) − e^(−b/τ))] / 100
     ///
@@ -8353,12 +8340,6 @@ public final class Terrain {
         guard tau > 0 else { return u0 * (b - a) / 100 } // τ = 0 → konstante Hebung
         let decayed = (u0 - uFloor) * tau * (exp(-a / tau) - exp(-b / tau))
         return (uFloor * (b - a) + decayed) / 100
-    }
-
-    /// Über `[years, years + dt]` integrierte abklingende Hebung — ohne
-    /// Untergrenze (s. `upliftAmount(dt:floorPer100y:)`).
-    func upliftDecayAmount(dt: Double) -> Double {
-        upliftDecayIntegral(from: years, to: years + dt)
     }
 
     /// Die Hebung EINES Zeitschritts inklusive Servo-Untergrenze:

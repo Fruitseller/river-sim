@@ -170,18 +170,6 @@ public enum WorldSnapshot {
         return try decode(data)
     }
 
-    /// Liest NUR den Kopf (28 Byte) und gibt die Formatversion zurück — für eine
-    /// Vorprüfung, ohne über 100 MB zu laden.
-    public static func peekVersion(at path: String) throws -> UInt32 {
-        guard let handle = FileHandle(forReadingAtPath: path) else {
-            throw SnapshotError.readFailed(path: path, reason: "Datei nicht lesbar")
-        }
-        defer { try? handle.close() }
-        let head = handle.readData(ofLength: headerLength)
-        var reader = ByteReader(head)
-        return try readHeader(&reader).version
-    }
-
     /// Liest Kopf + Config-Block, aber KEINE Felder. Damit kann ein Frontend vor
     /// dem Laden entscheiden, ob es diese Welt darstellen kann (die
     /// Render-Pipeline steht je Sitzung auf einem festen `n`).

@@ -221,7 +221,7 @@ final class FlattenRegeneration: XCTestCase {
     /// Eine Kennzahlen-Zeile für die Messreihen in `docs/`.
     private func row(_ t: Terrain) -> String {
         String(format: "%7.0f | %8.4f | %8.5f | %8.5f | %8.5f | %6.1f%% | %6.2f%% | %6.2f%% | %6.4f | %6.4f",
-               t.years, t.landRelief(), t.landReliefHigh(), t.landReliefLow(),
+               t.years, t.landRelief(), t.landReliefRobust(), t.landReliefLow(),
                interiorMacroSlope(t, margin: 2), interiorForest(t, margin: 0) * 100, channelFraction(t) * 100,
                drainageFraction(t) * 100, meanStream(t), vegSpread(t))
     }

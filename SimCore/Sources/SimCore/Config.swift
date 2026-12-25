@@ -716,7 +716,7 @@ public struct SimConfig: Sendable, Codable, Equatable {
     // Erst wenn die Tektonik abschaltet, zerfällt das Relief, während die
     // (weiterlaufende) lineare Hangdiffusion die Grate rundet: „jung spitz → alt
     // rund". `step()` integriert U(t) über den Zeitschritt geschlossen
-    // (`Terrain.upliftDecayAmount`) — Zeitraffer und +10.000-Jahre-Sprung tragen
+    // (`Terrain.upliftAmount`) — Zeitraffer und +10.000-Jahre-Sprung tragen
     // exakt dieselbe Hebung ein.
     //
     // ENTSCHEIDUNG „Orogenese-Höhepunkt vs. U₀ mit Erosion-überwiegt" (Issue #13):

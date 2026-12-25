@@ -21,7 +21,7 @@ RS_MEASURE=1 swift test -c release --package-path SimCore \
 | Spalte | Bedeutung |
 |---|---|
 | `max-min` | `landRelief()` — hängt an zwei Extremzellen, nur Anzeige |
-| `p95-Med.` | **Hochseitenrelief** `landReliefHigh()` (= Regelsignal des Servo-Bodens) |
+| `p95-Med.` | **Hochseitenrelief** `landReliefRobust()` (= Regelsignal des Servo-Bodens) |
 | `Med.-p05` | **Talseitenrelief** `landReliefLow()` (neu, Issue #26 Kriterium 6) |
 | `Makro-S.` | mittlere Makro-Steigung über ±2 Zellen (die Größe, die Vegetation und Biom-Farbe lesen) |
 | `Wald` | Anteil der Landzellen mit `veg > 0.45` (ab da Waldfarbe + Baum-Instanzen) |

@@ -3,8 +3,8 @@ import XCTest
 
 /// Wächter für öffentliche `Terrain`-API, die bisher nur INDIREKT (über die
 /// Brücke bzw. als Nebenwirkung anderer Tests) abgedeckt war:
-/// die Generierung `generate(seed:)`, die Pinsel `smooth`/`roughen` und die
-/// Abkling-Rate der Hebung `upliftDecayRatePer100y()`.
+/// die Generierung `generate(seed:)`, die Pinsel `smooth`/`roughen` und das
+/// Hebungs-Integral `upliftAmount`.
 ///
 /// Alle Läufe headless und in kleiner Auflösung — geprüft werden die
 /// ZUSICHERUNGEN dieser Funktionen (Determinismus, Wirkrichtung, Reichweite,
@@ -138,67 +138,25 @@ final class TerrainAPITests: XCTestCase {
         XCTAssertEqual(twin.h, h1, "Aufrauen ist nicht reproduzierbar")
     }
 
-    // MARK: - Abkling-Rate der Hebung
+    // MARK: - Abklingende Hebung
 
+    /// Die im Schritt integrierte Hebung folgt
     /// `U(t) = U_floor + (U₀ − U_floor)·e^(−t/τ)` (docs/research-terrain-aging.md
-    /// §3): die Anzeige-Rate folgt der geschlossenen Form über die ganze
-    /// Alterung, startet bei U₀ und fällt monoton gegen U_floor.
-    func testUpliftDecayRateFollowsTheClosedForm() {
+    /// §3): die mittlere Rate über einen Sprung liegt zwischen Anfangs- und
+    /// Endrate. Einziger Wächter für die GRÖSSE des Integrals, `TerrainAging`
+    /// prüft nur, dass es additiv ist.
+    func testUpliftAmountLiesBetweenTheRatesAtBothEnds() {
         var c = cfg(n: 48)
-        c.hydraulicEnabled = false          // reine Zeitachse, kein teurer Tropfenpfad
+        c.hydraulicEnabled = false
         let t = Terrain(config: c, seed: 4242)
-        let u0 = c.upliftDecayStartPer100y, uFloor = c.upliftDecayFloorPer100y
-        let tau = c.upliftDecayYears
-
-        XCTAssertEqual(t.upliftDecayRatePer100y(), u0, accuracy: 1e-15,
-                       "die frische Welt startet nicht bei U₀")
-        var prev = t.upliftDecayRatePer100y()
-        while t.years < 4 * tau {
-            t.step(dtYears: 10_000)
-            let expected = uFloor + (u0 - uFloor) * exp(-t.years / tau)
-            let rate = t.upliftDecayRatePer100y()
-            XCTAssertEqual(rate, expected, accuracy: u0 * 1e-12,
-                           "Jahr \(t.years): \(rate) statt \(expected)")
-            XCTAssertLessThan(rate, prev, "Jahr \(t.years): Rate steigt")
-            XCTAssertGreaterThan(rate, uFloor, "Jahr \(t.years): unter die Untergrenze gefallen")
-            prev = rate
+        func rate(_ years: Double) -> Double {
+            c.upliftDecayFloorPer100y + (c.upliftDecayStartPer100y - c.upliftDecayFloorPer100y)
+                * exp(-years / c.upliftDecayYears)
         }
-        // Nach 4 τ ist der Überschuss auf e⁻⁴ ≈ 1,8 % abgeklungen — die Tektonik
-        // liegt praktisch auf ihrer Untergrenze.
-        XCTAssertLessThan(prev - uFloor, (u0 - uFloor) * 0.02,
-                          "nach 4 τ noch \(prev) statt ~\(uFloor)")
-    }
-
-    /// τ = 0 heißt „kein Abklingen": die Rate bleibt bei U₀. Der Zweig ist der
-    /// Ausschalter des Passes und wird sonst nirgends gelesen.
-    func testUpliftDecayRateWithoutTimeConstantStaysAtStart() {
-        var c = cfg(n: 48)
-        c.hydraulicEnabled = false
-        c.upliftDecayYears = 0
-        let t = Terrain(config: c, seed: 4242)
-        XCTAssertEqual(t.upliftDecayRatePer100y(), c.upliftDecayStartPer100y)
-        t.step(dtYears: 10_000)
-        XCTAssertEqual(t.upliftDecayRatePer100y(), c.upliftDecayStartPer100y,
-                       "ohne τ klingt die Hebung trotzdem ab")
-    }
-
-    /// Anzeige-Rate und die im Schritt EXAKT integrierte Hebung
-    /// (`upliftDecayAmount`) beschreiben dieselbe Kurve: die mittlere Rate über
-    /// einen Sprung liegt zwischen Anfangs- und Endrate. Ohne diese Kopplung
-    /// könnte die Diagnose etwas anderes anzeigen, als die Sim einträgt.
-    func testUpliftDecayRateBracketsTheIntegratedAmount() {
-        var c = cfg(n: 48)
-        c.hydraulicEnabled = false
-        let t = Terrain(config: c, seed: 4242)
-        let tau = c.upliftDecayYears
         for span in [100.0, 10_000.0, 40_000.0] {
-            let rateStart = t.upliftDecayRatePer100y()
-            let mean = t.upliftDecayAmount(dt: span) / span * 100
-            let rateEnd = c.upliftDecayFloorPer100y
-                + (c.upliftDecayStartPer100y - c.upliftDecayFloorPer100y)
-                * exp(-(t.years + span) / tau)
-            XCTAssertLessThan(mean, rateStart, "Mittel über \(span) J. über der Startrate")
-            XCTAssertGreaterThan(mean, rateEnd, "Mittel über \(span) J. unter der Endrate")
+            let mean = t.upliftAmount(dt: span, floorPer100y: 0) / span * 100
+            XCTAssertLessThan(mean, rate(t.years), "Mittel über \(span) J. über der Startrate")
+            XCTAssertGreaterThan(mean, rate(t.years + span), "Mittel über \(span) J. unter der Endrate")
             t.step(dtYears: span)
         }
     }

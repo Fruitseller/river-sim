@@ -135,7 +135,7 @@ final class TerrainAging: XCTestCase {
 
     /// Die abklingende Hebung muss framerate-unabhängig sein: viele Mini-Schritte
     /// und ein großer Sprung müssen exakt dieselbe Hebung eintragen. Das leistet
-    /// die geschlossene Integration in `upliftDecayAmount` (die Summe der
+    /// die geschlossene Integration in `upliftAmount` (die Summe der
     /// e-Funktions-Differenzen teleskopiert), nicht ein „Rate × dt" am
     /// Schrittanfang — letzteres würde bei kleinem dt systematisch zu VIEL heben.
     func testDecayingUpliftIsFramerateIndependent() {
@@ -143,7 +143,7 @@ final class TerrainAging: XCTestCase {
         func total(dt: Double, steps: Int) -> Double {
             let t = Terrain(config: c, seed: 4242)
             var sum = 0.0
-            for _ in 0..<steps { sum += t.upliftDecayAmount(dt: dt); t.step(dtYears: dt) }
+            for _ in 0..<steps { sum += t.upliftAmount(dt: dt, floorPer100y: 0); t.step(dtYears: dt) }
             return sum
         }
         let coarse = total(dt: 10_000, steps: 10)
@@ -199,7 +199,7 @@ final class TerrainAging: XCTestCase {
         // …und dass die Zerlegung im Übergangsschritt wirklich etwas ändert: das
         // korrekte ∫max(U, Boden) ist STRIKT größer als beide Einzelzweige — genau
         // die beiden Werte, zwischen denen die alte `max(…)`-Fassung gewählt hätte.
-        let pureDecay = t.upliftDecayAmount(dt: span)
+        let pureDecay = t.upliftAmount(dt: span, floorPer100y: 0)
         let pureFloor = floorRate * span / 100
         XCTAssertGreaterThan(oneJump, pureDecay)
         XCTAssertGreaterThan(oneJump, pureFloor)

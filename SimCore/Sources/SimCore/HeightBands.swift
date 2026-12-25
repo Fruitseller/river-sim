@@ -106,13 +106,6 @@ public struct HeightBands: Equatable, Sendable, Codable {
         min(1, max(0, (v - snowStart) / max(1e-6, snowFull - snowStart)))
     }
 
-    /// Wahrscheinlichkeit, dass ein Baum an dieser Höhe Nadel- statt Laubbaum ist
-    /// (0.1 … 0.9 wie vor Issue #4, nur an das Höhenband gekoppelt).
-    @inline(__always) public func coniferShare(_ v: Double) -> Double {
-        min(0.9, max(0.1, (v - coniferLow) / max(1e-6, coniferHigh - coniferLow)))
-    }
-
-
     /// Leitet die Bänder aus den Landhöhen ab. `nil`-Rückgabe der Quantile
     /// (zu wenig Land) → `legacyAbsolute`.
     ///

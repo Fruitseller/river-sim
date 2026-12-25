@@ -266,7 +266,7 @@ final class WorldSnapshotTests: XCTestCase {
             XCTAssertTrue("\(error)".contains("Version"), "Meldung nennt die Version nicht")
         }
         // Die Vorprüfung meldet dasselbe, ohne die Nutzdaten zu lesen.
-        XCTAssertThrowsError(try WorldSnapshot.peekVersion(at: path))
+        XCTAssertThrowsError(try WorldSnapshot.peekConfig(at: path))
     }
 
     /// Lade-Grenze der Welt-Invariante (Issue #270): eine Datei mit
@@ -367,8 +367,8 @@ final class WorldSnapshotTests: XCTestCase {
         }
     }
 
-    /// Vorprüfung ohne Vollladen: Version und Config stehen am Dateianfang, damit
-    /// ein Frontend entscheiden kann, ob es die Welt darstellen kann (das Spiel
+    /// Vorprüfung ohne Vollladen: die Config steht am Dateianfang, damit ein
+    /// Frontend entscheiden kann, ob es die Welt darstellen kann (das Spiel
     /// prüft so die Gitterauflösung, bevor es die laufende Welt ersetzt).
     func testPeekReadsHeaderWithoutLoadingFields() throws {
         var config = cfg(n: 96)
@@ -378,7 +378,6 @@ final class WorldSnapshotTests: XCTestCase {
         defer { try? FileManager.default.removeItem(atPath: path) }
         try WorldSnapshot.write(t, to: path)
 
-        XCTAssertEqual(try WorldSnapshot.peekVersion(at: path), WorldSnapshot.version)
         XCTAssertEqual(try WorldSnapshot.peekConfig(at: path), config)
     }
 
@@ -405,12 +404,6 @@ final class WorldSnapshotTests: XCTestCase {
 
     func testPeekRejectsNonExistentFile() {
         let path = tempPath("nonexistent")
-        XCTAssertThrowsError(try WorldSnapshot.peekVersion(at: path)) { error in
-            guard case SnapshotError.readFailed = error else {
-                XCTFail("erwartet readFailed, bekam \(error)")
-                return
-            }
-        }
         XCTAssertThrowsError(try WorldSnapshot.peekConfig(at: path)) { error in
             guard case SnapshotError.readFailed = error else {
                 XCTFail("erwartet readFailed, bekam \(error)")

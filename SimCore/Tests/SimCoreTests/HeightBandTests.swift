@@ -152,7 +152,6 @@ final class HeightBandTests: XCTestCase {
         XCTAssertEqual(b.rockAmount(Double.nan), 0, "NaN-Höhe darf keinen Fels ausweisen")
         XCTAssertEqual(b.snowAmount(Double.nan), 0, "NaN-Höhe darf keinen Schnee ausweisen")
         XCTAssertEqual(b.vegetationAltitudeFactor(Double.nan), 0, "NaN-Höhe darf keine Vegetation tragen")
-        XCTAssertEqual(b.coniferShare(Double.nan), 0.1, "NaN-Höhe muss auf die Untergrenze fallen")
 
         // Unendlichkeiten
         XCTAssertEqual(b.rockAmount(Double.infinity), 1)
@@ -161,8 +160,6 @@ final class HeightBandTests: XCTestCase {
         XCTAssertEqual(b.snowAmount(-Double.infinity), 0)
         XCTAssertEqual(b.vegetationAltitudeFactor(Double.infinity), 0)
         XCTAssertEqual(b.vegetationAltitudeFactor(-Double.infinity), 1)
-        XCTAssertEqual(b.coniferShare(Double.infinity), 0.9)
-        XCTAssertEqual(b.coniferShare(-Double.infinity), 0.1)
     }
 
     /// Der parallele Zählpass (16 Blöcke ab 65.536 Zellen) liefert exakt die
