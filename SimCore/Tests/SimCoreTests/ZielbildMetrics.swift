@@ -182,61 +182,29 @@ enum ZielbildMetrics {
         var visibleLowlandOxbows = 0
     }
 
-    /// Fenster (Knoten je Seite) für die Längsneigung des Tieflandabschnitts.
-    static let slopeWindow = 3
-
-    /// Hauptlauf. Mit Gürtel (Paket B, Abfluss entlang des Laufs monoton): der
-    /// Lauf mit dem größten Abfluss unter denen mit mindestens 30 Knoten —
-    /// `traceChannels` bricht den Stamm an jedem Zusammenfluss, darunter
-    /// liegen Stummel vor der Mündung. Ohne Gürtel war der Abfluss am Ende
-    /// unzuverlässig (bilinear auf der einzelligen D8-Rinne); dort gilt die
-    /// größte Abfluss-Summe über die Knoten. Die Summe bevorzugt aber lange,
-    /// gewundene Läufe (mehr Knoten) und wählte auf Seed 42 mit Gürtel einen
-    /// Lauf mit Sinuosität 11.
+    /// Hauptlauf: der Lauf mit dem größten Abfluss unter denen mit mindestens
+    /// 30 Knoten — `traceChannels` bricht den Stamm an jedem Zusammenfluss,
+    /// darunter liegen Stummel vor der Mündung. Nicht die Abfluss-Summe über
+    /// die Knoten: Sie bevorzugt lange, gewundene Läufe und wählte auf Seed 42
+    /// einen Lauf mit Sinuosität 11.
     static func mainChannel(_ t: Terrain) -> RiverChannel? {
-        if t.cfg.meanderBelt {
-            return t.meander.channels.filter { $0.nodes.count >= 30 }
-                .max { ($0.discharge.max() ?? 0) < ($1.discharge.max() ?? 0) }
-        }
-        return t.meander.channels.max { $0.discharge.reduce(0, +) < $1.discharge.reduce(0, +) }
+        t.meander.channels.filter { $0.nodes.count >= 30 }
+            .max { ($0.discharge.max() ?? 0) < ($1.discharge.max() ?? 0) }
     }
 
-    /// Längster zusammenhängender Knotenbereich, dessen Längsneigung (±`slopeWindow`
-    /// Knoten) unter `meanderFlatSlope` liegt.
-    /// Mit Gürtel: der längste Bereich, den die Sim selbst als mobil führt
+    /// Der längste Bereich, den die Sim selbst als mobil führt
     /// (`BeltGeometry.mob > 0` und Abfluss ab `meanderBeltMinCells`) — dieselbe
     /// Definition wie die Migration, kein zweites Gate.
     static func lowlandReach(_ t: Terrain, _ ch: RiverChannel) -> Range<Int>? {
-        let nodes = ch.nodes, cs = t.cfg.cellSize, flat = t.cfg.meanderFlatSlope
-        guard nodes.count > 2 * slopeWindow + 2 else { return nil }
-        func hAt(_ p: MeanderNode) -> Double {
+        guard ch.nodes.count > 8 else { return nil }
+        let g = MeanderState.beltGeometry(ch, config: t.cfg) { p in
             t.h.withUnsafeBufferPointer { Terrain.bilinear($0.baseAddress!, t.cfg.n, p.x, p.z) }
         }
-        if t.cfg.meanderBelt {
-            let g = MeanderState.beltGeometry(ch, config: t.cfg, heightAt: hAt)
-            var best: Range<Int>? = nil, start: Int? = nil
-            for i in 0...nodes.count {
-                let on = i < nodes.count && g.mob[i] > 0 && ch.discharge[i] >= t.cfg.meanderBeltMinCells
-                if on { if start == nil { start = i } }
-                else if let s0 = start { if best == nil || i - s0 > best!.count { best = s0..<i }; start = nil }
-            }
-            return best
-        }
-        var cum = [Double](repeating: 0, count: nodes.count)
-        for i in 1..<nodes.count { cum[i] = cum[i - 1] + dist(nodes[i - 1], nodes[i]) }
-        var best: Range<Int>? = nil, runStart: Int? = nil
-        for i in 0...nodes.count {
-            var isFlat = false
-            if i < nodes.count {
-                let a = max(0, i - slopeWindow), b = min(nodes.count - 1, i + slopeWindow)
-                let arc = (cum[b] - cum[a]) * cs
-                isFlat = arc > 0 && abs(hAt(nodes[a]) - hAt(nodes[b])) / arc < flat
-            }
-            if isFlat { if runStart == nil { runStart = i } }
-            else if let s = runStart {
-                if best == nil || i - s > best!.count { best = s..<i }
-                runStart = nil
-            }
+        var best: Range<Int>? = nil, start: Int? = nil
+        for i in 0...ch.nodes.count {
+            let on = i < ch.nodes.count && g.mob[i] > 0 && ch.discharge[i] >= t.cfg.meanderBeltMinCells
+            if on { if start == nil { start = i } }
+            else if let s0 = start { if best == nil || i - s0 > best!.count { best = s0..<i }; start = nil }
         }
         return best
     }
@@ -768,13 +736,12 @@ final class ZielbildBaseline: XCTestCase {
             let t = Terrain(config: .production, seed: seed, settleYears: SimConfig.productionSettleYears)
             var swept = [Bool](repeating: false, count: t.cfg.count)
             ZielbildMetrics.markSwept(t, &swept)
-            var year = 0.0, neckCutoffs = 0
+            var year = 0.0
             for target in Self.years where target <= maxYear + 1e-6 {
                 while year < target - 1e-6 {
                     let dt = min(1000, target - year)
                     t.step(dtYears: dt)
                     year += dt
-                    if !t.cfg.meanderBelt { neckCutoffs += t.meander.oxbowAge.filter { $0 == 0 }.count }
                     ZielbildMetrics.markSwept(t, &swept)
                 }
                 let lf = ZielbildMetrics.landform(t)
@@ -794,7 +761,7 @@ final class ZielbildBaseline: XCTestCase {
                     seed, year, b.reachNodes, b.mainDischarge, b.sinuosity, b.width, b.wavelength,
                     b.wavelengthPerWidth, b.amplitude, b.beltWidth, b.beltPerAmplitude, b.asymmetry,
                     b.openLowlandOxbows, b.lowlandOxbows,
-                    t.cfg.meanderBelt ? t.meander.neckCutoffs : neckCutoffs, t.meander.chuteCutoffs))
+                    t.meander.neckCutoffs, t.meander.chuteCutoffs))
             }
         }
         print("\n=== ZIELBILD #174: MÄANDERGÜRTEL (B), Hauptlauf ===")
