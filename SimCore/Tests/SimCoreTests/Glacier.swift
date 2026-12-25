@@ -834,6 +834,7 @@ final class Glacier: XCTestCase {
             state.snow[k] = 0.2; state.temperature[k] = -5.9
             reused.restore(state)
             let fresh = Terrain(allocating: c, seed: 1337); fresh.restore(state)
+            XCTAssertEqual(reused.underIce, fresh.underIce, "Eismaske der vorigen Welt")
             for dt in [1000.0, 5000.0, 100.0] {
                 reused.updateIce(dt: dt); fresh.updateIce(dt: dt)
                 XCTAssertEqual(reused.ice, fresh.ice, "Alter Scratch nach Weltwechsel bei \(i),\(j)")

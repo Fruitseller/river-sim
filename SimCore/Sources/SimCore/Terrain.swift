@@ -96,9 +96,8 @@ public final class Terrain {
     /// Schnee nur in Dauerfrostlagen): `updateRunoffWeight` prüft das und lässt das
     /// Feld dann leer, statt eine Kopie von `rainWeight` zu halten.
     ///
-    /// **Nicht im Zustands-Inventar** (`TerrainState`) — abgeleitet; die
-    /// Begründung steht mit allen anderen an der Einordnung
-    /// (`SimCoreTests/StateInventoryTests.classification`, Issue #98).
+    /// **Nicht im Zustands-Inventar** (`TerrainState`): abgeleitet aus `rain`,
+    /// `temperature` und `snow`, und `computeRain` baut es vor jedem Leser neu.
     public internal(set) var runoffWeight: [Double] = []
     /// **Die EINE Quelle der Abfluss-Gewichtung** (Issue #36): Schmelz-Gewicht,
     /// wenn es eines gibt, sonst das Regen-Gewicht. Alle drei Konsumenten lesen
@@ -178,9 +177,9 @@ public final class Terrain {
     /// Abrasion einsetzen — der dünne Saum ist damit fluvial UND nur fluvial,
     /// nie beides zugleich.
     ///
-    /// Reine ABLEITUNG aus `ice` (kein Zustand, nicht im Snapshot-Inventar) —
-    /// Begründung und der nötige Handgriff beim Zurückspielen stehen an der
-    /// Einordnung (`SimCoreTests/StateInventoryTests.classification`, Issue #98).
+    /// Reine ABLEITUNG aus `ice` (kein Zustand, nicht im Snapshot-Inventar).
+    /// `restore` baut die Maske neu, weil der Pinsel sie vor dem nächsten
+    /// Schritt liest.
     public private(set) var underIce: [Bool] = []
     /// Arbeitspuffer des Eistransports (Zwei-Phasen-Scratch, s. `iceFlowSubStep`):
     /// Ausstrom je Einheit Oberflächen-Abfall (`iceRate`), die eingefrorene
@@ -8507,14 +8506,11 @@ public final class Terrain {
 /// zu erzwingen.
 ///
 /// NICHT aufgenommen sind reine Arbeitspuffer, die ihr Pass vor dem ersten Lesen
-/// vollständig überschreibt, sowie abgeleitete Felder. WELCHE das sind und WARUM,
-/// steht seit Issue #98 an EINER Stelle: der Einordnung in
-/// `SimCoreTests/StateInventoryTests.classification`. Sie spiegelt `Terrain` und
-/// sortiert jede gespeicherte Eigenschaft als persistent, abgeleitet oder Scratch
-/// ein — eine neue, nirgends einsortierte Eigenschaft macht den Wächter rot,
-/// statt still an Inventar, Fingerprint und Spielstand vorbeizulaufen. (Nicht
-/// gespiegelt und deshalb hier benannt: die Bin-Puffer des Mäander-Cutoff-Index
-/// in `MeanderState` — auch sie sind Arbeitsspeicher.)
+/// vollständig überschreibt, sowie abgeleitete Felder. Sie stehen in
+/// `StateInventoryTests.notSaved`: Der Test spiegelt `Terrain`, eine neue
+/// Eigenschaft, die weder hier noch dort steht, macht ihn rot. (Nicht gespiegelt
+/// und deshalb hier benannt: die Bin-Puffer des Mäander-Cutoff-Index in
+/// `MeanderState` — auch sie sind Arbeitsspeicher.)
 ///
 /// `upliftBase`, `lithBed` und `lithProvince` sind streng genommen fix je Seed,
 /// reisen aber mit: `sculpt` koppelt in die Tektonik (`upliftBase` ist damit NICHT
