@@ -62,6 +62,7 @@ impl Source {
             .arg(path)
             .output()
             .context("ffprobe nicht startbar")?;
+        anyhow::ensure!(probe.status.success(), "ffprobe: {}", String::from_utf8_lossy(&probe.stderr).trim());
         let found = String::from_utf8_lossy(&probe.stdout).trim().to_string();
         let wanted = format!("{},{},{fps}/1", size[0], size[1]);
         anyhow::ensure!(found == wanted, "{}: Breite, Höhe, Bilder/s {found} statt {wanted}", path.display());
@@ -362,6 +363,7 @@ pub fn run(args: &Args) -> anyhow::Result<()> {
     let size = args.size(scene.manifest.camera.viewport)?;
     let dims = size.map(|v| v as usize);
     let every: usize = args.num("every", 4)?;
+    anyhow::ensure!(every > 0, "--every 0: mindestens 1");
     let may_go_on = may_go_on(args)?;
     let end = fahrt.seconds();
     let mut cuts: Vec<f32> = match args.opt("sections") {

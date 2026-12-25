@@ -75,25 +75,30 @@ impl Args {
         }
     }
 
+    /// Mehrere Zahlen in einem Wert, etwa `--key 1,2,3`; `form` nennt sie in der Meldung.
+    fn nums<T: std::str::FromStr, const N: usize>(
+        &self,
+        key: &str,
+        split: char,
+        form: &str,
+    ) -> anyhow::Result<Option<[T; N]>> {
+        let Some(s) = self.opt(key) else { return Ok(None) };
+        let all: Option<Vec<T>> = s.split(split).map(|p| p.trim().parse().ok()).collect();
+        Ok(Some(all.and_then(|v| v.try_into().ok()).with_context(|| format!("--{key} {s}: erwartet {form}"))?))
+    }
+
     pub fn size(&self, default: [u32; 2]) -> anyhow::Result<[u32; 2]> {
-        let Some(s) = self.opt("size") else { return Ok(default) };
-        let (w, h) = s.split_once('x').with_context(|| format!("--size {s}: erwartet BxH"))?;
-        Ok([w.parse()?, h.parse()?])
+        Ok(self.nums("size", 'x', "BxH")?.unwrap_or(default))
     }
 
     /// `--key x,y,z` (Welt).
     pub fn vec3(&self, key: &str) -> anyhow::Result<Option<glam::Vec3>> {
-        let Some(s) = self.opt(key) else { return Ok(None) };
-        let v = s.split(',').map(|p| p.trim().parse::<f32>()).collect::<Result<Vec<_>, _>>()?;
-        let v: [f32; 3] = v.try_into().map_err(|_| anyhow::anyhow!("--{key} {s}: erwartet x,y,z"))?;
-        Ok(Some(v.into()))
+        Ok(self.nums::<f32, 3>(key, ',', "x,y,z")?.map(Into::into))
     }
 
     /// `--sun von:bis`: Sonnenhöhe in Grad über den ganzen Lauf.
     pub fn sun_path(&self) -> anyhow::Result<Option<[f32; 2]>> {
-        let Some(s) = self.opt("sun") else { return Ok(None) };
-        let (a, b) = s.split_once(':').with_context(|| format!("--sun {s}: erwartet von:bis (Grad)"))?;
-        Ok(Some([a.trim().parse()?, b.trim().parse()?]))
+        self.nums("sun", ':', "von:bis (Grad)")
     }
 
     pub fn shader_dir(&self) -> PathBuf {
@@ -303,10 +308,9 @@ fn camera(args: &Args, scene: &scene::Scene) -> anyhow::Result<Camera> {
 /// `--orbit x,z,abstand,yaw,pitch`: eigene Kamera um einen Geländepunkt, Winkel
 /// (rad) wie `camera.orbit` im Manifest.
 fn orbit(args: &Args, scene: &scene::Scene) -> anyhow::Result<Option<renderer::orbit::Orbit>> {
-    let Some(text) = args.opt("orbit") else { return Ok(None) };
-    let v: Vec<f32> =
-        text.split(',').map(str::parse).collect::<Result<_, _>>().context("--orbit x,z,abstand,yaw,pitch")?;
-    let [x, z, dist, yaw, pitch] = v[..] else { bail!("--orbit {text}: erwartet x,z,abstand,yaw,pitch") };
+    let Some([x, z, dist, yaw, pitch]) = args.nums::<f32, 5>("orbit", ',', "x,z,abstand,yaw,pitch")? else {
+        return Ok(None);
+    };
     let w = &scene.manifest.world;
     let cell = |p: f32, o: f32| (((p - o) / w.cell).round().max(0.0) as usize).min(w.n - 1);
     let k = cell(z, w.grid_origin[1]) * w.n + cell(x, w.grid_origin[0]);
@@ -479,6 +483,23 @@ mod tests {
             let error = parse(line).err().expect(line).to_string();
             assert!(error.contains(hint), "{line}: {error}");
         }
+    }
+
+    #[test]
+    fn an_unreadable_number_names_its_switch() {
+        for (line, hint) in [
+            ("shot a --size axb", "--size axb: erwartet BxH"),
+            ("shot a --size 800", "--size 800: erwartet BxH"),
+            ("shot a --eye 1,2 --look 1,2,3", "--eye 1,2: erwartet x,y,z"),
+            ("path a --sun 5:x", "--sun 5:x: erwartet von:bis (Grad)"),
+        ] {
+            let args = parse(line).unwrap();
+            let read = [args.size([8, 8]).err(), args.vec3("eye").err(), args.sun_path().err()];
+            assert_eq!(read.into_iter().flatten().map(|e| e.to_string()).collect::<Vec<_>>(), [hint], "{line}");
+        }
+        let args = parse("path a --size 800x600 --sun 5:-40.5").unwrap();
+        assert_eq!(args.size([8, 8]).unwrap(), [800, 600]);
+        assert_eq!(args.sun_path().unwrap(), Some([5.0, -40.5]));
     }
 
     /// Je Skript und je Zeile der README ein Aufruf, mit allem, was dort vorkommt.
