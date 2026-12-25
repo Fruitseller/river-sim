@@ -412,7 +412,8 @@ Exporten), `carved_height_keeps_the_water_contract` und
 
 Woher der Fluss kam: `scene::floodplain` rechnet einmal je Szene (nach dem Gerinne) aus
 `sim_barAge` und `sim_oxbow_*` die Felder `aue_time`, `aue_form`, `aue_chron`
-(`fields/aue.rs`; Kanäle, Stufen und Zusicherungen: `crates/scene/README.md` § Aue-Felder).
+(Kanäle: Kopf von `crates/scene/src/floodplain/mod.rs`; Stufen und Zusicherungen: `crates/scene/README.md`
+§ Aue-Felder).
 Einziger Lesezugang ist `common/aue.wgsl` (Gruppe 1), auch im Erzeuger der Höhe.
 
 `debug_view=11` legt Alter, Rippen, Brüche und Altarme in Falschfarben über das Bild.
