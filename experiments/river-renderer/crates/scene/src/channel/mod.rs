@@ -1,5 +1,5 @@
-//! Gerinne und Wasser als Felder (Issue #344, `research/design-water.md` §2),
-//! ohne GPU gerechnet und geprüft: Mittellinien und Zubringer (`network`),
+//! Gerinne und Wasser als Felder (Issue #344), ohne GPU gerechnet und geprüft:
+//! Mittellinien und Zubringer (`network`),
 //! Spiegel, Breite, Kolk/Riffel je Stützpunkt (`station`), Querprofil
 //! (`section`), Raster (`raster`), Seen und Küste (`march`).
 //!

@@ -1,8 +1,7 @@
-//! Die laufende Welt für das Spiel (`docs/LIVE_PLAN.md` § 1.2, § 2.1): der
-//! Hauptthread schickt [`Command`]s und holt [`Packet`]s ab, gerechnet wird auf
-//! einem eigenen Thread. Ohne Feature hängt die Crate nicht an Swift, das Spiel
-//! kann [`WorldSource`] also auch mit einer Attrappe erfüllen. Mit dem Feature
-//! `bridge` rechnet [`LiveWorld`] die echte Simulation.
+//! Die laufende Welt für das Spiel: der Hauptthread schickt [`Command`]s und holt
+//! [`Packet`]s ab, gerechnet wird auf einem eigenen Thread. Ohne Feature hängt die
+//! Crate nicht an Swift, das Spiel kann [`WorldSource`] also auch mit einer Attrappe
+//! erfüllen. Mit dem Feature `bridge` rechnet [`LiveWorld`] die echte Simulation.
 
 #[cfg(feature = "bridge")]
 mod bridge;

@@ -179,7 +179,7 @@ einen Rechner:
 EIN Licht für alle Flächen: Felder über dem Grundriss (`src/fields/light/`, Tabelle
 mit Formaten im Modulkopf), gelesen nur über `common/light.wgsl`, `common/sky.wgsl`
 und `common/air.wgsl` (Gruppe 4, in allen Stufen nach `geometry` gebunden, dazu
-Gruppe 1). Bauplan: `research/design-light.md`.
+Gruppe 1).
 
 | Funktion | liefert |
 | --- | --- |
@@ -325,7 +325,7 @@ Gruppe 1). Bauplan: `research/design-light.md`.
   in jeder Stufe lesbar; zwei Zugriffe und rund 500 Rechenschritte je Aufruf, Bewuchs deshalb
   je Pflanze, nicht je Vertex.
   `wind_drift` verschiebt, was mitgetragen wird. `wind_debug=1` zeigt alles in Falschfarben.
-- **Schauer** (`--mood schauer`, `common/shower.wgsl`, Konzept `research/konzept-schauer.md`):
+- **Schauer** (`--mood schauer`, `common/shower.wgsl`):
   Decke, Sonnenfenster und Regen sind EIN Muster (`shower_map`), das mit dem Westwind
   zieht. `shower_t` 0…1 schiebt es über die Insel, ohne den Schalter läuft es mit der
   Bildzeit (`shower_start`, `shower_seconds`). Kein Zustand: wie viel Sonne ein Ort seit dem
@@ -606,8 +606,9 @@ magenta. `rr sweep … --arc 0 --zoom 1 --ramp veg_budget=0.45:0.3` zeigt nur LO
   Schritt gilt der alte Stand. Erstes Bild eines Stands und Referenzbild rechnen am Stück.
   Die zwei feinsten Stufen rechnen nur, wo sich das Gelände neu formt (`surface_keep`), und ein Stück ringsum, von wo
   das Wasser kommt (`Blocks` in `fields/synth.rs`; `surface_local=0` rechnet überall). Große Durchgänge laufen in
-  Streifen, damit keiner allein eine Scheibe füllt. Herkunft und was offen bleibt:
-  `research/entwurf-inkrementelle-synthese.md`.
+  Streifen, damit keiner allein eine Scheibe füllt. Gemessen an fünf Paaren (170 bis 2000 Jahre Abstand) bewegen
+  sich 1,5 bis 6,4 % der Zellen, die Synthese kostet 90 statt 215 ms GPU. Offen: Das Relief backt je Stand noch
+  60 bis 100 ms.
 - **Nach einem Strich** (`Renderer::strike`, `surface_raise`): Das Relief des gezeigten Stands backt im
   Strichgebiet neu, auf der Höhe samt `V`: erst die Weltstufe, dann die Fenster, alles im Budget von
   `relief_budget`; was noch fehlt, zeichnet die gröbere Stufe (`ReliefInfo::hole`). `raised` sagt dem

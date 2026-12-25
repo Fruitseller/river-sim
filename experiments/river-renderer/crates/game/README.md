@@ -1,7 +1,6 @@
 # Das Spiel (`riversim`)
 
-Fenster, Oberfläche, Werkzeuge und Zeitraffer über der echten Swift-Simulation. Der Plan dazu
-steht in `docs/LIVE_PLAN.md` § 4 und § 5.
+Fenster, Oberfläche, Werkzeuge und Zeitraffer über der echten Swift-Simulation.
 
 ```sh
 # Aus experiments/river-renderer. Linux: vorher Swift wie in AGENTS.md § Befehle einrichten.

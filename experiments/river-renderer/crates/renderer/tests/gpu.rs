@@ -4665,7 +4665,7 @@ fn read_f32(gpu: &Gpu, t: &wgpu::Texture, mip: u32, comps: u32) -> Vec<f32> {
 
 /// Messung, kein Wächter: wie weit springt das Detail, wenn die Welt ein paar Jahre weiter
 /// ist? Gezeigt wird bis zum nächsten Detailstand B die alte Fläche A plus die Änderung der
-/// Sim-Höhe (docs/LIVE_PLAN.md § 3.3); was beim Übergang noch fehlt, ist der Sprung.
+/// Sim-Höhe (`fields/lift.rs`); was beim Übergang noch fehlt, ist der Sprung.
 /// `RR_TEST_NEXT`: Ordner der späteren Stände, mit Doppelpunkt getrennt.
 #[test]
 fn detail_jump_between_world_states() {

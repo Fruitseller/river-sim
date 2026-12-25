@@ -1,5 +1,5 @@
-// Ein Schauer zieht ab, die Sonne bricht durch (`--mood schauer`, Konzept:
-// research/konzept-schauer.md). Decke, Fenster und Regen sind EIN eingefrorenes Muster
+// Ein Schauer zieht ab, die Sonne bricht durch (`--mood schauer`).
+// Decke, Fenster und Regen sind EIN eingefrorenes Muster
 // (`shower_map`, fields/light/shower.wgsl), das mit dem Westwind zieht: die Zeit
 // verschiebt es nur (`light_info.shower.x`), es gibt keinen Zustand zwischen Bildern.
 //

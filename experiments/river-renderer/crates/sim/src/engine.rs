@@ -1,6 +1,6 @@
-//! Der Sim-Thread (`docs/LIVE_PLAN.md` § 1.2): arbeitet Befehle in Reihenfolge ab und
-//! rechnet dazwischen je Runde höchstens EINEN Schritt. Die Regeln stehen hier, die
-//! Simulation steckt hinter [`Backend`], damit die Tests ohne Swift auskommen.
+//! Der Sim-Thread: arbeitet Befehle in Reihenfolge ab und rechnet dazwischen je Runde
+//! höchstens EINEN Schritt. Die Regeln stehen hier, die Simulation steckt hinter
+//! [`Backend`], damit die Tests ohne Swift auskommen.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

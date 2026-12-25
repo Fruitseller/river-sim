@@ -1,7 +1,7 @@
-//! Prüfung ohne Bewerter (`research/konzept-auengeschichte.md` §6): Lässt sich der
-//! frühere Lauf aus der HÖHE ablesen? Gemessen wird nur an `Shape`, dem Relief, wie
-//! es im Bild steht, gegen die Rohdaten der Sim (`sim_barAge`, `sim_oxbow_*`), nie
-//! gegen die eigenen Zwischenfelder. Deshalb gilt dasselbe Maß für jede Fassung.
+//! Prüfung ohne Bewerter: Lässt sich der frühere Lauf aus der HÖHE ablesen? Gemessen
+//! wird nur an `Shape`, dem Relief, wie es im Bild steht, gegen die Rohdaten der Sim
+//! (`sim_barAge`, `sim_oxbow_*`), nie gegen die eigenen Zwischenfelder. Deshalb gilt
+//! dasselbe Maß für jede Fassung.
 
 use super::{AueFields, TexelMap, bank_age, belt_nodes, blur, filtered_heights, median, par_map, read};
 use crate::channel::Input;

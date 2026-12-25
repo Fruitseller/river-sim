@@ -1,6 +1,6 @@
-//! `rr swap`: Was springt, wenn der gezeigte Weltstand wechselt? Prüfstand für M2/M3
-//! (docs/LIVE_PLAN.md): eine Folge von Ständen (`exports/folge-*`, `folge.json`) bei
-//! stehender Kamera, jeder Stand `HOLD` Sekunden, die Bildzeit läuft über den Wechsel weiter.
+//! `rr swap`: Was springt, wenn der gezeigte Weltstand wechselt? Eine Folge von Ständen
+//! (`exports/folge-*`, `folge.json`) bei stehender Kamera, jeder Stand `HOLD` Sekunden, die
+//! Bildzeit läuft über den Wechsel weiter.
 //!
 //! Je Wechsel A → B, in Prozent der Pixel jeder Gruppe:
 //! - `sprung`: Die Helligkeit des ersten Bilds von B liegt um mehr als `VISIBLE` außerhalb

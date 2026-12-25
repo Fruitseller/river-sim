@@ -1,4 +1,4 @@
-//! Was ein neuer Weltstand auf der CPU kostet (LIVE_PLAN § M0): Felder über die Brücke
+//! Was ein neuer Weltstand auf der CPU kostet: Felder über die Brücke
 //! holen, dann alles, was der Feld-Worker daraus rechnet. Median und Spanne je Zeile.
 //!
 //! ```sh

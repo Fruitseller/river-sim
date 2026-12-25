@@ -1,5 +1,4 @@
-//! `riversim`: das Spiel (LIVE_PLAN.md § 5, Meilenstein M1). Fenster, Eingabe,
-//! Hauptschleife; alles Übrige steht in `game.rs`.
+//! `riversim`: das Spiel. Fenster, Eingabe, Hauptschleife; alles Übrige steht in `game.rs`.
 //!
 //! Die Welt kommt aus `sim::LiveWorld` (Feature `bridge`) oder aus der Attrappe
 //! (`mock.rs`), die einen Szenen-Export verformt. Der Hauptthread wartet nie auf sie: `Game::frame` holt nur ab, was

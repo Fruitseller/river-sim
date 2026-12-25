@@ -17,7 +17,7 @@ use scene::{Manifest, Scene};
 
 use sim::{Command, Dab, Failed, Packet, Stamp, Tool, Trigger, WorldSource};
 
-/// Genau die Felder des Datenvertrags (LIVE_PLAN.md § 2.2 und § 2.4). Alles andere
+/// Die Felder des vollen Pakets (`FIELDS` in `sim::bridge`) ohne `sim_disturb`. Alles andere
 /// aus dem Export fällt weg, damit niemand unbemerkt davon abhängt.
 const FIELDS: &str = "heights filled bands water color surface cover flow protect forest plume \
     sim_area sim_receiver sim_barAge sim_rain sim_temperature sim_ice sim_veg sim_vegClass \

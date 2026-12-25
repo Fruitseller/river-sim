@@ -1,6 +1,6 @@
-//! Verschiebung `V` (LIVE_PLAN.md § 3.3): Sim-Höhe jetzt minus Sim-Höhe, aus der der
-//! gezeigte Stand gerechnet ist, auf dem Sim-Raster. Sie zeigt Strich und Zeitraffer
-//! sofort, während das volle Detail noch entsteht. Nur das Gelände hebt damit seine
+//! Verschiebung `V` (`docs/ARCHITECTURE.md` § Simulation und Bild): Sim-Höhe jetzt minus
+//! Sim-Höhe, aus der der gezeigte Stand gerechnet ist, auf dem Sim-Raster. Sie zeigt Strich
+//! und Zeitraffer sofort, während das volle Detail noch entsteht. Nur das Gelände hebt damit seine
 //! Vertices an; alles Gebackene bleibt im Bezugsraum des Stands.
 //!
 //! Textur `lift`, Rgba32Float, n²: R V (Welt-Y) · G V im vorigen Bild (Bewegungsvektoren) ·

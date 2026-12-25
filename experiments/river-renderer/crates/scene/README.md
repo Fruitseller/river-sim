@@ -6,10 +6,9 @@ Ohne GPU, `cargo test --release -p scene` läuft überall.
 
 ## Aue-Felder
 
-`scene::floodplain::fields(&scene)` liefert `AueFields`, einmal je Szene. Hintergrund:
-`research/konzept-auengeschichte.md`. Quellen sind `sim_barAge`, `sim_oxbow_*`,
-`sim_meander_*`, `heights`, `filled` und die Stützpunkte aus `channel`. Alle Texturen
-decken das Weltquadrat `frame.field_rect` ab, Texelmitte (k + ½)/res.
+`scene::floodplain::fields(&scene)` liefert `AueFields`, einmal je Szene. Quellen sind
+`sim_barAge`, `sim_oxbow_*`, `sim_meander_*`, `heights`, `filled` und die Stützpunkte aus
+`channel`. Alle Texturen decken das Weltquadrat `frame.field_rect` ab, Texelmitte (k + ½)/res.
 
 | Feld | Format, Größe | Kanäle |
 | --- | --- | --- |

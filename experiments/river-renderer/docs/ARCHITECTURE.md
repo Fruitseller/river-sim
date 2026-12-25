@@ -12,22 +12,30 @@ leitet daraus auf der GPU **Felder** ab (verfeinerte Höhe, eingeschnittenes
 Bett, Material, Strömung, Licht) und zeichnet alle Flächen aus denselben
 Feldern: ein Gelände, ein Bett, ein Wasser, ein Licht.
 
+## Simulation und Bild
+
+**Ein Prozess, Swift als dynamische Bibliothek mit C-ABI** (`simbridge/`). Verworfen: Swift statisch
+gelinkt (Cargo müsste Swifts Autolink-Angaben nachbauen, kein Gewinn für Nutzer), Sim nach Rust
+übertragen (Bit-Gleichheit und alle Wächter wären neu zu beweisen), Godot mit dem Renderer als
+Extension (zwei Renderer, zwei GPU-Kontexte). Ein eigener Sim-Prozess ist der Rückfall, falls
+Abstürze in Swift im Betrieb vorkommen.
+
+**Nur der Sim-Thread fasst die Welt an** (`crates/sim/src/engine.rs`). Der Hauptthread schickt Befehle
+und holt Pakete, er wartet nie. Einen neuen Weltstand baut ein Worker, getauscht wird am Stück: nie
+Felder aus zwei Weltständen mischen.
+
+**Zwei Wege ins Bild.** Je Takt kommt nur die Höhe und wird als Verschiebung `V` gezeigt, das volle
+Detail folgt mit dem nächsten Stand. **Wer Geometrie ausgibt, addiert `V`. Wer ein gebackenes Feld
+liest, zieht `V` vorher ab:** `sun_h` speichert absolute Höhen, ein gesunkener Hang würde sonst
+schwarz (`common/lift.wgsl`, `fields/lift.rs`).
+
+**Keine Stufe holt Arbeit nach, die mit einem Zeitsprung wächst.** Was in fester Rate läuft (Wasser,
+Wolken), lässt verfallen, was über sein Budget geht.
+
 ## Aufteilung
 
-```
-experiments/river-renderer/
-  Cargo.toml                 # Workspace, eigenes Cargo.lock
-  crates/scene/              # Manifest + Puffer laden und prüfen, ohne GPU (CI-tauglich)
-  crates/renderer/           # wgpu-Bibliothek: Kontext, Feld-Stufen, Pässe
-    src/fields/              # Register der Weltfelder und ihre Erzeuger (Compute)
-    src/passes/<name>/       # je Pass ein Modul mit eigenen Texturen; Pipelines teilt programs.rs je GPU-Gerät
-  crates/viewer/             # Binärdatei `rr`: view | shot | path | bench | side | …
-  shaders/                   # WGSL, zur Laufzeit von der Platte geladen, `#import "datei"`
-  exports/                   # gitignoriert
-  docs/  research/
-```
-
-Regeln, damit mehrere Agenten parallel bauen können:
+Die Kisten und Ordner stehen in der README § Aufbau. Regeln, damit mehrere Agenten parallel bauen
+können:
 
 - **Ein Pass = ein Modul = eigene WGSL-Dateien.** Gemeinsame Typen stehen in
   `renderer/src/frame.rs` (Kamera-, Sonnen-, Zeit-Uniforms, Layouts),
@@ -106,22 +114,22 @@ Gruppe 4 (`fields/light/`) und werden nur über `common/light.wgsl`, `sky.wgsl` 
 Spiegel, Bettgrenzen und Strömung als Felder; die Höhen-Synthese endet mit
 `channel_carve`, der Wasser-Pass liest denselben Spiegel (README § Wasser und Gerinne).
 
-## Bildaufbau (Hauptlinie)
+## Geprüft und verworfen
 
-1. Feld-Stufen (Compute, bei Szenenwechsel bzw. amortisiert): Höhen-Verfeinerung
-   mit Geologie, eingeschnittenes Bett, Materialfelder, Strömungsfeld,
-   Höhen-Pyramide (min/max) für Strahlen, Himmels- und Gelände-GI.
-2. Sichtbarkeit: G-Buffer (Gelände als Kacheln aus Kantenhalbierung mit Verschiebung im
-   Vertex-Shader, Fels mit Vektor-Verschiebung, Vegetation GPU-instanziert).
-3. Licht: Sonne aus der Schattenhöhen-Klammer (Weltfeld), Kronen als Dichtefeld, nah
-   Schattenkarte der Bäume; Himmel und Abpraller aus den GI-Feldern.
-4. Wasser: eigene Fläche über dem gezeichneten Bett, Brechung und Tiefenfarbe
-   aus der tatsächlichen Szenentiefe, Strömung aus dem Strömungsfeld.
-5. Atmosphäre: physikalischer Himmel, Luftperspektive, volumetrische Wolken und
-   Nebel mit Lichtstreuung.
-6. Nachbearbeitung: TAA, Bloom, Tiefenschärfe, Tonemapping.
+Bewertet beim Entwurf im Dezember 2026, nicht gebaut. Die Entwürfe samt Quellen:
+`git show 9b200936:experiments/river-renderer/research/<datei>` (`design-light.md`, `design-water.md`,
+`design-surface.md`).
 
-Radikale Gegenentwürfe leben in eigenen Worktrees und teilen `crates/scene`.
+| Verfahren | Warum nicht |
+| --- | --- |
+| DDGI | 64² Proben stehen 175 m auseinander, zu grob für Talflanken, und lecken an Graten |
+| Radiance Cascades | stark bei vielen lokalen Strahlern; hier leuchtet eine gerichtete Sonne, und über einem Höhenfeld ist die 3D-Fassung teuer |
+| Screen-Space-GI als Hauptlicht | flackert am Bildrand und vergisst Hänge außerhalb des Bilds |
+| Volumen-Bricks mit Surface Nets für Fels | LOD-Nähte, Speicher und Extraktion je Stand, und die Simulation erzeugt keine Höhlen |
+| Fels nur aus der Höhe | keine Überhänge, scharfen Kehlen und Klüfte |
+| CDLOD | Kopf von `passes/terrain/lod.rs` |
+
+Der Gegenentwurf ohne Dreiecke, `crates/columns`, ist gebaut und gemessen: `docs/SAEULENWELT.md`.
 
 ## Messen
 

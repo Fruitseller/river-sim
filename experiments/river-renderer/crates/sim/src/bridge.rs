@@ -10,9 +10,8 @@ use simbridge::{ElementType, World};
 use crate::engine::{Backend, Result, Water, Worker};
 use crate::{Dab, Tool};
 
-/// Felder des vollen Pakets: alles, was `renderer` und `scene` lesen
-/// (`docs/LIVE_PLAN.md` § 2.2 und 2.4), dazu `sim_meander_born` zum Einblenden neuer
-/// Arme (README § Der Sprung alle 1000 Jahre).
+/// Felder des vollen Pakets: alles, was `renderer` und `scene` lesen, dazu
+/// `sim_meander_born` zum Einblenden neuer Arme (README § Der Sprung alle 1000 Jahre).
 const FIELDS: &[&str] = &[
     "heights",
     "filled",

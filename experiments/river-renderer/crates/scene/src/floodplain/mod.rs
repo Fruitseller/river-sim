@@ -1,4 +1,4 @@
-//! Geschichte der Aue als Felder (Issue #344, `research/konzept-auengeschichte.md`),
+//! Geschichte der Aue als Felder (Issue #344, README § Aue-Felder),
 //! ohne GPU gerechnet und geprüft. Aus dem Bankalter der Sim werden Bankeinheiten mit
 //! ihren früheren Uferlinien (`lobes`), aus `sim_oxbow_*` Altarme in der Reihenfolge,
 //! in der ein Bett das andere gelöscht hat (`oxbow`), daraus die mittlere Geländeform

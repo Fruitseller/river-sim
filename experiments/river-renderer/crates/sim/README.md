@@ -1,6 +1,6 @@
 # sim
 
-Der Sim-Thread für das Spiel (`docs/LIVE_PLAN.md` § 1.2): Befehle hinein, Pakete heraus,
+Der Sim-Thread für das Spiel: Befehle hinein, Pakete heraus,
 der Hauptthread wartet nie. Schnittstelle: `src/lib.rs` (`WorldSource`, `Command`,
 `Packet`), Regeln: `src/engine.rs`, echte Simulation: `LiveWorld` (Feature `bridge`,
 braucht Swift, s. `crates/simbridge/README.md`).

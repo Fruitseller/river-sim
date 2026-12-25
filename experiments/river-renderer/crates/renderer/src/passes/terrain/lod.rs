@@ -2,9 +2,9 @@
 //! mit GESÄTTIGTEM Maß nach Lindstrom & Pascucci („Visualization of Large
 //! Terrains Made Easy", 2001).
 //!
-//! Abweichung vom Entwurf (CDLOD, research/design-surface.md §3): CDLOD wählt
-//! nach dem waagrechten Abstand, an einer 75°-Wand stehen die Vertices dann
-//! viermal zu weit auseinander, und genau dort sitzt der Fels. Eine
+//! Warum nicht CDLOD (Strugar 2010): Es wählt nach dem waagrechten Abstand, an
+//! einer 75°-Wand stehen die Vertices dann viermal zu weit auseinander, und
+//! genau dort sitzt der Fels. Eine
 //! gefällabhängige Stufe bricht aber die Randgleichheit der CDLOD-Knoten.
 //! Hier misst jede Kante ihre RÄUMLICHE Länge; die Sättigung macht die
 //! Zerlegung von selbst konform (keine T-Kreuzungen, also keine Risse), ohne
