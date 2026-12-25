@@ -1,6 +1,8 @@
 //! Kronenfeld `crown` (Rgba16Float, Weltquadrat, Mips): r Kronenbasis und g
 //! Kronendach über Grund (Welteinheiten), b Extinktion / 40 (1/Welteinheit),
 //! a Deckung. Gerastert bei neuem Stand aus DENSELBEN Pflanzen wie das Bild, in echter Größe.
+//! Verworfen (Godot-Stand): die Kronenhöhe ins Höhenfeld der Sonne rechnen. Ein Höhenfeld ist nie
+//! halbdurchlässig, das gab harte, zu dunkle Waldränder und keine Einzelbaum-Schatten.
 
 use wgpu::TextureFormat as F;
 use wgpu::TextureUsages as T;

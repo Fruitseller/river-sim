@@ -215,3 +215,7 @@ macht es auch der Wächter `TerrainAging`).
 Auflösungs-Kontrolle n = 320 (Kandidat, 100k): relief 0.5680 → 0.4185, maxH
 0.7180 → 0.5685 monoton, ridgeCurv (20k → 100k) −0.0433 → −0.0345. Derselbe
 Verlauf, nur zwischen den Werten von n = 160 und n = 832.
+
+**Verworfen: der alte Servo als Haupt-Hebung** (n = 832, Seed 1337). Er baut das Gebirge
+nach: Relief 0.4671 bei 40k → 0.5340 bei 100k, maxH 0.6171 → 0.6840. Die Gratkrümmung geht
+von 20k bis 100k nur von −0.0517 auf −0.0476 und wird ab 40k (−0.0436) wieder schärfer.

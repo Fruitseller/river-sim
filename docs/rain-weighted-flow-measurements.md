@@ -302,6 +302,9 @@ entfernt — dieselben Kennzahlen liefert `testRainWeightMeasurementDiagnostic`)
   Ratenänderung (Gegenprobe: §G.2).
 - **Drainagedichte Luv/Lee** — die Zielgröße — verschiebt sich in **allen zwölf**
   Zeitschnitten Richtung Luv, ×1.20 … ×1.52 (Seed 99 Jahr 50k: 0.84 → 1.19).
+  Schon mit dem rohen Regen aus #9 (n = 192, 20.000 Jahre, sechs Seeds gepoolt) stieg das
+  Verhältnis von 1.048 auf 1.362. Bei gleich großem Einzugsgebiet trug die Luvseite dort
+  ×1.38 (D8) bzw. ×1.42 (MFD) mehr Abfluss.
 
 ## G) Verworfene Alternativen (mit Messwerten)
 

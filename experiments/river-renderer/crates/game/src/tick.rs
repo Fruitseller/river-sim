@@ -3,6 +3,9 @@
 //! Tausch der Stände, sieht man einen Takt, auch wenn jede Bildzeit stimmt.
 //!
 //! Zahlen aus den Bildpunkten, nicht aus einem Film: Dessen Schlüsselbilder ticken selbst.
+//!
+//! Stand 23.12.2026 (Welt 1337, 30 s, 60 Jahre je Sekunde), geänderte Landpixel am Tausch: Tal 3,7 %, Nah 3,8 %,
+//! zwischen den Ständen je 3,5 %. Vor den gleitenden Übergängen waren es 63,6 und 64,4 %.
 
 use std::io::Write;
 use std::path::Path;

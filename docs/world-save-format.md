@@ -118,6 +118,9 @@ Eigenes Binärformat, Little-Endian, Zahlenfelder als Blocktransfer.
 * **Konstante Felder** (überall derselbe Wert — der Normalfall für `disturb`,
   `regenPending`, `isChannel` … in einer unangetasteten Welt) stehen als EIN Wert
   in der Datei. Verlustfrei, nur weniger Bytes.
+* **Keine Kompression:** eine Welt hat bei n = 720 gemessen 107,6 MB. zlib würde das
+  grob halbieren, holte aber eine System-Bibliothek ins reine Swift-Package. Bewusst nicht
+  getan, bis die Dateigröße real stört.
 
 Die **Config** liegt dagegen als binäres Plist (Codable-synthetisiert) im
 Container: sie ist klein, und die Synthese nimmt automatisch jede neue
@@ -132,11 +135,9 @@ Hand als Array fester Länge, so wie früher die Tupel, die dort standen (Issue
 
 Dateigröße gemessen (`testConstantFieldsAreStoredCompactly` gibt den Wert aus):
 n = 128 (16 384 Zellen) = 2 979 301 Byte, also **181,8 Byte je Zelle** → n = 832
-ergibt **≈ 120 MB**, bei n = 720 sind es gemessen 107,6 MB. (Vor der Klima-Vertikalen, Version 2: 165,8 Byte/Zelle ≈
+ergibt **≈ 120 MB**. (Vor der Klima-Vertikalen, Version 2: 165,8 Byte/Zelle ≈
 109 MB — `temperature` und `snow` kommen roh dazu, `ice` ist konstant 0 und
-kostet 5 Byte.) Das ist der Preis der Vollständigkeit; zlib würde sie grob
-halbieren, aber eine System-Abhängigkeit ins reine Swift-Package holen —
-bewusst nicht getan, bis die Dateigröße real stört.
+kostet 5 Byte.)
 
 ### Aufbau
 

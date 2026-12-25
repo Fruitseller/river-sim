@@ -2701,7 +2701,8 @@ public final class Terrain {
                         // Nur Klasse 3 auszuschließen ließ dichte Bett-Zellen
                         // auf Wald fallen — bei v ≈ 1 immer noch Dämpfung 0.34
                         // statt 0.40, also eine Teil-Panzerung genau in den
-                        // flachen Reaches, in denen Bänke entstehen.
+                        // flachen Reaches, in denen Bänke entstehen
+                        // (verworfen: Bank-Fläche an 79 / aus 50 bei nur 6:3 Seeds).
                         if prip[k] >= 1 {
                             cls = 1
                         } else if prip[k] >= 0.4 && v >= 0.25 && phf[k] - ph[k] <= 0.02 && Terrain.macroSlope(ph, k, nn) * 40 < 0.6 {

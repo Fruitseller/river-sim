@@ -59,14 +59,14 @@ Der Standard-LEM (FastScape, Landlab, CHILD) überlagert drei Prozesse:
 - **Stream-Power** `K·A^m·S^n` **zerschneidet** die Landschaft: Erosion ∝
   Einzugsgebiet A → konzentriert sich in Tälern, tieft sie ein, macht Grate
   *relativ* schärfer. Das ist im Repo `outletIncision` (Produktionspfad; der frühere
-  `streamPower` ist entfernt) bzw. `transportLimited` im Testpfad.
+  `streamPower` ist mit `eaa3425` entfernt) bzw. `transportLimited` im Testpfad.
 - **Lineare Diffusion** `D·∇²z` **rundet**: der Fluss ist ∝ Krümmung. Konvexe
   Kuppen (∇²z<0) verlieren Material, konkave Mulden gewinnen → Grate werden zu
   **glatten konvexen Kuppen** (genau das Appalachen-Signal). Das ist `diffusionPass`.
-  Die *nichtlineare* Talus-Methode (damals `thermalPass`, seither entfernt) erzeugt
-  dagegen nur **planare
-  Facetten** am kritischen Winkel — sie rundet Kuppen NICHT. Für den „alt runden"
-  Look ist **lineare** Diffusion nötig, nicht die Talus-Schwelle.
+  Die *nichtlineare* Talus-Methode (damals `thermalPass`, seither entfernt, zu
+  holen aus `cf83874^`) erzeugt dagegen nur **planare Facetten** am kritischen
+  Winkel — sie rundet Kuppen NICHT. Für den „alt runden" Look ist **lineare**
+  Diffusion nötig, nicht die Talus-Schwelle.
 
 **Die Kennzahl: Péclet-Zahl und die charakteristische Länge `l_c = D/K`.**
 Theodoratos, Seybold & Kirchner (2018, ESurf 6, 779) nicht-dimensionalisieren

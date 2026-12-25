@@ -71,6 +71,11 @@ fest, die Bildvorlagen liegen in `docs/references/zielbild/`.
   (`docs/glacier-measurements.md` § B und § L).
 - **Wasser in Bett-Pits:** Es fehlt ein Pass, der sie entwässert. Erst danach lohnt es,
   `puddleFillSkipsFlowCells` nachzumessen (`docs/channel-incision-measurements.md` § E).
+- **Default-Seed 1337 (Entscheidung offen):** Auf der alten Großform war er mit Abstand die
+  nasseste Welt (Jahr 20.000, n = 832: 16,6 % nasse Landzellen, größter See 46.853 Zellen;
+  Seeds 7, 99, 2024 und 4242 höchstens 6,2 % und 5.755 Zellen). Ein einzelnes Becken fing sie
+  ab, die Großform aus #174 hat es nicht mehr. Nachgemessen ist das nicht. Der Hebel
+  `outletErode` ×1,4 ist verworfen (`Config.swift`).
 - **Spielstand:** ein Speicherplatz, keine Kompression, keine Aufwärts-Migration. Gründe:
   `docs/world-save-format.md`.
 

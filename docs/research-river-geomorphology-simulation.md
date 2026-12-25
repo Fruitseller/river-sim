@@ -60,7 +60,9 @@ Es fehlt die Messung, ob das Muster an der richtigen Stelle entsteht.
   kohäsiven Ufern, nicht durch Bankdynamik wie Braiding. In der Sim also nicht aus
   `braidPass`, sondern aus einem Auen-/Avulsions-Mechanismus. Der frühere
   Auen-Pass `floodplainAggradation` war keiner davon (per-Zell-Aggradation ohne
-  Superelevation und Laufwechsel) und ist mit Issue #251 entfernt.
+  Superelevation und Laufwechsel). Er machte die Aue 2,7-mal so zerklüftet und ist mit
+  Issue #251 entfernt (letzter Stand mit dem Code: `8cfec84c`). Die Aue baut seit #174 der
+  Mäandergürtel.
 - **Avulsion**: Aufhöhung des Gerinnes über die Aue (Superelevation) löst den
   Laufwechsel aus (Jerolmack & Paola 2007, „Complexity in a cellular model of river avulsion", Geomorphology 91). Auf Deltas sitzt der Avulsionsknoten
   etwa eine Backwater-Länge L_b = H/S oberhalb der Küste (Ganti et al. 2014, GRL;
@@ -79,7 +81,10 @@ Es fehlt die Messung, ob das Muster an der richtigen Stelle entsteht.
 | FastScape (Braun & Willett 2013), Braun & Deal 2023 | implizite O(n)-Lösung der Stream-Power-Gleichung, auch mit Schwelle | ja; `outletIncision` löst bereits implizit in Empfänger-Reihenfolge |
 | SPACE (Shobe et al. 2017, [GMD](https://gmd.copernicus.org/articles/10/4577/2017/)) | Alluvialschicht + Fels, Erosion und Transport gekoppelt | teilweise (Testpfad `transportLimited` ist verwandt) |
 | Howard & Knutson 1984, MeanderPy ([GitHub](https://github.com/zsylvester/meanderpy)) | Migration als gewichtete Summe stromauf liegender Krümmung | ja, so arbeitet `Meander.swift` |
+| Ikeda, Parker & Sawai 1981 | Ufererosion aus der stromauf gewichteten Krümmung | ja, in `Meander.swift` |
 | Murray & Paola 1994 | zelluläres Braiding | ja, Vorbild von `braidPass` |
+| Nicholas 2013 (ESPL 38) | ein Modell für gerade, mäandrierende und verzweigte Läufe, je nach Zufuhr, Uferfestigkeit und Abfluss | nur der Gedanke: Regime je Abschnitt statt getrennter Welten |
+| MFD nach Freeman 1991 / Quinn 1991, D-∞ nach Tarboton 1997 | Abfluss auf mehrere Empfänger | Freeman/Quinn läuft als `areaMFD`; D-∞ wäre nur etwas glatter, nicht gebaut |
 | DeltaRCM | Paket-Routing an der Mündung | ja, mit Paketzahl ∝ dt |
 | CAESAR-Lisflood, 2D-Flachwasser | Flachwasser-Gleichungen | nein, s. u. |
 

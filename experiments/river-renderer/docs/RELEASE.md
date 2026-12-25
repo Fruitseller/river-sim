@@ -27,6 +27,9 @@ Stand Dezember 2026: Der Workflow lief für `v0.0.1-pre` bis `v0.0.5` durch.
    ersetzt vorhandene Dateien gleichen Namens (`--clobber`). Achtung: er baut den
    Stand des TAGS, eine Korrektur auf `main` braucht also einen neuen Tag.
 
+Die macOS-Minuten sind für öffentliche Repos frei, sonst zählen sie zehnfach. Der Cargo-Cache
+eines Tag-Laufs gilt nur für diesen Tag, der erste Lauf je Version baut also immer kalt.
+
 **Probelauf ohne Release:** „Run workflow“ mit `tag` = `main` lädt nichts hoch, ZIP und Prüfsumme
 liegen 14 Tage als Artefakt `RiverSim-macos-arm64` am Lauf. Der Schritt „Rauchtest Vorführung
 (nicht blockierend)“ darf rot sein: Ob die Apple-Silicon-VM von GitHub wgpu ein Metal-Gerät gibt,
