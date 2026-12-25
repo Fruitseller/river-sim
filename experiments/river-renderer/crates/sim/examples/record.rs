@@ -1,14 +1,18 @@
 //! Schreibt eine Folge von Weltständen als Ordner, die `Scene::load` liest, und die
 //! Unterschiede je Feld dazwischen als Tabelle (`deltas.md`). Je Ordner alle Felder der
 //! Brücke: der Sim-Teil eines Exports und die Frame-Felder (Masken, Wasserfeld, Farben,
-//! Höhenbänder), mehr als `Packet::Full` trägt. Ohne Spielstand, die Kamera ist ein
+//! Höhenbänder), mehr als `Packet::Full` trägt. Ein Spielstand entsteht nicht, die Kamera ist ein
 //! Platzhalter (außer mit `--views`). `folge.json` nennt die Stände der Reihe nach mit Jahr und Fingerabdruck
 //! (nur je Maschine vergleichbar).
 //!
 //! ```sh
 //! cargo run --release -p sim --features bridge --example record -- <ordner> \
-//!     [--seed 1337] [--year 20000] [--gaps 15,45,60,120,240] [--step 15] [--settle 500] [--views 1]
+//!     [--seed 1337] [--year 20000] [--gaps 15,45,60,120,240] [--step 15] [--settle 500] [--views 1] \
+//!     [--world welt.rsworld]
 //! ```
+//!
+//! `--world`: beginnt mit diesem Spielstand statt einer neuen Welt. Ohne `--year` und `--gaps`
+//! entsteht genau ein Ordner mit seinen Feldern. Geburtsjahre der Mäander stehen nicht in der Datei.
 //!
 //! `--views 1`: nur den ersten Stand, dreimal als `<seed>-nah`, `-tal` und `-diorama` mit der
 //! Abnahmekamera des Namens. Das sind die Exporte, die `scripts/shots.sh` und die Fahrten in
@@ -43,7 +47,7 @@ use scene::{Buffer, DType, Scene};
 
 fn main() -> anyhow::Result<()> {
     let mut args = std::env::args().skip(1);
-    let usage = "Aufruf: record <ordner> [--seed …] [--year …] [--gaps …] [--step …] [--settle …] [--views 1] | --deltas <ordner>";
+    let usage = "Aufruf: record <ordner> [--seed …] [--year …] [--gaps …] [--step …] [--settle …] [--views 1] [--world …] | --deltas <ordner>";
     let first = args.next().context(usage)?;
     if first == "--deltas" {
         let dir = PathBuf::from(args.next().context(usage)?);
@@ -54,25 +58,36 @@ fn main() -> anyhow::Result<()> {
         return write_deltas(&dir, &states?);
     }
     let out = PathBuf::from(first);
-    let (mut seed, mut year, mut gaps, mut tick) =
-        (1337u32, 20_000.0f64, vec![15.0f64, 45.0, 60.0, 120.0, 240.0], 15.0f64);
-    let (mut settle, mut views) = (500.0f64, false);
+    let (mut seed, mut year, mut gaps, mut tick) = (1337u32, None, None, 15.0f64);
+    let (mut settle, mut views, mut saved) = (500.0f64, false, None::<PathBuf>);
     while let Some(flag) = args.next() {
         let value = args.next().with_context(|| format!("{flag} ohne Wert"))?;
         match flag.as_str() {
             "--seed" => seed = value.parse()?,
-            "--year" => year = value.parse()?,
-            "--gaps" => gaps = value.split(',').map(str::parse).collect::<Result<_, _>>()?,
+            "--year" => year = Some(value.parse()?),
+            "--gaps" => gaps = Some(value.split(',').map(str::parse).collect::<Result<_, _>>()?),
             "--step" => tick = value.parse()?,
             "--settle" => settle = value.parse()?,
             "--views" => views = value != "0",
+            "--world" => saved = Some(value.into()),
             _ => bail!("unbekannter Schalter {flag}"),
         }
     }
     anyhow::ensure!(tick > 0.0, "--step muss positiv sein");
 
-    let mut world = simbridge::World::new(seed)?;
-    world.recompute_flow()?; // wie das Spiel nach dem Erzeugen
+    let (mut world, start, steps) = match saved {
+        Some(path) => {
+            let world = simbridge::World::open(&path)?;
+            let year = world.year();
+            (world, year, vec![])
+        }
+        None => {
+            let mut world = simbridge::World::new(seed)?;
+            world.recompute_flow()?; // wie das Spiel nach dem Erzeugen
+            (world, 20_000.0, vec![15.0, 45.0, 60.0, 120.0, 240.0])
+        }
+    };
+    let (seed, year, gaps): (_, f64, Vec<f64>) = (world.seed(), year.unwrap_or(start), gaps.unwrap_or(steps));
     let timelapse = |world: &mut simbridge::World, years: f64| -> anyhow::Result<()> {
         let end = world.year() + years;
         while end - world.year() > 1e-6 {
@@ -81,7 +96,8 @@ fn main() -> anyhow::Result<()> {
         }
         Ok(())
     };
-    settle = settle.clamp(0.0, year);
+    anyhow::ensure!(year >= world.year(), "--year {year} liegt vor dem Stand der Welt, Jahr {}", world.year());
+    settle = settle.clamp(0.0, year - world.year());
     while year - settle - world.year() > 1e-6 {
         world.step((year - settle - world.year()).min(2000.0))?;
     }
@@ -114,7 +130,10 @@ fn main() -> anyhow::Result<()> {
     }
     let sequence = serde_json::json!({ "seed": seed, "schritt_jahre": tick, "staende": sequence });
     std::fs::write(out.join("folge.json"), serde_json::to_string_pretty(&sequence)?)?;
-    write_deltas(&out, &states)
+    if states.len() > 1 {
+        write_deltas(&out, &states)?;
+    }
+    Ok(())
 }
 
 /// Abnahmekameras: Ziel x und z, Abstand, Gier, Nick (rad), wie `rr --orbit`.

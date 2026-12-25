@@ -16,6 +16,7 @@ Aus `experiments/river-renderer/`:
 
 ```sh
 cargo run --release -p sim --features bridge --example record -- welten --seed 1337 --year 20000 --gaps 15
+cargo run --release -p sim --features bridge --example record -- welten --world welt.rsworld   # die Felder eines Spielstands
 ```
 
 ## Ordner
