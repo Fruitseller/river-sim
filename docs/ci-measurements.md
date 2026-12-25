@@ -258,7 +258,7 @@ noch einmal, und wer die Rust- oder Swift-Version anhebt, baut jedes Mal kalt (�
 Median 317 statt rund 200 s).
 
 SimCore wird mehrfach übersetzt: in jedem `test-teil` (außer das fertige Testprogramm kommt
-aus dem Cache, § Fertiges Testprogramm), in `rust-sim` für `simbridge` und für `simexport`.
+aus dem Cache, § Fertiges Testprogramm) und in jedem `rust-teil` für `simbridge`.
 Das sind verschiedene Paketgraphen mit eigenen Scratch-Pfaden.
 
 ## Wenn das Budget reißt

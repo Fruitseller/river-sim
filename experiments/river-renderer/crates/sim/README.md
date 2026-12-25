@@ -7,7 +7,7 @@ braucht Swift, s. `crates/simbridge/README.md`).
 
 ```sh
 cargo test --release -p sim                      # Regeln gegen eine Attrappe, ohne Swift
-cargo test --release -p sim --features bridge    # dazu die echte Welt, auch gegen simexport
+cargo test --release -p sim --features bridge    # dazu die echte Welt
 cargo run --release -p sim --features bridge --example fields    # Messung unten
 cargo run --release -p sim --features bridge --example record -- target/record
 ```

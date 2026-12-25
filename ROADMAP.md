@@ -728,8 +728,8 @@ BEWUSSTEN Physik-Neukalibrierung angehen.
 - `SimCore/Sources/SimCore/WorldSnapshot.swift` — Welt-Speicherformat (Magic,
   Version, Prüfsumme, atomares Schreiben).
 - `SimCore/Sources/SimRender/` — Ableitungen fürs Bild: `WorldSession` besitzt die Welt,
-  `RenderState` den Render-Zustand, `WorldField` benennt die Felder, die Brücke und
-  `simexport` herausgeben.
+  `RenderState` den Render-Zustand, `WorldField` benennt die Felder, die die Brücke
+  herausgibt.
 - `experiments/river-renderer/simbridge/include/river_sim_bridge.h` — der Vertrag zwischen
   Swift und Rust (Threads, Fehler, Einheiten).
 - `experiments/river-renderer/crates/sim/src/lib.rs` und `engine.rs` — Befehle, Pakete und

@@ -157,7 +157,7 @@ Alle Jobs laufen parallel, nur `test` und `rust-sim` warten auf ihre Teile und f
 | Check | Prüft | Lokal reproduzieren |
 | --- | --- | --- |
 | `test` | Sim-Kern: die Pflichtsuite ohne `RS_MEASURE`, verteilt auf drei Jobs `test-teil (1, 2, rest)`; dazu der Job `hill-climber` (Auswertung des visuellen Hill-Climbers, #341). Zeigt die Fehlerzeilen der roten Jobs | `swift test -c release --package-path SimCore`, `python3 -m unittest discover -s scripts/look/tests` |
-| `rust-sim` | Swift-Brücke für Rust: `simbridge`, `sim` und `scene`, auch gegen `simexport`, dazu `game`, die Formen (`flora`, `lithos`), `rr` und die Tests des Renderers, die ohne GPU laufen. Drei parallele Jobs: `rust-teil (sim, rest)` und `formen` | in `experiments/river-renderer` die `cargo test`-Zeile mit `game/bridge` oben |
+| `rust-sim` | Swift-Brücke für Rust: `simbridge`, `sim` und `scene`, dazu `game`, die Formen (`flora`, `lithos`), `rr` und die Tests des Renderers, die ohne GPU laufen. Drei parallele Jobs: `rust-teil (sim, rest)` und `formen` | in `experiments/river-renderer` die `cargo test`-Zeile mit `game/bridge` oben |
 | `rust-scripts` | Skripte des Renderers: `ab.py` (zwei Fassungen vergleichen) mit Schein-Renderer, ohne GPU | in `experiments/river-renderer`: `python3 scripts/test_ab.py` (braucht Pillow, `rustc` und `git`) |
 
 **`rust-sim` und `rust-scripts` dürfen keine Pflicht-Checks im Branch-Schutz werden:** trifft ein PR
@@ -197,7 +197,6 @@ SimCore/Sources/SimCore      Physik, Weltzustand, Spielstand
 SimCore/Sources/SimRender    WorldSession; bereitet Weltfelder für den Renderer auf
 experiments/river-renderer/
   simbridge/                 Swift-Paket RiverSimBridge: C-ABI über einer WorldSession
-  simexport/                 Spielstand als Rohpuffer, hängt nur an SimCore
   crates/simbridge           FFI und sichere Hülle `World`
   crates/sim                 Sim-Thread: `Command` hinein, `Packet` heraus
   crates/scene               Weltstand prüfen; Gerinne und Aue auf der CPU
@@ -218,9 +217,9 @@ Feldern aus EINEM Weltstand (`rsb_prepare_frame` → `WorldSession.renderFrame`)
 Felder), Header `simbridge/include/river_sim_bridge.h`. Der Renderer steht in
 `experiments/river-renderer/docs/ARCHITECTURE.md` und der README daneben.
 
-**Ein Feld ergänzen.** Was ins Inventar `TerrainState` kommt, haben `WorldField`, `simexport` und der
+**Ein Feld ergänzen.** Was ins Inventar `TerrainState` kommt, haben `WorldField` und der
 Fingerabdruck automatisch (als `sim_<name>`). Der Renderer sieht es erst, wenn es auch in `FIELDS` in
-`crates/sim/src/bridge.rs` steht. Die Beschreibung gehört in `FieldDocs.swift` und
+`crates/sim/src/bridge.rs` steht. Die Beschreibung gehört in
 `experiments/river-renderer/docs/EXPORT_FORMAT.md`.
 
 **Die C-ABI ändern.** Header, `Bridge.swift` und `ffi.rs` zusammen, bei einem Bruch auch die
@@ -237,8 +236,8 @@ von `BrushTool` ein Vertrag mit den `Tool`-Typen in `crates/simbridge` und `crat
   Weg gibt es nicht. Die Reihenfolge im Frame ist fest, weil jeder Schritt den vorigen liest:
   **Bänder → Wasserfeld → Schutzmaske → Waldmaske.** Die Einzelschritte sind deshalb `internal`,
   Tests beobachten sie über `@testable`. Wächter: `RenderFrameTests`, `RenderStateTests`.
-- `WorldField` ist die Feldliste für Abnehmer außerhalb von Swift, bit-gleich zu `simexport`
-  (`crates/simbridge/tests/world.rs`).
+- `WorldField` ist die Feldliste für Abnehmer außerhalb von Swift, gleich dem Spielstand
+  (`Double` als `f32`) bis auf drei Felder, die dort nicht stehen (`crates/simbridge/tests/world.rs`).
 - `RenderSupport.swift` hält, was mehrere Pässe gleich rechnen müssen (`parallelChunks`,
   Wasserspiegel, Mündungspfad, Halbbreite der Bänder).
 

@@ -5,8 +5,7 @@ Ein eingefrorener Weltstand als Ordner: Manifest plus Rohpuffer. Gelesen wird er
 
 | Schreiber | Schreibt |
 | --- | --- |
-| `Scene::save` (`crates/scene/src/lib.rs`), aufgerufen von `crates/sim/examples/record.rs` | vollständige Szene aus der laufenden Welt: Frame-Felder und Sim-Felder der Brücke (`build_scene_with` in `crates/sim/src/bridge.rs`) |
-| `simexport` (Swift, § Sim-Felder) | die Sim-Felder eines Spielstands, in einen vorhandenen Export oder in einen neuen Ordner |
+| `Scene::save` (`crates/scene/src/lib.rs`), aufgerufen von `crates/sim/examples/record.rs` | vollständige Szene aus der laufenden Welt oder einem Spielstand (`--world`): Frame-Felder und Sim-Felder der Brücke (`build_scene_with` in `crates/sim/src/bridge.rs`) |
 | `scene::synth` (`rr synth`) | kleine Testszene |
 
 Wer das Format ändert, zieht dieses Dokument, die Schreiber und den Loader im selben Commit
@@ -16,7 +15,7 @@ Aus `experiments/river-renderer/`:
 
 ```sh
 cargo run --release -p sim --features bridge --example record -- welten --seed 1337 --year 20000 --gaps 15
-cargo run --release -p sim --features bridge --example record -- welten --world welt.rsworld   # die Felder eines Spielstands
+cargo run --release -p sim --features bridge --example record -- stand --world welt.rsworld   # die Felder eines Spielstands
 ```
 
 ## Ordner
@@ -33,7 +32,7 @@ cargo run --release -p sim --features bridge --example record -- welten --world 
 {
   "format": "river-sim-scene",
   "version": 1,
-  "source": { "live": true },    // Herkunft, frei; simexport: { "tool": "simexport", "created_utc": "…" }
+  "source": { "live": true },    // Herkunft, frei
   "world": {
     "seed": 1337, "year": 20000.0,
     "n": 720,                    // Gitter n×n, row-major, idx = j*n + i
@@ -119,65 +118,23 @@ Regeln:
 | `forest` | u8 [n, n] | Waldmaske: 0 kein Wald … 255 geschlossener Bestand |
 | `plume` | f32 [n, n] | Dichte der Sedimentfahnen im Meer, 0…1 |
 
-## Sim-Felder (`simexport`)
+## Sim-Felder
 
-`source: "sim"`: Zustandsfelder des Sim-Kerns. Dieselben Felder liefert `crates/simbridge`
-live aus der laufenden Welt, `record` schreibt sie von dort (ohne `desc`). Wer hier ein
-Feld ergänzt, das nicht im Spielstand-Inventar steht, zieht `SimRender.WorldField` nach
-(Wächter: `crates/simbridge/tests/world.rs`).
+`source: "sim"`: Zustandsfelder des Sim-Kerns, wie die Brücke sie aus der laufenden Welt liest
+(`SimRender.WorldField`). Jedes Feld des Spielstand-Inventars ist dabei, ein neues kommt ohne
+Änderung mit und gehört dann in die Tabellen hier. Wächter: `crates/simbridge/tests/world.rs`,
+auch dafür, dass die Werte die des Spielstands sind.
 
-Werkzeug: `experiments/river-renderer/simexport/` (eigenes Swift-Paket, hängt
-per Pfad an `SimCore`). Aufrufe aus der Repo-Wurzel:
-
-```sh
-swift build -c release --package-path experiments/river-renderer/simexport
-experiments/river-renderer/simexport/.build/release/simexport welt.rsworld <export>
-swift test  -c release --package-path experiments/river-renderer/simexport   # Wächter
-```
-
-Ablauf: `WorldSnapshot.decode` prüft den Spielstand vollständig (Version,
-Prüfsumme, Config, Inventar, Mäander-Invarianten). Die Felder selbst liest ein
-eigener Leser des selbstbeschreibenden Formats, weil rund ein Drittel des
-Inventars an `Terrain` nicht öffentlich ist. Er exportiert JEDES Feld, das in
-der Datei steht; ein neues Inventarfeld kommt ohne Änderung mit (dann mit dem
-Hinweis „noch nicht beschrieben" in `desc`, nachzutragen in
-`simexport/Sources/SimExportKit/FieldDocs.swift`).
-
-Regeln:
-
-- Puffername `sim_<feld>`, Datei `buffers/sim_<feld>.bin`, `source: "sim"`.
-  Zellfelder haben `shape: [n, n]` (Zeile j, dann Spalte i, idx = j*n + i).
-- `Double` → `f32` (für den Render genügt das, der Spielstand bleibt die
-  bit-genaue Quelle), `Bool` → `u8` 0/1, `Int32`/`UInt8` unverändert.
-- Ein im Spielstand leeres Feld (zugehörige Physik in der Config aus) wird
-  nicht geschrieben und steht unter `sim.fields.absent` mit Grund.
-- Ein erneuter Lauf ersetzt alle früheren `sim`-Einträge (verwaiste
-  `buffers/sim_*.bin` werden gelöscht), alle anderen Einträge und Blöcke
-  bleiben inhaltlich unverändert. Das Manifest wird mit sortierten Schlüsseln
-  neu geschrieben; ganzzahlige Gleitkommawerte erscheinen dabei als Ganzzahl
-  (`0.0` → `0`).
-- Fehlt `manifest.json`, legt `simexport` ein minimales an (`format`,
-  `version`, `source.tool`, `world` mit seed, year, n, world_size, sea_level,
-  height_scale, grid_origin, cell, axes). Ohne `camera` und den Puffer
-  `heights` lädt `Scene::load` einen solchen Ordner nicht.
-- Abbruch mit Exit-Code 1 bei unlesbarem, kaputtem oder fremdem Spielstand,
-  bei kaputtem Manifest, fremdem `format`/`version` und bei `world.n` ≠ n des
-  Spielstands (dann wird nichts geschrieben). Anderes `world.seed`/`world.year`
-  ergibt nur einen Hinweis auf stderr. Exit-Code 2: falscher Aufruf.
-
-Manifest-Block `sim`: `tool_version`, `world_file`, `snapshot_version`, `seed`,
-`year`, `n`, `world_size`, `cell`, `grid_origin`, `sea_level`, `height_scale`,
-`counters` (dropsEmitted, dropCarry, beltCouplingCarry, flowStepCount,
-disturbActive), `height_bands` (Perzentil-Grenzen für Bewuchs, Fels,
-Schnee und Nadelwald als Sim-Höhen; `vegRamp` ist eine Breite), `config` (die vollständige `SimConfig` des Spielstands,
-nicht-endliche Werte als `"inf"`/`"-inf"`/`"nan"`) und `fields` (Listen
-`loaded`, `derived`, `meander`, Objekt `absent`).
+- Puffername `sim_<feld>`. Zellfelder haben `shape: [n, n]` (Zeile j, dann Spalte i, idx = j*n + i).
+- `Double` → `f32` (für den Render genügt das, der Spielstand bleibt die bit-genaue Quelle),
+  `Bool` → `u8` 0/1, `Int32`/`UInt8` unverändert.
+- Leere Felder (zugehörige Physik in der Config aus, kein Lauf, kein Altarm) schreibt `record` nicht.
 
 Höhen in Sim-Einheiten (normiert, Meer bei `sea_level`); Welt-Y = Höhe ·
 `height_scale`. „Abfluss-Einheiten" = Weltfläche (cell²) × Abfluss-Gewicht,
 `area / cell²` = Zellen.
 
-### Zellfelder aus dem Spielstand (geladen)
+### Zellfelder aus dem Spielstand
 
 | Name | dtype | Bedeutung | Einheit |
 | --- | --- | --- | --- |
@@ -216,11 +173,11 @@ Höhen in Sim-Einheiten (normiert, Meer bei `sea_level`); Welt-Y = Höhe ·
 | `sim_disturb` | f32 | Störungsgrad nach Pinsel-Eingriff | 0…1 |
 | `sim_regenPending` | f32 | offenes Regenerations-Budget nach Pinsel-Eingriff | Sim-Höhe, ± |
 
-### Nachgerechnet (ohne `step`, die geladene Welt bleibt unverändert)
+### Nachgerechnet (ohne `step`, die Welt bleibt unverändert)
 
 | Name | dtype | Bedeutung | Herkunft |
 | --- | --- | --- | --- |
-| `sim_flowWeight` | f32 | Abfluss-Gewicht Regen + Schmelze, Landmittel 1 | `computeRain` auf einer Kopie; der Schmelzanteil steht nicht im Spielstand. Das Gewicht, mit dem `area` akkumuliert wurde, lag einen Schritt davor |
+| `sim_flowWeight` | f32 | Abfluss-Gewicht Regen + Schmelze, Landmittel 1 | `Terrain.nextFlowWeight`; der Schmelzanteil steht nicht im Spielstand. Das Gewicht, mit dem `area` akkumuliert wurde, lag einen Schritt davor |
 
 ### Mäander-Zentrumslinien und Altarme
 
@@ -230,18 +187,17 @@ genauso mit `oxbow_strip_starts`.
 
 | Name | dtype | shape | Bedeutung | Herkunft |
 | --- | --- | --- | --- | --- |
-| `sim_meander_cell` | f32 | [N, 2] | Knoten (x = Spalte i, z = Zeile j), kontinuierliche Zellkoordinaten | geladen |
-| `sim_meander_world` | f32 | [N, 2] | dieselben Knoten in Weltkoordinaten (x, z) = grid_origin + (i, j)·cell | geladen |
-| `sim_meander_discharge` | f32 | [N] | Abfluss je Knoten in Zellflächen (vergleichbar mit area / cell²) | geladen |
+| `sim_meander_cell` | f32 | [N, 2] | Knoten (x = Spalte i, z = Zeile j), kontinuierliche Zellkoordinaten | im Spielstand |
+| `sim_meander_world` | f32 | [N, 2] | dieselben Knoten in Weltkoordinaten (x, z) = grid_origin + (i, j)·cell | im Spielstand |
+| `sim_meander_discharge` | f32 | [N] | Abfluss je Knoten in Zellflächen (vergleichbar mit area / cell²) | im Spielstand |
 | `sim_meander_width` | f32 | [N] | Kanalbreite in Zellen (`MeanderState.beltWidthCells`, Kurve der Bänder) | nachgerechnet |
-| `sim_meander_born` | f32 | [N] | Geburtsjahr je Knoten, −inf = schon immer da | steht nicht im Spielstand, bei `simexport` deshalb überall −inf; `record` schreibt die echten Jahre |
-| `sim_meander_strip_starts` | u32 | [R+1] | erster Knoten je Lauf, letzter Eintrag = N | geladen |
-| `sim_oxbow_cell` | f32 | [M, 2] | Altarm-Knoten in Zellkoordinaten | geladen |
-| `sim_oxbow_strip_starts` | u32 | [A+1] | erster Knoten je Altarm, letzter Eintrag = M | geladen |
-| `sim_oxbow_age` | f32 | [A] | Alter je Altarm seit dem Abschnüren | geladen, Sim-Jahre |
+| `sim_meander_born` | f32 | [N] | Geburtsjahr je Knoten, −inf = schon immer da | steht nicht im Spielstand, nach dem Laden deshalb überall −inf |
+| `sim_meander_strip_starts` | u32 | [R+1] | erster Knoten je Lauf, letzter Eintrag = N | im Spielstand |
+| `sim_oxbow_cell` | f32 | [M, 2] | Altarm-Knoten in Zellkoordinaten | im Spielstand |
+| `sim_oxbow_strip_starts` | u32 | [A+1] | erster Knoten je Altarm, letzter Eintrag = M | im Spielstand |
+| `sim_oxbow_age` | f32 | [A] | Alter je Altarm seit dem Abschnüren | im Spielstand, Sim-Jahre |
 
-Bei einer Welt ohne Läufe oder Altarme haben die Knotenpuffer bei `simexport` Länge 0
-(leere Datei), die Strip-Starts genau einen Eintrag 0; `record` lässt leere Puffer weg.
+Ohne Läufe oder Altarme haben die Strip-Starts genau einen Eintrag 0.
 
 ## Abgeleitete Felder
 
@@ -257,7 +213,8 @@ bleiben gültig (Version 1) und enthalten mehr:
 
 | Zusatz | Was der Rust-Code damit tut |
 | --- | --- |
-| Dateien `godot.png`, `godot.log`, `world.rsworld` | nichts; den Spielstand liest `simexport` |
+| Dateien `godot.png`, `godot.log`, `world.rsworld` | nichts; den Spielstand liest `record --world` |
+| Schlüssel `sim` (Config, Zähler, Höhenbänder) und die Puffer `sim_underIce`, `sim_strahler`, `sim_meander_bend`, `sim_meander_run`, `sim_oxbow_world` aus `simexport` (Swift, zuletzt in `9b200936`) | übergangen bzw. geladen, nicht ausgewertet |
 | Schlüssel `frame`, `materials`, weitere in `world`, `camera` und `light` (etwa `environment`, `suns`, `projection`) | übergangen |
 | `source`, `calibration` mit Inhalt | als JSON behalten, nicht ausgewertet |
 | `camera.orbit` | gelesen: Startkamera im Spiel und Bezug der Kamerafahrten (`crates/viewer/src/path.rs`) |

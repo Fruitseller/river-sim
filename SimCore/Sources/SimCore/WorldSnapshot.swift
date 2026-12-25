@@ -714,9 +714,8 @@ extension Terrain {
     /// hier gerechnet, danach kommen dessen drei Felder zurück; die Welt bleibt
     /// Bit für Bit, wie sie war. Eine Kopie der ganzen Welt kostete ein
     /// Vielfaches (`experiments/river-renderer/crates/sim/README.md`). Ändert die
-    /// Welt vorübergehend, also nur für ihren Besitzer. Dieselbe Bedeutung
-    /// wie `sim_flowWeight` aus `simexport`; `flowWeight` der laufenden Welt
-    /// ist dagegen das Gewicht des LETZTEN Schritts.
+    /// Welt vorübergehend, also nur für ihren Besitzer. `flowWeight` der laufenden
+    /// Welt ist dagegen das Gewicht des LETZTEN Schritts.
     package func nextFlowWeight() -> [Double] {
         let before = (rain, rainWeight, runoffWeight)
         defer { (rain, rainWeight, runoffWeight) = before }

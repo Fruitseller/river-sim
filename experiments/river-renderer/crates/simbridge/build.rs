@@ -20,18 +20,10 @@ fn main() {
     println!("cargo:rerun-if-env-changed={SWIFT_BIN}");
 
     let renderer = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
-    let swift = Swift::find(&renderer);
     let lib_dir = match env::var_os(LIB_DIR) {
         Some(dir) => PathBuf::from(dir),
-        None => build(&renderer, swift.as_ref().unwrap_or_else(|| fail("kein `swift` gefunden"))),
+        None => build(&renderer, &Swift::find(&renderer).unwrap_or_else(|| fail("kein `swift` gefunden"))),
     };
-    if let Some(swift) = &swift {
-        // Für die Vergleiche mit `simexport` in tests/world.rs und in `sim`.
-        println!("cargo:rustc-env=SIMBRIDGE_SWIFT={}", swift.program.display());
-        println!("cargo:rustc-env=SIMBRIDGE_SWIFT_LIBS={}", swift.lib_path.display());
-        println!("cargo:swift={}", swift.program.display());
-        println!("cargo:swift_libs={}", swift.lib_path.display());
-    }
     let macos = env::var("CARGO_CFG_TARGET_OS").unwrap() == "macos";
     let lib = lib_dir.join(if macos { "libRiverSimBridge.dylib" } else { "libRiverSimBridge.so" });
     if !lib.is_file() {

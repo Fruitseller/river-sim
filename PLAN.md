@@ -77,7 +77,6 @@ river-sim/
 └── experiments/river-renderer/  ← Rust-Workspace mit dem Spiel
     ├── crates/                  (game, renderer, scene, sim, simbridge, viewer, …)
     ├── simbridge/               (Swift-Bibliothek mit C-Schnittstelle)
-    ├── simexport/               (Spielstand → Szenen-Export, für Werkzeuge und Tests)
     ├── shaders/                 (WGSL, zur Laufzeit gelesen)
     └── docs/                    (Architektur, Plan der Live-Anbindung, Release)
 ```

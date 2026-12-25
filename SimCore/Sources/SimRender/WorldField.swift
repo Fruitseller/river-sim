@@ -1,13 +1,12 @@
 import SimCore
 
 /// Die Felder, die der Renderer live aus der Welt liest (Brücke
-/// `experiments/river-renderer/simbridge`): dasselbe Inventar,
-/// dieselben Namen, Typen und Bedeutungen wie `simexport` in seine
-/// `sim_*`-Puffer schreibt (`experiments/river-renderer/docs/EXPORT_FORMAT.md`
-/// § Sim-Felder), hier ohne den Vorsatz `sim_`.
+/// `experiments/river-renderer/simbridge`), hier ohne den Vorsatz `sim_`. Bedeutung und
+/// Einheit: `experiments/river-renderer/docs/EXPORT_FORMAT.md` § Sim-Felder.
 ///
-/// `simexport` liest die Spielstand-Datei, dies die laufende Welt. Dass beide
-/// bit-gleich sind, prüft `crates/simbridge/tests/world.rs` je Feld.
+/// Dass sie gleich dem Spielstand sind, prüft `crates/simbridge/tests/world.rs` je Feld
+/// mit einem eigenen Leser der Datei, bis auf `flowWeight`, `meander_width` und
+/// `meander_born`: Die stehen dort nicht, der Test prüft nur ihre Eigenschaften.
 public struct WorldField: Sendable {
     /// Elementtyp beim Abnehmer: `f64` wird zu `f32` verengt, `Bool` zu 0/1.
     public enum Element: Sendable { case f32, i32, u32, u8 }

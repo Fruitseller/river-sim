@@ -1,8 +1,7 @@
 # simbridge
 
 Treibt die Swift-Simulation LIVE aus Rust: erzeugen, rechnen, pinseln, speichern und
-dieselben `sim_*`-Felder lesen, die `simexport` auf die Platte schreibt (Namen, Typen,
-Einheiten: `docs/EXPORT_FORMAT.md` § Sim-Felder).
+ihre Felder lesen (Namen, Typen, Einheiten: `docs/EXPORT_FORMAT.md`).
 
 ```rust
 let mut world = simbridge::World::new(1337)?;   // Produktions-Config samt Einlauf, blockiert
@@ -58,9 +57,8 @@ abgeschaltetem Feature leer mitgebaut würde.
 - **Grenzen.** Ein Schritt rechnet höchstens 100.000 Jahre. Laden lehnt Dateien mit
   unmöglichen Werten ab, statt dass die Simulation später den Prozess beendet.
 - **Nach Pinselhieben** `recompute_flow`, sonst bleiben Abfluss und Seen auf dem alten Stand.
-- **Unterschied zum Export:** `sim_meander_born` trägt live die echten Geburtsjahre, im
-  Export überall −∞, weil sie nicht im Spielstand stehen. Alle anderen Felder sind
-  bit-gleich (`tests/world.rs`).
+- **Nach dem Laden** ist `sim_meander_born` überall −∞, die Geburtsjahre stehen nicht im
+  Spielstand. Alle anderen `sim_*`-Felder sind bit-gleich (`tests/world.rs`).
 - `sim_flowWeight` und `sim_meander_width` werden beim Lesen nachgerechnet; das erste ist
   entsprechend teuer.
 
