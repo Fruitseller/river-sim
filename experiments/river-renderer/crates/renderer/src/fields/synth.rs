@@ -694,14 +694,17 @@ fn blocks(far: &[f32], n: usize, size: u32, reach: f32) -> Vec<u32> {
 
 /// 3×3-Binomialfilter über ein n×n-Raster; löscht das Schachbrett genau.
 fn binomial(src: &[f32], n: usize) -> Vec<f32> {
-    let at = |i: isize, j: isize| src[j.clamp(0, n as isize - 1) as usize * n + i.clamp(0, n as isize - 1) as usize];
-    (0..n * n)
-        .map(|k| {
-            let (i, j) = ((k % n) as isize, (k / n) as isize);
-            let row = |j: isize| 0.25 * at(i - 1, j) + 0.5 * at(i, j) + 0.25 * at(i + 1, j);
-            0.25 * row(j - 1) + 0.5 * row(j) + 0.25 * row(j + 1)
-        })
-        .collect()
+    let mut sums: Vec<f32> = Vec::with_capacity(n * n);
+    for row in src.chunks_exact(n) {
+        sums.extend((0..n).map(|i| 0.25 * row[i.saturating_sub(1)] + 0.5 * row[i] + 0.25 * row[(i + 1).min(n - 1)]));
+    }
+    let row = |j: usize| &sums[j * n..][..n];
+    let mut out: Vec<f32> = Vec::with_capacity(n * n);
+    for j in 0..n {
+        let (above, here, below) = (row(j.saturating_sub(1)), row(j), row((j + 1).min(n - 1)));
+        out.extend((0..n).map(|i| 0.25 * above[i] + 0.5 * here[i] + 0.25 * below[i]));
+    }
+    out
 }
 
 /// Sim-Höhe in Welt-Y, zwei Eigenheiten des Rasters bereinigt:
@@ -931,6 +934,24 @@ mod tests {
         }
         let groups = shader.matches("@workgroup_size(").count();
         assert_eq!(shader.matches("@workgroup_size(BLOCK_TEXELS, BLOCK_TEXELS)").count(), groups);
+    }
+
+    /// Die Summe je Zeile entsteht nur einmal, jedes Bit bleibt wie bei neun Werten je Zelle, auch am Rand.
+    #[test]
+    fn binomial_matches_nine_samples_per_cell() {
+        for n in [1usize, 2, 7, 8, 33] {
+            let src: Vec<f32> = (0..n * n).map(|k| (k as f32 * 12.9898).sin() * 43.7585).collect();
+            let last = n as isize - 1;
+            let at = |i: isize, j: isize| src[j.clamp(0, last) as usize * n + i.clamp(0, last) as usize];
+            let whole = (0..n * n).map(|k| {
+                let (i, j) = ((k % n) as isize, (k / n) as isize);
+                let row = |j: isize| 0.25 * at(i - 1, j) + 0.5 * at(i, j) + 0.25 * at(i + 1, j);
+                0.25 * row(j - 1) + 0.5 * row(j) + 0.25 * row(j + 1)
+            });
+            let whole: Vec<u32> = whole.map(f32::to_bits).collect();
+            let fast: Vec<u32> = binomial(&src, n).into_iter().map(f32::to_bits).collect();
+            assert_eq!(fast, whole, "n = {n}");
+        }
     }
 
     #[test]
