@@ -141,6 +141,9 @@ pub fn run(args: &Args) -> anyhow::Result<()> {
     anyhow::ensure!(samples > 0, "--samples mindestens 1");
     let stills = args.num("stills", 0)? != 0;
     let only: Option<Vec<&str>> = args.opt("only").map(|v| v.split(',').collect());
+    for name in only.iter().flatten() {
+        anyhow::ensure!(film.shots.iter().any(|s| s.name == *name), "--only {name}: keine Einstellung in {list}");
+    }
     std::fs::create_dir_all(&out)?;
 
     let _lock = crate::lock::heavy()?;

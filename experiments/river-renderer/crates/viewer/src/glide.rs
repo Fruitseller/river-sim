@@ -70,7 +70,7 @@ pub fn run(args: &Args) -> anyhow::Result<()> {
         }
         next.continue_from(&shown);
         shown = next;
-        if args.timings {
+        if args.on("timings") {
             shown.timer = GpuTimer::new(&gpu.device, &gpu.queue);
         }
         for k in 0..frames {

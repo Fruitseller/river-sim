@@ -21,23 +21,23 @@ const SETTLE_FRAMES: u32 = 64;
 pub struct Args {
     pub positional: Vec<String>,
     pub sets: Vec<String>,
-    /// `--timings` (einziger Schalter ohne Wert).
-    pub timings: bool,
     opts: Vec<(String, String)>,
 }
 
 impl Args {
-    /// Nimmt nur, was der Befehl liest: höchstens `most` Positionsargumente und die Schalter aus `known`.
-    fn parse(mut raw: impl Iterator<Item = String>, most: usize, known: &[&str]) -> anyhow::Result<Args> {
-        let mut args = Args { positional: Vec::new(), sets: Vec::new(), timings: false, opts: Vec::new() };
+    /// Nimmt nur, was der Befehl `name` liest: höchstens `most` Positionsargumente und die Schalter aus `known`,
+    /// ohne die, die neben den anderen nichts bewirken (`IDLE`).
+    fn parse(mut raw: impl Iterator<Item = String>, name: &str, most: usize, known: &[&str]) -> anyhow::Result<Args> {
+        let mut args = Args { positional: Vec::new(), sets: Vec::new(), opts: Vec::new() };
         while let Some(a) = raw.next() {
             let Some(key) = a.strip_prefix("--") else {
                 args.positional.push(a);
                 continue;
             };
             ensure!(known.contains(&key), "--{key} gibt es hier nicht, bekannt: --{}", known.join(" --"));
+            // Der einzige Schalter ohne Wert.
             if key == "timings" {
-                args.timings = true;
+                args.opts.push((key.to_string(), "1".to_string()));
                 continue;
             }
             // Beginnt der Wert mit `--`, fehlt er: Das ist schon der nächste Schalter.
@@ -50,11 +50,23 @@ impl Args {
             }
         }
         ensure!(args.positional.len() <= most, "überzählig: {}", args.positional[most..].join(" "));
+        for (commands, keys, why, idle) in IDLE {
+            if let Some(key) = keys.iter().find(|k| commands.contains(&name) && args.on(k) && idle(&args)) {
+                bail!("--{key} {why}");
+            }
+        }
+        // Eine Stimmung, eine Optik oder ein Schalter, den es nicht gibt, fällt so vor der Arbeit auf.
+        args.switches()?;
         Ok(args)
     }
 
     pub fn opt(&self, key: &str) -> Option<&str> {
         self.opts.iter().rev().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
+    }
+
+    /// Angegeben und nicht mit `0` abgeschaltet?
+    pub fn on(&self, key: &str) -> bool {
+        self.opt(key).is_some_and(|v| v != "0")
     }
 
     pub fn num<T: std::str::FromStr>(&self, key: &str, default: T) -> anyhow::Result<T> {
@@ -96,8 +108,11 @@ impl Args {
         }
         let presets = [("quality", renderer::QUALITY), ("look", renderer::passes::compose::LOOKS)];
         for (option, known) in presets {
-            // `--look x,y,z` ist das Kameraziel zu `--eye`, `--look <name>` die Optik.
-            let Some(name) = self.opt(option).filter(|v| !v.contains(',')) else { continue };
+            // Neben `--eye` ist `--look x,y,z` das Kameraziel, sonst nennt `--look` die Optik.
+            if option == "look" && self.on("eye") {
+                continue;
+            }
+            let Some(name) = self.opt(option) else { continue };
             let sets = known.iter().find(|m| m.0 == name).with_context(|| {
                 format!("--{option} {name}: bekannt sind {}", known.iter().map(|m| m.0).collect::<Vec<_>>().join(", "))
             })?;
@@ -142,10 +157,11 @@ rr foreign [pid]          (Zahl laufender fremder Renderer, ohne Verwandte von p
 
 Kamera (shot, path, bench, flicker):
   --size BxH                       auch film, glide, steady
-  --orbit x,z,abstand,yaw,pitch    auch glide, steady
-  --eye x,y,z --look x,y,z
+  --orbit x,z,abstand,yaw,pitch    auch glide, steady; auf einer Fahrt nur mit `--path kamera`
+  --eye x,y,z --look x,y,z         nur shot und bench, ohne --orbit und --path
   --after <export>[,<export>...]   frühere Stände derselben Welt: ihr Wald wächst weiter; auch film, nicht flicker
   --brush x,z,radius,höhe[/...]    Pinselstriche, die der Stand noch nicht kennt; auch film, nicht flicker
+                                   `bench --window 1` kennt davon nur --orbit
 Fahrt (path, bench, flicker, steady):
   --path name|datei.json|kamera    paths/*.json, Vorgabe `fluss`; `kamera` steht `--to` Sekunden lang still.
                                    `bench` ohne --path: stehende Kamera
@@ -157,22 +173,53 @@ Bild (alles, was rendert):
   --quality spiel|film
   --shaders ordner                 Vorgabe: RR_SHADERS bzw. shaders/ des Checkouts";
 
+/// Befehle, ihre Angaben, was daran nicht passt, und wann das gilt.
+type Idle = (&'static [&'static str], &'static [&'static str], &'static str, fn(&Args) -> bool);
+
+/// Was ein Befehl zwar kennt, neben den übrigen Angaben aber nicht liest. Eine mit `0` abgeschaltete Angabe
+/// zählt nicht. `bench --seconds` mit `--path` bleibt erlaubt: Messreihen geben beides an.
+const IDLE: &[Idle] = &[
+    (&["bench"], &["size", "eye", "after", "brush"], "verträgt sich nicht mit --window", |a| a.on("window")),
+    (&["bench"], &["vsync"], "braucht --window 1", |a| !a.on("window")),
+    (&["bench"], &["fps", "from", "to"], "braucht --path", |a| !a.on("path")),
+    (&["bench"], &["eye"], "verträgt sich nicht mit --path", |a| a.on("path")),
+    (&["bench"], &["orbit"], "braucht --path kamera oder gar kein --path", |a| {
+        a.opt("path").is_some_and(|p| p != "kamera")
+    }),
+    // Ohne `--path` fahren sie `fluss`.
+    (&["path", "flicker", "steady"], &["orbit"], "braucht --path kamera", |a| a.opt("path") != Some("kamera")),
+    (&["path", "bench", "flicker", "steady"], &["from"], "verträgt sich nicht mit --path kamera", |a| {
+        a.opt("path") == Some("kamera")
+    }),
+    // Sonst misst es ein einziges Bild.
+    (&["bench"], &["path"], "kamera braucht --to", |a| a.opt("path") == Some("kamera") && !a.on("to")),
+    (&["shot", "bench"], &["orbit"], "verträgt sich nicht mit --eye", |a| a.on("eye")),
+    (&["shot", "bench"], &["look"], "x,y,z braucht --eye", |a| {
+        !a.on("eye") && a.opt("look").is_some_and(|v| v.contains(','))
+    }),
+    (&["path", "glide"], &["mp4-width", "crf"], "braucht --mp4", |a| !a.on("mp4")),
+    (&["path"], &["big"], "braucht --out", |a| !a.on("out")),
+    (&["glide"], &["gap", "fps", "mp4", "curve", "timings"], "verträgt sich nicht mit --stills", |a| a.on("stills")),
+    (&["glide"], &["stills"], "zeigt nur einen Stand aus --to", |a| a.opt("to").is_some_and(|to| to.contains(','))),
+    (&["film"], &["crf"], "verträgt sich nicht mit --stills", |a| a.on("stills")),
+];
+
 type Run = fn(&Args) -> anyhow::Result<()>;
 
 /// Was ein Befehl ausführt, wie viele Positionsargumente er höchstens nimmt und welche Schalter er liest.
 fn command(name: &str) -> Option<(Run, usize, Vec<&'static str>)> {
     const PICTURE: &[&str] = &["set", "mood", "look", "quality", "shaders"];
-    const CAMERA: &[&str] = &["size", "orbit", "eye"];
+    const CAMERA: &[&str] = &["size", "orbit"];
     const WORLD: &[&str] = &["after", "brush"];
     const PATH: &[&str] = &["path", "fps", "from", "to"];
     let (run, most, switches): (Run, usize, &[&[&str]]) = match name {
-        "shot" => (shot, 1, &[PICTURE, CAMERA, WORLD, &["out", "accumulate", "time"]]),
+        "shot" => (shot, 1, &[PICTURE, CAMERA, WORLD, &["eye", "out", "accumulate", "time"]]),
         "path" => {
             const OWN: &[&str] = &["out", "big", "mp4", "mp4-width", "crf", "accumulate", "time", "sun"];
             (path::run, 1, &[PICTURE, CAMERA, WORLD, PATH, OWN])
         }
         "bench" => {
-            const OWN: &[&str] = &["seconds", "warmup", "sun", "wall", "window", "vsync", "json"];
+            const OWN: &[&str] = &["eye", "seconds", "warmup", "sun", "wall", "window", "vsync", "json"];
             (bench::run, 1, &[PICTURE, CAMERA, WORLD, PATH, OWN])
         }
         // Ohne `WORLD`: Der Vergleichs-Renderer zeigt den Export selbst, jeder Unterschied zählte als Flimmern.
@@ -208,7 +255,7 @@ fn main() -> anyhow::Result<()> {
         eprintln!("{USAGE}");
         bail!("unbekannter Befehl `{cmd}`")
     };
-    let args = Args::parse(raw, most, &known).map_err(|e| anyhow::anyhow!("rr {cmd}: {e}"))?;
+    let args = Args::parse(raw, &cmd, most, &known).map_err(|e| anyhow::anyhow!("rr {cmd}: {e}"))?;
     run(&args).and_then(|()| renderer::gpu::check_errors())
 }
 
@@ -363,8 +410,9 @@ mod tests {
 
     fn parse(line: &str) -> anyhow::Result<Args> {
         let mut words = line.split_whitespace().map(String::from);
-        let (_, most, known) = command(&words.next().unwrap()).expect(line);
-        Args::parse(words, most, &known)
+        let name = words.next().unwrap();
+        let (_, most, known) = command(&name).expect(line);
+        Args::parse(words, &name, most, &known)
     }
 
     /// Ein Vertipper darf kein Bild mit Vorgabewerten ergeben.
@@ -382,6 +430,64 @@ mod tests {
             ("shot synth --out", "--out braucht einen Wert"),
             ("shot synth b --out a.png", "überzählig: b"),
             ("side a.png b.png c.png --out d.jpg", "überzählig: c.png"),
+            ("path a --mp4 b.mp4 --eye 1,2,3 --look 4,5,6", "--eye gibt es hier nicht"),
+        ] {
+            let error = parse(line).err().expect(line).to_string();
+            assert!(error.contains(hint), "{line}: {error}");
+        }
+    }
+
+    /// Eine Angabe, die neben den anderen nichts bewirkt, darf keine Messung mit etwas anderem ergeben.
+    #[test]
+    fn what_has_no_effect_next_to_the_rest_is_an_error() {
+        for (line, hint) in [
+            ("bench a --window 1 --size 8x8", "--size verträgt sich nicht mit --window"),
+            ("bench a --window 1 --eye 1,2,3 --look 4,5,6", "--eye verträgt sich nicht mit --window"),
+            ("bench a --window 1 --after b", "--after verträgt sich nicht mit --window"),
+            ("bench a --window 1 --brush 1,2,3,0.1", "--brush verträgt sich nicht mit --window"),
+            ("bench a --vsync 1", "--vsync braucht --window 1"),
+            ("bench a --window 0 --vsync 1", "--vsync braucht --window 1"),
+            ("bench a --fps 30", "--fps braucht --path"),
+            ("bench a --from 1", "--from braucht --path"),
+            ("bench a --to 1", "--to braucht --path"),
+            ("bench a --path fluss --eye 1,2,3 --look 4,5,6", "--eye verträgt sich nicht mit --path"),
+            ("bench a --path fluss --orbit 1,2,3,4,5", "--orbit braucht --path kamera"),
+            ("path a --mp4 b.mp4 --orbit 1,2,3,4,5", "--orbit braucht --path kamera"),
+            ("flicker a --path fluss --orbit 1,2,3,4,5", "--orbit braucht --path kamera"),
+            ("steady a --path fluss --orbit 1,2,3,4,5 b=c", "--orbit braucht --path kamera"),
+            ("path a --path kamera --mp4 b.mp4 --from 1 --to 2", "--from verträgt sich nicht mit --path kamera"),
+            ("shot a --out b.png --orbit 1,2,3,4,5 --eye 1,2,3 --look 4,5,6", "--orbit verträgt sich nicht mit --eye"),
+            ("bench a --path kamera --from 1 --to 2", "--from verträgt sich nicht mit --path kamera"),
+            ("flicker a --path kamera --from 1 --to 2", "--from verträgt sich nicht mit --path kamera"),
+            ("steady a --path kamera --from 1 --to 2 b=c", "--from verträgt sich nicht mit --path kamera"),
+            ("bench a --path kamera --seconds 10", "--path kamera braucht --to"),
+            ("bench a --orbit 1,2,3,4,5 --eye 1,2,3 --look 4,5,6", "--orbit verträgt sich nicht mit --eye"),
+            ("path a --out b --crf 18", "--crf braucht --mp4"),
+            ("path a --out b --mp4-width 640", "--mp4-width braucht --mp4"),
+            ("glide a --to b --crf 18", "--crf braucht --mp4"),
+            ("path a --mp4 b.mp4 --big 1", "--big braucht --out"),
+            ("glide a --to b --stills c --timings", "--timings verträgt sich nicht mit --stills"),
+            ("glide a --to b --stills c --gap 1", "--gap verträgt sich nicht mit --stills"),
+            ("glide a --to b --stills c --fps 30", "--fps verträgt sich nicht mit --stills"),
+            ("glide a --to b --stills c --mp4 d.mp4", "--mp4 verträgt sich nicht mit --stills"),
+            ("glide a --to b --stills c --curve d.csv", "--curve verträgt sich nicht mit --stills"),
+            ("glide a --to b,c --stills d", "--stills zeigt nur einen Stand aus --to"),
+            ("film a --list b.json --out c --stills 1 --crf 18", "--crf verträgt sich nicht mit --stills"),
+        ] {
+            let error = parse(line).err().expect(line).to_string();
+            assert!(error.contains(hint), "{line}: {error}");
+        }
+    }
+
+    /// Ein Kameraziel ohne Kamera und eine Güte mit Komma fielen sonst still weg.
+    #[test]
+    fn an_unknown_look_or_quality_is_an_error() {
+        for (line, hint) in [
+            ("shot a --out b.png --look 1,2,3", "--look x,y,z braucht --eye"),
+            ("bench a --look 1,2,3", "--look x,y,z braucht --eye"),
+            ("film a --list b.json --out c --look 1,2,3", "--look 1,2,3: bekannt sind"),
+            ("glide a --to b --look 1,2,3", "--look 1,2,3: bekannt sind"),
+            ("shot a --out b.png --quality film,spiel", "--quality film,spiel: bekannt sind"),
         ] {
             let error = parse(line).err().expect(line).to_string();
             assert!(error.contains(hint), "{line}: {error}");
@@ -406,10 +512,13 @@ mod tests {
             "shot a --out b.png --eye 1,2,3 --look -4,5,6",
             "bench a --seconds 10 --warmup 60",
             "bench a --window 1 --vsync 1 --wall 1 --path fluss --sun 5:40 --json b.json",
+            "bench a --window 1 --seconds 6 --path fluss --json b.json --set stress=1",
+            "bench a --window 0 --size 3456x2104 --seconds 5 --orbit 1,2,3,4,5",
+            "bench a --path kamera --orbit 1,2,3,4,5 --to 5",
             "path a --path fluss --out b --big 1 --from 1 --to 2 --fps 30 --accumulate 4 --sun 5:40",
             "side a.png b.png --out c.jpg --width 1600",
             "synth a --n 256",
-            "steady a --path fluss alt=a.mp4 neu=b.mp4 --sections 0,5,9,14.5 --every 1 --json c.json",
+            "steady a --path fluss --size 1728x1052 alt=a.mp4 neu=b.mp4 --sections 0,5,9,14.5 --every 1 --json c.json",
             "film a --quality film --mood abend --list b.json --out c --samples 48 --stills 1",
             "glide a --to b,c --gap 2.5 --fps 60 --mp4 d.mp4 --crf 18 --curve e.csv --timings",
         ] {

@@ -58,7 +58,8 @@ Umgebungsvariable, App-Bundle (`../Resources/…`), neben dem Programm, Quellbau
 
 `<export>` ist ein Export-Ordner oder `synth` (kleine Testszene, wird nach
 `$TMPDIR/rr-synth` geschrieben). Alle Befehle und Schalter druckt `rr` ohne Argumente;
-was ein Befehl nicht liest, ist ein Fehler.
+was ein Befehl nicht liest, ist ein Fehler, ebenso Angaben, die neben den anderen nichts bewirken
+(`--vsync` ohne `--window 1`; Tabelle `IDLE` in `crates/viewer/src/main.rs`, dort auch die Ausnahme).
 
 ```sh
 E=…/exports/1337-nah
@@ -112,9 +113,9 @@ Schalter: `--set name=wert`. Die Liste druckt jeder Lauf, was sie tun, steht je
 Modul in `SWITCHES`. `debug_view`: 1 Albedo,
 2 Normale, 3 Tiefe, 4 Klasse, 5 Rauheit, 6 Bewegung (|Pixel| / 16), 7 Sonnen-
 Sichtbarkeit, 8 Himmelslicht, 9 Abpraller, 10 Offenheit, 11 Geschichte der Aue (§ Aue), 12 zeitliche Verlässlichkeit (HDR.a). `height_res` und `sun_res`
-gelten ab Start. Eigene Kamera für shot, bench und path: `--eye x,y,z
---look x,y,z` (Welt). `rr path` und `rr bench` lassen mit `--sun von:bis` die Sonne
-wandern (Grad Höhe).
+gelten ab Start. Eigene Kamera für shot und bench: `--orbit` oder `--eye x,y,z
+--look x,y,z` (Welt); auf einer Fahrt geht nur `--path kamera --orbit …`.
+`rr path` und `rr bench` lassen mit `--sun von:bis` die Sonne wandern (Grad Höhe).
 
 ## Ressourcen
 
@@ -193,7 +194,7 @@ Gruppe 1). Die Funktionen von `light.wgsl` und `air.wgsl` stehen dort im Kopf. W
   `veg_wind`). Der Schauer fehlt dort, seine Pipelines entstehen nur beim Start.
   `scripts/shots.sh` rendert sie mit. Glitzern und Lichtschächte zeigt der Schauer nur gegen die Sonne:
   `--orbit 17,10,20,2.27,0.45`.
-- **Für den Film** (offline): `--quality film` (`riversim --still`, alle `rr`-Befehle) setzt volle interne
+- **Für den Film** (offline): `--quality film` (`riversim --still`, jeder `rr`-Befehl, der rendert) setzt volle interne
   Auflösung, `veg_full=1`, `surface_detail=2`, `cloud_quality=1`, `cloud_steps=2`, `sun_res=8192` und
   `water_veil_count=2.5` (`QUALITY` in `lib.rs`). Mehrere Proben je Bild: `rr shot|path --accumulate N`.
   Im Spiel blendet Taste `B` den Pinselring aus, dann formt auch kein Klick, der nächste holt ihn nur zurück; Standbilder und Fahrten zeichnen ihn nie.
