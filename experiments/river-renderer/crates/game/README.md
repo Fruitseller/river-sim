@@ -164,7 +164,8 @@ einen für eine, die wartet. Die Regeln stehen in `tasks.rs`:
   ausgefallen, bleiben alle.
 - Dieselbe Reihenfolge steht schon während der Sitzung im Datum der Dateien (`saves::rank`). Deshalb bietet der Start
   nach einem Absturz dieselben Wege an wie nach dem Beenden. Eine Insel, auf der nur Zeit verging, trägt ein Datum Ende
-  1970, was gar nicht zählt, den 1. Januar 1970.
+  1993, was gar nicht zählt, den 1. Januar 1990. Beides geht auch auf FAT und exFAT, die erst 1980 beginnen. Nimmt ein
+  Dateisystem gar kein Datum an, zählt nach einem Absturz die jüngste Datei am meisten.
 - Die nächste Sitzung bietet die ersten beiden an. Die übrigen warten und rücken nach, sobald ein Weg gegangen ist.
 - Den Ordner hält immer nur ein Spiel (`saves::open`). Ein zweites daneben sichert nichts von selbst, sonst überschriebe
   es die Welten des ersten, und sagt das beim Start. Dort hält nur `F5` eine Welt fest: Eine geformte weicht erst, wenn

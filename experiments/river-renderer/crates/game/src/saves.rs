@@ -42,41 +42,53 @@ fn aside(file: &Path) -> PathBuf {
 }
 
 /// Das F5 nach [`set_aside`] ist geschrieben (`done`), oder es ist unklar, etwa nach einem Absturz: Dann gelang es nicht,
-/// solange im Spielstand noch dasselbe steht wie im aufgehobenen, sei der auch nur halb kopiert. `true`: Der ist jetzt
-/// [`former`].
+/// solange im Spielstand noch dieselbe Welt steht wie im aufgehobenen, sei der auch nur halb kopiert. `true`: Der ist
+/// jetzt [`former`].
 pub fn settle(file: &Path, done: bool) -> bool {
-    // Bei jedem Start gefragt, und meist ist keiner aufgehoben: Dann bleibt der Spielstand ungelesen, das sind 100 MB.
-    let same =
-        || std::fs::read(aside(file)).is_ok_and(|old| std::fs::read(file).is_ok_and(|now| now.starts_with(&old)));
-    if !done && same() {
+    // Im Kopf stehen Länge und Prüfsumme der ganzen Welt. Mehr zu lesen hielte das Bild an, die Datei hat 100 MB.
+    let head = |path: &Path| {
+        let mut head = Vec::new();
+        File::open(path).and_then(|f| f.take(HEAD).read_to_end(&mut head)).map(|_| head)
+    };
+    if !done && head(&aside(file)).is_ok_and(|old| head(file).is_ok_and(|now| now.starts_with(&old))) {
         let _ = std::fs::remove_file(aside(file));
         return false;
     }
     std::fs::rename(aside(file), former(file)).is_ok()
 }
 
+/// So lang ist der Kopf eines Spielstands (`WorldSnapshot.headerLength`).
+const HEAD: u64 = 28;
+
 /// Die Plätze, auf denen frühere Sitzungen Sicherungen ließen, die wichtigste zuerst, und ob ein Strich sie formte
 /// ([`rank`]). Eine ohne Rang entstand gerade erst, aus der Welt im Bild. Was keinen mehr hatte, fehlt.
 pub fn left(file: &Path) -> Vec<(usize, bool)> {
     let written = |slot| Some((std::fs::metadata(back(file, slot)).ok()?.modified().ok()?, slot));
-    let mut all: Vec<_> = (0..SLOTS).filter_map(written).filter(|(at, _)| *at > UNIX_EPOCH).collect();
+    let mut all: Vec<_> = (0..SLOTS).filter_map(written).filter(|(at, _)| *at > year(21)).collect();
     all.sort_by(|a, b| b.cmp(a));
-    all.into_iter().map(|(at, slot)| (slot, at > UNIX_EPOCH + UNTOUCHED)).collect()
+    all.into_iter().map(|(at, slot)| (slot, at > year(25))).collect()
 }
 
-/// Sicherungen von Inseln, auf denen nur Zeit verging, tragen ein Datum vor diesem, die geformten die Uhrzeit.
-const UNTOUCHED: Duration = Duration::from_secs(365 * 24 * 3600);
+/// Der 1. Januar so viele Jahre nach 1970, auf einen Tag genau.
+fn year(after: u64) -> SystemTime {
+    UNIX_EPOCH + Duration::from_secs(after * 8766 * 3600)
+}
 
 /// Hält den Rang der Plätze (`Tasks::order`) in der Dateizeit fest. So findet der nächste Start nach einem Absturz
 /// dasselbe vor wie nach dem Beenden, auch wenn die wichtigere Datei die ältere ist. Eine Sicherung, die danach kommt,
 /// ist von selbst die jüngste.
+///
+/// Eine geformte trägt die Uhrzeit, eine Insel, auf der nur Zeit verging, ein Datum Ende 1993, und was nichts zählt, eines
+/// von Anfang 1990. Früher als 1980 geht auf FAT und exFAT nicht, und wegen der Ortszeit dort trennt [`left`] die drei mit
+/// einem Jahr Abstand. Nimmt ein Dateisystem gar kein Datum an, gilt nach einem Absturz jede Sicherung als geformt und die
+/// jüngste als wichtigste.
 pub fn rank(file: &Path, order: &[(usize, bool)]) {
     // Auch der erste liegt etwas zurück: Die Uhr der Dateien geht einige Millisekunden nach.
     let now = SystemTime::now();
     for slot in 0..SLOTS {
         let place = order.iter().position(|(s, _)| *s == slot);
-        let at = place.map_or(UNIX_EPOCH, |k| {
-            let youngest = if order[k].1 { now } else { UNIX_EPOCH + UNTOUCHED };
+        let at = place.map_or(year(20), |k| {
+            let youngest = if order[k].1 { now } else { year(24) };
             youngest - Duration::from_secs(10 * (k as u64 + 1))
         });
         // Auf manchen Plätzen liegt nichts.
@@ -93,7 +105,7 @@ pub fn prepare(file: &Path) -> Result<(), String> {
 /// Was eine Sitzung im Ordner ihres Spielstands vorfindet.
 pub struct Found {
     /// Hält ihn für dieses Spiel. `Err`: Weshalb es dort nichts von selbst sichert, ordnet oder löscht.
-    pub folder: Result<File, String>,
+    pub folder: Result<Option<File>, String>,
     /// s. [`left`].
     pub left: Vec<(usize, bool)>,
     /// Liegt [`former`] da?
@@ -115,13 +127,13 @@ pub fn open(file: &Path, scripted: bool) -> Found {
 }
 
 /// Der Ordner von `file` gehört diesem Spiel, solange der Rückgabewert lebt; nach einem Absturz gibt ihn das System frei.
-/// Wo sich nichts sperren lässt, gilt er als frei. Nur beim Start zu fragen: Wird er später frei, liegen dort Sicherungen,
-/// von denen diese Sitzung nichts weiß, und sie räumte sie weg.
-pub fn claim(file: &Path) -> Result<File, String> {
+/// Wo sich nichts sperren lässt, gilt er als frei (`None`: nicht einmal zu öffnen). Nur beim Start zu fragen: Wird er
+/// später frei, liegen dort Sicherungen, von denen diese Sitzung nichts weiß, und sie räumte sie weg.
+pub fn claim(file: &Path) -> Result<Option<File>, String> {
     prepare(file)?;
     let name = file.parent().unwrap_or(file);
-    let dir = File::open(name).map_err(|e| format!("Ordner {} lässt sich nicht öffnen: {e}", name.display()))?;
-    if matches!(dir.try_lock(), Err(TryLockError::WouldBlock)) {
+    let dir = File::open(name).ok();
+    if dir.as_ref().is_some_and(|dir| matches!(dir.try_lock(), Err(TryLockError::WouldBlock))) {
         return Err("Ein anderes RiverSim läuft schon".into());
     }
     let probe = file.with_file_name(".schreibprobe");
@@ -199,6 +211,19 @@ mod tests {
             rank(&file, order);
             assert_eq!(left(&file), order);
         }
+        // FAT kennt nur Daten ab 1980 und gerade Sekunden, und in einer anderen Zeitzone liest es sich um Stunden versetzt.
+        let order = [(1, true), (2, true), (0, false)];
+        for hours in [0, 26] {
+            rank(&file, &order[hours / 26..]);
+            for slot in 0..3 {
+                let f = std::fs::File::options().write(true).open(back(&file, slot)).unwrap();
+                let at = f.metadata().unwrap().modified().unwrap();
+                assert!(at > year(10));
+                let even = at.duration_since(UNIX_EPOCH).unwrap().as_secs() / 2 * 2;
+                f.set_modified(UNIX_EPOCH + Duration::from_secs(even + hours as u64 * 3600)).unwrap();
+            }
+            assert_eq!(left(&file), order[hours / 26..]);
+        }
         // Eine neue Sicherung steht vorn, auch bevor sie einen Rang bekommt.
         rank(&file, &[(0, true), (2, false)]);
         std::fs::write(back(&file, 1), "neu").unwrap();
@@ -244,9 +269,15 @@ mod tests {
             assert_eq!(lies(), after, "{then:?}");
             assert!(!settle(&file, true), "zweimal");
         }
-        std::fs::write(aside(&file), "Wel").unwrap();
-        assert!(!settle(&file, false), "halb kopiert");
-        assert_eq!(lies(), ["Welt 2", "Welt 3"]);
+        for part in ["", "Wel", "Welt 3"] {
+            std::fs::write(aside(&file), part).unwrap();
+            assert!(!settle(&file, false), "kopiert bis „{part}“");
+            assert_eq!(lies(), ["Welt 2", "Welt 3"]);
+        }
+        // Echte Welten erkennt es am Kopf und liest sie nicht: Der trägt die Prüfsumme.
+        let swift = include_str!("../../../../../SimCore/Sources/SimCore/WorldSnapshot.swift");
+        assert!(swift.contains(&format!("static let headerLength = {HEAD}\n")));
+        assert!(swift.contains("[20..28) u64 FNV-1a-64 der Nutzdaten"));
         std::fs::remove_dir_all(folder).unwrap();
     }
 
@@ -263,6 +294,13 @@ mod tests {
         assert_eq!(folder.read_dir().unwrap().count(), 0, "die Probe bleibt liegen");
         std::fs::write(&file, "kein Ordner").unwrap();
         assert!(claim(&file.join("welt.rsworld")).is_err());
+        // Schreiben ja, öffnen nein: Sperren lässt er sich nicht, sichern schon.
+        let mode =
+            |bits| std::fs::set_permissions(&folder, std::os::unix::fs::PermissionsExt::from_mode(bits)).unwrap();
+        mode(0o300);
+        let free = claim(&file);
+        mode(0o700);
+        assert!(free.is_ok(), "{free:?}");
         std::fs::remove_dir_all(folder).unwrap();
     }
 

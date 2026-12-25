@@ -333,7 +333,7 @@ pub struct Game {
     from_file: bool,
     saves: PathBuf,
     /// Hält den Ordner für dieses Spiel, s. [`crate::saves::open`]. `Err`: Von selbst sichert es nichts.
-    folder: Result<std::fs::File, String>,
+    folder: Result<Option<std::fs::File>, String>,
     /// Beim ersten Bild zu sagen.
     greeting: Option<String>,
     /// Dieser Rang der Sicherungen steht in ihrer Dateizeit.
@@ -2235,13 +2235,13 @@ mod tests {
     #[test]
     fn a_jump_can_be_taken_back() {
         let Some(_turn) = crate::gpu_turn() else { return };
-        let scene = island("sprung");
+        let scene = island("zurueck");
         let heights: Arc<[f32]> = scene.buffer("heights").unwrap().f32s().unwrap().into();
-        let (mut game, _, log) = playing(scene, "sprung");
+        let (mut game, _, log) = playing(scene, "zurueck");
         let (packets, from) = std::sync::mpsc::channel();
         let sent = Arc::new(std::sync::Mutex::new(Vec::new()));
         game.source = Box::new(Noted(Fed(from), sent.clone()));
-        let folder = std::env::temp_dir().join(format!("riversim-sprung-{}", std::process::id()));
+        let folder = std::env::temp_dir().join(format!("riversim-zurueck-{}", std::process::id()));
         game.saves = folder.join("welt.rsworld");
         game.folder = crate::saves::claim(&game.saves);
         crate::saves::prepare(&game.saves).unwrap();
