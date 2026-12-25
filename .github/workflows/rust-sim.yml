@@ -2,7 +2,7 @@ name: Rust-Sim
 
 # Die Swift-Brücke von der Rust-Seite her: baut SimCore als Bibliothek und prüft
 # `simbridge` (C-ABI), `sim` (Sim-Thread) und `scene` (Weltstand), dazu `game` (Uhr,
-# Eingabe, Spielstände), `flora` und `lithos` (Formen), `viewer` (Werkzeug `rr`) und vom
+# Eingabe, Spielstände), `bake`, `flora` und `lithos` (Formen), `viewer` (Werkzeug `rr`) und vom
 # Renderer, was ohne GPU geht (Unit-Tests, alle Shader durch naga).
 #
 # Eigene Datei statt weiterer Job in `ci.yml`: ein `paths`-Filter gilt für den ganzen
@@ -150,7 +150,7 @@ jobs:
       - *rust-toolchain
       - name: Tests
         working-directory: experiments/river-renderer
-        run: cargo test --release --locked -p flora -p lithos
+        run: cargo test --release --locked -p bake -p flora -p lithos
 
   # Fasst die Teile unter dem alten Namen zusammen. `always()`: Übersprungen sähe er nach
   # einem roten Teil bestanden aus.
