@@ -8,7 +8,7 @@ use scene::{Buffer, Camera, DType, Light, Scene};
 use simbridge::{ElementType, World};
 
 use crate::engine::{Backend, Result, Water, Worker};
-use crate::{Command, Dab, Packet, Tool, WorldSource};
+use crate::{Dab, Tool};
 
 /// Felder des vollen Pakets: alles, was `renderer` und `scene` lesen
 /// (`docs/LIVE_PLAN.md` § 2.2 und 2.4), dazu `sim_meander_born` zum Einblenden neuer
@@ -53,9 +53,9 @@ const FIELDS: &[&str] = &[
 /// `prepare_frame`, das kostet so viel wie ein volles Paket.
 const STROKE_FIELDS: &[&str] = &["sim_receiver", "sim_area"];
 
-/// Die echte Simulation hinter [`WorldSource`]. `Drop` wartet nur ein offenes
+/// Die echte Simulation hinter [`crate::WorldSource`]. `Drop` wartet nur ein offenes
 /// Speichern ab, das Spiel kann also jederzeit enden, auch während der Erzeugung.
-pub struct LiveWorld(Worker);
+pub type LiveWorld = Worker;
 
 impl LiveWorld {
     /// Kehrt sofort zurück; die Welt entsteht samt Einlauf auf dem Sim-Thread, ihr
@@ -66,12 +66,12 @@ impl LiveWorld {
 
     /// Kleinere oder kürzer eingelaufene Welt für Tests, s. [`World::with_grid`].
     pub fn with_grid(seed: u32, n: i32, settle_years: Option<f64>) -> LiveWorld {
-        LiveWorld(Worker::spawn(move || {
+        Worker::spawn(move || {
             let mut world = World::with_grid(seed, n, settle_years).map_err(text)?;
             // Nach dem Erzeugen immer: Ohne diesen Nachzug altert dieselbe Welt anders.
             world.recompute_flow().map_err(text)?;
             Ok(Bridge { world, settle_years })
-        }))
+        })
     }
 
     /// Beginnt mit einem Spielstand; das Gitter bestimmt die Datei. Liest sie gleich
@@ -79,21 +79,7 @@ impl LiveWorld {
     /// es ein Fenster gibt, und es läuft keine fremde Welt an.
     pub fn load(path: &Path) -> Result<LiveWorld> {
         let world = World::open(path).map_err(text)?;
-        Ok(LiveWorld(Worker::spawn(move || Ok(Bridge { world, settle_years: None }))))
-    }
-}
-
-impl WorldSource for LiveWorld {
-    fn send(&mut self, command: Command) {
-        self.0.send(command);
-    }
-
-    fn try_recv(&mut self) -> Option<Packet> {
-        self.0.try_recv()
-    }
-
-    fn quit(&mut self) -> Vec<String> {
-        self.0.quit()
+        Ok(Worker::spawn(move || Ok(Bridge { world, settle_years: None })))
     }
 }
 
