@@ -27,13 +27,15 @@ import SimCore
 
 // MARK: - Argumente
 
-func arg(_ name: String, _ fallback: Double) -> Double {
-    guard let i = CommandLine.arguments.firstIndex(of: name),
-          i + 1 < CommandLine.arguments.count,
-          let v = Double(CommandLine.arguments[i + 1]) else { return fallback }
-    return v
+func parsed() -> Arguments {
+    do {
+        return try Arguments(Array(CommandLine.arguments.dropFirst()))
+    } catch {
+        FileHandle.standardError.write(Data("simperf: \(error)\n".utf8))
+        exit(2)
+    }
 }
-let flag = { (name: String) in CommandLine.arguments.contains(name) }
+let arguments = parsed()
 
 // Standard der Gitter-Paarung ist die PRODUKTIONS-Paarung aus der
 // Produktions-Config selbst, nicht ein Literal: sie wurde schon einmal
@@ -52,7 +54,7 @@ let production = SimConfig.production
 // Auflösung mit der neuen Weltgröße. Der Lauf misst dann eine Zellgröße, die es
 // nirgends gibt, und die Kopfzeile sieht dabei völlig plausibel aus — der Fehler
 // wäre also wieder still. Deshalb hier hart abbrechen statt weiterzurechnen.
-if flag("--n") != flag("--world") {
+if (arguments.n == nil) != (arguments.world == nil) {
     FileHandle.standardError.write(Data("""
         simperf: `--n` und `--world` gehören zusammen, gesetzt ist nur einer.
         Sie legen gemeinsam die Zellgröße fest; allein verstellt misst der Lauf
@@ -63,21 +65,21 @@ if flag("--n") != flag("--world") {
         """.utf8))
     exit(2)
 }
-let gridN = Int(arg("--n", Double(production.n)))
-let worldSize = arg("--world", production.world)
-let seed = UInt32(arg("--seed", 1337))
-let warmupSteps = Int(arg("--warmup", 100))
-let warmupDt = arg("--warmup-dt", 100)
-let dt = arg("--dt", 100)
-let steps = Int(arg("--steps", 30))
-let hashMode = flag("--hash")
+let gridN = arguments.n ?? production.n
+let worldSize = arguments.world ?? production.world
+let seed = arguments.seed
+let warmupSteps = arguments.warmup
+let warmupDt = arguments.warmupDt
+let dt = arguments.dt
+let steps = arguments.steps
+let hashMode = arguments.hash
 // Gegenprobe für die Instrumentierung selbst: derselbe Lauf ohne Marken.
-let noProfile = flag("--no-profile")
+let noProfile = arguments.noProfile
 // Mehrere Messblöcke hintereinander: die VM streut zwischen Prozessläufen
 // spürbar (CPU-Takt, Nachbarlast), innerhalb eines Laufs deutlich weniger.
 // Entschieden wird nach dem MINIMUM — das ist der Lauf mit der wenigsten
 // Fremdstörung, also die belastbarste Zahl für einen Vorher/Nachher-Vergleich.
-let repeats = Int(arg("--repeat", 1))
+let repeats = arguments.repeats
 
 // MARK: - Produktions-Config, nur mit der Gitter-Paarung der Kommandozeile
 
@@ -86,7 +88,7 @@ cfg.n = gridN
 cfg.world = worldSize
 // `--no-avalanche`: Lawinen-Abgang des Firns aus (Issue #174), der Vergleichsarm
 // für Kosten und Bit-Identität zum Stand davor.
-if flag("--no-avalanche") { cfg.iceAvalancheSlopeHi = 0 }
+if arguments.noAvalanche { cfg.iceAvalancheSlopeHi = 0 }
 
 // MARK: - Lauf
 

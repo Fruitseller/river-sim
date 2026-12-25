@@ -22,7 +22,8 @@ let package = Package(
                 swiftSettings: [.swiftLanguageMode(.v6)]),
         .executableTarget(name: "SimPerf", dependencies: ["SimCore"],
                          swiftSettings: [.swiftLanguageMode(.v6)]),
-        .testTarget(name: "SimCoreTests", dependencies: ["SimCore", "SimRender"],
+        // SimPerf nur für die Kommandozeile (`SimPerfArgumentsTests`).
+        .testTarget(name: "SimCoreTests", dependencies: ["SimCore", "SimRender", "SimPerf"],
                     swiftSettings: [.swiftLanguageMode(.v6)]),
     ]
 )
