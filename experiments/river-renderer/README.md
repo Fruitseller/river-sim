@@ -68,7 +68,6 @@ target/release/rr shot  $E --out nah.png --orbit 15,13,5,0.5,0.32 --time 12   # 
 target/release/rr bench $E --seconds 10           # nur ohne fremde GPU-Last
 target/release/rr path  $E --path fluss --mp4 fluss.mp4 [--out bildfolge/]
 target/release/rr flicker $E --path fluss --from 2 --to 2.3 --reference 32   # Flimmern je Klasse
-target/release/rr side  links.png rechts.png --out neben.jpg [--width 1600]
 target/release/rr synth ordner/ [--n 256]
 scripts/shots.sh ausgabe/ [rr-Argumente…]         # Abgabe-Bilder nah, tal, diorama; Exporte: record --views 1
 RR_REFERENCE=32 scripts/shots.sh ausgabe/          # dazu die native Referenz je Kamera
@@ -130,7 +129,7 @@ einen Rechner:
 - **`rr` direkt:** Jeder rendernde Befehl startet sich selbst durch die
   Schleuse neu (`RR_GATE`, sonst die neben dem Export) und gibt deren Exit-Code zurück.
   Ohne Schleuse, etwa im frischen Klon, gilt nur die Sperre `/tmp/rr-schwer.lock` und die
-  Akkugrenze (`RR_MIN_BATT`, 25 %). Fremdes, etwa ffmpeg, startet `rr locked <befehl…>`.
+  Akkugrenze (`RR_MIN_BATT`, 25 %).
 - **Sparsam schreiben:** Volle PNG gibt es nur von den drei Abnahmekameras, alles andere
   ist JPG (`RR_PNG=1` für volle PNG). Ausnahme ist der Vorrat von `ab.py`: Der nächste gelungene
   Vergleich räumt weg, was zwei Tage ungenutzt lag. Zwischenprodukte liegen in einem Temp-Ordner, der mit

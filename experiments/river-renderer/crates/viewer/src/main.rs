@@ -6,7 +6,6 @@ mod flicker;
 mod glide;
 mod lock;
 mod path;
-mod side;
 mod steady;
 
 use std::path::{Path, PathBuf};
@@ -149,9 +148,7 @@ rr film    <export> --list paths/film-abend.json --out ordner [--samples N] [--o
 rr glide   <Stand> --to <Stand>[,<Stand>...] [--gap S] [--fps N] [--mp4 datei [--crf N]] [--curve datei.csv] [--timings]
 rr glide   <Stand> --to <Stand> --stills ordner   (Standbilder des Übergangs)
 rr steady  <export> <name>=<ordner|mp4>... [--sections 0,5,9] [--every N] [--json datei]
-rr side    <links.png> <rechts.png> --out bild.jpg [--width 1600]
 rr synth   <ordner> [--n 256]
-rr locked  <befehl…>      (fremden Befehl unter der gemeinsamen Sperre /tmp/rr-schwer.lock ausführen)
 <export> = Export-Ordner oder `synth` (kleine Testszene im Temp-Ordner)
 
 Kamera (shot, path, bench, flicker):
@@ -233,7 +230,6 @@ fn command(name: &str) -> Option<(Run, usize, Vec<&'static str>)> {
             (glide::run, 1, &[PICTURE, OWN])
         }
         "steady" => (steady::run, usize::MAX, &[PATH, &["size", "orbit", "sections", "every", "json"]]),
-        "side" => (side::run, 2, &[&["out", "width"]]),
         "synth" => (synth, 1, &[&["n"]]),
         _ => return None,
     };
@@ -243,9 +239,6 @@ fn command(name: &str) -> Option<(Run, usize, Vec<&'static str>)> {
 fn main() -> anyhow::Result<()> {
     let mut raw = std::env::args().skip(1);
     let cmd = raw.next().unwrap_or_default();
-    if cmd == "locked" {
-        return lock::run(&raw.collect::<Vec<_>>());
-    }
     let Some((run, most, known)) = command(&cmd) else {
         eprintln!("{USAGE}");
         bail!("unbekannter Befehl `{cmd}`")
@@ -424,7 +417,6 @@ mod tests {
             ("shot synth --out --size 8x8", "--out braucht einen Wert"),
             ("shot synth --out", "--out braucht einen Wert"),
             ("shot synth b --out a.png", "überzählig: b"),
-            ("side a.png b.png c.png --out d.jpg", "überzählig: c.png"),
             ("path a --mp4 b.mp4 --eye 1,2,3 --look 4,5,6", "--eye gibt es hier nicht"),
         ] {
             let error = parse(line).err().expect(line).to_string();
@@ -511,7 +503,6 @@ mod tests {
             "bench a --window 0 --size 3456x2104 --seconds 5 --orbit 1,2,3,4,5",
             "bench a --path kamera --orbit 1,2,3,4,5 --to 5",
             "path a --path fluss --out b --big 1 --from 1 --to 2 --fps 30 --accumulate 4 --sun 5:40",
-            "side a.png b.png --out c.jpg --width 1600",
             "synth a --n 256",
             "steady a --path fluss --size 1728x1052 alt=a.mp4 neu=b.mp4 --sections 0,5,9,14.5 --every 1 --json c.json",
             "film a --quality film --mood abend --list b.json --out c --samples 48 --stills 1",
@@ -523,7 +514,7 @@ mod tests {
 
     #[test]
     fn usage_names_every_switch() {
-        for name in ["shot", "path", "bench", "flicker", "film", "glide", "steady", "side", "synth"] {
+        for name in ["shot", "path", "bench", "flicker", "film", "glide", "steady", "synth"] {
             for key in command(name).unwrap().2 {
                 assert!(USAGE.contains(&format!("--{key}")), "{name}: --{key} fehlt");
             }

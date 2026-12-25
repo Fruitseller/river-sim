@@ -10,7 +10,7 @@
 //! Umgebung, also auch `RR_WER`. „Jetzt nicht“ (75) kommt als Exit-Code zurück.
 //! Ohne Schleuse (frischer Klon) gilt hier dieselbe Sperre (Ordner `/tmp/rr-schwer.lock` mit der Datei
 //! `pid`; der Eintrag eines toten Prozesses gilt als frei), Netzteil und Akku ab
-//! `RR_MIN_BATT` (25) %. Hält sie schon ein Vorfahr (Schleuse, `rr locked`),
+//! `RR_MIN_BATT` (25) %. Hält sie schon ein Vorfahr (die Schleuse),
 //! läuft der Befehl darunter mit.
 //!
 //! Wer nur wartet, trägt eine Marke `/tmp/rr-schwer.wait.<pid>`; `foreign`
@@ -159,7 +159,7 @@ pub fn foreign() -> usize {
     let renders = |args: &str| {
         let mut words = args.split_whitespace();
         let name = words.next().unwrap_or("").rsplit('/').next().unwrap_or("").to_lowercase();
-        let idle = matches!(words.next(), Some("locked" | "steady" | "side" | "synth"));
+        let idle = matches!(words.next(), Some("steady" | "synth"));
         !idle && (name == "rr" || name == "riversim" || name == "rc" || name.starts_with("rr-"))
     };
     all.iter()
@@ -247,16 +247,6 @@ pub fn heavy() -> anyhow::Result<Guard> {
         mark.get_or_insert_with(Waiting::new);
         std::thread::sleep(Duration::from_secs(pause));
     }
-}
-
-/// `rr locked <befehl…>`: führt einen fremden Befehl (etwa ffmpeg) unter der Sperre aus.
-pub fn run(command: &[String]) -> anyhow::Result<()> {
-    let (exe, args) = command.split_first().context("Aufruf: rr locked <befehl…>")?;
-    let guard = heavy()?;
-    let status =
-        std::process::Command::new(exe).args(args).status().with_context(|| format!("{exe} nicht startbar"))?;
-    drop(guard);
-    std::process::exit(status.code().unwrap_or(1))
 }
 
 #[cfg(test)]
