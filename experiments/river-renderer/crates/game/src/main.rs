@@ -472,6 +472,7 @@ struct State {
     ui: Ui,
     paint: ui::Paint,
     keys: HashSet<KeyCode>,
+    control_click: ControlClick,
     modifiers: ModifiersState,
     /// Gewischte Strecke mit Alt, die noch keine Stufe des Radius ergab (logische Pixel).
     wiped: f32,
@@ -605,6 +606,7 @@ impl State {
             screen,
             game,
             keys: HashSet::new(),
+            control_click: ControlClick::default(),
             modifiers: ModifiersState::empty(),
             wiped: 0.0,
             turning: false,
@@ -665,7 +667,9 @@ impl State {
                 g.lift_stroke();
                 self.hover();
             }
-            WindowEvent::MouseInput { state, button: MouseButton::Right, .. } => {
+            WindowEvent::MouseInput { state, button, .. }
+                if self.control_click.turns(button, state, self.modifiers.control_key()) =>
+            {
                 let free = g.cursor.is_none_or(|c| !self.ui.over(c));
                 self.turning = state == ElementState::Pressed && free;
                 self.hover();
@@ -866,6 +870,21 @@ impl State {
     }
 }
 
+/// Strg+Klick ist auf dem Mac der Klick mit der rechten Taste. winit meldet ihn als linken, anders als Godot: Ohne das
+/// hier formt, wer so drehen will. Auf anderen Systemen hat Strg im Spiel mit der Maus keine Bedeutung.
+#[derive(Default)]
+struct ControlClick(bool);
+
+impl ControlClick {
+    /// Gilt das der rechten Taste? Was mit Strg beginnt, dreht bis zum Loslassen, auch wenn Strg vorher hochgeht.
+    fn turns(&mut self, button: MouseButton, state: ElementState, control: bool) -> bool {
+        if (button, state) == (MouseButton::Left, ElementState::Pressed) {
+            self.0 = control;
+        }
+        button == MouseButton::Right || button == MouseButton::Left && self.0
+    }
+}
+
 /// `None` ohne `RR_GPU_TESTS=1`. Sonst ist der Test an der Reihe, bis er es loslässt: Nebeneinander, jeder mit eigenem
 /// Gerät, verlor der Metal-Treiber gelegentlich eines.
 ///
@@ -896,5 +915,24 @@ mod tests {
         assert!(Options::parse(["--timings".to_string()].into_iter()).is_err(), "ohne --still wirkt es nicht");
         let budget = |text: &str| parse(text).get("water_sim_budget");
         assert_eq!((budget("--still aus"), budget("--set water_sim_budget=9 --still aus")), (0.0, 9.0));
+    }
+
+    /// Wer mit Strg klickt, dreht vom Druck bis zum Loslassen, egal wann Strg hochgeht. Drücken und Loslassen
+    /// gehören immer derselben Taste, sonst hinge ein Strich oder die Drehung.
+    #[test]
+    fn a_control_click_turns_the_view_and_spares_the_ground() {
+        use ElementState::{Pressed, Released};
+        for (down, up) in [(false, false), (false, true), (true, false), (true, true)] {
+            let mut c = ControlClick::default();
+            for _ in 0..2 {
+                assert_eq!(c.turns(MouseButton::Left, Pressed, down), down);
+                // Die rechte Taste dazwischen bleibt sie selbst.
+                assert!(c.turns(MouseButton::Right, Pressed, up) && c.turns(MouseButton::Right, Released, up));
+                assert!(!c.turns(MouseButton::Middle, Pressed, up));
+                assert_eq!(c.turns(MouseButton::Left, Released, up), down, "gedrückt {down}, los {up}");
+            }
+        }
+        let mut c = ControlClick::default();
+        assert!(c.turns(MouseButton::Left, Pressed, true) && !c.turns(MouseButton::Left, Pressed, false));
     }
 }
