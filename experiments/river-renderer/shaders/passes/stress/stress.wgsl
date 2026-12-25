@@ -1,5 +1,6 @@
 // Härtetest: Kronen aus zufälligen Blatt-Dreiecken plus dünnem Stamm. Kein LOD
 // und kein Filter mit Absicht: in der Totale liegen viele Dreiecke in einem Pixel.
+#import "common/noise.wgsl"
 #import "common/surface.wgsl"
 #import "common/gbuffer_write.wgsl"
 
@@ -15,9 +16,7 @@ struct VsOut {
 }
 
 fn hash(n: u32) -> f32 {
-    var x = n * 747796405u + 2891336453u;
-    x = ((x >> ((x >> 28u) + 4u)) ^ x) * 277803737u;
-    return f32((x >> 22u) ^ x) / 4294967295.0;
+    return f32(pcg(n)) / 4294967295.0;
 }
 
 fn hash3(n: u32) -> vec3<f32> {
