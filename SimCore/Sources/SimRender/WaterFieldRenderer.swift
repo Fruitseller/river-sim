@@ -84,7 +84,7 @@ final class WaterFieldRenderer {
     private var waterBandQ: [Double] = []
     /// Fluss-Intensität je Zelle eines Abzweigs (0 = keiner): der Lauf hat ein
     /// Band verlassen und kehrt nicht zu ihm zurück
-    /// (`WaterRender.departureReturnCells`).
+    /// (`WaterRender.departureMaxCells`).
     private(set) var waterDeparture: [Double] = []
     /// Abzweig-Zellen, deren Weg im Meer endet (s. Kohärenz-Gate).
     private var waterDepartureOpen: [Bool] = []
@@ -114,9 +114,8 @@ final class WaterFieldRenderer {
     private var flowDetail: [UInt8] = []
 
     /// R8-Feld (n×n) der log-normierten MFD-Abflussdichte unterhalb der
-    /// Sichtbarkeits-Schwelle des Wassers (`RenderFrame.flowDetail`): bündelt
-    /// die kosmetischen Erosionsrinnen des Renderers in echten Abflussbahnen,
-    /// statt sie als uniformes Muster zu wiederholen.
+    /// Sichtbarkeits-Schwelle des Wassers (`RenderFrame.flowDetail`). Der Renderer
+    /// hält damit steile Rinnen (Lawinenbahnen) frei von Wald.
     /// Kalibrierung und Begründung: `WaterRender.flowDetailIntensity` ff.
     /// Per-Zelle unabhängig → parallel, bit-identisch zur sequenziellen Schleife.
     func flowDetailField(_ terrain: Terrain) -> [UInt8] {
@@ -269,7 +268,7 @@ final class WaterFieldRenderer {
         // Quadrat ±Abstand um jede Zelle, separabel (Zeilen nach `blur`, dann
         // Spalten nach `b`). Beide Puffer sind hier nur Zwischenspeicher: `b`
         // überschreiben die Verbreiterungs-Pässe, `blur` der Rand-Blur, beide
-        // vollständig. Ohne gebautes Band (erster Frame) bleibt
+        // vollständig. Ohne Band-Bau (nur Tests) bleibt
         // das Feld 0, das Vertrauen gilt dann überall.
         let clearance = WaterRender.ribbonTrustBandClearanceCells
         let bandNearby = bandCoverage.count == cnt
@@ -504,9 +503,7 @@ final class WaterFieldRenderer {
         // einseitig („nicht nennenswert DARÜBER") durfte sich Wasser bergab
         // unbegrenzt verbreitern — an Steilwänden liegt jede Zelle unter dem
         // Spiegel des Laufs darüber, die Dilatation fächerte hangabwärts als
-        // Dreiecks-Federn aus, und das gröbere Render-Gitter streckt genau
-        // diese Zellen zu großen Splittern (User-Screenshot Jahr 0, steile
-        // Canyons). Physisch steht Wasser nie an einer Wand UNTER dem Fluss;
+        // Dreiecks-Federn aus (User-Screenshot Jahr 0, steile Canyons). Physisch steht Wasser nie an einer Wand UNTER dem Fluss;
         // auf Ebenen ändert die zweite Schranke nichts (Differenzen ≪ barTol).
         if legacyWiden {
             let widenThresh = WaterRender.widenThresholds
@@ -609,8 +606,7 @@ final class WaterFieldRenderer {
             // Alternative: sein `corridorWeight`-Boden (0.3 × 0.6 = 0.18) läge
             // ÜBER der Wasser-Schwelle 0.16 und malte in frischen Welten
             // (Stream-Map leer) jede getrasste Linie als blaue Splitter in die
-            // Canyonwände. Ohne Eintrag (Struktur-Änderung der Kanalliste seit
-            // dem letzten Bau): Saum, der nächste Bau korrigiert.
+            // Canyonwände. Ohne Eintrag (Aufruf ohne Band-Bau, nur Tests): Saum.
             guard chIndex >= bandChannelFlags.count || bandChannelFlags[chIndex] else { continue }
             for k in 0..<(keep.count - 1) {
                 let i = keep[k], i1 = keep[k + 1]
@@ -776,8 +772,8 @@ final class WaterFieldRenderer {
             let lagoon = h[k] <= sea && hf[k] - sea < WaterRender.lagoonMaxRise
             rawWet[k] = hf[k] > sea && hf[k] - h[k] > WaterRender.lakeRawWetDepth && !lagoon
             // Deckung des Bands an DIESER Zelle (echtes Bau-Ergebnis,
-            // s. RiverRibbonRenderer.bandCoverage). Fehlt das Feld (erster
-            // Frame vor dem ersten Band-Bau), gilt „voll".
+            // s. RiverRibbonRenderer.bandCoverage). Fehlt das Feld (Aufruf
+            // ohne Band-Bau, nur Tests), gilt „voll".
             let cover = k < bandCoverage.count ? bandCoverage[k] : 1.0
             if mstamp[k] && sd[k] > haloIntensity {
                 // ANTEILIG statt binär: nur so weit zurücknehmen, wie das

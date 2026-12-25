@@ -644,11 +644,11 @@ public enum WaterRender {
         return 1 - smoothstep(0, ribbonGhostYears, age)
     }
 
-    // MARK: Altarm-Filter (gemeinsam für Geometrie und Raster-Stempel)
+    // MARK: Altarm-Filter (gemeinsam für Bänder und Wasserfeld)
 
-    // Beide Pfade müssen DIESELBEN Schleifen meinen: im Geometrie-Modus nimmt
-    // das Wasserfeld genau die Zellen aus dem See-Kanal, die die Geometrie malt
-    // — driften die Filter, entsteht doppeltes Wasser oder ein Loch.
+    // Beide müssen DIESELBEN Schleifen meinen: Unter einem Altarm-Band deckelt
+    // das Wasserfeld seinen Fluss-Kanal auf den Saum — driften die Filter,
+    // entsteht doppeltes Wasser oder ein Loch.
 
     /// Nur substanzielle Schleifen sind Altarme; die Migration schnürt auch
     /// kleine Schlingen ab, die als Blobs die Ebenen sprenkeln.
@@ -798,9 +798,10 @@ public enum WaterRender {
     /// Quellen UNTER dem Boden propagieren nicht (kein Speckle-Verstärker).
     public static let continuityFloor = 0.3
 
-    // Abfluss-Feld fürs Gelände-Detail: das R8-Feld
+    // Abfluss-Feld für den Bewuchs: das R8-Feld
     // `WaterFieldRenderer.flowDetailField` trägt die log-normierte
-    // MFD-Abflussdichte UNTERHALB der Sichtbarkeits-Schwelle des Wassers. Rinnen
+    // MFD-Abflussdichte UNTERHALB der Sichtbarkeits-Schwelle des Wassers.
+    // Entstanden ist es für die Erosionsrinnen des Godot-Geländes: Rinnen
     // aus reinem Rauschen degenerieren auf der gealterten Welt zu einem
     // uniformen Tapeten-Muster, weil sie nirgends an echte Struktur gebunden
     // sind (Nutzer-Abnahme 2026-09-02, PR #106).
@@ -1163,6 +1164,8 @@ public enum WaterRender {
     // Stufe (bis 32 Zellen breit), unabhängig von der Küste.
 
     /// Richtung der Küstenströmung (Welt-x und Welt-z; nur das Verhältnis zählt).
+    /// Wert und Name stammen von den Ozean-Wellen des Godot-Renderers
+    /// (`e6439904`), die so drifteten.
     public static let oceanWaveDriftX = 0.21
     /// s. `oceanWaveDriftX`.
     public static let oceanWaveDriftZ = 0.13
@@ -1400,6 +1403,8 @@ public enum WaterRender {
     /// außen davon nasses Ufer, innen Wasser. Die sichtbare Wasserbreite ist
     /// damit ~65 % der Bandbreite — so breit, wie das alte Ausfedern deckend
     /// wirkte; die Band-Breiten (`ribbonHalfWidthCells`) bleiben unverändert.
+    /// Verworfen: 0,42 mit fast durchsichtigem Ufer (Look-Iteration 12); das
+    /// Band schwebte damals noch über dem Ufer (Issue #233).
     public static let ribbonWaterline = 0.35
     /// Versatz der Wasserlinie über Rauschen (± Anteil der Halbbreite): das
     /// Ufer läuft nicht als Lineal parallel zur Zentrumslinie.

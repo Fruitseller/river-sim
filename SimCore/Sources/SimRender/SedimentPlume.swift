@@ -11,8 +11,8 @@ import SimCore
 /// Ferne als brauner Rauchfächer, der unabhängig von der Küste ins offene Meer
 /// reichte.
 ///
-/// Die Küstenströmung bevorzugt eine Richtung (`WaterRender.plumeUpstreamPenalty`,
-/// dieselbe Drift wie die Ozean-Wellen): stromauf klingt die Fahne schneller
+/// Die Küstenströmung bevorzugt eine Richtung (`WaterRender.oceanWaveDriftX/Z`,
+/// `plumeUpstreamPenalty`): stromauf klingt die Fahne schneller
 /// ab als stromab. Wo die Küste quer zur Strömung läuft, reicht sie symmetrisch
 /// nach beiden Seiten.
 ///

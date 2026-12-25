@@ -453,12 +453,13 @@ solange ein Lauf keinen jungen Knoten hat.
 
 `rsb_prepare_frame` fiel auf dem M4 Max von 76,5 auf 46,2 ms (in allen 192 Paaren schneller, gepaart −30,5),
 zusammen mit einem Schritt von 15 Jahren und dem Lesen der Felder von 119,9 auf 90,2 ms. Gemessen ist über die
-C-ABI der Brücke, n = 720, Seed 1337 im Jahr 20.000, `14281392` gegen denselben Stand mit #408: 8 Durchgänge im
-Wechsel zu je 24 Runden, Median. Alle Felder der Brücke sind in 143 Weltzuständen bit-gleich.
+C-ABI der Brücke (alle Frame-Felder und 14 der 22 `sim_*`-Felder, die das Spiel liest), n = 720, Seed 1337 im
+Jahr 20.000, `14281392` gegen denselben Stand mit #408: 8 Durchgänge im Wechsel zu je 24 Runden, Median. Alle
+Felder der Brücke sind in 143 Weltzuständen bit-gleich.
 
 Die Arbeit liegt auf dem Sim-Thread. Ein volles Paket ist also früher fertig, die Bildzeit ist nicht gemessen,
 und `Scene::from_parts` in Rust fehlt in der Summe. Der Schritt selbst war in 7 von 8 Durchgängen etwas langsamer
-(37,6 → 38,4 ms), obwohl sich an seinem Code nur Kommentare änderten. Die Ursache ist nicht untersucht.
+(37,6 → 38,4 ms), obwohl sich an `Terrain.step` nur Kommentare änderten. Die Ursache ist nicht untersucht.
 
 ---
 

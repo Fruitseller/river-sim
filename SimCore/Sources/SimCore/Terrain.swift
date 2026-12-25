@@ -8343,18 +8343,14 @@ public final class Terrain {
     }
 
     /// Aktuell wirkende Servo-Hebung (pro 100 Jahre) aus dem robusten Relief-
-    /// Signal. EINZIGE Quelle für `step()` und die Diagnose-Anzeige.
+    /// Signal. EINZIGE Quelle für `step()`, sonst lesen es nur Tests.
     public func reliefServoRate() -> Double {
         reliefServoRate(reliefSignal: landReliefRobust())
     }
 
     /// Dieselbe Formel auf einem SCHON GEMESSENEN Regelsignal — für Aufrufer, die
-    /// `landReliefRobust()` ohnehin brauchen. Der Histogramm-Pass darunter kostet
-    /// bei n = 832 gemessen ~1.4 ms (Messwert und Begründung: `updateHeightBands`),
-    /// und die Diagnose-Anzeige zeigt Regelsignal, Talseite und Servo GEMEINSAM:
-    /// ohne diesen Einstieg zählte sie dieselbe Höhenverteilung dreimal. Das
-    /// Ergebnis ist identisch zur parameterlosen Variante, die Formel steht
-    /// weiterhin nur hier.
+    /// `landReliefRobust()` ohnehin brauchen (heute nur Tests). Das Ergebnis ist
+    /// identisch zur parameterlosen Variante, die Formel steht nur hier.
     public func reliefServoRate(reliefSignal: Double) -> Double {
         guard cfg.reliefServoPer100y > 0, cfg.reliefServoBand > 0 else { return 0 }
         let deficit = cfg.reliefTarget - reliefSignal
@@ -8364,7 +8360,7 @@ public final class Terrain {
 
     /// Aktuell wirkende Hebungsrate (pro 100 Jahre) der abklingenden Tektonik:
     /// `U(t) = U_floor + (U₀ − U_floor)·e^(−t/τ)` (docs/research-terrain-aging.md §3).
-    /// Reine ANZEIGE-/Diagnose-Größe — `step()` integriert die Rate exakt über den
+    /// Nur Tests lesen sie — `step()` integriert die Rate exakt über den
     /// Zeitschritt (`upliftAmount`), statt sie am Schrittanfang zu sampeln.
     public func upliftDecayRatePer100y() -> Double {
         let u0 = cfg.upliftDecayStartPer100y, uFloor = cfg.upliftDecayFloorPer100y

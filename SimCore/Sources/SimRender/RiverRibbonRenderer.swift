@@ -21,8 +21,8 @@ import SimCore
 ///    Bändern.
 ///
 /// Altarm-Parameter, Band-Breiten und Enden-Taper stehen im Kalibrier-Vertrag
-/// `WaterRender`, GEMEINSAM mit dem Raster-Pfad: das Wasserfeld nimmt genau
-/// die Zellen aus dem See-Kanal, die die Bänder decken — driften die Filter,
+/// `WaterRender`, GEMEINSAM mit dem Raster-Pfad: das Wasserfeld deckelt
+/// seinen Fluss-Kanal dort auf den Saum, wo die Bänder decken — driften die Filter,
 /// entsteht entweder doppeltes Wasser oder ein Loch.
 public struct RiverBands: Equatable {
     /// Je Kanal-Index: hat der Build tatsächlich ein Band emittiert?
@@ -1419,9 +1419,9 @@ public final class RiverRibbonRenderer {
     }
 
     /// Altarm-Bänder (Issue #34): abgeschnürte Schleifen als Stillwasser.
-    /// Filter, Trimmung und Alters-Fade sind dieselben wie im Wasserfeld
-    /// (gemeinsame Konstanten) — es nimmt genau diese Zellen aus `rawWet`,
-    /// also müssen beide Seiten dieselben Schleifen meinen.
+    /// Filter, Trimmung und Sicht-Horizont sind dieselben wie im Wasserfeld
+    /// (gemeinsame Konstanten) — es deckelt dort seinen Fluss-Kanal auf den
+    /// Saum, also müssen beide Seiten dieselben Schleifen meinen.
     ///
     /// Die Verlandung braucht keinen eigenen Mechanismus: ein Stützpunkt ohne
     /// Wassersäule bekommt Deckkraft 0. Füllt die Sim den Bogen zu, verschwindet

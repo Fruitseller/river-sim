@@ -145,7 +145,7 @@ Stand auf `t3/sim-bridge`, alle Namen mit Vorsatz `rsb_`:
 Fehler kommen als negative Codes (`RSB_ERR_ARGUMENT`, `_IO`, `_FRAME`), der Klartext aus
 `rsb_last_error`. Felder mit Vorsatz `sim_` sind jederzeit lesbar. Die Frame-Felder gibt es erst
 nach `rsb_prepare_frame`, und jede Änderung der Welt verwirft sie. `prepare_frame` ruft
-`renderFrame(.settled)`, also Overlays und Bänder ohne Drossel aus genau einem Stand.
+`WorldSession.renderFrame()`, alle Felder stammen aus einem Weltstand.
 
 Was Brücke und `crates/sim` noch fehlt:
 
