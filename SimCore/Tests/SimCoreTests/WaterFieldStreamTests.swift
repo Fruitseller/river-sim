@@ -86,7 +86,6 @@ final class WaterFieldStreamTests: XCTestCase {
         let faint = underBand(cover: WaterRender.remnantMinBandCoverage * 0.5)
         XCTAssertTrue(visible(faint.bytes, x: 28), "Raster-Wasser unter kaum deckendem Band bleibt")
         XCTAssertFalse(faint.field.wetMeadow.contains(true), "kein Rest-Fleck, keine nasse Wiese")
-        XCTAssertEqual(faint.field.remnantStats.count, 0)
     }
 
     /// Gegenprobe: wo das Band deckt (aber nicht voll), bleibt die Regel wie
@@ -95,7 +94,6 @@ final class WaterFieldStreamTests: XCTestCase {
         let cover = max(WaterRender.remnantMinBandCoverage, 0.9)
         let covered = underBand(cover: cover)
         XCTAssertTrue(covered.field.wetMeadow[row * n + 28], "Rest unter deckendem Band wird nasse Wiese")
-        XCTAssertGreaterThan(covered.field.remnantStats.count, 0)
         XCTAssertFalse(visible(covered.bytes, x: 28), "und trägt nur noch den Saum")
     }
 

@@ -36,10 +36,6 @@ enum TerrainColorRenderer {
         p[k] - (p[k + 2] + p[k - 2] + p[k + 2 * n] + p[k - 2 * n]) * 0.25
     }
 
-    static func convexity(_ a: [Double], _ k: Int, _ n: Int) -> Double {
-        a.withUnsafeBufferPointer { convexity($0.baseAddress!, k, n) }
-    }
-
     /// Felsanteil eines Standorts (0 … 1) aus Weltsteigung und Konvexität
     /// (Welteinheiten): die Steigungsschwellen rücken auf Graten nach unten
     /// und in Rinnen nach oben (`MaterialRender.convexSlopeShift`).

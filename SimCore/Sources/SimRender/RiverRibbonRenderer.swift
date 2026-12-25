@@ -120,11 +120,6 @@ final class RiverRibbonRenderer {
     private(set) var inTransition = false
     /// Zahl der versiegenden Band-Stände (Diagnose und Wächter).
     var ghostCount: Int { ghosts.count }
-    /// Diagnose des letzten Baus: Stützpunkte mit jungem Geburtsjahr, davon
-    /// als ausgewachsen gewertet (lag im ausgewachsenen Band des Vorbaus).
-    private(set) var growthStats = (young: 0, exempt: 0)
-    /// Diagnose: Deckung des letzten Baus nur durch ausgewachsene Stücke.
-    var matureCoverageForDiagnostics: [Double] { matureCoverage }
 
     /// Beendet laufende Übergänge (Pinsel, Laden, Neugenerieren): der nächste
     /// Bau zeigt den Stand ohne versiegende Arme. `otherWorld` verwirft auch
@@ -171,10 +166,6 @@ final class RiverRibbonRenderer {
     private(set) var bandVisibleCoverage: [Double] = []
     /// Fluss-Band je Zelle des letzten Baus (s. `RiverBands.bandOwner`).
     var bandOwner: [Int32] { bands.bandOwner }
-
-    /// Mess-Schalter für `fadeUphill` (nur Diagnose: `RiverUphill.swift`
-    /// misst die Rohhöhen der Bänder ohne das Sicherheitsnetz).
-    var fadesUphill = true
 
     /// Stützpunkt eines Wasser-Bands in GITTER-Koordinaten (kontinuierlich).
     /// Fluss, Delta-Arm und Altarm teilen sich diese Form — sie unterscheiden
@@ -311,7 +302,6 @@ final class RiverRibbonRenderer {
         let couplingBuild = coupled.isFinite && previousCoverage.count == cnt
         if youngYear.count != cnt { youngYear = [Double](repeating: -.infinity, count: cnt) }
         var growing = false
-        growthStats = (young: 0, exempt: 0)
         let creek = terrain.cfg.renderMinCells
         let smap = terrain.streamMap
         // Strahler-Rang (D8-Netz ab Mäander-Schwelle): Rang-Maß für die
@@ -472,7 +462,6 @@ final class RiverRibbonRenderer {
             // danach `limitAlphaSteps` und der Breiten-Begrenzer.
             var growth = [Double](repeating: 1, count: cnt)
             let mature = previousMatureCoverage.count == n * n ? previousMatureCoverage : []
-            var young = 0, exempt = 0
             // Roh-Zeiger: `youngYear` ist ein Klassen-Property, je Zelle
             // gelesen und im Kopplungsbau flächig gestempelt.
             youngYear.withUnsafeMutableBufferPointer { yb in
@@ -481,18 +470,13 @@ final class RiverRibbonRenderer {
                     var g = 1.0
                     if pBorn[a].isFinite {
                         g = WaterRender.ribbonGrowth(ageYears: year - pBorn[a])
-                        if g < 1 { young += 1 }
-                        if g < 1, !mature.isEmpty, bilinearGrid(mature, px[a], pz[a], n: n) >= 0.5 {
-                            g = 1
-                            exempt += 1
-                        }
+                        if g < 1, !mature.isEmpty, bilinearGrid(mature, px[a], pz[a], n: n) >= 0.5 { g = 1 }
                     }
                     let cell = nearestCell(px[a], pz[a], n: n), ci = cell % n, cj = cell / n
                     if couplingBuild, g >= 1,
                        bilinearGrid(previousCoverage, px[a], pz[a], n: n) < WaterRender.ribbonGrowVisibleCoverage {
                         // Übernommen, aber bisher unsichtbar: wächst ab der Kopplung ein.
                         g = WaterRender.ribbonGrowth(ageYears: year - coupled)
-                        young += 1
                         let r = Int((ribbonHalfWidthCells(pq[a], cfg: terrain.cfg) + 1).rounded(.up))
                         for jj in max(0, cj - r)...min(n - 1, cj + r) {
                             for ii in max(0, ci - r)...min(n - 1, ci + r) where py[jj * n + ii] < coupled {
@@ -501,13 +485,10 @@ final class RiverRibbonRenderer {
                         }
                     } else if g >= 1, py[cell].isFinite {
                         g = WaterRender.ribbonGrowth(ageYears: year - py[cell])
-                        if g < 1 { young += 1 }
                     }
                     growth[a] = g
                 }
             }
-            growthStats.young += young
-            growthStats.exempt += exempt
 
             // Diskrete Strahler-Zellen können an Netz-Kreuzungen verbleibende
             // Sprünge erzeugen. Symmetrisch längs filtern: keine zeitliche
@@ -750,7 +731,7 @@ final class RiverRibbonRenderer {
             // Meer-Regel braucht die Strecke SEIT der Uferlinie, also die
             // Reihenfolge der Stützpunkte).
             applyWaterHandover(&samples, terrain)
-            if fadesUphill { fadeUphill(&samples, terrain) }
+            fadeUphill(&samples, terrain)
             RiverRibbonRenderer.limitAlphaSteps(&samples)
             lastRiverBands.append(samples)
             if samples.contains(where: { $0.growth < 1 }) { growing = true }

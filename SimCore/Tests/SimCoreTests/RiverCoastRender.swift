@@ -44,25 +44,6 @@ final class RiverCoastRenderTests: XCTestCase {
         let water = field.bytes(t, bandChannelFlags: render.bandChannelFlags,
                         bandCoverage: render.bandCoverage)
         let bins = [0, 10, 25, 50, 100, 200, 400, 800, 1600, Int.max]
-        print("§A Tümpel (stehendes Wasser, 4er-Komponenten): Anzahl / Zellen")
-        var line = "| Größe |", sep = "| :--- |"
-        var free = "| ohne Band, sichtbar vor #174 |"
-        var hidden = "| ohne Band, unsichtbar |"
-        var banded = "| mit Band |"
-        let stats = field.componentStats
-        for b in 0..<(bins.count - 1) {
-            let lo = bins[b], hi = bins[b + 1]
-            line += hi == Int.max ? " ≥ \(lo) |" : " \(lo)–\(hi - 1) |"
-            sep += " ---: |"
-            func cell(_ f: (WaterFieldRenderer.ComponentStat) -> Bool) -> String {
-                let c = stats.filter { $0.cells >= lo && $0.cells < hi && f($0) }
-                return " \(c.count) / \(c.reduce(0) { $0 + $1.cells }) |"
-            }
-            free += cell { !$0.banded && $0.visible }
-            hidden += cell { !$0.banded && !$0.visible }
-            banded += cell { $0.banded }
-        }
-        print(line); print(sep); print(free); print(hidden); print(banded)
         // Sichtbares Raster-Fluss-Wasser (R ≥ riverMaskLo) nach Komponenten.
         let n = t.cfg.n
         let lo = byte01(WaterRender.riverMaskLo)
@@ -98,7 +79,6 @@ final class RiverCoastRenderTests: XCTestCase {
         print(row)
         let lakeVis = (0..<(n * n)).filter { water[$0 * 4 + 1] >= byte01(WaterRender.lakeGateHi) }.count
         print("See-Gate voll (G ≥ lakeGateHi): \(lakeVis) Zellen, Bänder: \(render.bands.strips.count)")
-        print("Rest-Flecken am Band zurückgenommen: \(field.remnantStats.count) / \(field.remnantStats.reduce(0, +)) Zellen")
         let meadow = field.wetMeadow.filter { $0 }.count
         print("nasse Wiese bei wetMeadowMaxCells = \(WaterRender.wetMeadowMaxCells): \(meadow) Zellen")
     }

@@ -321,16 +321,7 @@ final class RiverUphillDiagnostics: XCTestCase {
             let t = Terrain(config: MeanderBeltCalibration.variantConfig(), seed: seed, settleYears: SimConfig.productionSettleYears)
             for y in years {
                 while t.years < y - 1e-6 { t.step(dtYears: min(1000, y - t.years)) }
-                // Roh (ohne das Sicherheitsnetz `fadeUphill`) und gemalt.
-                let raw = RiverRibbonRenderer()
-                raw.fadesUphill = false
-                let rawSummary = RibbonUphill.measure(t, bands: raw.build(t))
-                print(RibbonUphill.report("s\(seed) roh", t, rawSummary))
-                let faded = RibbonUphill.measure(t, bands: RiverRibbonRenderer().build(t))
-                print(String(format: "FADE s%d J%.0f: sichtbare Stützpunkte roh %d, gemalt %d (ausgeblendet %.1f%%), Anstiege >30 m gemalt %d, max %.0f m",
-                             seed, t.years, rawSummary.visibleSamples, faded.visibleSamples,
-                             100 * (1 - Double(faded.visibleSamples) / Double(max(1, rawSummary.visibleSamples))),
-                             faded.count(overMeters: 30), faded.maxMeters))
+                print(RibbonUphill.report("s\(seed)", t, RibbonUphill.measure(t, bands: RiverRibbonRenderer().build(t))))
             }
         }
     }

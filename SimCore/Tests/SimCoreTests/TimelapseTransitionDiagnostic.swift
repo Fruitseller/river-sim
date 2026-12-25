@@ -103,16 +103,6 @@ final class TimelapseTransitionDiagnostics: XCTestCase {
                                  t.years, 100 * split[0] / Double(land.count), 100 * split[1] / Double(land.count),
                                  100 * split[2] / Double(land.count), 100 * split[3] / Double(land.count),
                                  render.ribbonGhostCount))
-                    let matureNow = render.ribbonMatureCoverage
-                    var newMature = 0.0, newYoung = 0.0
-                    if matureNow.count == freshCoverage.count {
-                        for k in land where coverage[k] <= 0 && freshCoverage[k] > 0 {
-                            if matureNow[k] > 0 { newMature += freshCoverage[k] } else { newYoung += freshCoverage[k] }
-                        }
-                    }
-                    print(String(format: "GROWTH %.1f jung %d ausgenommen %d neu aus ausgewachsenen %.4f aus jungen %.4f (%% Land)",
-                                 t.years, render.ribbonGrowthStats.young, render.ribbonGrowthStats.exempt,
-                                 100 * newMature / Double(land.count), 100 * newYoung / Double(land.count)))
                 }
                 heights = t.h
                 if frame.ribbonsRebuilt { coverage = freshCoverage }

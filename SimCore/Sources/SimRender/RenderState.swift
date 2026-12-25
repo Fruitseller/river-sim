@@ -345,6 +345,4 @@ final class RenderState {
     var riverBands: RiverBands { ribbons.bands }
     /// Zahl der versiegenden Band-Stände (Diagnose, s. `RiverRibbonRenderer.ghostCount`).
     var ribbonGhostCount: Int { ribbons.ghostCount }
-    var ribbonGrowthStats: (young: Int, exempt: Int) { ribbons.growthStats }
-    var ribbonMatureCoverage: [Double] { ribbons.matureCoverageForDiagnostics }
 }

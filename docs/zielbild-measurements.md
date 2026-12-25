@@ -1171,7 +1171,8 @@ A/B gemessen (Kappung 3 gegen 0):
 Auftrag nach dem Render-Fix: das Erben des Abflusses in
 `refreshBeltDischarge` (#179) abstellen und abgekoppelte Linien nicht weiter
 wandern lassen. `testRibbonUphillDiagnostic` misst seitdem die ROHEN Bänder
-(`RiverRibbonRenderer.fadesUphill = false`) und den ausgeblendeten Anteil;
+(`RiverRibbonRenderer.fadesUphill = false`, Schalter zuletzt in `9b200936`) und
+den ausgeblendeten Anteil;
 `testBeltCouplingDistanceDiagnostic` den Abstand wandernder Knoten zum
 nächsten D8-Gerinne mit mindestens halbem Abfluss.
 

@@ -97,19 +97,6 @@ final class WaterFieldRenderer {
     /// (`WaterRender.isWetMeadow`). `RenderState` reicht die Maske an
     /// Material und Schutzmaske weiter; leer bis zum ersten Lauf.
     private(set) var wetMeadow: [Bool] = []
-    /// Kennzahlen der Tümpel (See-Komponenten) des letzten Laufs — nur für die
-    /// Messreihe (`RiverCoastRenderTests`), kein Render-Zustand.
-    struct ComponentStat {
-        /// Zellen des Tümpels (stehendes Wasser, 4er-Nachbarschaft).
-        let cells: Int
-        /// Hängt an einem Band-/Altarm-Korridor.
-        let banded: Bool
-        /// Vor #174 sichtbar (Komponenten-Fade der Wasser-Komponente > 0).
-        let visible: Bool
-    }
-    private(set) var componentStats: [ComponentStat] = []
-    /// Größen der Rest-Flecken am Band, die der letzte Lauf zurückgenommen hat.
-    private(set) var remnantStats: [Int] = []
     // Persistenter Ausgabepuffer des Abfluss-Felds (R8).
     private var flowDetail: [UInt8] = []
 
@@ -758,7 +745,6 @@ final class WaterFieldRenderer {
         refill(&componentFade, with: 0, count: cnt)
         refill(&seen, with: false, count: cnt)
         refill(&wetMeadow, with: false, count: cnt)
-        remnantStats.removeAll(keepingCapacity: true)
         let departureOpen = waterDepartureOpen
         for start in 0..<cnt where mask[start] && !seen[start] {
             floodFill(from: start, inside: mask, n: n, seen: &seen, stack: &waterStack, into: &waterComponent)
@@ -779,7 +765,6 @@ final class WaterFieldRenderer {
             // reicht in den See, und dessen Fläche malt das Raster.
             if waterComponent.count < WaterRender.wetMeadowMaxCells
                 && waterComponent.allSatisfy({ capped[$0] && !rawWet[$0] }) {
-                remnantStats.append(waterComponent.count)
                 for k in waterComponent {
                     if sd[k] > haloIntensity { sd[k] = haloIntensity }
                     wetMeadow[k] = true
@@ -805,7 +790,6 @@ final class WaterFieldRenderer {
         // Korridore reichen dagegen IN den See), deshalb zählt auch der
         // 4er-Nachbar. Die Fluss-Intensität der Zellen bleibt unberührt.
         refill(&seen, with: false, count: cnt)
-        componentStats.removeAll(keepingCapacity: true)
         for start in 0..<cnt where rawWet[start] && !seen[start] {
             floodFill(from: start, inside: rawWet, n: n, seen: &seen, stack: &waterStack, into: &waterComponent)
             let banded = waterComponent.contains { k in
@@ -813,9 +797,6 @@ final class WaterFieldRenderer {
                 return mstamp[k] || (i > 0 && mstamp[k - 1]) || (i < n - 1 && mstamp[k + 1])
                     || (j > 0 && mstamp[k - n]) || (j < n - 1 && mstamp[k + n])
             }
-            let visible = waterComponent.contains { componentFade[$0] > 0 }
-            componentStats.append(ComponentStat(cells: waterComponent.count,
-                                                banded: banded, visible: visible))
             if WaterRender.isWetMeadow(pondCells: waterComponent.count, banded: banded) {
                 for k in waterComponent { wetMeadow[k] = true }
             }
