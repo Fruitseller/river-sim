@@ -250,3 +250,27 @@ fn fields_equal_simexport() {
     assert!((world.world_size() / 719.0 - world.cell_size()).abs() < 1e-12);
     assert!(world.sea_level() > 0.0 && height_scale() > 1.0);
 }
+
+/// Ohne Angabe läuft eine Welt so lange ein wie im Spiel, beim Erzeugen wie bei „Neu".
+#[test]
+fn a_world_settles_like_the_game_by_default() {
+    let config = include_str!("../../../../../SimCore/Sources/SimCore/Config.swift");
+    let years = config.split("productionSettleYears = ").nth(1).unwrap().lines().next().unwrap().parse().unwrap();
+    let create = |settle| World::with_grid(SEED, 64, settle).unwrap();
+    let renew = |settle| {
+        let mut world = World::with_grid(SEED + 1, 64, Some(0.0)).unwrap();
+        world.generate(SEED, settle).unwrap();
+        world
+    };
+    let read = |mut world: World| {
+        world.prepare_frame().unwrap();
+        fields().iter().map(|f| (f.name, world.field_bytes(f.name).unwrap())).collect::<Vec<_>>()
+    };
+    for (way, world) in [("Erzeugen", &create as &dyn Fn(Option<f64>) -> World), ("Neu", &renew)] {
+        let (default, settled, raw) = (read(world(None)), read(world(Some(years))), read(world(Some(0.0))));
+        for (found, expected) in default.iter().zip(&settled) {
+            assert!(found == expected, "{way}: {} weicht vom Einlauf über {years} Jahre ab", found.0);
+        }
+        assert!(default != raw, "{way}: kein Einlauf");
+    }
+}

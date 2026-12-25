@@ -681,4 +681,36 @@ mod tests {
             assert!(!cam.flying() && step[0] < 1.0 && step[1] < 1.0, "{step:?}");
         });
     }
+
+    /// F2 und F3 stehen auf der Mündungsseite des größten Laufs an Land und blicken schräg talaufwärts. Vor der
+    /// Küste sammelt sich noch mehr Wasser, das zählt nicht.
+    #[test]
+    fn river_views_look_up_the_largest_river() {
+        let (mut s, g) = synth("fluss");
+        let w = s.manifest.world.clone();
+        let h = s.buffer("heights").unwrap().f32s().unwrap();
+        // Der Fluss läuft Spalte 64 hinab nach Süden (+z), aus Spalte 63 mündet in jede Zelle ein Bach.
+        let coast = (40..w.n).find(|j| h[j * w.n + 64] <= w.sea_level).unwrap();
+        let (mut area, mut receiver) = (vec![0.0f32; w.n * w.n], vec![-1i32; w.n * w.n]);
+        for k in (20..coast).map(|j| j * w.n + 64) {
+            (area[k], receiver[k]) = (100.0 + (k / w.n) as f32, (k + w.n) as i32);
+            (area[k - 1], receiver[k - 1]) = (1.0, k as i32);
+        }
+        area[coast * w.n + 64] = 1e6;
+        s.buffers.get_mut("sim_area").unwrap().bytes = bytemuck::cast_slice(&area).to_vec();
+        s.buffers.get_mut("sim_receiver").unwrap().bytes = bytemuck::cast_slice(&receiver).to_vec();
+        for preset in &PRESETS[1..] {
+            let Preset::River { dist, pitch, upstream } = *preset else { panic!("F2 und F3 zeigen einen Fluss") };
+            let mut cam = GameCamera::new();
+            cam.preset(preset, &s, &g, 1.6, true).unwrap();
+            let row = coast - 1 - (upstream / w.cell).ceil() as usize;
+            let at = Vec2::from(w.grid_origin) + Vec2::new(64.0, row as f32) * w.cell;
+            let (o, eye) = (cam.orbit, cam.camera(&g).position());
+            assert!(o.target.distance(Vec3::new(at.x, g.at(at), at.y)) < 1e-3, "Ziel {} statt {at}", o.target);
+            assert!((o.dist, o.pitch) == (dist, pitch), "{} {}", o.dist, o.pitch);
+            // Zum Meer hin fällt das Land: Das Auge steht frei, `raised` hebt es nicht.
+            assert!(eye.distance(o.eye()) < 1e-3, "Auge {eye} statt {}", o.eye());
+            assert!((eye.xz() - at).normalize().distance(Vec2::Y) < 1e-3, "Auge {eye} nicht auf der Mündungsseite");
+        }
+    }
 }
