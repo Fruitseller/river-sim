@@ -1,4 +1,4 @@
-//! Haufen: 5 bis 40 Körper als EIN Mesh.
+//! Haufen: rund 20 bis 40 Körper als EIN Mesh.
 //!
 //! Die Körper werden nacheinander auf ein Höhenraster fallen gelassen und
 //! legen sich an, was schon da liegt; Sortierung und Neigung gibt die Art des
