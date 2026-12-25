@@ -7,6 +7,11 @@ import XCTest
 /// Wächter für das Frame-Protokoll (Issue #94): `RenderState.frame` liefert die
 /// Puffer eines Frames, Reihenfolge und Drosseln leben in SimRender und nicht
 /// beim Aufrufer.
+///
+/// Das Spiel fordert nur `.settled` an (`rsb_prepare_frame`). Die Auslöser
+/// `.jumpChunk`, `.timelapse` und `.stroke`, beide Drosseln und `waterBlend` sind
+/// geparkt, die Tests dazu bewachen nur noch diesen Code (`ROADMAP.md`
+/// § Toter/geparkter Code).
 final class RenderFrameTests: XCTestCase {
 
     /// Kleine Welt mit zwei Hand-Kanälen: genug für Band-Bau und Dirty-Vertrag,
@@ -227,7 +232,7 @@ final class RenderFrameTests: XCTestCase {
     }
 
     /// Die Overlay-Drossel des Zeitraffers: höchstens alle 0,30 s, mit dem
-    /// kalibrierten Blend; alle anderen Auslöser laden sofort und hart.
+    /// kalibrierten Blend; alle anderen Auslöser liefern sofort und ohne Blende.
     func testTimelapseThrottlesOverlaysAndBlendsTheWater() throws {
         let terrain = channelWorld()
         let render = RenderState(geometryMode: true)
@@ -245,8 +250,9 @@ final class RenderFrameTests: XCTestCase {
         XCTAssertEqual(settled.waterBlend, 1.0, "Endstand blendet nicht")
     }
 
-    /// `deferWaterTail`: die CPU liefert das rohe Feld, der Blend reist im Frame
-    /// mit. Im Spiel schaltet das niemand ein (`ROADMAP.md` § Toter/geparkter Code).
+    /// Wächter für geparkten Code: Mit `deferWaterTail` liefert die CPU das rohe
+    /// Feld, der Blend reist im Frame mit. Im Spiel schaltet das niemand ein
+    /// (`ROADMAP.md` § Toter/geparkter Code).
     /// Die Referenz entsteht direkt an den Renderern (Issue #214) — dieselben
     /// Bänder, dasselbe Wasser ohne Schwanzstufen.
     func testDeferredWaterTailHandsTheBlendToTheGPU() throws {

@@ -33,7 +33,7 @@ final class CanopyCoverageTests: XCTestCase {
 
     /// Ab hier zählt eine Zelle als bewachsen: die Wald-Schwelle vor #168,
     /// damit die Spalten mit der Ticket-Tabelle vergleichbar bleiben. Die
-    /// Wiese beginnt schon bei `CanopyRender.meadowLo` (0,08).
+    /// Wiese begann im Godot-Bild schon bei `CanopyRender.meadowLo` (0,08).
     private let vegetatedFloor = 0.14
 
     func testCanopyCoverageDiagnostic() throws {
@@ -93,9 +93,9 @@ extension CanopyCoverageTests {
     /// Messlauf (Issue #167): warum Waldflächen im Zeitraffer springen, und was
     /// das Gedächtnis der Waldmaske dagegen tut. Produktionswelt, Seed 1337,
     /// ab Jahr 100.000 20 Takte zu je 100 Jahren; alle 25 Jahre ein
-    /// Zeitraffer-Frame wie bei 60 J/s (`RenderState.frame(.timelapse)`, die
-    /// Uhr läuft je Frame 25/60 s weiter, Drosseln und Band-Deckel sind damit
-    /// die des Spiels).
+    /// Frame mit dem geparkten Auslöser `.timelapse` und seinen Drosseln (die
+    /// Uhr läuft je Frame 25/60 s weiter, also 60 J/s). Das Spiel fordert nur
+    /// `.settled` an (`ROADMAP.md` § Toter/geparkter Code).
     /// „Umkippen" = die Waldmaske kreuzt zwischen zwei Takten die 0,5, in %
     /// der Landfläche je Takt. Je τ läuft ein eigenes Gedächtnis gegen das
     /// Ziel DESSELBEN Frames (`RenderState.forestTarget`). Für τ > 0 wird nur

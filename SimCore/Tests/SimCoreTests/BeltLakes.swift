@@ -260,7 +260,7 @@ final class BeltLakeTests: XCTestCase {
                                 bandCoverage: cover)
         if env["RS_TIME"] == "1" {
             // Kosten des Wasserfelds je Aufruf (Median über 15, ein Renderer
-            // wie in der App, `blend` des Zeitraffers).
+            // über alle Aufrufe, `blend` des geparkten Auslösers `.timelapse`).
             let field = WaterFieldRenderer()
             var ms: [Double] = []
             for _ in 0..<15 {

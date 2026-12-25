@@ -9,6 +9,11 @@ import XCTest
 /// HART ersetzt, während Farbe, Material, Wald und Höhe schon über ihre
 /// eigene Blende glitten (#170, #172). Seit dem Mäandergürtel (#174 B)
 /// wandern die Läufe so schnell, dass jeder Band-Bau sichtbar springt.
+///
+/// Alle Tests hier bewachen geparkten Code: den Auslöser `.timelapse` mit seinem
+/// Band-Deckel und die Blende `WaterRender.ribbonFadeOpacity`. Das Spiel fordert
+/// nur `.settled` an und zeichnet diese Bänder nicht (`ROADMAP.md`
+/// § Toter/geparkter Code).
 final class RiverFadeTests: XCTestCase {
 
     // MARK: - Bänder
@@ -129,7 +134,7 @@ final class RiverFadeTests: XCTestCase {
     }
 
     /// Messlauf: was springt bei 60 J/s, in welchem Takt, wie weit?
-    /// Produktionswelt Seed 1337 nach dem Einlauf, Zeitraffer-Takt
+    /// Produktionswelt Seed 1337 nach dem Einlauf, Takt des Godot-Zeitraffers
     /// bei 60 FPS (ein Sim-Takt alle 16 Frames = 0,267 s, 16 Jahre),
     /// Frames über `RenderState.frame(.timelapse)` mit dieser Uhr.
     ///

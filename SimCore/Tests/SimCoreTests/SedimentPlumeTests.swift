@@ -146,7 +146,9 @@ final class SedimentPlumeTests: XCTestCase {
         XCTAssertGreaterThan(reach(1), reach(-1) + 5, "stromab weiter als stromauf")
     }
 
-    /// Sichtbare Fläche (Anteil der Trübungsfarbe ≥ 10 %) einer vollen Fahne:
+    /// Fläche einer vollen Fahne ab 10 % Trübung, gewichtet mit
+    /// `oceanPlumeOpacity` aus dem Godot-Bild (geparkt, der Renderer hat eigene
+    /// Farben):
     /// der alte Fächer deckte rund 3000 Zellen (§F), hier bleibt es unter 600.
     func testVisiblePlumeAreaStaysSmall() {
         let field = SedimentPlume.field(openCoastWorld(discharge: 60_000, peak: 0.9))

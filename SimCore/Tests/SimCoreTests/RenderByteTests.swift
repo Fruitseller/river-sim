@@ -4,7 +4,8 @@ import XCTest
 
 /// Wächter für `byte01` (`SimRender/RenderSupport.swift`) — die eine
 /// Umrechnung 0…1 → Byte, mit der jeder RGBA8-Render-Puffer endet
-/// (Makrofarbe, Materialgewichte, Wasserfeld, Δ-Karte).
+/// (Makrofarbe, Materialgewichte, Wasserfeld, dazu die geparkte Δ-Karte aus
+/// `TerrainDiagnostics`, `ROADMAP.md` § Toter/geparkter Code).
 ///
 /// Zwei Zusagen, die zusammengehören: sie ändert an der DARSTELLUNG nichts
 /// (bit-identisch zu der ausgeschriebenen Fassung, die sie ersetzt hat) und sie
@@ -52,9 +53,9 @@ final class RenderByteTests: XCTestCase {
 
     /// Totalität: nicht-endliche Werte müssen ein definiertes Byte liefern,
     /// statt den Prozess abzureißen. Ein Abbruch des Spiels wäre die
-    /// schlechtere Antwort als ein sichtbar falsches Pixel — ungültige Zahlen
-    /// sind hier ein angezeigter Zustand und keine Unmöglichkeit
-    /// (`TerrainDiagnostics` zählt sie als Kennzahl `invalid` und malt sie magenta).
+    /// schlechtere Antwort als ein sichtbar falsches Pixel. Eine Anzeige für
+    /// ungültige Zahlen hat das Spiel nicht: Nur die geparkte
+    /// `TerrainDiagnostics` zählt sie (`invalid`) und färbt sie magenta.
     func testByte01IsTotalForNonFiniteValues() {
         XCTAssertEqual(byte01(Double.nan), 0)
         XCTAssertEqual(byte01(Double.infinity), 255)

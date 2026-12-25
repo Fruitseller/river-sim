@@ -11,8 +11,13 @@ import XCTest
 ///   der Render-Zustand den frischen Stand.
 /// - Ein laufender Hintergrund-Schritt wird vor jedem Lese- und
 ///   Schreibzugriff abgewartet.
-/// - Im Zeitraffer läuft höchstens ein Schritt zur Zeit.
+/// - Höchstens ein Hintergrund-Schritt läuft zur Zeit.
 /// - Hintergrund-Schritte sind bit-gleich zu synchronen.
+///
+/// Die Brücke nimmt den Hintergrund-Schritt ohne Frame (`beginStep(years:)`)
+/// und fordert Frames nur als `.settled` an. Die Fassung mit `trigger` und
+/// `pack` rufen nur noch diese Tests: Darüber sehen sie in den Job hinein. Der
+/// Auslöser `.timelapse` ist geparkt (`ROADMAP.md` § Toter/geparkter Code).
 final class WorldSessionTests: XCTestCase {
 
     private func session(seed: UInt32 = 1337) -> WorldSession<WorldFrame> {
@@ -75,8 +80,9 @@ final class WorldSessionTests: XCTestCase {
 
     // MARK: - Render-Zustand über die Sitzung
 
-    /// `renderGrid` ist Render-Zustand des Band-Renderers und muss über die
-    /// Sitzung erreichbar bleiben: die Brücke hält ihn nicht selbst.
+    /// Wächter für geparkten Code: Die Sitzung reicht `renderGrid` an den
+    /// Band-Renderer weiter. Die Brücke setzt und liest ihn nicht, im Spiel gilt
+    /// immer der Standard 0 (`ROADMAP.md` § Toter/geparkter Code).
     func testRenderGridIsForwardedToTheRibbonRenderer() {
         let world = session()
         XCTAssertEqual(world.renderGrid, 0, "Standard: volle Auflösung")

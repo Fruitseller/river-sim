@@ -3,7 +3,8 @@ import XCTest
 @testable import SimRender
 
 /// Lauf-Größen der Flussbänder (Look-Iteration 14, `RibbonMesh.flows`):
-/// Kolk ↔ Riffel, Weißwasser, Gefälle und Breite je Vertex.
+/// Kolk ↔ Riffel, Weißwasser, Gefälle und Breite je Vertex. Geparkter Code: Das
+/// Spiel liest sie nicht (`ROADMAP.md` § Toter/geparkter Code).
 final class RibbonFlowTests: XCTestCase {
 
     /// Pflicht-Wächter: der Kanal ist vollständig, im Wertebereich, auf

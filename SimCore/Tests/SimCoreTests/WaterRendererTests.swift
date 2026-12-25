@@ -110,14 +110,16 @@ final class WaterRendererTests: XCTestCase {
   /// Produktionsnaher Pflicht-Wächter der Band-Geometrie und der Übergabe
   /// Band ↔ Raster (Issue #258). Die Kalibrierwelten der beiden Tests oben
   /// (n = 192 bzw. gepinnte Großform, `SimConfig()`) sind eine andere
-  /// Realisierung. Hier läuft die Welt GENAU wie über die Brücke: `SimConfig.production`,
-  /// `RenderContract.defaultSeed`, `SimConfig.productionSettleYears`, Frame
-  /// über `RenderState` (also `RenderContract.heightScale`/`riverLift`) und
-  /// das volle Render-Gitter.
+  /// Realisierung. Wie über die Brücke sind hier `SimConfig.production`,
+  /// `RenderContract.defaultSeed`, `SimConfig.productionSettleYears`, der
+  /// `.settled`-Frame über `RenderState` (also `RenderContract.heightScale`/
+  /// `riverLift`) und das volle Render-Gitter. Die Schritte sind gröber als im
+  /// Spiel, das höchstens 240 Jahre im Zeitraffer und 2000 je Stück eines
+  /// Sprungs rechnet (`crates/sim/src/engine.rs`).
   /// Jede Weltänderung meldet ihre Art an `RenderState.invalidate` wie
   /// `WorldSession.step` (`.advanced`) und `recomputeFlow` (`.edited`):
   /// `.edited` erzwingt den Band-Neubau im nächsten Frame, beendet laufende
-  /// Übergänge und verwirft die Caches, genau wie auf dem Weg der Brücke.
+  /// Übergänge und verwirft die Caches, wie `rsb_recompute_flow`.
   /// Die Kantenhöhen und den Glattheits-Vertrag nennen die Kommentare in
   /// `RiverRibbonRenderer` „gekippt auf eingelaufenen Welten" — genau die
   /// deckt dieser Lauf.
@@ -700,7 +702,8 @@ final class WaterRendererTests: XCTestCase {
   }
 
   /// Prüft, dass `WaterFieldRenderer.bytes` deterministisch auswertet — sowohl
-  /// für den normalen EWMA-Pfad, den ungefilterten Pfad (`deferTail: true`) als
+  /// für den normalen EWMA-Pfad, den ungefilterten Pfad (`deferTail: true`, im
+  /// Spiel nie an: `ROADMAP.md` § Toter/geparkter Code, `deferWaterTail`) als
   /// auch den Legacy-Stempelmodus (`geometryMode: false`), und pinnt den Inhalt
   /// über eine Gegenprobe (Normal vs. deferTail sowie sequenzielle Referenz).
   func testWaterFieldBytesIsDeterministicAndSupportsDeferTail() {

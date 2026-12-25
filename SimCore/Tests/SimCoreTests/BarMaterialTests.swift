@@ -13,7 +13,8 @@ import XCTest
 ///  - Sand geht in die Materialgewichte (A-Kanal der Makrofarbe, weniger
 ///    Vegetation) und in die Schutzmaske (kein Wald auf frischen Bänken).
 ///  - Querprofil im Band: UV2.y trägt die Bogenstärke der Sim, das
-///    Prallhang-Ufer ist das tiefe.
+///    Prallhang-Ufer ist das tiefe. Geparkter Code, das Spiel liest es nicht
+///    (`ROADMAP.md` § Toter/geparkter Code).
 ///  - Abfluss-Vertrauen: ein kleiner Lauf ohne Stream-Map-Stütze bleibt
 ///    unsichtbar (die Stütze filtert weiter verwaiste Linien). Im Raster
 ///    füllt das Vertrauen nur die Lücken des Bands, und unter einem deckenden

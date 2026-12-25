@@ -4,9 +4,10 @@ import XCTest
 @testable import SimCore
 @testable import SimRender
 
-/// Wächter von `BackgroundJob`, der ganzen Nebenläufigkeit des Zeitraffers
-/// (`docs/perf-measurements.md` §L): `WorldSession.beginStep` rechnet
-/// Sim-Schritt und Frame-Aufbereitung auf einem eigenen Thread. Vertrag: ein
+/// Wächter von `BackgroundJob`: `WorldSession.beginStep` rechnet den
+/// Sim-Schritt auf einem eigenen Thread (`docs/perf-measurements.md` §L), in der
+/// C-ABI `rsb_begin_step`. Das Spiel nutzt ihn nicht, sein Sim-Thread
+/// (`crates/sim`) ruft `rsb_step`. Vertrag: ein
 /// Job zur Zeit, Ergebnis genau einmal, `isReady` blockiert nie, `wait` macht
 /// die Schreibzugriffe des Jobs sichtbar.
 ///
@@ -42,7 +43,7 @@ final class BackgroundJobTests: XCTestCase {
         XCTAssertEqual(job.take(), 4)
     }
 
-    /// `isReady` ist die Abfrage des Zeitraffers je Frame: sie darf nie auf
+    /// `isReady` ist zum Abfragen je Bild da (`rsb_step_ready`): sie darf nie auf
     /// einen rechnenden Job warten. Gezählt wird nur echtes Warten.
     func testReadinessNeverBlocksAndOnlyRealWaitsCount() {
         let job = BackgroundJob<Int>(label: "test.ready")

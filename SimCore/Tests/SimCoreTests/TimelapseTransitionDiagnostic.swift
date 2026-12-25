@@ -3,7 +3,9 @@ import XCTest
 @testable import SimCore
 @testable import SimRender
 
-/// Ausgelieferte Render-Änderungen bei 60 und 30 J/s, ohne Kamera/GPU.
+/// Render-Änderungen bei 60 und 30 J/s, ohne Kamera/GPU, gemessen an Frames mit
+/// dem geparkten Auslöser `.timelapse` und seinen Drosseln. Das Spiel fordert nur
+/// `.settled` an (`ROADMAP.md` § Toter/geparkter Code).
 /// Aufruf: RS_MEASURE=1 swift test -c release --package-path SimCore
 /// --filter testTimelapseTransitionDiagnostic
 final class TimelapseTransitionDiagnostics: XCTestCase {

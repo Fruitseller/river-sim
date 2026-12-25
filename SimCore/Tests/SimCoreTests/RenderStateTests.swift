@@ -7,8 +7,8 @@ import XCTest
 /// Wächter für `RenderState` (Issue #93): nach jedem mutierenden Einstieg
 /// liefert der nächste Frame den frischen Stand, und „andere Welt" verwirft
 /// zusätzlich die Vergleichsstände. Dass keine Terrain-Änderung ohne
-/// Invalidierung bleibt und die Brücke den Zustand nicht selbst hält, prüft
-/// `WorldSessionTests`.
+/// Invalidierung bleibt, prüft `WorldSessionTests`, ebenso am Quelltext, dass
+/// die Brücke den Zustand nicht selbst hält (`testBridgeTouchesOnlyTheSession`).
 ///
 /// Issue #214: Der Zustand hat nur noch `frame`/`invalidate` als öffentliches
 /// Interface. Diese Wächter fahren genau das — Verhalten der Reihenfolge und
@@ -130,7 +130,7 @@ final class RenderStateTests: XCTestCase {
     /// ist „Terrain geändert, aber nicht invalidiert" nicht mehr fahrbar —
     /// er zieht das Wasserfeld bedingungslos neu, und ändert sich dessen
     /// nasse Wiese, fällt der Material-Cache BEWUSST (#174 C, s.
-    /// `RenderState.waterFieldBytes`). Vom Brücke-Pfad ist der Zustand eh
+    /// `RenderState.waterFieldBytes`). Über die Brücke ist der Zustand ohnehin
     /// unerreichbar: Jede Terrain-Änderung läuft über die Welt-Sitzung und
     /// invalidiert. Der reine Cache-Vertrag (stehen bis `invalidate`) ist damit
     /// nur am internen Schritt zu prüfen, nicht als Reihenfolge.
@@ -152,7 +152,9 @@ final class RenderStateTests: XCTestCase {
     /// und Laden: dieselbe Welt behält ihre Vergleichsstände, eine ANDERE Welt
     /// verwirft Dirty-Snapshots und Diagnose-Vergleichspunkt. Beides ist über
     /// den Frame sichtbar: „nicht neu gebaut" heißt, der Vergleichsstand
-    /// meldet keine Bewegung — „neu gebaut" heißt, er ist gefallen.
+    /// meldet keine Bewegung — „neu gebaut" heißt, er ist gefallen. Die
+    /// Diagnose selbst ist geparkt, das Spiel zeigt sie nicht (`ROADMAP.md`
+    /// § Toter/geparkter Code).
     func testWorldReplacedDropsEveryComparisonPoint() {
         let terrain = Terrain(config: renderConfig(), seed: 1337)
         let render = RenderState(geometryMode: true)

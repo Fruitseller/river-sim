@@ -29,6 +29,9 @@ final class SimRenderTests: XCTestCase {
       "Sand nur an der Küste und auf Bänken")
   }
 
+  /// Wächter für geparkten Code, wie die beiden folgenden `testDiagnostic…`:
+  /// Kennzahlen und Δ-Karte aus `TerrainDiagnostics` zeigt das Spiel nicht
+  /// (`ROADMAP.md` § Toter/geparkter Code).
   func testDiagnosticStatsCarryTheirValuesByName() {
     let terrain = Terrain(config: renderConfig(), seed: 1337)
     let renderer = TerrainDiagnostics()

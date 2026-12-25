@@ -12,7 +12,9 @@ import XCTest
 /// die für den Godot-Shader kalibriert wurden und an denen Wasserfeld,
 /// Schutz- und Waldmaske zum Teil weiter hängen. Das Spiel zeichnet sein
 /// Wasser aus `crates/scene/src/channel`; vom Wasserfeld liest es nur den
-/// See-Kanal.
+/// See-Kanal. Ein Teil der Werte hat gar keinen Leser mehr (etwa offenes
+/// Meer, Tiefen-Rampe der Seen, Gewichte der Band-Typen): Deren Tests bewachen
+/// geparkten Code (`ROADMAP.md` § Toter/geparkter Code).
 final class WaterRenderTests: XCTestCase {
 
     // MARK: Kohärenz-Fade: reine Funktion der Komponentengröße
@@ -155,7 +157,7 @@ final class WaterRenderTests: XCTestCase {
         XCTAssertEqual(WaterRender.protectLakeThreshold, WaterRender.lakeGateLo)
         XCTAssertEqual(WaterRender.protectBandThreshold, 0.01)
         // Der Saum muss die zwei Blur-Pässe des See-Kanals decken, die der
-        // `deferWaterTail`-Pfad auslässt (Begründung am Wert).
+        // geparkte `deferWaterTail`-Pfad auslässt (Begründung am Wert).
         XCTAssertEqual(WaterRender.protectSeamCells, 2)
     }
 
