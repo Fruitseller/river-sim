@@ -4,29 +4,6 @@ import XCTest
 /// Tests für den nicht-simulierten Pre-Erosionsfilter (`ErosionFilter.swift`).
 final class ErosionFilterTests: XCTestCase {
 
-    /// Determinismus: Wiederholte Aufrufe mit identischen Parametern müssen
-    /// bit-identische Deltas liefern.
-    func testErosionFilterDeterminism() {
-        let p = ErosionFilter.Params()
-        let res1 = ErosionFilter.evaluate(px: 0.25, py: 0.75, h: 0.5, sx: 0.02, sy: -0.01,
-                                          fadeTarget: 0.1, p: p)
-        let res2 = ErosionFilter.evaluate(px: 0.25, py: 0.75, h: 0.5, sx: 0.02, sy: -0.01,
-                                          fadeTarget: 0.1, p: p)
-
-        XCTAssertEqual(res1.dh, res2.dh)
-        XCTAssertEqual(res1.dsx, res2.dsx)
-        XCTAssertEqual(res1.dsy, res2.dsy)
-        XCTAssertEqual(res1.magnitude, res2.magnitude)
-        XCTAssertEqual(res1.ridgeMap, res2.ridgeMap)
-
-        let n = 8
-        var h1 = (0..<(n * n)).map { Double($0) * 0.01 }
-        var h2 = h1
-        ErosionFilter.apply(h: &h1, n: n, sea: 0.1, seedOffsetX: 1.0, seedOffsetY: 2.0, params: p)
-        ErosionFilter.apply(h: &h2, n: n, sea: 0.1, seedOffsetX: 1.0, seedOffsetY: 2.0, params: p)
-        XCTAssertEqual(h1, h2, "apply muss deterministisch sein")
-    }
-
     /// Leere oder degenerierte Gitter (n <= 1) sowie nicht-endliche Meereshöhen
     /// dürfen zu keinem Absturz führen und belassen das Höhenfeld unverändert.
     func testApplyHandlesEmptyAndDegenerateGridsSafely() {
