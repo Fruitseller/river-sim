@@ -283,45 +283,26 @@ enum CoastMaterial {
         return out
     }
 
-    /// Die Stellschrauben der Küstenableitung aus `WaterRender`. Eine eigene
-    /// Struktur nur, damit die Messreihe (`CoastShapeTests`) Alternativen
-    /// durchrechnen kann, ohne Konstanten umzuschreiben; Produktion liest
-    /// immer `.calibrated`.
-    struct Calibration {
-        var reliefLo = WaterRender.beachReliefLo, reliefHi = WaterRender.beachReliefHi
-        var openLo = WaterRender.beachOpenLo, openHi = WaterRender.beachOpenHi
-        var exposedShare = WaterRender.beachExposedShare
-        var supplyReliefCut = WaterRender.beachSupplyReliefCut
-        var noiseAmplitude = WaterRender.beachNoiseAmplitude
-        var supplyNoiseCut = WaterRender.beachSupplyNoiseCut
-        var potentialLo = WaterRender.beachPotentialLo, potentialHi = WaterRender.beachPotentialHi
-        var maxWidth = WaterRender.beachMaxWidthCells
-        var cliffLo = WaterRender.cliffRiseLo, cliffHi = WaterRender.cliffRiseHi
-        var cliffExposedBoost = WaterRender.cliffExposedBoost
-
-        static let calibrated = Calibration()
-    }
-
     /// Strandbreite (Zellen) und Steilküsten-Anteil eines Küstenpunkts.
     /// Reine Funktion der fünf Größen — Kalibrierung `WaterRender` § Strand.
     /// Die Breite liest das Rückland-Relief (`relief`, Radius 8), den Fels
     /// die Kliffhöhe direkt hinter der Küste (`rise`, Radius
     /// `cliffRiseRadiusCells`).
-    static func beach(relief: Double, rise: Double, openness: Double, supply: Double, noise: Double,
-                      _ c: Calibration = .calibrated) -> (width: Double, cliff: Double) {
+    static func beach(relief: Double, rise: Double, openness: Double, supply: Double, noise: Double)
+        -> (width: Double, cliff: Double) {
         // Die Mündung öffnet das Rückland: das Tal zählt halb.
-        let effective = relief * (1 - c.supplyReliefCut * supply)
-        let plain = 1 - smoothstep(c.reliefLo, c.reliefHi, effective)
-        let shelter = 1 - smoothstep(c.openLo, c.openHi, openness)
-        var potential = plain * (c.exposedShare + (1 - c.exposedShare) * max(shelter, supply))
+        let effective = relief * (1 - WaterRender.beachSupplyReliefCut * supply)
+        let plain = 1 - smoothstep(WaterRender.beachReliefLo, WaterRender.beachReliefHi, effective)
+        let shelter = 1 - smoothstep(WaterRender.beachOpenLo, WaterRender.beachOpenHi, openness)
+        var potential = plain * (WaterRender.beachExposedShare + (1 - WaterRender.beachExposedShare) * max(shelter, supply))
         // Wo ein Fluss Sand liefert, bricht das Rauschen den Strand weniger auf.
-        potential += c.noiseAmplitude * (1 - c.supplyNoiseCut * supply) * (noise - 0.5)
-        let strength = smoothstep(c.potentialLo, c.potentialHi, potential)
+        potential += WaterRender.beachNoiseAmplitude * (1 - WaterRender.beachSupplyNoiseCut * supply) * (noise - 0.5)
+        let strength = smoothstep(WaterRender.beachPotentialLo, WaterRender.beachPotentialHi, potential)
         // Offene Landzungen wirken steiler: der Fels reicht früher bis ans Wasser.
-        let exposure = smoothstep(c.openLo, c.openHi, openness)
-        let steep = rise * (1 + c.cliffExposedBoost * exposure)
-        let rock = smoothstep(c.cliffLo, c.cliffHi, steep)
-        return (strength * c.maxWidth, rock * (1 - strength))
+        let exposure = smoothstep(WaterRender.beachOpenLo, WaterRender.beachOpenHi, openness)
+        let steep = rise * (1 + WaterRender.cliffExposedBoost * exposure)
+        let rock = smoothstep(WaterRender.cliffRiseLo, WaterRender.cliffRiseHi, steep)
+        return (strength * WaterRender.beachMaxWidthCells, rock * (1 - strength))
     }
 
     /// Sedimentzufuhr 0…1 je Küstenzelle: Nähe zu Flussmündungen, gewichtet

@@ -137,17 +137,6 @@ enum ForestCanopyMask {
     /// des Wassers den Galeriewald dazu.
     static func bytes(_ terrain: Terrain, surfaces: [UInt8], protect: [UInt8],
                       clump: [Float], riparian: Riparian? = nil) -> [UInt8] {
-        bytes(terrain, surfaces: surfaces, protect: protect, clump: clump,
-              vegetationLo: CanopyRender.vegetationLo, vegetationHi: CanopyRender.vegetationHi,
-              clumpGain: CanopyRender.clumpGain, riparian: riparian)
-    }
-
-    /// Dieselbe Maske mit anderen Vegetations-Schwellen, nur für den
-    /// Kalibrier-Sweep (`testCanopyCoverageDiagnostic`, Issue #168); die
-    /// Produktion liest allein `CanopyRender`.
-    static func bytes(_ terrain: Terrain, surfaces: [UInt8], protect: [UInt8],
-                      clump: [Float], vegetationLo: Double, vegetationHi: Double,
-                      clumpGain: Double, riparian: Riparian? = nil) -> [UInt8] {
         let n = terrain.cfg.n
         let cnt = n * n
         let h = terrain.h
@@ -188,8 +177,8 @@ enum ForestCanopyMask {
                         let inner = i > 1 && i < n - 2 && j > 1 && j < n - 2
                         let slope = inner ? Terrain.macroSlope(ph, k, n) * slopeScale : 0
                         let baseOpen = rip.map { $0.baseBlock.count != cnt || $0.baseBlock[k] == 0 } ?? true
-                        var cover = smoothstep(vegetationLo, vegetationHi,
-                                               veg + Double(pc[k]) * clumpGain) * shore
+                        var cover = smoothstep(CanopyRender.vegetationLo, CanopyRender.vegetationHi,
+                                               veg + Double(pc[k]) * CanopyRender.clumpGain) * shore
                             * (baseOpen ? 1 : 0)
                             * (1 - smoothstep(CanopyRender.wallSlopeLo, CanopyRender.wallSlopeHi, slope))
                         if let rip, rip.distance[k] != 255 {
