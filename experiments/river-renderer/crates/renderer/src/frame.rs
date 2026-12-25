@@ -86,18 +86,20 @@ pub struct FrameInput<'a> {
     pub accumulated: u32,
 }
 
+/// Glied `i` der Halton-Folge zur Basis `base`, in 0…1.
+pub fn halton(mut i: u32, base: u32) -> f32 {
+    let (mut f, mut r) = (1.0, 0.0);
+    while i > 0 {
+        f /= base as f32;
+        r += f * (i % base) as f32;
+        i /= base;
+    }
+    r
+}
+
 /// Sub-Pixel-Versatz des Bilds `k`: Halton (2, 3), zentriert auf 0.
 pub fn halton_jitter(k: u32) -> Vec2 {
-    let halton = |base: u32| {
-        let (mut i, mut f, mut r) = (k + 1, 1.0, 0.0);
-        while i > 0 {
-            f /= base as f32;
-            r += f * (i % base) as f32;
-            i /= base;
-        }
-        r - 0.5
-    };
-    Vec2::new(halton(2), halton(3))
+    Vec2::new(halton(k + 1, 2) - 0.5, halton(k + 1, 3) - 0.5)
 }
 
 /// Verschiebt das gerasterte Bild um `jitter` Pixel (x rechts, y unten).

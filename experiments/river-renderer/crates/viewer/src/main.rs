@@ -185,13 +185,6 @@ fn main() -> anyhow::Result<()> {
     done.and_then(|()| renderer::gpu::check_errors())
 }
 
-/// Kamera → Welt mit Blick von `eye` auf `target`.
-fn look_at(eye: glam::Vec3, target: glam::Vec3) -> glam::Mat4 {
-    let back = (eye - target).normalize();
-    let right = glam::Vec3::Y.cross(back).normalize();
-    glam::Mat4::from_cols(right.extend(0.0), back.cross(right).extend(0.0), back.extend(0.0), eye.extend(1.0))
-}
-
 /// Renderer + Offscreen-Ziel in Exportgröße (oder `--size`).
 fn offscreen_renderer(args: &Args) -> anyhow::Result<(Gpu, Renderer, Offscreen, Camera)> {
     let scene = args.scene()?;
@@ -232,7 +225,8 @@ fn camera(args: &Args, scene: &scene::Scene) -> anyhow::Result<Camera> {
         camera = own.camera(&camera);
     }
     if let Some(eye) = args.vec3("eye")? {
-        camera.world_from_camera = look_at(eye, args.vec3("look")?.context("--eye braucht --look x,y,z")?);
+        let target = args.vec3("look")?.context("--eye braucht --look x,y,z")?;
+        camera.world_from_camera = glam::Mat4::from_cols_array(&scene::synth::look_at(eye.into(), target.into()));
     }
     Ok(camera)
 }

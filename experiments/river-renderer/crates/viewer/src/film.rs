@@ -12,6 +12,7 @@ use std::path::PathBuf;
 use anyhow::Context;
 use glam::{Mat4, Vec2, Vec3};
 use renderer::Camera;
+use renderer::frame::halton;
 use renderer::orbit::{Ground, Orbit};
 use serde::Deserialize;
 
@@ -78,16 +79,6 @@ fn spline(v: &[f32], u: f32) -> f32 {
     let (m0, m1) = (0.5 * (c - a), 0.5 * (d - b));
     let (t2, t3) = (t * t, t * t * t);
     b * (2.0 * t3 - 3.0 * t2 + 1.0) + m0 * (t3 - 2.0 * t2 + t) + c * (3.0 * t2 - 2.0 * t3) + m1 * (t3 - t2)
-}
-
-fn halton(mut i: u32, base: u32) -> f32 {
-    let (mut f, mut r) = (1.0, 0.0);
-    while i > 0 {
-        f /= base as f32;
-        r += f * (i % base) as f32;
-        i /= base;
-    }
-    r
 }
 
 struct Pose {
