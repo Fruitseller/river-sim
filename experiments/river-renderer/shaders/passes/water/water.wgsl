@@ -884,6 +884,23 @@ fn water_sun(e: vec3<f32>, uv: vec2<f32>, from_coast: f32) -> f32 {
     return sun_visibility(ShadePoint(e, up, uv, 0u, 0u));
 }
 
+// Bergschatten im Meer, weich über `SEA_SHADE` Höhe. Stufe 4 mittelt Schattenhöhen, vor der Küste auch die
+// des Landes selbst. Hart verglichen stünde dort rings um die Insel ein Schatten, den nichts wirft, mit einer
+// Kante je Abgriff.
+const SEA_SHADE: f32 = 0.5;
+
+fn soft_land_sun(p: vec3<f32>) -> f32 {
+    let y = sun_query_y(p);
+    let h = sun_heights(p.xz, 4.0);
+    let v = smoothstep(-SEA_SHADE, SEA_SHADE, y - 0.5 * (h.y + h.z));
+    let left = then_left();
+    if (left <= 0.0) {
+        return v;
+    }
+    let g = sun_heights_of(then_sun_h, p.xz, 4.0);
+    return mix(v, smoothstep(-SEA_SHADE, SEA_SHADE, then_query_y(p.xz, y) - 0.5 * (g.y + g.z)), left);
+}
+
 // Himmel und Abpraller auf der waagrechten Fläche, EINMAL je Pixel: Wasserkörper, Grund,
 // Linsen und Schaum liegen am selben Ort, und die Neigung der Wellen ändert daran kaum etwas.
 var<private> sky_known: vec4<f32> = vec4<f32>(0.0);
@@ -1592,7 +1609,7 @@ fn fs_main(in: FullscreenOut) -> Out {
         var land = 0.0;
         for (var i = 0; i < 3; i++) {
             let a = 2.0944 * f32(i);
-            land += sun_visibility_lod(e + 1.4 * vec3<f32>(cos(a), 0.0, sin(a)), 4.0) / 3.0;
+            land += soft_land_sun(e + 1.4 * vec3<f32>(cos(a), 0.0, sin(a))) / 3.0;
         }
         let soft = land * sea_cumulus_sun(e) * shower_sun(e);
         let flat_up = vec3<f32>(0.0, 1.0, 0.0);
