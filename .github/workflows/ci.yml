@@ -1,6 +1,6 @@
 name: CI
 
-# Der Pflicht-Check `test`: der Sim-Kern (SimCore, headless XCTest, GPU-frei, PLAN.md §5).
+# Der Pflicht-Check `test`: der Sim-Kern (SimCore, headless XCTest, GPU-frei).
 # Gerechnet wird in den Jobs `test-teil (1, 2, rest)`, `test` fasst sie zusammen. Budget und
 # Messwerte: docs/ci-measurements.md.
 #
