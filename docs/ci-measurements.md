@@ -293,6 +293,10 @@ Folgen von drei Schritten der Sicherungen durch. `rest` dauerte in diesem Lauf 4
 #406 ohne die Sicherungen 3 min 29 s (je ein Lauf), das Budget sind 15 min. Lokal (Linux-VM, 4
 Kerne) braucht der Test allein 12 bis 17 s.
 
+PR #406 (2026-12-25) bringt `save_after_dab.rs` nach `sim`: F5 direkt nach dem letzten Hieb und
+sofort F9, 48 Fälle. Mit einer festen Pause von 700 ms je Zeitraffer-Fall brauchte er 22,0 s,
+`sim` damit 5 min 13 s (Lauf 51729215760). Seitdem wartet er nur, bis das Jahr weitergeht.
+
 Der Cache-Eintrag wuchs mit `game` von 434 auf 646 MB, alle zusammen lagen über dem Limit von
 10 GB (14 Einträge mit 7,5 GB allein von `rust-sim`). Seitdem hängt er nur noch an `Cargo.lock`,
 den `Cargo.toml`, dem Workflow und den Toolchains, nicht mehr an SimCore: Die Swift-Pakete

@@ -9,7 +9,7 @@ use simbridge::World;
 
 const TOOLS: [Tool; 6] = [Tool::Raise, Tool::Lower, Tool::Smooth, Tool::Flatten, Tool::Roughen, Tool::Pickaxe];
 
-fn wait(live: &mut LiveWorld, what: &str, is: impl Fn(&Packet) -> bool) {
+fn wait(live: &mut LiveWorld, what: &str, mut is: impl FnMut(&Packet) -> bool) {
     let end = Instant::now() + Duration::from_secs(120);
     while Instant::now() < end {
         match live.try_recv() {
@@ -74,7 +74,17 @@ fn check(n: i32, settle: Option<f64>, tools: &[Tool], strikes: u32) -> usize {
                         })
                         .collect();
                     live.send(Command::Rate(if running { 60.0 } else { 0.0 }));
-                    std::thread::sleep(Duration::from_millis(if running { 700 } else { 20 }));
+                    if running {
+                        // Erst wenn das Jahr weitergeht, läuft die Zeit. Eine feste Pause wäre auf einem langsamen
+                        // Rechner zu kurz, und der Fall prüfte still dasselbe wie der in der Pause.
+                        let mut from = None;
+                        wait(&mut live, "der Zeitraffer", |p| match p {
+                            Packet::Fast { stamp, .. } => stamp.year > *from.get_or_insert(stamp.year),
+                            _ => false,
+                        });
+                    } else {
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
                     while live.try_recv().is_some() {}
                     live.send(Command::Save(before.clone()));
                     live.send(Command::StrokeBegin);
