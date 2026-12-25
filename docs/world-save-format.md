@@ -243,6 +243,6 @@ UND `world` und lädt reproduzierbar).
   `experiments/river-renderer/crates/game/README.md` § Sicherungen. Mehrere Spielstände mit Namen
   sind eine eigene UI-Frage.
 
-Hin- und Rückweg über die Brücke prüft `save_and_load_keep_the_fingerprint`
-(`crates/simbridge/tests/world.rs`), beschädigte Dateien `damaged_files_are_refused`
+Hin- und Rückweg über die Brücke prüft `save_load_continue_equals_no_break`
+(`crates/simbridge/tests/check_state.rs`), beschädigte Dateien `damaged_files_are_refused`
 (`crates/simbridge/tests/check_ffi.rs`).

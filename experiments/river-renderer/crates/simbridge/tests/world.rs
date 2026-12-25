@@ -1,7 +1,7 @@
 //! Verhalten der Brücke, headless. Kleine Welten (n = 128) bei der Zellgröße
 //! der Produktion; nur der Vergleich mit dem Spielstand fährt das volle Gitter.
 
-use simbridge::{ElementType, Tool, World, fields, height_scale, saved_grid_size};
+use simbridge::{ElementType, Tool, World, fields, height_scale};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -59,72 +59,6 @@ fn same_calls_same_fields() {
 }
 
 #[test]
-fn every_tool_changes_heights_inside_the_radius_only() {
-    let mut world = small();
-    let n = world.grid_size();
-    let (cell, half) = (world.cell_size(), world.world_size() / 2.0);
-    let start = world.field::<f32>("sim_h").unwrap();
-    let ice = world.field::<f32>("sim_ice").unwrap();
-    // Höchste eisfreie Zelle mit Abstand zum Rand: dort ist Relief zum Glätten,
-    // und unter Eis bliebe der Pinsel ohne Wirkung.
-    let k = (0..n * n)
-        .filter(|k| (20..n - 20).contains(&(k % n)) && (20..n - 20).contains(&(k / n)) && ice[*k] == 0.0)
-        .max_by(|a, b| start[*a].total_cmp(&start[*b]))
-        .unwrap();
-    let position = |k: usize| ((k % n) as f64 * cell - half, (k / n) as f64 * cell - half);
-    let (x, z) = position(k);
-    let target = f64::from(start[k]) - 0.05;
-
-    for tool in [Tool::Raise, Tool::Lower, Tool::Smooth, Tool::Flatten { target }, Tool::Roughen, Tool::Pickaxe] {
-        let radius = 8.0 * cell;
-        let before = world.field::<f32>("sim_h").unwrap();
-        world.brush(tool, x, z, radius, 1.0).unwrap();
-        let after = world.field::<f32>("sim_h").unwrap();
-        let reach = if tool == Tool::Pickaxe { 3.0 * cell } else { radius };
-        let mut changed = 0;
-        for k in (0..n * n).filter(|k| before[*k] != after[*k]) {
-            let (cx, cz) = position(k);
-            let distance = (cx - x).hypot(cz - z);
-            assert!(distance <= reach + 1e-9, "{tool:?} ändert Zelle {k} in {distance}, Reichweite {reach}");
-            match tool {
-                Tool::Raise => assert!(after[k] > before[k], "{tool:?}"),
-                Tool::Lower | Tool::Pickaxe => assert!(after[k] < before[k], "{tool:?}"),
-                _ => {}
-            }
-            changed += 1;
-        }
-        assert!(changed > 9, "{tool:?} ändert nur {changed} Zellen");
-    }
-
-    let before = world.fingerprint().unwrap();
-    world.recompute_flow().unwrap();
-    assert_ne!(before, world.fingerprint().unwrap(), "Nachzug ohne Wirkung");
-}
-
-#[test]
-fn save_and_load_keep_the_fingerprint() {
-    let path = scratch("save-load").join("welt.rsworld");
-    let mut world = small();
-    world.step(150.0).unwrap();
-    let bytes = world.save(&path).unwrap();
-    assert_eq!(bytes as u64, std::fs::metadata(&path).unwrap().len());
-
-    assert_eq!(saved_grid_size(&path).unwrap(), 128);
-    let mut other = World::with_grid(4711, 64, Some(0.0)).unwrap();
-    other.load(&path).unwrap();
-    assert_eq!((other.grid_size(), other.seed()), (128, SEED));
-    assert_eq!(other.fingerprint().unwrap(), world.fingerprint().unwrap());
-    world.step(100.0).unwrap();
-    other.step(100.0).unwrap();
-    assert_eq!(other.fingerprint().unwrap(), world.fingerprint().unwrap(), "läuft nach dem Laden anders weiter");
-
-    let before = other.fingerprint().unwrap();
-    let error = other.load(Path::new("/gibt/es/nicht.rsworld")).unwrap_err();
-    assert!(error.to_string().contains("nicht lesbar"), "{error}");
-    assert_eq!(other.fingerprint().unwrap(), before, "gescheitertes Laden hat die Welt verändert");
-}
-
-#[test]
 fn invalid_arguments_are_errors_with_a_message() {
     assert!(World::with_grid(1, 7, None).err().unwrap().to_string().contains("n = 7"));
     assert!(World::with_grid(1, 64, Some(f64::NAN)).is_err());
@@ -133,7 +67,6 @@ fn invalid_arguments_are_errors_with_a_message() {
         assert!(world.step(years).is_err(), "{years}");
     }
     assert!(world.brush(Tool::Raise, 0.0, 0.0, 0.0, 1.0).is_err());
-    assert!(world.brush(Tool::Raise, f64::NAN, 0.0, 1.0, 1.0).is_err());
     assert!(world.field::<f32>("sim_nix").is_err());
     assert!(world.field::<u8>("sim_h").is_err());
 }

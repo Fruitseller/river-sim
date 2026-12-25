@@ -6,10 +6,8 @@ import XCTest
 /// das auf die falsche Terrain-Operation zeigt oder ihre Argumente vertauscht;
 /// im Spiel sähe das wie ein Physik-Bug aus.
 ///
-/// Dass die NUMMERN der Werkzeuge im Spiel zu den `case` passen, prüfen
-/// `every_tool_shapes_the_real_world` (`crates/sim/tests/live.rs`) und
-/// `every_tool_changes_heights_inside_the_radius_only`
-/// (`crates/simbridge/tests/world.rs`) über die Brücke.
+/// Dass die NUMMERN der Werkzeuge im Spiel zu den `case` passen, prüft
+/// `every_tool_shapes_the_real_world` (`crates/sim/tests/live.rs`) über die Brücke.
 final class ToolContractTests: XCTestCase {
 
     /// Die Exponenten p im Pinsel-Ausblick des Spiels passen zur Wirkung

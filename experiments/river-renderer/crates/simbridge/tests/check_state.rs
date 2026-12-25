@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use simbridge::{Tool, World, fields};
+use simbridge::{Tool, World, fields, saved_grid_size};
 
 const N: i32 = 192;
 
@@ -13,6 +13,7 @@ fn world() -> World {
 fn reload(world: &mut World, name: &str) -> World {
     let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("check-{name}.rsworld"));
     world.save(&path).unwrap();
+    assert_eq!(saved_grid_size(&path).unwrap(), world.grid_size());
     let mut other = World::with_grid(9, 64, Some(0.0)).unwrap();
     other.load(&path).unwrap();
     std::fs::remove_file(&path).unwrap();
