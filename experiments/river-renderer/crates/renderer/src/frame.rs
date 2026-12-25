@@ -8,7 +8,7 @@
 //!   dazu `channel.wgsl` (Wasserspiegel, Gerinne, Strömung), `aue.wgsl` (Geschichte
 //!   der Aue), `wind.wgsl`, `lift.wgsl` und `live.wgsl` (Übergang der Stände).
 //! - 2 `gbuffer_read.wgsl`: Bild lesen (alle Stufen nach `geometry`).
-//! - 3 eigene Bindungen des Moduls (`FieldStore::group` oder selbst gebaut).
+//! - 3 eigene Bindungen des Moduls (Felder über `Field::layout_entry` und `Field::entry`).
 //! - 4 `light_fields.wgsl`: Licht-Felder (alle Stufen nach `geometry`).
 //!
 //! `FrameUniforms` spiegelt `struct Frame` Feld für Feld; ein neues Feld kommt in beide, hinten an.

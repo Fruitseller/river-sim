@@ -2,8 +2,7 @@
 //! `fields`, die abgeleitete Felder rechnet (`FieldStage`).
 //!
 //! - Feld des Exports lesen: `init.fields.get("sim_area")?` lädt den Puffer beim
-//!   ersten Zugriff als Textur hoch; `init.fields.group(&["color", "cover"])?`
-//!   liefert gleich Layout und Bind-Group (Bindung k = k-ter Name).
+//!   ersten Zugriff als Textur hoch; `Field::layout_entry` und `Field::entry` binden es.
 //! - Abgeleitetes Feld: Modul hier, in `new` die Textur anlegen und mit
 //!   `init.fields.register(name, …)` eintragen, in `record` rechnen. Spätere
 //!   Erzeuger und alle Pässe finden es unter dem Namen.
@@ -23,7 +22,6 @@ pub mod water;
 pub mod wind;
 
 use crate::memory::Tracked;
-use crate::programs::Reused;
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -345,23 +343,6 @@ impl FieldStore {
             &b.bytes,
         );
         Ok(Field::new(texture, world_rect(&self.scene.manifest.world)))
-    }
-
-    /// Bind-Group nur aus Feldern, Bindung k = `names[k]`, für Gruppe 3. Der
-    /// WGSL-Typ folgt dem Format: Float/Unorm `texture_2d<f32>`, `*Uint` `<u32>`, `*Sint` `<i32>`.
-    pub fn group(&self, names: &[&str]) -> anyhow::Result<(wgpu::BindGroupLayout, wgpu::BindGroup)> {
-        let fields = names.iter().map(|n| self.get(n)).collect::<anyhow::Result<Vec<_>>>()?;
-        let label = names.join(" ");
-        let entries: Vec<_> = fields.iter().enumerate().map(|(k, f)| f.layout_entry(k as u32)).collect();
-        let layout =
-            self.device.group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(&label), entries: &entries });
-        let entries: Vec<_> = fields.iter().enumerate().map(|(k, f)| f.entry(k as u32)).collect();
-        let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some(&label),
-            layout: &layout,
-            entries: &entries,
-        });
-        Ok((layout, group))
     }
 }
 

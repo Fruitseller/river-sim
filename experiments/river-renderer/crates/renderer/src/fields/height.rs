@@ -191,9 +191,8 @@ impl HeightField {
         self.synth.carry()
     }
 
-    /// Läuft jedes Bild. `dirty`: Eingang neu, die Synthese beginnt von vorn. Beim
-    /// ersten Bild eines Stands und im Referenzbild rechnet sie am Stück, sonst in
-    /// Scheiben von `texels` (`FieldStage::advance`) bzw. `synth_budget`. Liefert, ob
+    /// Läuft jedes Bild. `dirty`: Eingang neu, die Synthese beginnt von vorn. Sie rechnet in
+    /// Scheiben von `texels` (`FieldStage::advance`), im Bild selbst am Stück. Liefert, ob
     /// `height` in diesem Bild neu wurde.
     pub fn record(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx, dirty: bool, texels: Option<u64>) -> bool {
         if dirty {
@@ -206,13 +205,10 @@ impl HeightField {
         }
         let synth = ctx.switches.on("surface_synth");
         if synth && pending == Pending::Synth {
-            let budget = ctx.switches.get("synth_budget").max(0.0) as f64 * 1e6;
-            let whole = texels.is_none() && (ctx.world_dirty || ctx.accumulate || budget == 0.0);
-            let budget = if whole { u64::MAX } else { texels.unwrap_or(budget as u64) };
             let mut pass = ctx.compute(encoder, PASS_SYNTH);
             pass.set_bind_group(1, &self.channel, &[]);
-            let done = self.synth.record(&mut pass, budget);
-            if !whole {
+            let done = self.synth.record(&mut pass, texels.unwrap_or(u64::MAX));
+            if texels.is_some() {
                 // Kopie, Mips und Schranken kosten selbst rund 2 ms: ein Bild für sich.
                 ctx.trace.event("Synthese-Scheibe");
                 self.pending.set(if done { Pending::Copy } else { Pending::Synth });

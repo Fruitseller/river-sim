@@ -46,11 +46,6 @@ pub const SWITCHES: &[Switch] = &[
         doc: "Die feinen Stufen rechnen nur, wo sich nach `surface_keep` etwas neu formt (0 = überall, mehr GPU, \
               nahezu gleiches Bild, s. `AROUND`), wirkt ab dem nächsten Stand",
     },
-    Switch {
-        name: "synth_budget",
-        default: 24.0,
-        doc: "Synthese in Scheiben: Mio. Texel je Bild bei geändertem Stand (0 = alles in einem Bild)",
-    },
 ];
 
 /// Gröbste Stufe und Schritte je Stufe (Blöcke zu `BLOCK` Schritten).

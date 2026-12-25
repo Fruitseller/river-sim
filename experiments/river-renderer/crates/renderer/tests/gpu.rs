@@ -4418,6 +4418,21 @@ fn read_f32(gpu: &Gpu, t: &wgpu::Texture, mip: u32, comps: u32) -> Vec<f32> {
     bytemuck::pod_collect_to_vec(&read_bytes(gpu, t, mip, comps * 4))
 }
 
+/// Ein Schalter der Höhe wirkt bei laufender Ansicht im nächsten Bild, bitgleich mit einem frischen Aufbau.
+#[test]
+fn a_height_switch_applies_to_the_next_frame() {
+    let read = |t: &Rig| read_f32(&t.gpu, &t.r.fields().get("height").unwrap().texture, 0, 1);
+    let Some(mut fresh) = rig("hoehenschalter-frisch", &["surface_synth=0.5"]) else { return };
+    let camera = fresh.camera;
+    fresh.frame(&camera);
+    let mut t = rig("hoehenschalter", &[]).unwrap();
+    t.frame(&camera);
+    let (before, want) = (read(&t), read(&fresh));
+    t.r.switches.set("surface_synth", 0.5).unwrap();
+    t.frame(&camera);
+    assert!(before != want && read(&t) == want, "die Höhe folgt dem Schalter nicht");
+}
+
 /// `advance` rechnet Höhe, Karten und Fels in Scheiben bitgleich mit dem ersten Bild am Stück,
 /// und das erste Bild rechnet sie dann nicht noch einmal. Mit `RR_TEST_EXPORT` auch an der
 /// echten Welt.

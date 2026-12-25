@@ -243,9 +243,9 @@ shaders/fields, shaders/passes/<name>   WGSL je Feld-Erzeuger bzw. Pass
    Pipelines über `GeometryPipeline::build`, `fullscreen_pipeline`, `compute_pipeline`.
    Eigene Layouts und Pipelines über `programs::Reused` (`device.group_layout(…)`, `device.render_pipeline(…)`),
    nie über `create_*`: Sonst übersetzt sie jeder Weltstand neu.
-4. **Felder**: `init.fields.group(&["color", "sim_area"])?` lädt Export-Puffer bei Bedarf
-   und liefert Layout + Bind-Group (Bindung k = k-ter Name; u8 aus `sim_*` ist `texture_2d<u32>`,
-   i32 `<i32>`, sonst `<f32>`; `color` kommt linear an). Eigenes Feld: Textur anlegen,
+4. **Felder**: `init.fields.get("sim_area")?` lädt Export-Puffer bei Bedarf, `Field::layout_entry` und
+   `Field::entry` binden sie (u8 aus `sim_*` ist `texture_2d<u32>`, i32 `<i32>`, sonst `<f32>`;
+   `color` kommt linear an). Eigenes Feld: Textur anlegen,
    `init.fields.register("name", Field::new(textur, rect))`. In WGSL `sim_uv(xz)` für
    Raster der Sim-Abdeckung, sonst `world_to_field_uv(xz, rect)`.
 5. **Geländehöhe** nur über `common/surface.wgsl`: `surface_height(xz)`, `surface_height_lod`,
