@@ -134,7 +134,7 @@ impl World {
 
     /// `None`, sobald niemand mehr zuhört.
     fn run(mut self, commands: &Receiver<Command>, out: &Sender<Packet>) -> Option<()> {
-        out.send(self.full(Trigger::Settled)).ok()?;
+        out.send(self.full()).ok()?;
         let (mut rate, mut pending) = (0.0, 0.0);
         let (mut stroke, mut touched, mut wanted) = (false, false, false);
         let mut jump: Option<f64> = None;
@@ -213,7 +213,7 @@ impl World {
                 out.send(self.changed(Trigger::Timelapse)).ok()?;
             }
             if std::mem::take(&mut wanted) {
-                out.send(self.full(Trigger::Settled)).ok()?;
+                out.send(self.full()).ok()?;
             }
         }
     }
@@ -273,7 +273,7 @@ impl World {
         Packet::Fast { stamp: self.stamp, trigger, heights: self.now().0.into(), filled: None, fields: Vec::new() }
     }
 
-    fn full(&self, trigger: Trigger) -> Packet {
+    fn full(&self) -> Packet {
         let (heights, filled) = self.now();
         let base = &self.stand().scene;
         let mut buffers = base.buffers.clone();
@@ -282,7 +282,7 @@ impl World {
         }
         let mut manifest: Manifest = base.manifest.clone();
         manifest.world.year = self.stamp.year;
-        Packet::Full { stamp: self.stamp, trigger, scene: Scene { dir: base.dir.clone(), manifest, buffers } }
+        Packet::Full { stamp: self.stamp, scene: Scene { dir: base.dir.clone(), manifest, buffers } }
     }
 
     /// Höhe und Wasserspiegel des Stands: Land wächst über dem Meeresspiegel um einen

@@ -179,8 +179,6 @@ struct Engine<B> {
     outbox: Outbox,
     world: u32,
     state: u64,
-    /// Auslöser der letzten Änderung, für `Full`.
-    last: Trigger,
     want_full: bool,
     /// Seit dem letzten vollen Paket kein Schritt: ein fälliger geht jetzt vor.
     full_last: bool,
@@ -210,7 +208,6 @@ impl<B: Backend> Engine<B> {
             outbox,
             world: 0,
             state: 0,
-            last: Trigger::Settled,
             want_full: false,
             full_last: false,
             rate: 0.0,
@@ -391,7 +388,6 @@ impl<B: Backend> Engine<B> {
     fn new_world(&mut self) -> Sent {
         self.world += 1;
         self.state += 1;
-        self.last = Trigger::Settled;
         self.want_full = false;
         self.jump = 0.0;
         self.rest();
@@ -472,7 +468,6 @@ impl<B: Backend> Engine<B> {
 
     fn changed_with(&mut self, trigger: Trigger, water: Water) -> Sent {
         self.state += 1;
-        self.last = trigger;
         self.unsent = false;
         let heights = self.backend.heights();
         // An diesem Paket hängt das Ende des Sprungs: Ohne ein Wort davon wartete das Spiel ewig.
@@ -490,7 +485,7 @@ impl<B: Backend> Engine<B> {
     fn send_full(&mut self) -> std::result::Result<bool, Gone> {
         let scene = self.backend.scene();
         let Some(scene) = self.check(Failed::Full, scene)? else { return Ok(false) };
-        self.send(Packet::Full { stamp: self.stamp(), trigger: self.last, scene }).map(|()| true)
+        self.send(Packet::Full { stamp: self.stamp(), scene }).map(|()| true)
     }
 
     /// Fehler gehen als Paket hinaus, die Welt läuft weiter.

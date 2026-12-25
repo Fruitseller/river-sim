@@ -141,7 +141,7 @@ fn next(worker: &mut Worker) -> Packet {
 fn short(packet: &Packet) -> String {
     match packet {
         Packet::Fast { stamp, trigger, .. } => format!("fast {trigger:?} {:.0}", stamp.year),
-        Packet::Full { stamp, trigger, .. } => format!("full {trigger:?} {:.0}", stamp.year),
+        Packet::Full { stamp, .. } => format!("full {:.0}", stamp.year),
         Packet::Halted => "halted".into(),
         Packet::Saved { bytes, .. } => format!("saved {bytes}"),
         Packet::Error(what, e) => format!("error {what:?} {e}"),
@@ -170,7 +170,7 @@ fn first_packet_is_full_even_if_commands_wait() {
     }
     assert!(worker.try_recv().is_none());
     drop(gate);
-    assert_eq!(take(&mut worker, 2), ["full Settled 0", "fast Settled 0"]);
+    assert_eq!(take(&mut worker, 2), ["full 0", "fast Settled 0"]);
     quiet(&mut worker);
 }
 
@@ -180,7 +180,7 @@ fn a_stroke_only_sends_heights_until_it_ends() {
     worker.send(Command::StrokeBegin);
     (0..50).for_each(|_| worker.send(Command::Dab(DAB)));
     drop(gate);
-    assert_eq!(short(&next(&mut worker)), "full Settled 0");
+    assert_eq!(short(&next(&mut worker)), "full 0");
     let Packet::Fast { trigger: Trigger::Stroke, heights, filled, .. } = next(&mut worker) else {
         panic!("kein Strich")
     };
@@ -191,7 +191,7 @@ fn a_stroke_only_sends_heights_until_it_ends() {
     let rest = |log: &Log| log.lock().unwrap().iter().filter(|l| *l != "dab").cloned().collect::<Vec<_>>();
     assert_eq!(rest(&log), ["scene"]);
     worker.send(Command::StrokeEnd);
-    assert_eq!(take(&mut worker, 2), ["fast Settled 0", "full Settled 0"]);
+    assert_eq!(take(&mut worker, 2), ["fast Settled 0", "full 0"]);
     assert_eq!(rest(&log), ["scene", "flow", "scene"]);
 }
 
@@ -203,7 +203,7 @@ fn saving_in_a_stroke_sees_fresh_flow() {
         worker.send(command);
     }
     drop(gate);
-    assert_eq!(take(&mut worker, 3), ["full Settled 0", "saved 7", "fast Stroke 0"]);
+    assert_eq!(take(&mut worker, 3), ["full 0", "saved 7", "fast Stroke 0"]);
     assert_eq!(log.lock().unwrap()[..], ["scene", "dab", "flow", "save"]);
 }
 
@@ -212,7 +212,7 @@ fn requests_for_full_packets_collapse() {
     let (mut worker, _, gate) = start(Duration::ZERO);
     (0..20).for_each(|_| worker.send(Command::RequestFull));
     drop(gate);
-    assert_eq!(take(&mut worker, 2), ["full Settled 0", "full Settled 0"]);
+    assert_eq!(take(&mut worker, 2), ["full 0", "full 0"]);
     quiet(&mut worker);
 }
 
@@ -425,7 +425,7 @@ fn jump_runs_in_chunks_and_can_be_cancelled() {
     let (mut worker, log, gate) = start(Duration::from_millis(50));
     worker.send(Command::Jump(5000.0));
     drop(gate);
-    let expected = ["full Settled 0", "fast JumpChunk 2000", "fast JumpChunk 4000", "fast JumpEnd 5000"];
+    let expected = ["full 0", "fast JumpChunk 2000", "fast JumpChunk 4000", "fast JumpEnd 5000"];
     assert_eq!(take(&mut worker, 4), expected);
     quiet(&mut worker);
 
@@ -452,7 +452,7 @@ fn the_end_of_a_stroke_is_not_the_end_of_a_jump() {
         worker.send(command);
     }
     drop(gate);
-    assert_eq!(take(&mut worker, 3), ["full Settled 0", "fast Settled 0", "fast JumpEnd 0"]);
+    assert_eq!(take(&mut worker, 3), ["full 0", "fast Settled 0", "fast JumpEnd 0"]);
     quiet(&mut worker);
     assert_eq!(steps(&log), 0);
 }
@@ -462,9 +462,9 @@ fn the_end_of_a_stroke_is_not_the_end_of_a_jump() {
 #[test]
 fn a_jump_ends_even_without_its_last_heights() {
     let through: (_, &[Command], &[&str]) =
-        (3000.0, &[Command::Jump(3000.0)], &["full Settled 0", "fast JumpChunk 2000", "error Jump Höhen"]);
+        (3000.0, &[Command::Jump(3000.0)], &["full 0", "fast JumpChunk 2000", "error Jump Höhen"]);
     let cancelled: (_, &[Command], &[&str]) =
-        (0.0, &[Command::Jump(1e5), Command::CancelJump], &["full Settled 0", "error Jump Höhen"]);
+        (0.0, &[Command::Jump(1e5), Command::CancelJump], &["full 0", "error Jump Höhen"]);
     for (year, commands, expected) in [through, cancelled] {
         let (mut worker, _, gate) = start_with(Fake { unreadable: Some(year), ..Fake::default() });
         commands.iter().for_each(|c| worker.send(c.clone()));
@@ -485,7 +485,7 @@ fn a_running_jump_locks_jump_save_and_load() {
     }
     drop(gate);
     let expected = [
-        "full Settled 0",
+        "full 0",
         "error Save Zeitsprung läuft, später speichern",
         "error World Zeitsprung läuft, später laden",
         "fast JumpChunk 2000",
@@ -503,7 +503,7 @@ fn generate_keeps_the_rate_and_load_pauses() {
     worker.send(Command::Rate(100.0));
     worker.send(Command::Generate { seed: 5 });
     drop(gate);
-    assert_eq!(take(&mut worker, 2), ["full Settled 0", "full Settled 0"]);
+    assert_eq!(take(&mut worker, 2), ["full 0", "full 0"]);
     assert!(matches!(next(&mut worker), Packet::Fast { trigger: Trigger::Timelapse, .. }));
     worker.send(Command::Load("welt".into()));
     while !matches!(next(&mut worker), Packet::Full { .. }) {}

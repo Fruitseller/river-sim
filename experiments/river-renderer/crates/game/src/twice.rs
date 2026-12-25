@@ -636,7 +636,7 @@ mod tests {
 
         // Eine andere Welt löst die gezeigte ab: Deren wartendes Bild kommt nicht mehr.
         let stamp = Stamp { world: 2, state: 0, year: 0.0 };
-        packets.send(Packet::Full { stamp, trigger: Trigger::Settled, scene: island("andere") }).unwrap();
+        packets.send(Packet::Full { stamp, scene: island("andere") }).unwrap();
         let end = Instant::now() + Duration::from_secs(60);
         loop {
             let (seen, verdict) = run.round();

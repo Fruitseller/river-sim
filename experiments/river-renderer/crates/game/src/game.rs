@@ -1966,7 +1966,7 @@ pub(crate) mod tests {
         let (packets, from) = std::sync::mpsc::channel();
         let (game, log) = showing(Box::new(Fed(from)), name, sets);
         let stamp = Stamp { world: 1, state: 0, year: 0.0 };
-        packets.send(Packet::Full { stamp, trigger: Trigger::Settled, scene }).unwrap();
+        packets.send(Packet::Full { stamp, scene }).unwrap();
         (game, packets, log)
     }
 
@@ -2033,7 +2033,7 @@ pub(crate) mod tests {
             game.begin_with(1337, file, scripted);
             let (scene, stamp) = (island(name), Stamp { world: 1, state: 0, year: 0.0 });
             let heights = scene.buffer("heights").unwrap().f32s().unwrap().into();
-            packets.send(Packet::Full { stamp, trigger: Trigger::Settled, scene }).unwrap();
+            packets.send(Packet::Full { stamp, scene }).unwrap();
             Stage { game, packets, sent, stamp, heights, name, dir, log }
         }
 
@@ -2073,7 +2073,7 @@ pub(crate) mod tests {
             let mut scene = island(self.name);
             (scene.manifest.world.year, scene.manifest.world.seed) = (year, seed);
             self.stamp = Stamp { world: self.stamp.world + 1, state: self.stamp.state + 1, year };
-            self.reply(Packet::Full { stamp: self.stamp, trigger: Trigger::Settled, scene });
+            self.reply(Packet::Full { stamp: self.stamp, scene });
             let end = Instant::now() + Duration::from_secs(60);
             while !self.game.worlds.free() {
                 assert!(Instant::now() < end, "die andere Welt kommt nicht");
@@ -2926,7 +2926,7 @@ pub(crate) mod tests {
         next.buffers.get_mut("heights").unwrap().bytes = bytemuck::cast_slice(&raised).to_vec();
         let (mut game, packets, log) = playing(scene, "ufer");
         let stamp = |state| Stamp { world: 1, state, year: 0.0 };
-        packets.send(Packet::Full { stamp: stamp(1), trigger: Trigger::Settled, scene: next }).unwrap();
+        packets.send(Packet::Full { stamp: stamp(1), scene: next }).unwrap();
         let view = renderer::Offscreen::new(&game.gpu.device, [64, 36]);
         let end = Instant::now() + Duration::from_secs(60);
         while game.shown.as_ref().unwrap().stamp != stamp(1) {
@@ -3063,7 +3063,7 @@ pub(crate) mod tests {
         // Baut den nächsten Stand und gibt ihn samt dem Inhalt beider Puffer heraus.
         let build = |game: &mut Game, state: u64| {
             let stamp = Stamp { world: 1, state, year: 0.0 };
-            packets.send(Packet::Full { stamp, trigger: Trigger::Stroke, scene: island("bewegt") }).unwrap();
+            packets.send(Packet::Full { stamp, scene: island("bewegt") }).unwrap();
             let end = Instant::now() + Duration::from_secs(60);
             while game.ready.is_none() {
                 assert!(Instant::now() < end && game.failed.is_none(), "kein Stand: {:?}", game.failed);
@@ -3104,7 +3104,7 @@ pub(crate) mod tests {
         let heights = heights.into();
         packets.send(Packet::Fast { stamp, trigger, heights, filled: None, fields: Vec::new() }).unwrap();
         let (stamp, scene) = (Stamp { world: 2, state: 2, year: 0.0 }, island_of("kleiner", 32));
-        packets.send(Packet::Full { stamp, trigger, scene }).unwrap();
+        packets.send(Packet::Full { stamp, scene }).unwrap();
         game.receive();
         assert!(game.strokes.len() == 1 && game.latest.unwrap().world == 2, "Strich oder neue Welt fehlt");
         let _ = std::fs::remove_file(log);

@@ -156,10 +156,9 @@ pub enum Packet {
     /// `sim_area`; Liste: `STROKE_FIELDS` in `bridge.rs`).
     Fast { stamp: Stamp, trigger: Trigger, heights: Arc<[f32]>, filled: Option<Arc<[f32]>>, fields: Vec<scene::Buffer> },
     /// Alles aus EINEM Weltstand, auf [`Command::RequestFull`]. Außerdem ohne
-    /// Anforderung das ERSTE Paket jeder Welt (Start, Neu, Laden). `trigger` sagt nur, was den
-    /// Stand zuletzt geändert hat: Nach einem Sprung steht dort `JumpEnd`, bis die nächste
-    /// Änderung kommt. Dass ein Sprung zu Ende ist, meldet allein das `Fast`.
-    Full { stamp: Stamp, trigger: Trigger, scene: scene::Scene },
+    /// Anforderung das ERSTE Paket jeder Welt (Start, Neu, Laden). Dass ein Sprung
+    /// zu Ende ist, meldet allein das `Fast`.
+    Full { stamp: Stamp, scene: scene::Scene },
     /// Antwort auf [`Command::Rate`] mit 0: Der Zeitraffer hält, alle seine Schritte kamen davor.
     Halted,
     /// Spielstand geschrieben, Größe in Bytes.
