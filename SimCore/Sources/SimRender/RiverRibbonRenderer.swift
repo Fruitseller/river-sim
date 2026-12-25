@@ -1,29 +1,17 @@
 import Foundation
 import SimCore
 
-/// Fluss-Bänder (Issues #31/#34): glatte Läufe entlang der Mäander-
-/// Zentrumslinien, samt Mündungen, Delta-Armen und Altarmen, und welche
-/// Zellen sie wie stark decken. Wasserfeld, Schutz- und Waldmaske lesen die
-/// Deckung; NULL Sim-Rückwirkung.
+/// Fluss-Bänder: glatte Läufe entlang der Mäander-Zentrumslinien, samt Mündungen, Delta-Armen
+/// und Altarmen, und welche Zellen sie wie stark decken. Wasserfeld, Schutz- und Waldmaske
+/// lesen die Deckung.
 ///
-/// Mündungen laufen IN die Wasserfläche hinein statt davor zu enden,
-/// Delta-Arme fächern über den Ablagerungskörper auf, und Altarme sind
-/// Stillwasser-Bänder.
+/// Raster bleiben (`WaterFieldRenderer`; Messung: `docs/geometry-water-measurements.md` § D)
+/// die Zubringer unter der Mäander-Schwelle, denn sie haben keine Zentrumslinie, dazu Seen
+/// und Meer, deren Kontur aus der Wassersäule kommt, und der Nass-Saum.
 ///
-/// Was BEWUSST Raster bleibt (`WaterFieldRenderer`; Begründung/Messung:
-/// `docs/geometry-water-measurements.md` §D):
-///  - die dendritischen Zubringer UNTER der Mäander-Schwelle (Stream-Map ×
-///    MFD-Abfluss): sie haben keine Zentrumslinien-Entität, aus der sich ein
-///    Band bauen ließe, tragen aber den größten Teil der Talzeichnung.
-///  - Seen/Meer (Gate + Uferkontur aus #32): dort ist das Raster dem Band
-///    überlegen — die Kontur kommt aus der Wassersäule.
-///  - der Nass-Saum um beides, inklusive des Korridor-Halos unter den
-///    Bändern.
-///
-/// Altarm-Parameter, Band-Breiten und Enden-Taper stehen im Kalibrier-Vertrag
-/// `WaterRender`, GEMEINSAM mit dem Raster-Pfad: das Wasserfeld deckelt
-/// seinen Fluss-Kanal dort auf den Saum, wo die Bänder decken — driften die Filter,
-/// entsteht entweder doppeltes Wasser oder ein Loch.
+/// Breiten, Taper und Altarm-Filter stehen gemeinsam mit dem Raster-Pfad in `WaterRender`:
+/// Das Wasserfeld nimmt genau die Zellen zurück, die die Bänder decken. Driften die Filter,
+/// entsteht doppeltes Wasser oder ein Loch.
 struct RiverBands: Equatable {
     /// Je Kanal-Index: hat der Build tatsächlich ein Band emittiert?
     var bandChannelFlags: [Bool] = []
@@ -58,35 +46,20 @@ struct RiverBands: Equatable {
 
 final class RiverRibbonRenderer {
 
-    /// Zentrumslinien-Stand beim letzten Ribbon-Build (Dirty-Vertrag):
-    /// Knotenzahlen + Positionen, flach. Abfluss ändert
-    /// sich nur zusammen mit Positionen (Migration/computeFlow) — Positionen
-    /// genügen.
-    ///
-    /// `nil` heißt „kein Vergleichspunkt" und ist bewusst NICHT das leere Array:
-    /// eine Welt OHNE Zentrumslinien flacht ebenfalls auf `[]` ab. Mit dem
-    /// leeren Array als Sentinel meldete `maxDelta` nach einem Weltwechsel auf
-    /// genau so eine Welt „0 = unverändert", und der Rebuild blieb aus — auf dem
-    /// Schirm standen die Bänder der VORIGEN Welt weiter, und `bandCoverage`
-    /// deckelte das Raster-Wasserfeld entlang ihrer Korridore (Löcher im Feld,
-    /// s. `WaterFieldRenderer`).
+    /// Zentrumslinien-Stand beim letzten Bau: Knotenzahlen und Positionen, flach (der Abfluss
+    /// ändert sich nur zusammen mit ihnen). `nil` = kein Vergleichspunkt und bewusst nicht
+    /// `[]`: Auf `[]` flacht auch eine Welt ohne Zentrumslinien ab, der Neubau nach einem
+    /// Weltwechsel bliebe dann aus.
     private var riverSnapshot: [Double]?
     /// Letztes Bau-Ergebnis.
     private(set) var bands = RiverBands()
-    /// Je Kanal-Index in `terrain.meander.channels`: hat der letzte Build für
-    /// diesen Kanal ein Fluss-Band emittiert? `WaterFieldRenderer` liest das:
-    /// nur unter echten Bändern stempelt er den Saum-Korridor und deckelt das
-    /// D8-Raster darunter — Kanäle, die das Strahler-/Kohärenz-Gate hier
-    /// verwirft, überlässt er ganz dem D8/MFD-Raster (Zubringer-Optik). Ohne
-    /// diese Rückmeldung deckelte der Korridor ALLE Kanäle ab `renderMinCells`
-    /// und die verworfenen (gemessen 599 von 793, 52 % der sichtbaren
-    /// Zentrumslinien-Zellen, Jahr 2200/Seed 1337) rendersten als Nass-Saum
-    /// OHNE Wasser darin. Die Einigkeit der beiden Pfade entsteht bewusst über
-    /// das ECHTE Bau-Ergebnis statt über eine duplizierte Gate-Formel, die
-    /// wegdriften könnte.
+    /// Je Kanal: Hat der letzte Bau für ihn ein Fluss-Band emittiert? Nur unter echten
+    /// Bändern stempelt `WaterFieldRenderer` den Saum und deckelt das D8-Raster; die
+    /// verworfenen Kanäle malt das Raster ganz, sonst stünde dort Saum ohne Wasser. Gelesen
+    /// wird das Bau-Ergebnis, keine zweite Gate-Formel, die wegdriften könnte.
     var bandChannelFlags: [Bool] { bands.bandChannelFlags }
 
-    // MARK: Einwachsen und Versiegen (Befund Punkt 50, #174)
+    // MARK: Einwachsen und Versiegen (#174)
 
     /// Deckung des letzten Baus NUR durch ausgewachsene Bänder (Wachstum 1).
     /// Ein frisch eingesetzter Knoten, der in diesem Feld liegt, war schon
@@ -95,12 +68,9 @@ final class RiverRibbonRenderer {
     private var previousMatureCoverage: [Double] = []
     /// Gesamte Band-Deckung des vorigen Baus (vor dem Zurücksetzen gemerkt).
     private var previousCoverage: [Double] = []
-    /// Je Zelle das Sim-Jahr der Kopplung, nach der hier ein Band-Stück
-    /// erstmals sichtbar wurde (−∞ = keins). Die Kopplung setzt die Läufe
-    /// neu zusammen; dabei werden auch ÜBERNOMMENE Strecken sichtbar (Rang,
-    /// Kohärenz und Verdeckung hängen am ganzen Lauf) — gemessen um Jahr
-    /// 21.000, Seed 1337: 1,65 % des Landes neu gedeckt aus übernommenen
-    /// Knoten, 0,04 % aus eingesetzten. Auch sie wachsen ein; das Feld trägt
+    /// Je Zelle das Sim-Jahr der Kopplung, nach der hier ein Band-Stück erstmals sichtbar
+    /// wurde (−∞ = keins). Auch ÜBERNOMMENE Strecken werden bei einer Kopplung sichtbar
+    /// (Rang, Kohärenz und Verdeckung hängen am ganzen Lauf) und wachsen ein; das Feld trägt
     /// den Zustand durch die folgenden Bauten.
     private var youngYear: [Double] = []
     /// Kanal, dessen Band `stampCoverage` gerade stempelt (−1 = keins), und
@@ -137,40 +107,23 @@ final class RiverRibbonRenderer {
         }
     }
 
-    /// Je Zelle: wie stark decken die gebauten Bänder sie WIRKLICH ab
-    /// (0 = gar nicht, 1 = volle Deckkraft)? Gegenstück zu `bandChannelFlags`
-    /// eine Ebene feiner — und aus demselben Grund: das Raster-Feld muss sein
-    /// Wasser genau dort und genau so weit zurücknehmen, wie das Band es
-    /// ersetzt.
-    ///
-    /// Vorher war der Deckel BINÄR je Korridor-Zelle. Ein Band deckt aber über
-    /// seine Länge sehr unterschiedlich: Enden-Taper, Abfluss-Rampe,
-    /// Stream-Map-Kohärenz und die Kaskaden-Übergabe ziehen sein Alpha bis auf
-    /// 0. Der binäre Deckel nahm dem Raster trotzdem das volle Wasser weg —
-    /// GEMESSEN (Seed 1337, Jahr 20 000): 94 469 gedeckelte Korridor-Zellen
-    /// gegen 10 307 Zellen, die als Fluss übrig blieben. Sichtbar war das als
-    /// abreißende Läufe („keine durchgehenden Adern"): erst Band, dann eine
-    /// trockene Rinne, wo weder Band noch Raster malte.
+    /// Je Zelle die Deckkraft, mit der die gebauten Bänder sie wirklich decken. Das Raster
+    /// nimmt sein Wasser genau so weit zurück. Ein Ja/Nein je Zelle reicht nicht:
+    /// Enden-Taper, Abfluss-Rampe, Kohärenz und Kaskaden ziehen die Deckkraft bis auf 0, und
+    /// dort riss der Lauf ab, weil weder Band noch Raster malte.
     var bandCoverage: [Double] { bands.bandCoverage }
-    /// Je Zelle die Deckkraft der Bänder, deren WASSERKÖRPER sie deckt
-    /// (Look-Iteration 12, Auwald): bis zur äußersten Lage der verrauschten
-    /// Wasserlinie (`WaterRender.ribbonWaterlineReach`), mindestens die Zelle
-    /// der Zentrumslinie. Ein Band mit Deckkraft p zeigt nur den Anteil
-    /// `WaterRender.ribbonVisibleWidth(p)` seiner Breite, und davon nur
-    /// innerhalb der Wasserlinie Wasser; `bandCoverage` meldet
-    /// dagegen die volle Breite plus eine halbe Zelle. Das Kronendach endet
-    /// (mit `CanopyRender.waterSeamCells` Saum) an dieser Deckung und steht
-    /// damit bis an den Wasserkörper, nie darin (Wächter
-    /// `CanopyTests.testNoForestOverRiversLakesOrBands`, gegen die gemalte
-    /// Wasserfläche).
+    /// Je Zelle die Deckkraft der Bänder, deren WASSERKÖRPER sie deckt: bis zur äußersten
+    /// Lage der verrauschten Wasserlinie (`WaterRender.ribbonWaterlineReach`), mindestens die
+    /// Zelle der Zentrumslinie. Ein Band mit Deckkraft p zeigt nur den Anteil
+    /// `WaterRender.ribbonVisibleWidth(p)` seiner Breite; `bandCoverage` meldet dagegen die
+    /// volle Breite plus eine halbe Zelle. Das Kronendach endet (mit
+    /// `CanopyRender.waterSeamCells` Saum) an dieser Deckung (Wächter
+    /// `CanopyTests.testNoForestOverRiversLakesOrBands`).
     private(set) var bandVisibleCoverage: [Double] = []
     /// Fluss-Band je Zelle des letzten Baus (s. `RiverBands.bandOwner`).
     var bandOwner: [Int32] { bands.bandOwner }
 
-    /// Stützpunkt eines Wasser-Bands in GITTER-Koordinaten (kontinuierlich).
-    /// Fluss, Delta-Arm und Altarm teilen sich diese Form — sie unterscheiden
-    /// sich nur in Breite, Deckkraft, Typ und darin, ob sie auf dem Gelände
-    /// oder auf einer Wasserfläche liegen.
+    /// Stützpunkt eines Wasser-Bands in GITTER-Koordinaten, für Fluss, Delta-Arm und Altarm.
     private struct RibbonSample {
         var x: Double
         var z: Double
@@ -201,19 +154,11 @@ final class RiverRibbonRenderer {
         return flat
     }
 
-    /// Maximale Knoten-Verschiebung (Zellen) seit `markBuilt`; bei
-    /// Struktur-Änderung (Cutoff, Resample, Neu-Saat, Laden) bewusst „riesig"
-    /// (`rebuildSentinel`), damit der Frame sofort neu baut. Vor dem ersten
-    /// Build ebenso, und bei nicht-endlicher Differenz (NaN in Knoten oder
-    /// Snapshot): `max(maxD, NaN)` liefert `maxD` und verschluckte sie sonst.
-    /// Bleiben Koordinaten nicht-endlich, bleibt der Zustand dirty.
-    /// EHRLICHE ERWARTUNG: während die Sim läuft, triggert das praktisch jeden
-    /// Schritt (Meander.migrate resampled unconditional → Knotenzahl ändert
-    /// sich). Der Vertrag spart im Stillstand (kein Schritt → Delta exakt 0 →
-    /// kein Rebuild).
-    ///
-    /// Vergleicht die Zentrumslinien direkt gegen den Snapshot ohne
-    /// Zwischen-Allokation eines flachen Arrays.
+    /// Größte Knoten-Verschiebung (Zellen) seit `markBuilt`. „Riesig" (`rebuildSentinel`) vor
+    /// dem ersten Bau, bei Struktur-Änderung (Cutoff, Resample, Laden) und bei
+    /// nicht-endlicher Differenz, die `max(maxD, NaN)` sonst verschluckte. Während die Sim
+    /// läuft, meldet sie fast jeden Schritt eine Änderung (`Meander.migrate` resampelt
+    /// immer); der Vergleich spart im Stillstand.
     func maxDelta(_ terrain: Terrain) -> Double {
         guard let snapshot = riverSnapshot else { return Self.rebuildSentinel }
         var idx = 0
@@ -257,14 +202,10 @@ final class RiverRibbonRenderer {
         bands.bandChannelFlags = [Bool](repeating: false,
                                        count: terrain.meander.channels.count)
         let cnt = n * n
-        // Gültiges Gitter und Feldlängen sichern `Terrain.init` und
-        // `WorldSnapshot.decode` zu (Issue #270). Die `assert`s hier und unten
-        // prüfen das nur im Debug-Build; Pflichtsuite und Brücke laufen im
-        // Release-Build, dort sind sie Dokumentation. Kein `precondition`:
-        // der Frame-Wächter `testWaterFieldRendererHandlesEmptyTerrain` fährt
-        // bewusst ein leeres Terrain (n = 0) durch den ganzen Frame, und den
-        // Band-Bau trägt dieser Fall ohne Zugriff (Review zu #325). Das leere
-        // Terrain ist deshalb auch im Debug-Build vom Gitter-Teil ausgenommen.
+        // Gitter und Feldlängen sichern `Terrain.init` und `WorldSnapshot.decode` zu; die
+        // `assert`s hier und unten prüfen das nur im Debug-Build. Kein `precondition`:
+        // `testWaterFieldRendererHandlesEmptyTerrain` fährt ein leeres Terrain (n = 0) durch
+        // den ganzen Frame.
         assert((cnt == 0 || terrain.cfg.gridViolation == nil) && terrain.h.count == cnt
                && terrain.waterLevel.count == cnt && terrain.streamMap.count == cnt)
         // Die Deckung des vorigen Baus bleibt für die Übergänge stehen.
@@ -304,17 +245,14 @@ final class RiverRibbonRenderer {
         var growing = false
         let creek = terrain.cfg.renderMinCells
         let smap = terrain.streamMap
-        // Strahler-Rang (D8-Netz ab Mäander-Schwelle): Rang-Maß für die
-        // Render-Hierarchie — hohe Ordnungen bleiben auch dort sichtbar, wo die
-        // Abfluss-Rampe allein sie ausblenden würde. Bewusst je Build frisch:
-        // computeFlow ändert receiver UND die area-Netzmaske auch ohne
-        // Knoten-Cutoff; ein Cache nur nach Mäander-Struktur wäre fachlich alt.
+        // Strahler-Rang (D8-Netz ab Mäander-Schwelle): Hohe Ordnungen bleiben auch dort
+        // sichtbar, wo die Abfluss-Rampe allein sie ausblenden würde. Je Bau frisch, weil
+        // `computeFlow` Empfänger und Netzmaske auch ohne neuen Knoten ändert.
         let orders = terrain.strahlerOrders(minCells: terrain.cfg.meanderMinCells)
         assert(orders.count == cnt)
-        // D8 und Lagrange-Zentrumslinie liegen nicht zellgenau übereinander.
-        // Ein 1-Zellen-Stützsaum verhindert, dass ein Band beim Überqueren
-        // EINER Zellgrenze zwischen Ordnung 3/4 komplett ein-/ausblendet
-        // (räumliche Hysterese ohne Zustand).
+        // D8 und Zentrumslinie liegen nicht zellgenau übereinander: Ohne diesen Saum von
+        // einer Zelle blendete ein Band beim Überqueren EINER Zellgrenze zwischen Ordnung 3
+        // und 4 komplett ein oder aus.
         func orderNear(_ k: Int) -> Double {
             let i = k % n, j = k / n
             var highest: Int32 = 0
@@ -340,17 +278,14 @@ final class RiverRibbonRenderer {
         for chIndex in order {
             let ch = channels[chIndex]
             let nodes = ch.nodes
-            // Ohne das lange Endsegment zum Anschluss im Hauptlauf (Gremium 3,
-            // Befund 1): dort faltete sich das Band über sich selbst.
+            // Ohne das lange Endsegment zum Anschluss im Hauptlauf: Dort faltete sich das
+            // Band über sich selbst.
             let mTrim = renderNodeCount(nodes)
             if mTrim < 2 { continue }
             assert(ch.discharge.count == nodes.count
                    && (ch.born.isEmpty || ch.born.count == nodes.count))
-            // Haarnadeln der Zentrumslinie (Gremium 3, Befund 3): die Sim lässt
-            // Knoten stehen, an denen die Linie fast auf sich selbst
-            // zurückläuft (Wende über `ribbonHairpinCos`); das Band lag dort in
-            // drei Lagen übereinander und faltete sich („zerknittert“). Der
-            // Render zeichnet ohne diese Knoten.
+            // Ohne Haarnadeln: Die Sim lässt Knoten stehen, an denen die Linie fast auf sich
+            // selbst zurückläuft, das Band läge dort in drei Lagen übereinander.
             let keep = hairpinFreeIndices(nodes, count: mTrim)
             let rNodes = keep.map { nodes[$0] }, rQ = keep.map { ch.discharge[$0] }
             let rBorn = keep.map { ch.bornAt($0) }
@@ -393,34 +328,24 @@ final class RiverRibbonRenderer {
             for a in 0..<cnt {
                 let ord = orderNear(nearestCell(px[a], pz[a], n: n))
                 rank[a] = clamp01(ord / WaterRender.ribbonRankDivisor)
-                // Die Zentrumslinie ist kontinuierlich; die Sichtbarkeit ebenso
-                // bilinear aus der Stream-Map lesen. Nearest-Cell erzeugte bei
-                // Zellwechseln einzelne Alpha-Spitzen (sichtbare Dreiecksfächer).
+                // Bilinear: Nearest-Cell erzeugt bei Zellwechseln einzelne Alpha-Spitzen.
                 let stream = bilinearGrid(smap, px[a], pz[a], n: n)
-                // Dasselbe Fenster wie der Korridor-Stempel: beide fragen, ob
-                // dem gestempelten Bett real Wasser folgt (Issue #51).
+                // Dasselbe Fenster wie der Korridor-Stempel im Wasserfeld.
                 let mM = WaterRender.corridorMask(streamMap: stream)
                 let ramp = smoothstep(0, creek, pq[a])
                 var aQ = ramp
                 if ord >= 3 { aQ = max(aQ, 0.5) }
                 alpha[a] = aQ
-                // Die Stream-Map entscheidet auf KANAL-Ebene: lokale
-                // Raster-Spitzen als Alpha zu übernehmen erzeugt isolierte
-                // Dreiecksfächer. Ein kohärent durchflossener Kanal bleibt
-                // stattdessen als ganzes Band sichtbar, inklusive Oberlauf.
+                // Die Stream-Map entscheidet je KANAL: Als lokales Alpha ergäben ihre
+                // Raster-Spitzen isolierte Dreiecksfächer.
                 let weight = max(ramp, 0.05)
                 supportSum += mM * weight
                 supportWeight += weight
             }
-            // KASKADEN-Übergabe (WaterRender.cascadeWeight): an Steilstrecken
-            // blendet das Band aus — dort malt das Raster, dessen Deckel im
-            // Wasserfeld über DIESELBE Funktion entfällt. Zwei
-            // Pässe: lokale Neigung (±2 Samples ≈ 1 Zelle), dann MAX-Dilatation
-            // ±4 Samples (~2 Zellen) — STUFENBECKEN sind selbst eben, gehören
-            // aber zur Kaskade; ohne die Dilatation blieben ihre flachen
-            // Band-Platten als Brocken zwischen den ausgeblendeten Abstürzen
-            // stehen (Steillauf-A/B). VOR der Glättung, damit der Übergang
-            // weich ausläuft.
+            // KASKADEN-Übergabe (`WaterRender.cascadeWeight`): An Steilstrecken blendet das
+            // Band aus, dort malt das Raster. Erst die lokale Neigung (±2 Samples, rund 1
+            // Zelle), dann das Maximum über ±4 Samples: Stufenbecken sind selbst eben,
+            // gehören aber zur Kaskade. VOR der Glättung, damit der Übergang weich ausläuft.
             let hgrid = terrain.h
             let slopeWindow = 2
             var cascade = [Double](repeating: 0, count: cnt)
@@ -444,22 +369,19 @@ final class RiverRibbonRenderer {
             let supportMean = supportSum / max(supportWeight, 1e-9)
             let channelOpacity = smoothstep(0, 1, (supportMean - WaterRender.ribbonSupportLo)
                                                   / WaterRender.ribbonSupportSpan)
-            // Abfluss-Vertrauen (Issue #174 C2): ein großer Lauf bleibt sichtbar,
-            // auch wenn die Stream-Map ihn nicht trackt — je Stützpunkt, damit
-            // sein feiner Oberlauf weiter an der Stütze hängt.
-            // Den Strahler-Rang (unten) braucht auch ein vertrauter Lauf.
+            // Abfluss-Vertrauen: Ein großer Lauf bleibt sichtbar, auch wenn die Stream-Map
+            // ihn nicht trackt. Je Stützpunkt, damit sein feiner Oberlauf weiter an der
+            // Stütze hängt. Den Strahler-Rang (unten) braucht auch er.
             for a in 0..<cnt {
                 alpha[a] *= max(channelOpacity,
                                 WaterRender.ribbonTrust(dischargeCells: pq[a], referenceCells: creek))
             }
-            // Einwachsen (WaterRender.ribbonGrowYears): ein von der Kopplung
-            // eingesetzter Arm beginnt dünn und unsichtbar und bildet sich
-            // über Sim-Jahre aus; wo der vorige Bau schon ein ausgewachsenes
-            // Band hatte, war hier schon Fluss. Auf die Deckkraft wirkt es erst
-            // NACH der Längs-Glättung: ein junger, ohnehin unsichtbarer
-            // Stützpunkt zöge sonst ausgewachsene Nachbarn mit herunter (im
-            // Wächter 5 % Deckung eines fertigen Flusses). Die Naht glätten
-            // danach `limitAlphaSteps` und der Breiten-Begrenzer.
+            // Einwachsen (`WaterRender.ribbonGrowYears`): Ein von der Kopplung eingesetzter
+            // Arm beginnt unsichtbar und bildet sich über Sim-Jahre aus; wo der vorige Bau
+            // schon ein ausgewachsenes Band hatte, war schon Fluss. Auf die Deckkraft wirkt
+            // es erst NACH der Längs-Glättung, sonst zöge ein junger Stützpunkt ausgewachsene
+            // Nachbarn mit herunter. Die Naht glätten danach `limitAlphaSteps` und der
+            // Breiten-Begrenzer.
             var growth = [Double](repeating: 1, count: cnt)
             let mature = previousMatureCoverage.count == n * n ? previousMatureCoverage : []
             // Roh-Zeiger: `youngYear` ist ein Klassen-Property, je Zelle
@@ -490,9 +412,8 @@ final class RiverRibbonRenderer {
                 }
             }
 
-            // Diskrete Strahler-Zellen können an Netz-Kreuzungen verbleibende
-            // Sprünge erzeugen. Symmetrisch längs filtern: keine zeitliche
-            // Verzögerung, längere aktive Reaches bleiben unverändert.
+            // Sprünge an Netz-Kreuzungen längs glätten, symmetrisch und ohne zeitliche
+            // Verzögerung.
             alpha = RiverRibbonRenderer.boxMean(alpha, radius: 6) // Samples à ~0.5 Zellen → ±3 Zellen
             for a in 0..<cnt where growth[a] < 1 { alpha[a] *= growth[a] }
             // Unsichtbare Schwänze (Deckkraft ≈ 0) nicht emittieren; 2 Samples
@@ -502,44 +423,33 @@ final class RiverRibbonRenderer {
             else { continue }
             lo = max(0, lo - 2)
             if hi - lo < 2 { continue }
-            // Kartografische Hierarchie: nur Zentrumslinien, die wenigstens
-            // Strahler 3 erreichen (Historie und Messung: `ribbonMinimumRank`).
-            // Der feine Oberlauf DESSELBEN Bands bleibt vollständig erhalten.
-            // Der Anschluss im Hauptlauf (`renderNodeCount` schneidet ihn ab)
-            // zählt weiter mit: bis dahin trug er bei vielen Zubringern den
-            // Rang (Seed 7, Jahr 20.000: 46 von 86 Bändern, darunter Läufe mit
-            // 3000 Zellen Abfluss, fielen sonst ans Raster zurück).
+            // Nur Zentrumslinien, die Strahler 3 erreichen (`ribbonMinimumRank`); der feine
+            // Oberlauf desselben Bands bleibt. Der abgeschnittene Anschluss im Hauptlauf
+            // zählt mit, bei vielen Zubringern trägt er den Rang.
             var junctionRank = 0.0
             for k in mTrim..<nodes.count where nodes[k].x.isFinite && nodes[k].z.isFinite {
                 junctionRank = max(junctionRank, clamp01(orderNear(nearestCell(nodes[k].x, nodes[k].z, n: n))
                                                          / WaterRender.ribbonRankDivisor))
             }
-            // Der Anschluss hebt nur Läufe, die selbst schon Strahler 2
-            // erreichen (`ribbonJunctionOwnRank`): Kleinstarme kamen sonst als
-            // Fäden über die Schwelle (Gremium 4, Befund 2c).
+            // Er hebt aber nur Läufe, die selbst schon Strahler 2 erreichen
+            // (`ribbonJunctionOwnRank`): Kleinstarme kämen sonst als Fäden über die Schwelle.
             let ownRank = rank[lo...hi].max() ?? 0
             if ownRank < WaterRender.ribbonMinimumRank,
                junctionRank < WaterRender.ribbonMinimumRank || ownRank < WaterRender.ribbonJunctionOwnRank { continue }
-            // Das Laufende liegt im Anschluss: dort gilt dessen Rang,
-            // eingeblendet über die letzten `ribbonJunctionRankRampSamples`
-            // Stützpunkte. Rampe und laufendes Maximum darunter entscheiden,
-            // ob ein an der Wasserlinie gekürztes Band seinen Anschluss
-            // behält (s. MÜNDUNG).
+            // Das Laufende liegt im Anschluss, dort gilt dessen Rang, eingeblendet über die
+            // letzten Stützpunkte. Davon hängt ab, ob ein an der Wasserlinie gekürztes Band
+            // seinen Anschluss behält (s. MÜNDUNG).
             let ramp = WaterRender.ribbonJunctionRankRampSamples
             for a in max(lo, hi - ramp)...hi {
                 let t = Double(a - (hi - ramp)) / Double(ramp)
                 rank[a] = max(rank[a], rank[a] + (junctionRank - rank[a]) * t * t * (3 - 2 * t))
             }
-            // Der Rang fällt stromab nie: die Strahler-Ordnung eines Laufs
-            // wächst nur an Zusammenflüssen. Der 3×3-Stützsaum oben überbrückt
-            // nur einen Zellversatz zwischen D8-Netz und Zentrumslinie;
-            // driftet die Linie weiter weg, fiel EIN Stützpunkt auf Rang 0
-            // (Seed 1337 / Jahr 230.000: 0.667 → 0 → 0.667). Die Stützpunkte
-            // laufen von der Quelle zur Mündung, das laufende Maximum folgt
-            // also der Fließrichtung.
+            // Der Rang fällt stromab nie: Die Strahler-Ordnung wächst nur an Zusammenflüssen.
+            // Driftet die Zentrumslinie mehr als eine Zelle vom D8-Netz weg, fiele sonst ein
+            // einzelner Stützpunkt auf Rang 0. Die Stützpunkte laufen von der Quelle zur
+            // Mündung.
             for a in 1..<cnt { rank[a] = max(rank[a], rank[a - 1]) }
-            // Ab hier wird das Band sicher emittiert — das Wasserfeld darf den
-            // Korridor dieses Kanals auf Saum-Intensität deckeln.
+            // Ab hier wird das Band sicher emittiert.
             bands.bandChannelFlags[chIndex] = true
 
             // Bogenlängen (Welt) für die Taper.
@@ -568,19 +478,13 @@ final class RiverRibbonRenderer {
                                             surface: nil, growth: growth[a], rank: rank[a]))
             }
 
-            // MÜNDUNG (Issue #34): liefe das Band über die letzten ~2 Zellen
-            // auf null zusammen und endete auf der zell-gerundeten
-            // Zentrumslinie, bliebe zur Uferkontur (sie liegt auf der
-            // Wassersäule) ein SPALT. Deshalb folgt
-            // das Band dem D8-Empfänger bis IN die Wasserfläche und blendet dort
-            // über `mouthOverlapCells` aus: die Überlappung schließt den Spalt,
-            // die Ausblendung verhindert eine zweite Wasserfläche über dem See.
-            // Läuft die Zentrumslinie selbst ins MEER, endet sie hier an der
-            // Wasserlinie (letzter Stützpunkt an Land): dahinter liegt das Band
-            // unter der Ozean-Ebene, und die Linie krümmt sich dort oft
-            // (Seed 1337 Jahr 20.000: drei Zellen Bogen im Meer, der
-            // Krümmungs-Deckel verengte die Mündung an der Wasserlinie). Die
-            // Mündung läuft von dort geradeaus weiter (`mouthPath`).
+            // MÜNDUNG: Endete das Band auf der zell-gerundeten Zentrumslinie, bliebe zur
+            // Uferkontur ein Spalt. Es folgt deshalb dem D8-Empfänger bis IN die Wasserfläche
+            // und blendet dort über `mouthOverlapCells` aus.
+            //
+            // Läuft die Zentrumslinie selbst ins MEER, endet sie hier am letzten Stützpunkt
+            // an Land: Im Meer krümmt sie sich oft, und der Krümmungs-Deckel verengte die
+            // Mündung. Von dort läuft sie geradeaus weiter (`mouthPath`).
             if let wet = (lo...hi).first(where: { a in
                 terrain.h[nearestCell(px[a], pz[a], n: n)] <= terrain.cfg.sea
             }), wet - 1 > lo + 2, wet <= hi,
@@ -596,14 +500,11 @@ final class RiverRibbonRenderer {
                                   dirX: px[hi] - px[tail], dirZ: pz[hi] - pz[tail])
             let join = mouth.isEmpty ? bandJoinPath(fromX: px[hi], fromZ: pz[hi], terrain: terrain) : nil
             if let join {
-                // MÜNDUNG IN EINEN GRÖSSEREN FLUSS (Befund des Eigners
-                // 2026-10-18, „Flüsse kreuzen sich unnatürlich"): ein Zubringer
-                // endet im Zusammenfluss, aber dessen Band liegt bis zu einem
-                // Spielraum neben der D8-Zelle. Der Lauf lief deshalb spitz
-                // VOR dem Hauptlauf aus, als Keil quer zu dessen Ufer. Jetzt
-                // folgt er dem D8-Empfänger in voller Breite bis in das Band
-                // des Hauptlaufs (`WaterRender.ribbonJoinSearchCells`); die
-                // Verdeckung in `emitRibbon` blendet den Teil darunter aus.
+                // MÜNDUNG IN EINEN GRÖSSEREN FLUSS: Dessen Band liegt bis zu einem Spielraum
+                // neben der D8-Zelle, der Zubringer liefe sonst als Keil VOR dem Hauptlauf
+                // aus. Er folgt dem D8-Empfänger in voller Breite bis in das Band
+                // (`WaterRender.ribbonJoinSearchCells`); die Verdeckung in `emitRibbon`
+                // blendet den Teil darunter aus.
                 if let last = samples.last {
                     var prevX = px[hi], prevZ = pz[hi]
                     for point in join {
@@ -618,10 +519,9 @@ final class RiverRibbonRenderer {
                     }
                 }
             } else if mouth.isEmpty {
-                // Kein Wasser in Reichweite: der Lauf versickert im Land oder
-                // endet vor einer Steilstrecke, die das Raster weitermalt —
-                // dort läuft das Band spitz aus (Länge wie an der Quelle nach
-                // der Halbbreite, sonst endete ein breiter Lauf stumpf).
+                // Kein Wasser in Reichweite: Der Lauf versickert oder endet vor einer
+                // Steilstrecke, die das Raster weitermalt. Dort läuft das Band spitz aus, je
+                // breiter, desto länger.
                 let tailTaperCells = max(WaterRender.ribbonTailTaperCells,
                                          WaterRender.ribbonLandTaperHalfWidths
                                          * ribbonHalfWidthCells(pq[hi], cfg: terrain.cfg))
@@ -646,16 +546,10 @@ final class RiverRibbonRenderer {
                 let mouthWidth = ribbonHalfWidthCells(pq[hi], cfg: terrain.cfg)
                     * WaterRender.ribbonGrowWidth(growth[hi])
                 let mouthAlpha = max(alpha[hi], samples.last?.alpha ?? 0)
-                // Die D8-Kette schreitet in GANZEN Zellen; der Enden-Taper
-                // (`taperTail`, 2 Zellen) fiele damit in ~0.5er-Alpha-Stufen je
-                // Segment — als Stufen sichtbar und Bruch des
-                // Glattheits-Vertrags (WaterRendererTests: max 0.40 je Segment;
-                // gekippt auf eingelaufenen Welten, deren Läufe öfter über
-                // flache Aprons münden — die deckt
-                // `testProductionWorldRibbonsHoldGeometryAndHandover`). Ein Mittelpunkt je Kettenglied
-                // halbiert die Schrittweite auf die der regulären Samples;
-                // den Spiegel bestimmt `applyWaterHandover` pro Stützpunkt
-                // ohnehin selbst.
+                // Die D8-Kette schreitet in ganzen Zellen. Ein Mittelpunkt je Glied halbiert
+                // die Schrittweite auf die der regulären Samples, sonst fiele der Enden-Taper
+                // in Stufen von ~0,5 (Glattheits-Vertrag: höchstens 0,40 je Segment,
+                // `testProductionWorldRibbonsHoldGeometryAndHandover`).
                 var prevX = px[hi], prevZ = pz[hi]
                 for point in mouth {
                     samples.append(RibbonSample(x: (prevX + point.x) * 0.5,
@@ -670,19 +564,12 @@ final class RiverRibbonRenderer {
                     prevX = point.x
                     prevZ = point.z
                 }
-                // Knick am Übergang Zentrumslinie → Mündungs-Kette: die Linie
-                // endet oft eine Zelle neben dem D8-Lauf, die Kette setzt dann
-                // unter 30–80° an. Am Knick griff der Krümmungs-Deckel und
-                // verengte die Mündung auf eine Spitze (Halbbreite 0,2–0,4,
-                // über `ribbonMaxHalfWidthSlope` zwei bis drei Zellen stromauf
-                // nachgezogen; Seed 1337 Jahr 20.000). Glättungsdurchgänge
-                // über die letzten Laufknoten und die Kette, beide Enden fest:
-                // mindestens drei, und weiter, solange der Krümmungs-Deckel im
-                // Fenster die Halbbreite unter die Hälfte drücken würde
-                // (`WaterRender.mouthJunctionMaxSmoothPasses`). Trifft ein Lauf
-                // parallel zur Küste ein und biegt die Kette rechtwinklig ins
-                // Meer, reichten drei Durchgänge nicht (Linux, Seed 1337:
-                // Halbbreite 0,31 von 2,50 an der Wasserlinie).
+                // Die Linie endet oft eine Zelle neben dem D8-Lauf, die Kette setzt dann
+                // unter 30–80° an, und am Knick verengte der Krümmungs-Deckel die Mündung zur
+                // Spitze. Deshalb die letzten Laufknoten und die Kette glätten, beide Enden
+                // fest: mindestens drei Durchgänge, und weiter, solange der Deckel die
+                // Halbbreite unter die Hälfte drücken würde. Biegt die Kette rechtwinklig ins
+                // Meer, reichen drei nicht.
                 let junction = hi - lo + 1
                 let first = max(1, junction - WaterRender.mouthJunctionSmoothSamples)
                 let last = samples.count - 2
@@ -705,13 +592,9 @@ final class RiverRibbonRenderer {
                         pass += 1
                     }
                 }
-                // Der Überlappungs-Deckel kann mitten im flachen Apron greifen
-                // (dort ist die See-Übergabe noch > 0). Dann übernehmen die
-                // Delta-Arme — das Band selbst läuft über die letzten 2 Zellen
-                // weich aus, statt mit einer Kante zu enden. Im MEER nur über
-                // das Stück unter der Ozean-Ebene: endet die Mündung früh (eine
-                // Bank eine Zelle vor der Küste hält den Geradeaus-Strahl an),
-                // lag der Taper sonst wieder auf dem Strand (Befund #174).
+                // Das Band läuft über die letzten 2 Zellen weich aus; im flachen Apron
+                // übernehmen die Delta-Arme. Im MEER nur über das Stück unter der
+                // Meeresfläche: Endet die Mündung früh, läge der Taper sonst auf dem Strand.
                 var taper = WaterRender.ribbonTailTaperCells
                 if let firstSea = samples.indices.first(where: { a in
                     guard a >= junction else { return false }
@@ -739,12 +622,9 @@ final class RiverRibbonRenderer {
             emitRibbon(samples, terrain, kind: .river)
             stampOwner = -1
 
-            // DELTA (Issue #34): am Eintritt ins stehende Wasser fächert der Lauf
-            // über den Ablagerungskörper auf, den die Sim dort aufschüttet.
-            // EIN Fächer je Mündung: münden mehrere Kanäle in dieselbe Zelle
-            // (Stummel-Kanäle neben dem Hauptlauf), lagen bis zu vier
-            // identische Fächer übereinander und malten einen dunklen Block
-            // (Seed 1337, Jahr 230.000).
+            // DELTA: Am Eintritt ins stehende Wasser fächert der Lauf über den
+            // Ablagerungskörper auf. EIN Fächer je Mündung: Münden mehrere Kanäle in dieselbe
+            // Zelle, lägen sonst gleiche Fächer übereinander und malten einen dunklen Block.
             if let mouthIndex = samples.firstIndex(where: { $0.surface != nil }),
                mouthIndex > 0,
                !fanMouths.contains(where: {
@@ -763,22 +643,19 @@ final class RiverRibbonRenderer {
             }
         }
 
-        // ALTARME (Issue #34).
+        // ALTARME.
         appendOxbowRibbons(terrain)
 
-        // VERSIEGENDE ARME (WaterRender.ribbonGhostYears): der Band-Stand vor
-        // einer Kopplung blendet in Sim-Jahren aus. ZULETZT, damit die
-        // Verdeckung in `emitRibbon` ihn überall dort ausblendet, wo heute
-        // ein Band liegt — sichtbar bleibt nur, was der neue Stand nicht
-        // mehr deckt. Er deckelt das Raster und schützt vor Wald wie jedes
-        // Band, solange er zu sehen ist.
+        // VERSIEGENDE ARME (`WaterRender.ribbonGhostYears`): Der Band-Stand vor einer
+        // Kopplung blendet in Sim-Jahren aus. ZULETZT, damit die Verdeckung in `emitRibbon`
+        // ihn überall ausblendet, wo heute ein Band liegt. Solange er zu sehen ist, deckelt
+        // er das Raster und hält den Wald ab wie jedes Band.
         ghosts.removeAll { WaterRender.ribbonGhostFade(ageYears: year - $0.year) <= 1e-3 }
         for ghost in ghosts {
             let fade = WaterRender.ribbonGhostFade(ageYears: year - ghost.year)
             for band in ghost.bands {
-                // Nur die Stücke, die kein heutiges Band verdeckt (dieselbe
-                // Verdeckung wie in `emitRibbon`, hier vorab): ein ganzes altes
-                // Netz je Bau auszugeben kostete Bau-Zeit für fast nur
+                // Nur die Stücke, die kein heutiges Band verdeckt (wie in `emitRibbon`, hier
+                // vorab): Das ganze alte Netz auszugeben kostete Bau-Zeit für fast nur
                 // unsichtbare Stücke.
                 var visible = [Bool](repeating: false, count: band.count)
                 for a in band.indices {
@@ -811,11 +688,9 @@ final class RiverRibbonRenderer {
         return bands
     }
 
-    /// Längs-Filter für Werte, die eher zu FRÜH als zu spät abfallen sollen:
-    /// Minimum über ±`radius`, dann Kastenmittel. Aus einem Wechsel
-    /// hoch/tief/hoch von Stützpunkt zu Stützpunkt wird so eine stetige Senke
-    /// statt eines Streifenmusters. Ein Stützpunkt mit 0 bleibt 0: Minimum und
-    /// Kastenmittel sehen um ihn herum nur Nullen.
+    /// Längs-Filter für Werte, die eher zu FRÜH als zu spät abfallen sollen: Minimum über
+    /// ±`radius`, dann Kastenmittel. Aus hoch/tief/hoch wird eine stetige Senke statt eines
+    /// Streifenmusters, eine 0 bleibt 0.
     static func erodeAndSmooth(_ values: [Double], radius: Int) -> [Double] {
         let cnt = values.count
         guard cnt > 1, radius > 0 else { return values }
@@ -842,10 +717,8 @@ final class RiverRibbonRenderer {
 
     // MARK: Übergabe an die Raster-Wasserflächen
 
-    /// Blendet die letzten `cells` Zellen eines Bands auf 0 aus — gemessen in
-    /// BOGENLÄNGE, nicht in Stützpunkten: die Stützpunkt-Abstände unterscheiden
-    /// sich je Bandtyp (Fluss ~0.5, Delta-Arm 1 Zelle), ein fester Punkt-Zähler
-    /// gäbe je nach Typ eine andere Kantenschärfe.
+    /// Blendet die letzten `cells` Zellen eines Bands auf 0 aus. In BOGENLÄNGE, weil der
+    /// Abstand der Stützpunkte je Bandtyp verschieden ist (Fluss ~0,5, Delta-Arm 1 Zelle).
     private static func taperTail(_ samples: inout [RibbonSample], cells: Double) {
         guard samples.count >= 2, cells > 0 else { return }
         var distance = 0.0
@@ -861,43 +734,28 @@ final class RiverRibbonRenderer {
         }
     }
 
-    /// Deckkraft-Faktor eines Band-Stützpunkts auf einem SEE: 1 an der
-    /// Uferlinie, 0 ab der Raster-See-Schwelle.
-    ///
-    /// Das ist die Übergabe an den See-Kanal, und sie ist bewusst eine Funktion
-    /// der WASSERSÄULE statt einer Länge: das Band malt genau das Flachwasser,
-    /// das der See-Kanal nicht malen darf (`rawWet` > 0.03), und ist
-    /// verschwunden, wo der See-Kanal deckt. Kein Spalt (dazwischen liegt kein
-    /// ungemaltes Band), keine zweite Wasserfläche (übereinander liegt keine
-    /// gemalte). Gilt für den ganzen Lauf, nicht nur die Mündung — eine
-    /// Zentrumslinie, die durch eine geflutete Senke zieht, hat dasselbe
-    /// Problem wie eine, die in einen See mündet.
+    /// Deckkraft-Faktor eines Stützpunkts auf einem SEE: 1 an der Uferlinie, 0 ab der
+    /// Raster-See-Schwelle. Eine Funktion der WASSERSÄULE statt einer Länge: Das Band malt
+    /// genau das Flachwasser, das der See-Kanal nicht malt (`rawWet`), also bleibt weder
+    /// Spalt noch doppeltes Wasser. Gilt für den ganzen Lauf, auch durch eine geflutete
+    /// Senke.
     @inline(__always)
     private static func lakeHandoverFade(pond: Double) -> Double {
         1 - smoothstep(WaterRender.pondContourLo, WaterRender.deltaFrontDepth, pond)
     }
 
-    /// Dasselbe fürs MEER — und dort nach der STRECKE seit der Uferlinie.
-    ///
-    /// Grund: das Meer ist keine Feld-Fläche, sondern eine eigene Wasser-EBENE
-    /// über der ganzen Karte. Sie deckt ab der ersten Zelle unter `sea`
-    /// vollständig — eine Tiefen-Rampe wie am See hätte hier also nichts zu
-    /// überbrücken, das Band liefe nur als Platte weiter ins Meer hinein.
-    ///
-    /// Das Band läuft ab der Wasserlinie weich in die Meeresfarbe und Deckkraft 0
-    /// aus (über `mouthOverlapCells` Zellen), statt mit gerader Kante über dem
-    /// Schelf abzutauchen. Bis zur Wasserlinie bleibt es voll breit und deckend
-    /// (Wächter `testRiverBandsReachTheSeaAtFullWidthAndOpacity`).
+    /// Dasselbe fürs MEER, dort nach der STRECKE seit der Uferlinie: Die Meeresfläche deckt
+    /// ab der ersten Zelle unter `sea` vollständig, eine Tiefen-Rampe hätte nichts zu
+    /// überbrücken. Bis zur Wasserlinie bleibt das Band voll breit und deckend (Wächter
+    /// `testRiverBandsReachTheSeaAtFullWidthAndOpacity`).
     @inline(__always)
     private static func seaHandoverFade(submergedCells: Double) -> Double {
         1 - smoothstep(0.0, WaterRender.mouthOverlapCells, submergedCells)
     }
 
-    /// Legt jeden Stützpunkt, der unter Wasser liegt, auf dessen Spiegel und
-    /// blendet ihn nach der Regel des jeweiligen Gewässers aus. Läuft ÜBER die
-    /// Reihenfolge (die Meer-Regel braucht die Strecke seit der Uferlinie);
-    /// beim Zurückkommen an Land beginnt sie neu — ein Lauf, der eine Pfütze
-    /// quert, soll dahinter wieder voll sichtbar sein.
+    /// Legt jeden Stützpunkt unter Wasser auf dessen Spiegel und blendet ihn nach der Regel
+    /// des Gewässers aus. An Land beginnt die Meeres-Strecke neu: Hinter einer Pfütze ist der
+    /// Lauf wieder voll sichtbar.
     private func applyWaterHandover(_ samples: inout [RibbonSample], _ terrain: Terrain) {
         let n = terrain.cfg.n
         let h = terrain.h, wl = terrain.waterLevel
@@ -906,31 +764,20 @@ final class RiverRibbonRenderer {
         var fade = [Double](repeating: 1, count: samples.count)
         for a in samples.indices {
             let k = nearestCell(samples[a].x, samples[a].z, n: n)
-            // Der SEE-Fade liest die Wassersäule BILINEAR am Stützpunkt — wie
-            // der Alpha-Pass die Stream-Map: nearest-cell sprang an den
-            // Zellkanten des Ufersaums um bis zu ~0.5 Deckkraft in EINEM
-            // Segment (Glattheits-Vertrag: max 0.40; auf eingelaufenen
-            // Welten mit vielen flachen Ponds entlang der Läufe kippte er,
-            // Wächter dort: `WaterRendererTests.
-            // testProductionWorldRibbonsHoldGeometryAndHandover`).
-            // Er wirkt auch auf dem letzten TROCKENEN Stück vor dem Ufer
-            // (bilinearer Pond > 0 durch die Nachbarzelle): die Blende beginnt
-            // damit stetig VOR der nass/trocken-Zellkante statt auf ihr.
-            // `wlS > sea` hält das Meer draußen — dort gilt die Strecken-Regel.
+            // BILINEAR wie beim Alpha-Pass: Nearest-Cell spränge an den Zellkanten des Ufers
+            // um bis zu ~0,5 Deckkraft in einem Segment (Wächter:
+            // `testProductionWorldRibbonsHoldGeometryAndHandover`). Die Blende beginnt damit
+            // schon auf dem letzten trockenen Stück. `wlS > sea` hält das Meer draußen, dort
+            // gilt die Strecken-Regel.
             let wlS = bilinearGrid(wl, samples[a].x, samples[a].z, n: n)
             let lakePond = wlS > sea
                 ? max(wlS - bilinearGrid(h, samples[a].x, samples[a].z, n: n), 0) : 0
             guard let surface = openWaterSurface(k, h: h, wl: wl, sea: sea) else {
                 submergedCells = 0
-                // Über TROCKENEM Boden folgt das Band dem Gelände — auch dann,
-                // wenn der Stützpunkt schon einen Spiegel MITBRINGT: die
-                // Mündungs-Kette (`mouthPath`) liest ihre Spiegel an den
-                // ZELLZENTREN der D8-Kette und glättet die Punkte danach über
-                // ihre Nachbarn. Ein geglätteter Punkt kann dadurch in der
-                // Nachbarzelle landen, und liegt die trocken, schwebte das Band
-                // dort auf dem Spiegel der Zelle nebenan (gemessen auf dem
-                // CI-Runner: 3,5 Welt-Einheiten über dem Boden, Issue #61).
-                // Es entscheidet die EIGENE Zelle des Stützpunkts.
+                // Über TROCKENEM Boden folgt das Band dem Gelände, auch wenn der Stützpunkt
+                // einen Spiegel mitbringt: `mouthPath` liest ihn an den Zellzentren und
+                // glättet die Punkte danach, ein Punkt kann also in einer trockenen
+                // Nachbarzelle landen und schwebte dort.
                 samples[a].surface = nil
                 fade[a] = RiverRibbonRenderer.lakeHandoverFade(pond: lakePond)
                 continue
@@ -944,13 +791,11 @@ final class RiverRibbonRenderer {
                 ? RiverRibbonRenderer.seaHandoverFade(submergedCells: submergedCells)
                 : RiverRibbonRenderer.lakeHandoverFade(pond: lakePond)
         }
-        // Kleine Tümpel IM Gerinne (Gremium 3, Befund 3): kreuzte ein Lauf
-        // einen Kolk von ein, zwei Zellen, wechselten seine Stützpunkte
-        // zwischen Spiegel und Land, und die Deckkraft ging je Stützpunkt an
-        // und aus. Kurze nasse Strecken eines Sees mit Land auf beiden Seiten
-        // (`WaterRender.ribbonPondBridgeSamples`) gelten als Land für die
-        // Deckkraft. Die Höhe bleibt die des Spiegels: `fadeUphill` läse den
-        // Kolkgrund sonst als Senke, hinter der alles „bergauf“ läuft.
+        // Kurze nasse Strecken eines Sees mit Land auf beiden Seiten
+        // (`WaterRender.ribbonPondBridgeSamples`) gelten für die Deckkraft als Land, sonst
+        // ginge sie an einem Kolk im Gerinne je Stützpunkt an und aus. Die Höhe bleibt die
+        // des Spiegels: `fadeUphill` läse den Kolkgrund sonst als Senke, hinter der alles
+        // bergauf läuft.
         var a = 0
         while a < samples.count {
             guard let s0 = samples[a].surface, s0 > sea else { a += 1; continue }
@@ -962,14 +807,10 @@ final class RiverRibbonRenderer {
             }
             a = b + 1
         }
-        // Läuft die Zentrumslinie an einer SEE-Uferlinie entlang, wechseln die
-        // Stützpunkte zwischen nass und trocken, und die Übergabe sprang je
-        // halbe Zelle zwischen voll und blass: helle und dunkle Querstreifen
-        // („Leitersprossen" am See, Befund #174). Die See-Übergabe wird deshalb
-        // geglättet (Minimum-Filter).
-        // Auf dem MEER gilt die monotone Streckenblende ab der Wasserlinie:
-        // der Minimum-Filter darf die Blende nicht auf den Strand zurückziehen
-        // (Wächter `testRiverBandsReachTheSeaAtFullWidthAndOpacity`).
+        // Entlang einer SEE-Uferlinie wechseln die Stützpunkte zwischen nass und trocken,
+        // ungeglättet gäbe das Querstreifen. Das MEER bleibt vom Minimum-Filter ausgenommen,
+        // er zöge die Blende auf den Strand zurück (Wächter
+        // `testRiverBandsReachTheSeaAtFullWidthAndOpacity`).
         var lakeFade = fade
         for a in samples.indices {
             let s = samples[a].surface ?? 1.0
@@ -981,8 +822,7 @@ final class RiverRibbonRenderer {
             let f = s <= sea ? fade[a] : lakeFade[a]
             samples[a].alpha *= f
         }
-        // Der Deckel der Deckkraft-Sprünge (`limitAlphaSteps`) läuft beim
-        // Aufrufer NACH `fadeUphill`, damit er beide Blenden erfasst.
+        // `limitAlphaSteps` läuft beim Aufrufer nach `fadeUphill` und erfasst beide Blenden.
     }
 
     /// Wasser fließt nicht bergauf (`WaterRender.ribbonUphillFade`): blendet
@@ -999,12 +839,10 @@ final class RiverRibbonRenderer {
         }
     }
 
-    /// Deckelt den Deckkraft-Sprung je Segment auf `WaterRender.ribbonMaxAlphaStep`,
-    /// indem er Stützpunkte nur ABSENKT (vorwärts und rückwärts je einmal:
-    /// danach gilt der Deckel überall). Die See-Übergabe fällt über einer
-    /// Pfütze, die tiefer als ihre Rampe ist, sonst in einem einzigen Segment
-    /// auf 0. Absenken hält die Übergabe dicht: das Band blendet vor der Pfütze
-    /// nur etwas früher aus, eine zweite Wasserfläche entsteht nie.
+    /// Deckelt den Deckkraft-Sprung je Segment auf `WaterRender.ribbonMaxAlphaStep`, vorwärts
+    /// und rückwärts je einmal, danach gilt der Deckel überall. Er SENKT nur ab: Das Band
+    /// blendet vor einer tiefen Pfütze etwas früher aus, eine zweite Wasserfläche entsteht
+    /// nie.
     private static func limitAlphaSteps(_ samples: inout [RibbonSample]) {
         guard samples.count >= 2 else { return }
         let step = WaterRender.ribbonMaxAlphaStep
@@ -1045,10 +883,9 @@ final class RiverRibbonRenderer {
             k = r
             path.append((Double(k % n), Double(k / n)))
             if cover[k] >= WaterRender.ribbonJoinCoverage {
-                // Noch `ribbonJoinOverlapCells` Zellen ins Wasser hinein: dort
-                // blendet der Zubringer unter dem Hauptlauf aus; endete er an
-                // dessen Wasserlinie, lief die Blende auf einer Zelle ab
-                // (stumpfes Ende, Linux-Welt, `BarMaterialTests`).
+                // Noch `ribbonJoinOverlapCells` Zellen ins Wasser hinein: Endete der
+                // Zubringer an der Wasserlinie des Hauptlaufs, liefe die Blende auf einer
+                // Zelle ab, also stumpf.
                 for _ in 0..<WaterRender.ribbonJoinOverlapCells {
                     let r2 = Int(terrain.receiver[k])
                     guard r2 >= 0, r2 < cnt, terrain.h[r2] > terrain.cfg.sea else { break }
@@ -1068,21 +905,14 @@ final class RiverRibbonRenderer {
         guard samples.count >= 2 else { return }
         let n = terrain.cfg.n
         let cs = terrain.cfg.cellSize
-        // Keine Bänder übereinander: wo ein FRÜHER gebautes Band schon deckt
-        // (`bandCoverage` hält bis hier nur die früheren), blendet dieses aus.
-        // Zwei halbtransparente Bänder addierten sich sonst zu dunklen
-        // Blöcken und Stößen an Zusammenflüssen, Delta-Fächern und Stummel-
-        // Kanälen auf demselben Bett.
+        // Keine Bänder übereinander: Wo ein FRÜHER gebautes Band schon deckt, blendet dieses
+        // aus, sonst addierten sich zwei halbtransparente zu dunklen Blöcken.
         var samples = samples
         var occludedMature: [Int] = []
         for a in samples.indices {
-            // Verdeckt wird vom SICHTBAREN Wasser früherer Bänder, nicht von
-            // ihrer Deckung (Halbbreite + ½ Zelle): das Wasser endet bei
-            // ~0,65 Halbbreiten, und ein Zubringer blendete sonst 1–2
-            // Zellen vor dem Hauptlauf aus (Gremium 4, Befund 5).
-            // Über der Böschung des früheren Bands (Deckung ohne Wasser) nur
-            // halb (`ribbonBankOcclusion`): der Zubringer läuft dort blasser bis
-            // ans Wasser, statt auf einer Zelle stumpf zu enden.
+            // Verdeckt wird vom SICHTBAREN Wasser früherer Bänder; über deren Böschung
+            // (Deckung ohne Wasser) nur halb (`ribbonBankOcclusion`). So läuft ein Zubringer
+            // blasser bis ans Wasser, statt vor dem Hauptlauf stumpf zu enden.
             let occ = max(bilinearGrid(bandVisibleCoverage, samples[a].x, samples[a].z, n: n),
                           WaterRender.ribbonBankOcclusion * bilinearGrid(bands.bandCoverage, samples[a].x, samples[a].z, n: n))
             let before = samples[a].alpha
@@ -1093,9 +923,8 @@ final class RiverRibbonRenderer {
                 occludedMature.append(a)
             }
         }
-        // Ausgewachsen, aber unter einem früheren Band verdeckt: auch hier war
-        // schon Fluss (`matureCoverage`). Sonst zählte ein Knoten, den die
-        // Kopplung dort einsetzt, als neu, und seine Deckkraft 0 zöge über die
+        // Ausgewachsen, aber verdeckt: Auch hier war schon Fluss (`matureCoverage`). Sonst
+        // zählte ein Knoten, den die Kopplung dort einsetzt, als neu und zöge über die
         // Längs-Glättung die sichtbaren Nachbarn mit herunter.
         if !occludedMature.isEmpty {
             matureCoverage.withUnsafeMutableBufferPointer { mb in
@@ -1123,13 +952,11 @@ final class RiverRibbonRenderer {
             let dz = (samples[a].z - samples[a - 1].z) * cs
             arc[a] = arc[a - 1] + (dx * dx + dz * dz).squareRoot()
         }
-        // Gemalte Halbbreite je Stützpunkt (Zellen): Breite am Krümmungsradius
-        // deckeln, sonst faltet sich das Band an engen Schlingen über sich
-        // selbst (s. WaterRender.ribbonCurvatureWidthFactor). Danach
-        // die Änderung je Bogenlänge begrenzen, nur nach unten
-        // (`ribbonMaxHalfWidthSlope`): sonst wechselten gedeckelte Knick- und
-        // ungedeckelte Mittelpunkte der Mündungs-Kette ab, und das Band zerfiel
-        // in versetzte Blöcke.
+        // Gemalte Halbbreite (Zellen): am Krümmungsradius gedeckelt, sonst faltet sich das
+        // Band an engen Schlingen (`WaterRender.ribbonCurvatureWidthFactor`). Danach die
+        // Änderung je Bogenlänge nach unten begrenzt (`ribbonMaxHalfWidthSlope`), sonst
+        // wechselten gedeckelte und ungedeckelte Punkte ab und das Band zerfiele in versetzte
+        // Blöcke.
         var halfWidthCells = [Double](repeating: 0, count: samples.count)
         for a in 0..<samples.count {
             let maxRadius = RiverRibbonRenderer.curvatureRadiusCells(
@@ -1147,17 +974,9 @@ final class RiverRibbonRenderer {
             let len = (arc[a + 1] - arc[a]) / cs
             halfWidthCells[a] = min(halfWidthCells[a], halfWidthCells[a + 1] + widthSlope * len)
         }
-        // Deckung je SEGMENT, nicht je Punkt (s. `stampCoverage`): dieselbe
-        // Fläche und dasselbe Alpha, mit dem das Band wirklich malt.
-        // `WaterFieldRenderer` deckelt sein Raster genau um diesen Betrag.
-        //
-        // Deshalb `halfWidthCells` und NICHT `halfWidth`: der Krümmungs-Deckel
-        // oben schneidet die Halbbreite an engen Schlingen auf r/2 zurück,
-        // und laut `WaterRender.ribbonCurvatureWidthFactor` ist das dort die
-        // Regel, nicht der Ausnahmefall. Mit der ungedeckelten Breite meldete
-        // das Band Deckung für einen Streifen, den es gar nicht malt — das
-        // Raster nahm sein Wasser zurück, das Band ersetzte es nicht, und
-        // genau dort riss der Lauf wieder ab.
+        // Deckung je SEGMENT mit der Fläche und dem Alpha, die das Band wirklich malt, also
+        // `halfWidthCells` nach dem Krümmungs-Deckel und NICHT `halfWidth`: Das Raster nähme
+        // sonst Wasser zurück, das das Band nicht ersetzt.
         for a in 1..<samples.count {
             let p = samples[a - 1], s = samples[a]
             stampCoverage(fromX: p.x, fromZ: p.z,
@@ -1193,31 +1012,16 @@ final class RiverRibbonRenderer {
         return ab * bc * ca / (2 * cross)
     }
 
-    /// Trägt die Deckkraft EINES BANDSTÜCKS (Stützpunkt → Stützpunkt) in
-    /// `bandCoverage` ein (Maximum je Zelle — Bänder dürfen sich überlagern,
-    /// doppelt gedeckelt wird trotzdem nicht).
+    /// Trägt die Deckkraft eines Bandstücks zwischen zwei Stützpunkten in `bandCoverage` ein
+    /// (Maximum je Zelle). Gestempelt wird der Streifen, nicht Kreise um die Punkte: Sie
+    /// liegen bis zu ~1,5 Zellen auseinander, an schmalen Stücken bliebe die Kante dazwischen
+    /// frei.
     ///
-    /// Gestempelt wird der Streifen zwischen zwei Stützpunkten, nicht ein Kreis
-    /// um den Stützpunkt: die Stützpunkte liegen bis zu ~1,5 Zellen auseinander. Kreise um die Punkte lassen die
-    /// Streifenkante dazwischen frei, sobald der Krümmungs-Deckel die Halbbreite
-    /// klein macht (ab ~0,3 Zellen); dort bliebe Raster-Wasser UNTER dem Band
-    /// stehen (Doppelung statt Lücke — harmlos, aber falsch gemeldet).
-    /// Deshalb Abstand zur STRECKE, mit entlang der Strecke interpolierter
-    /// Halbbreite und Alpha.
-    ///
-    /// `+ 0.5`: eine Zelle gilt als gedeckt, sobald ihr MITTELPUNKT höchstens
-    /// eine halbe Zelle neben der gemalten Fläche liegt.
-    ///
-    /// `openStart`/`openEnd` sagen, ob das Segment am ANFANG bzw. ENDE des Bands
-    /// liegt. An inneren Nähten läuft der Fußpunkt in eine Kugelkappe (Radius
-    /// `hw + 0.5` um den Stützpunkt) — die ist nötig, damit zwei aufeinander
-    /// folgende Segmente an der Naht lückenlos decken, auch wenn die
-    /// Zentrumslinie dort abknickt. An den zwei Band-ENDEN gibt es keine Naht:
-    /// das Band endet mit einer GERADEN Kante quer zum letzten Segment. Dort
-    /// deckte die Kappe bis zu `hw` Zellen HINTER dem Bandende Fläche, auf der
-    /// kein Band liegt — dieselbe Fehlerklasse wie die ungedeckelte Breite (Deckung melden,
-    /// wo kein Band entsteht), nur auf die Enden reduziert. Deshalb längs nur
-    /// die halbe Zelle Überhang aus der Regel oben, quer weiter `hw + 0.5`.
+    /// Eine Zelle gilt als gedeckt, sobald ihr Mittelpunkt höchstens eine halbe Zelle neben
+    /// der gemalten Fläche liegt (`+ 0.5`). An inneren Nähten deckt eine Kappe um den
+    /// Stützpunkt auch den Knick; an den Band-ENDEN (`openStart`/`openEnd`) endet das Band
+    /// mit gerader Kante, dort ist längs nur die halbe Zelle Überhang erlaubt, sonst meldete
+    /// die Kappe Deckung, wo kein Band liegt.
     private func stampCoverage(fromX: Double, fromZ: Double,
                                fromHalfWidthCells: Double, fromAlpha: Double,
                                toX: Double, toZ: Double,
@@ -1234,13 +1038,11 @@ final class RiverRibbonRenderer {
         guard i0 <= i1, j0 <= j1 else { return }
         let dx = toX - fromX, dz = toZ - fromZ
         let len2 = dx * dx + dz * dz
-        // Zulässiger LÄNGS-Überhang an einem offenen Bandende, in
-        // Segment-Parametern: die halbe Zelle der Regel oben. Ein degeneriertes
-        // Segment (zusammenfallende Stützpunkte) hat keine Richtung, dort bleibt
-        // es beim Kreis um den Punkt.
+        // Zulässiger LÄNGS-Überhang an einem offenen Bandende, in Segment-Parametern. Ein
+        // degeneriertes Segment hat keine Richtung, dort bleibt es beim Kreis um den Punkt.
         let overhang = len2 > 1e-12 ? 0.5 / len2.squareRoot() : 0
-        // Roh-Zeiger je Segment: ein Klassen-Property je Zelle (mit
-        // Exklusivitätsprüfung) kostete den Band-Bau gemessen ~5 ms.
+        // Roh-Zeiger je Segment: Ein Klassen-Property je Zelle kostete den Band-Bau gemessen
+        // ~5 ms.
         let owner = stampOwner
         bands.bandCoverage.withUnsafeMutableBufferPointer { cb in
         owners.withUnsafeMutableBufferPointer { ob in
@@ -1279,15 +1081,11 @@ final class RiverRibbonRenderer {
         }}}}
     }
 
-    /// Delta-Fächer an einer Mündung: bis zu drei Distributär-Arme über den
-    /// Apron — die Zone zwischen Uferlinie und `WaterRender.deltaFrontDepth`,
-    /// also genau das Flachwasser, das der Raster-See-Kanal nicht malt. Ein Arm
-    /// endet an der Delta-FRONT (dort übernimmt die Seefläche) oder am Rand des
-    /// Wassers; zu kurze Arme (Steilufer ohne Ablagerungskörper) fallen weg.
-    ///
-    /// Die Arme laufen bewusst GERADE aus der Mündungsrichtung heraus: ihre
-    /// Länge — und damit die Form des Fächers — kommt aus dem Ablagerungskörper,
-    /// nicht aus einer erfundenen Kurve.
+    /// Delta-Fächer an einer Mündung: bis zu drei Arme über den Apron zwischen Uferlinie und
+    /// `WaterRender.deltaFrontDepth`, das Flachwasser, das der See-Kanal nicht malt. Ein Arm
+    /// endet an der Delta-FRONT oder am Rand des Wassers, zu kurze fallen weg. Die Arme
+    /// laufen GERADE aus der Mündung heraus: Die Form des Fächers kommt aus dem
+    /// Ablagerungskörper, nicht aus einer erfundenen Kurve.
     private func appendDeltaArms(_ terrain: Terrain,
                                  mouthX: Double, mouthZ: Double, dirX: Double, dirZ: Double,
                                  halfWidth: Double) {
@@ -1313,11 +1111,8 @@ final class RiverRibbonRenderer {
                 if surface <= sea { onSea = true }
                 if surface - h[k] >= WaterRender.deltaFrontDepth { reachedFront = true; break }
                 let f = t / Double(maxCells)
-                // Ein Delta-Arm ist BREITER als der Lauf, aus dem er kommt: der
-                // Strom verliert an der Mündung seine Tiefe, nicht sein Wasser.
-                // Ein Mindestmaß hält den Fächer als Fläche lesbar — mit der
-                // reinen Lauf-Breite wurden aus schmalen Mündungen drei
-                // nadeldünne Strahlen (A/B-Screenshot).
+                // Ein Delta-Arm ist BREITER als sein Lauf: Der Strom verliert an der Mündung
+                // Tiefe, nicht Wasser. Das Mindestmaß hält den Fächer als Fläche lesbar.
                 let armWidth = max(halfWidth, WaterRender.deltaArmMinHalfWidthCells)
                 samples.append(RibbonSample(x: x, z: z,
                                             halfWidth: armWidth * (WaterRender.deltaArmWidthAtMouth
@@ -1326,11 +1121,9 @@ final class RiverRibbonRenderer {
                                             surface: surface))
             }
             if samples.count < WaterRender.deltaMinArmCells { continue }
-            // Der Fächer muss an SICHTBARES Wasser anschließen: entweder an die
-            // Delta-Front (dahinter malt der See-Kanal) oder ans Meer. Ein Apron,
-            // der einfach trocken ausläuft, ist eine überschwemmte Ebene — dort
-            // malt das Raster bewusst nichts, und die Geometrie darf es nicht
-            // hintenherum doch tun.
+            // Der Fächer muss an SICHTBARES Wasser anschließen, an die Delta-Front oder ans
+            // Meer. Ein Apron, der trocken ausläuft, ist eine überschwemmte Ebene, dort malt
+            // auch das Raster nichts.
             if !reachedFront && !onSea { continue }
             // Weich in die Wasserfläche auslaufen (letzte 2 Zellen).
             RiverRibbonRenderer.taperTail(&samples, cells: WaterRender.ribbonTailTaperCells)
@@ -1338,14 +1131,9 @@ final class RiverRibbonRenderer {
         }
     }
 
-    /// Altarm-Bänder (Issue #34): abgeschnürte Schleifen als Stillwasser.
-    /// Filter, Trimmung und Sicht-Horizont sind dieselben wie im Wasserfeld
-    /// (gemeinsame Konstanten) — es deckelt dort seinen Fluss-Kanal auf den
-    /// Saum, also müssen beide Seiten dieselben Schleifen meinen.
-    ///
-    /// Die Verlandung braucht keinen eigenen Mechanismus: ein Stützpunkt ohne
-    /// Wassersäule bekommt Deckkraft 0. Füllt die Sim den Bogen zu, verschwindet
-    /// er von selbst — zuerst an den seichten Enden.
+    /// Altarm-Bänder: abgeschnürte Schleifen als Stillwasser. Filter, Trimmung und
+    /// Alters-Fade teilt das Wasserfeld, beide müssen dieselben Schleifen meinen. Verlandung
+    /// braucht keinen eigenen Mechanismus: Ein Stützpunkt ohne Wassersäule hat Deckkraft 0.
     private func appendOxbowRibbons(_ terrain: Terrain) {
         let n = terrain.cfg.n
         let h = terrain.h, wl = terrain.waterLevel
@@ -1368,20 +1156,14 @@ final class RiverRibbonRenderer {
                 let edgeSteps = min(nodeIndex - first, last - nodeIndex)
                 let endFade = clamp01(Double(edgeSteps + 1) / WaterRender.oxbowEndFadeSteps)
                 var alpha = 0.0
-                // Ohne offenes Seewasser in der EIGENEN Zelle liegt der
-                // Stützpunkt auf dem Gelände (`nil`) statt auf `waterLevel`:
-                // dort ist er ohnehin unsichtbar (Deckkraft 0), und
-                // `waterLevel` ist auf trockenem Boden nur der nachlaufende
-                // Darstellungsspiegel. Dieselbe Regel wie im Fluss-Band
-                // (s. `applyWaterHandover`, Issue #61).
+                // Ohne offenes Seewasser in der EIGENEN Zelle liegt der Stützpunkt auf dem
+                // Gelände: `waterLevel` ist auf trockenem Boden nur der nachlaufende
+                // Darstellungsspiegel (s. `applyWaterHandover`).
                 var surface: Double? = nil
                 if let s = openWaterSurface(k, h: h, wl: wl, sea: sea), s > sea {
                     surface = s
-                    // Dieselbe Übergabe wie beim Fluss-Band: sobald die
-                    // Wassersäule den See-Kanal erreicht, malt das Raster —
-                    // ohne diesen Faktor lagen dunkle Altarm-Haken ÜBER der
-                    // Seefläche, wenn ein alter Bogen unter einem See liegt
-                    // (gemessen: Seed 1337, Jahr 20.000, sichtbar im A/B).
+                    // Übergabe wie beim Fluss-Band, sonst lägen dunkle Altarm-Haken über der
+                    // Seefläche.
                     alpha = WaterRender.oxbowMaximumOpacity * fade * endFade
                         * RiverRibbonRenderer.lakeHandoverFade(pond: s - h[k])
                 }

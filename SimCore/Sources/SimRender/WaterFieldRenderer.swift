@@ -1,28 +1,17 @@
 import Foundation
 import SimCore
 
-/// RASTER-Pfad des Wassers: baut aus den Sim-Feldern das Wasserfeld des
-/// Frames (`RenderFrame.water`) — dendritische Zubringer, Seen und der
-/// Nass-Saum unter den Fluss-Bändern.
-///
-/// Die andere Hälfte des Wassers trägt `RiverRibbonRenderer` als Bänder; die
-/// Grenze zwischen beiden ist die Wassersäule `WaterRender.lakeRawWetDepth`
-/// (Issue #34). Alle Schwellen dieses Pfads stehen im Kalibrier-Vertrag
-/// `SimCore.WaterRender`; sein Verhalten wird headless in `SimCoreTests`
-/// zusammen mit diesem Renderer ausgeführt.
-///
-/// Eigene Klasse statt freier Funktion wegen der Arbeitspuffer der vielen
-/// Vollbild-Pässe. Keine Sim-Rückwirkung.
+/// RASTER-Pfad des Wassers (`RenderFrame.water`): Zubringer, Seen und der Nass-Saum unter den
+/// Fluss-Bändern. Das übrige Wasser tragen die Bänder (`RiverRibbonRenderer`); die Grenze ist
+/// die Wassersäule `WaterRender.lakeRawWetDepth`. Alle Schwellen stehen in
+/// `SimCore.WaterRender`.
 final class WaterFieldRenderer {
-    /// Blur-Pässe des FLUSS-Kanals: EIN Pass. Die Kern-Intensität dünner Läufe
-    /// muss voll bleiben, nur die Ränder bekommen einen weichen Saum; ein
-    /// zweiter Pass würde auch den Kern verbreitern.
+    /// Blur-Pässe des FLUSS-Kanals: einer, ein zweiter verbreiterte auch den Kern dünner
+    /// Läufe.
     static let streamBlurPasses = 1
-    /// Blur-Pässe des SEE-Kanals: ZWEI Pässe. Das Gate muss den seichten
-    /// Ufersaum überdecken (Wassersäule unter der `rawWet`-Schwelle), sonst
-    /// schneidet es die Uferkontur ab, die der Renderer aus der Wassersäule
-    /// zeichnet; der Überstand aufs Trockene ist unsichtbar, weil die
-    /// Wassersäule dort 0 ist.
+    /// Blur-Pässe des SEE-Kanals: zwei, das Gate muss den seichten Ufersaum überdecken, sonst
+    /// schneidet es die Uferkontur ab. Der Überstand aufs Trockene ist unsichtbar, dort ist
+    /// die Wassersäule 0.
     static let lakeBlurPasses = 2
 
     /// Prüft die Längen der Felder, die `flowDetailField` und `bytes` über rohe Zeiger
@@ -37,9 +26,7 @@ final class WaterFieldRenderer {
         return "Feldgrößen-Mismatch: n=\(n), cnt=\(cnt), \(fields)"
     }
 
-    // Die Wasseraufbereitung läuft über viele Vollbild-Pässe. Diese temporären
-    // Felder gehören deshalb zum Renderer statt bei jedem Render-Tick neu zu
-    // allokieren.
+    // Arbeitspuffer der Vollbild-Pässe, über die Frames wiederverwendet.
     private var waterStream: [Double] = []
     private var waterWiden: [Double] = []
     private var waterLake: [Double] = []
@@ -68,22 +55,19 @@ final class WaterFieldRenderer {
     /// Wo die Kontinuitäts-Kette an einem Tümpel-Rand endete (Zelle und
     /// Intensität dort) — für die Fortsetzung durch nasse Wiese.
     private var waterPondEntries: [(cell: Int, value: Double)] = []
-    /// Nasse Wiese (Issue #174, Paket C) des letzten `bytes`-Laufs: Zellen
-    /// kleiner See-Komponenten, die das Raster NICHT als Wasser malt
-    /// (`WaterRender.isWetMeadow`). `RenderState` reicht die Maske an
-    /// Material und Schutzmaske weiter; leer bis zum ersten Lauf.
+    /// Nasse Wiese des letzten `bytes`-Laufs: Zellen kleiner See-Komponenten, die das Raster
+    /// NICHT als Wasser malt (`WaterRender.isWetMeadow`). Material und Schutzmaske lesen sie;
+    /// leer bis zum ersten Lauf.
     private(set) var wetMeadow: [Bool] = []
-    // Persistenter Ausgabepuffer des Abfluss-Felds (R8).
+    // R8-Ausgabepuffer des Abfluss-Felds, wiederverwendet.
     private var flowDetail: [UInt8] = []
 
-    /// R8-Feld (n×n) der log-normierten MFD-Abflussdichte unterhalb der
-    /// Sichtbarkeits-Schwelle des Wassers (`RenderFrame.flowDetail`). Der Renderer
-    /// hält damit steile Rinnen (Lawinenbahnen) frei von Wald.
-    /// Kalibrierung und Begründung: `WaterRender.flowDetailIntensity` ff.
-    /// Per-Zelle unabhängig → parallel, bit-identisch zur sequenziellen Schleife.
+    /// Log-normierte MFD-Abflussdichte unterhalb der Sichtbarkeits-Schwelle des Wassers
+    /// (`RenderFrame.flowDetail`). Der Renderer hält damit steile Rinnen (Lawinenbahnen) frei
+    /// von Wald. Kalibrierung: `WaterRender.flowDetailIntensity`.
     func flowDetailField(_ terrain: Terrain) -> [UInt8] {
         let n = terrain.cfg.n
-        // n == 0 ist der etablierte Vertrag für leere Felder (vgl. #122, #123).
+        // Leeres Terrain: leeres Feld.
         guard n > 0 else { return [] }
         let cnt = n * n
         let h = terrain.h, area = terrain.areaMFD
@@ -98,8 +82,7 @@ final class WaterFieldRenderer {
         if flowDetail.count != cnt { flowDetail = [UInt8](repeating: 0, count: cnt) }
         var out: [UInt8] = []; swap(&out, &flowDetail)
         defer { swap(&out, &flowDetail) }
-        // cellSize 0 (keine definierte Schrittweite): kein Detail-Overlay ohne Zellfläche,
-        // sonst pa[k] / 0 = inf und fehlerhafte Vollaussteuerung 255 auf allen Landzellen.
+        // Ohne Zellfläche wäre `pa[k] / 0` unendlich und jede Landzelle voll ausgesteuert.
         guard cellArea > 0, cellArea.isFinite else {
             out.withUnsafeMutableBufferPointer { $0.baseAddress!.update(repeating: 0, count: cnt) }
             return out
@@ -126,21 +109,15 @@ final class WaterFieldRenderer {
     ///       waterLevel − h, Issue #32)
     ///   B,A = Fließrichtung (aus dem Empfänger, kodiert *0.5+0.5)
     ///
-    /// Die Mäander-Hauptläufe und Altarme tragen die Bänder; dieses Feld führt
-    /// sie nur als Nass-Saum.
-    /// `bandChannelFlags` = das ECHTE Bau-Ergebnis des letzten Band-Baus je
-    /// Kanal-Index (`RiverRibbonRenderer.bandChannelFlags`): nur Kanäle, die
-    /// wirklich ein Band bekamen, stempeln einen Saum-Korridor samt Raster-
-    /// Deckel. Die vom Strahler-/Kohärenz-Gate verworfenen stempeln NICHTS —
-    /// ihr Wasser malt das D8/MFD-Raster wie bei den dendritischen Zubringern.
-    /// Vorher deckelte der Korridor ALLE Kanäle und die verworfenen renderten
-    /// als Saum ohne Wasser darin (52 % der sichtbaren Zentrumslinien-Zellen).
-    /// `blurred: false` lässt die räumliche Glättung am Ende weg: die Wächter
-    /// messen damit Zell-Muster, die der Blur verschmiert.
+    /// Mäander-Hauptläufe und Altarme tragen die Bänder, dieses Feld führt sie nur als
+    /// Nass-Saum. `bandChannelFlags` (`RiverRibbonRenderer`) sagt je Kanal, ob er wirklich
+    /// ein Band bekam: Nur dann stempelt er Saum und Raster-Deckel, alle anderen malt das
+    /// D8/MFD-Raster wie die Zubringer. `blurred: false` lässt für die Wächter die Glättung
+    /// am Ende weg.
     func bytes(_ terrain: Terrain, bandChannelFlags: [Bool], bandCoverage: [Double],
                bandOwner: [Int32] = [], blurred: Bool = true) -> [UInt8] {
         let n = terrain.cfg.n
-        // n == 0 ist der etablierte Vertrag für leere Felder (vgl. #122, #123).
+        // Leeres Terrain: leeres Feld.
         guard n > 0 else { return [] }
         let cnt = n * n
         let h = terrain.h, hf = terrain.waterLevel, area = terrain.areaMFD, rec = terrain.receiver
@@ -155,13 +132,9 @@ final class WaterFieldRenderer {
         let sea = terrain.cfg.sea
         let cellArea = terrain.cfg.cellSize * terrain.cfg.cellSize
         let creek = terrain.cfg.renderMinCells // Render-Schwelle sichtbarer Läufe — ENTKOPPELT vom Braid-Physik-Gate (braidMinCells): 30→120→280 erhöht (User: „zu viele Flüsse"), die Braiding-Physik behält ihr eigenes Gate. Die Mäander-Hauptläufe kommen ohnehin direkt aus den Zentrumslinien.
-        // areaMFD (Multi-Flow): stetige Fluss-Intensität → Läufe gleiten statt zu
-        // springen und können sich um Bänke teilen. Erosion nutzt weiter D8-`area`.
-        // See-Nässe aus dem ratenbegrenzten Seespiegel statt hf — das Overlay
-        // muss zur (ebenfalls waterLevel-gehobenen) See-Geometrie passen und nicht
-        // mit jedem hf-Sprung flackern (s. Terrain.waterLevel). Seit Issue #32
-        // trägt der G-Kanal das Sichtbarkeits-GATE, keine Tiefe: die Tiefe rechnet
-        // der Renderer aus derselben Wassersäule.
+        // `areaMFD` ist stetig: Läufe gleiten statt zu springen und teilen sich um Bänke.
+        // See-Nässe aus dem ratenbegrenzten `waterLevel` statt `hf`, sonst flackerte sie mit
+        // jedem `hf`-Sprung.
 
         // Diese drei beschreibt der Lauf vollständig, bevor er sie liest; alle
         // anderen Felder setzt `refill` zurück und legt sie dabei passend an.
@@ -171,8 +144,7 @@ final class WaterFieldRenderer {
             waterBytes = [UInt8](repeating: 0, count: cnt * 4)
         }
 
-        // Lokale Variablen halten die Hot-Loops schnell; durch das Tauschen mit
-        // persistentem Speicher bleiben sie dabei über Render-Ticks allokationsfrei.
+        // Lokale Variablen halten die Hot-Loops schnell, das Tauschen spart die Allokation.
         var sd: [Double] = []; swap(&sd, &waterStream)
         var b: [Double] = []; swap(&b, &waterWiden)
         var lk: [Double] = []; swap(&lk, &waterLake)
@@ -196,47 +168,32 @@ final class WaterFieldRenderer {
             swap(&out, &waterBytes)
         }
 
-        // Stream-Map mit ABFLUSS-ABHÄNGIGER BREITE: ein Fluss wird stromab breiter &
-        // kräftiger (Hauptflüsse breit + tiefblau, Bäche dünn). Die Intensität
-        // folgt log(Einzugsgebiet); nur kräftige Zellen verbreitern sich danach
-        // als Scheiben mit variabler Breite (`RiverWidening`).
         refill(&sd, with: 0, count: cnt)
-        // nickmcd-Rendering: gemalt wird die STREAM-MAP (zeitgemittelte Tropfen-
-        // Pfade = wo Wasser wirklich fließt, scharfe Fäden), die Intensität/
-        // Breiten-Hierarchie kommt weiter aus dem Abfluss (areaMFD). Die reine
-        // Abflussfläche als Maske malte dispergierten Sheet-Flow auf frisch
-        // entwässerte Ebenen als flächigen Wash. Nicht unter substanziellen Seen
-        // (Tiefe > 0.03) malen: dort deckt die Seefläche.
+        // Gemalt wird, wo die Stream-Map (zeitgemittelte Tropfen-Pfade) Wasser zeigt; die
+        // Intensität folgt log(Einzugsgebiet) aus `areaMFD`, und nur kräftige Zellen
+        // verbreitern sich (`RiverWidening`). Die Abflussfläche allein malte flächigen Wash
+        // auf frisch entwässerte Ebenen. Unter Seen deckt die Seefläche.
         let smap = terrain.streamMap
-        // Band in der Nähe (Abfluss-Vertrauen nur in Band-Lücken, s.
-        // `WaterRender.ribbonTrustBandClearanceCells`): größte Band-Deckung im
-        // Quadrat ±Abstand um jede Zelle, separabel (Zeilen nach `blur`, dann
-        // Spalten nach `b`). Beide Puffer sind hier nur Zwischenspeicher: `b`
-        // überschreiben die Verbreiterungs-Pässe, `blur` der Rand-Blur, beide
-        // vollständig. Ohne Band-Bau (nur Tests) bleibt
-        // das Feld 0, das Vertrauen gilt dann überall.
+        // Größte Band-Deckung im Quadrat ±Abstand um jede Zelle: Das Abfluss-Vertrauen gilt
+        // nur in Band-Lücken (`WaterRender.ribbonTrustBandClearanceCells`). `blur` und `b`
+        // sind hier nur Zwischenspeicher. Ohne gebautes Band bleibt das Feld 0, das Vertrauen
+        // gilt dann überall.
         let clearance = WaterRender.ribbonTrustBandClearanceCells
         let bandNearby = bandCoverage.count == cnt
         refill(&b, with: 0, count: cnt)
         if bandNearby {
             maxFilter(bandCoverage, radius: clearance, n: n, rows: &blur, into: &b)
         }
-        // ABZWEIGE (Befund des Eigners 2026-10-18, „der Fluss fließt durchgehend
-        // weiter, aber man sieht das Wasser nicht durchgehend"): Gürtel-Linie
-        // und D8-Netz koppeln nur im Takt `meanderBeltCouplingYears`. Dazwischen
-        // verlässt der D8-Lauf ein Band und fließt woanders weiter (Avulsion,
-        // die der Gürtel noch nicht nachgezogen hat, oder das Bandende vor
-        // einer Strecke ohne Stream-Map-Spur). Dort trug bisher niemand das
-        // Wasser: das Vertrauen schweigt unter dem 3-fachen Referenz-Abfluss,
-        // die Kette hat stromauf keine Quelle (unter dem Band ist das Raster
-        // leer), und auf einer Gleithang-Bank nahm die Bank-Schranke den Lauf
-        // als „Abkürzung" weg. Ein Abzweig ist der D8-Pfad ab der Zelle, an der
-        // er das Band (± Abstand wie oben) verlässt, bis er im offenen Wasser
-        // endet, ein ANDERES Fluss-Band erreicht oder nach `departureMaxCells`
-        // die Kette übernimmt. Kehrt er dagegen zum selben Band zurück, ist er
-        // die Abkürzung über die Bank, und das Band malt den Fluss
-        // (`RiverRibbonRenderer.bandOwner`). Abzweig-Zellen malt das Raster wie einen
-        // getrackten Lauf, und die Bank-Schranke lässt sie stehen.
+        // ABZWEIGE: Gürtel-Linie und D8-Netz koppeln nur im Takt `meanderBeltCouplingYears`.
+        // Dazwischen kann der D8-Lauf ein Band verlassen und woanders weiterfließen, und
+        // niemand trüge dort das Wasser: Dem Vertrauen fehlt der Abfluss, der Kette die
+        // Quelle, und die Bank-Schranke nähme den Lauf als Abkürzung weg.
+        //
+        // Ein Abzweig ist der D8-Pfad ab dem Verlassen des Bands, bis er im offenen Wasser
+        // endet, ein ANDERES Fluss-Band erreicht oder nach `departureMaxCells` die Kette
+        // übernimmt. Kehrt er zum selben Band zurück (`RiverRibbonRenderer.bandOwner`), ist
+        // er die Abkürzung über die Bank. Abzweig-Zellen malt das Raster wie einen getrackten
+        // Lauf.
         refill(&waterDeparture, with: 0, count: cnt)
         refill(&waterDepartureOpen, with: false, count: cnt)
         let d8Area = terrain.area
@@ -266,8 +223,8 @@ final class WaterFieldRenderer {
                     guard r >= 0, r < cnt, pnear[r] < inBand, h[r] > sea, pd[r] == 0,
                           d8Area[r] / cellArea >= creek else { continue }
                     waterDeparturePath.removeAll(keepingCapacity: true)
-                    // Die Austrittszelle selbst noch mit: dort läuft die
-                    // Bandkante aus, und der Abzweig schließt an sie an.
+                    // Die Austrittszelle selbst noch mit, damit der Abzweig an die Bandkante
+                    // anschließt.
                     if bandCoverage[k] < WaterRender.departureEdgeCoverage { waterDeparturePath.append(k) }
                     let from = ownerNear(k)
                     var x = r, returned = false, open = false
@@ -277,21 +234,19 @@ final class WaterFieldRenderer {
                         // Senke, Meer oder See: der Lauf endet im offenen Wasser.
                         if nx < 0 || nx >= cnt || h[nx] <= sea
                             || hf[nx] - h[nx] > WaterRender.lakeRawWetDepth {
-                            // Ins Meer: das Meer gehört nicht zur Kohärenz-Maske,
-                            // der Abzweig bleibt dort eine eigene Komponente (s.
-                            // Gate unten). Ein See gehört dazu und trägt ihn.
+                            // Ins Meer: Es gehört nicht zur Kohärenz-Maske, der Abzweig
+                            // bleibt eine eigene Komponente (s. Gate unten). Ein See gehört
+                            // dazu und trägt ihn.
                             open = nx >= 0 && nx < cnt && h[nx] <= sea
-                            // Auch der letzte Schritt ins Wasser braucht seine
-                            // Brücke (s. unten), sonst hängt der Abzweig nur
-                            // über Eck am See.
+                            // Auch der letzte Schritt braucht seine Brücke (s. unten), sonst
+                            // hängt der Abzweig nur über Eck am See.
                             if nx >= 0 && nx < cnt { waterDeparturePath.append(nx) }
                             break
                         }
                         if pd[nx] > 0 { break }   // trifft einen Abzweig: ebenfalls einer
                         if pnear[nx] >= inBand {
-                            // Zurück zum selben Band (oder zu einem ohne Kanal,
-                            // etwa dem Delta) ist die Abkürzung; mündet der Lauf
-                            // in ein ANDERES Fluss-Band, ist er ein Abzweig.
+                            // Zurück zum selben Band oder zu einem ohne Kanal (Delta): die
+                            // Abkürzung. Ein ANDERES Fluss-Band: ein Abzweig.
                             let to = ownerNear(nx)
                             returned = !owned || from < 0 || to < 0 || to == from
                             break
@@ -299,11 +254,10 @@ final class WaterFieldRenderer {
                         x = nx
                     }
                     if returned { continue }
-                    // Intensität wie ein getrackter Lauf aus dem Abfluss der
-                    // D8-Zelle. Ein Diagonalschritt bekommt eine Brückenzelle
-                    // (die tiefere der beiden Ecken): die Kohärenz-Maske zählt
-                    // 4er-Nachbarn, ein Faden aus Diagonalschritten zerfiele dort
-                    // in Ein-Zell-Stücke unter dem Gate.
+                    // Intensität wie ein getrackter Lauf. Ein Diagonalschritt bekommt eine
+                    // Brückenzelle (die tiefere der beiden Ecken): Die Kohärenz-Maske zählt
+                    // 4er-Nachbarn, der Faden zerfiele sonst in Ein-Zell-Stücke unter dem
+                    // Gate.
                     var previous = -1
                     for c in waterDeparturePath {
                         let v = WaterRender.streamIntensity(dischargeCells: d8Area[c] / cellArea,
@@ -323,8 +277,8 @@ final class WaterFieldRenderer {
                 }
             }}}
         }
-        // cellSize 0 (keine definierte Schrittweite): keine Fluss-Intensität ohne Zellfläche,
-        // sonst pa[k] / 0 = inf >= creek und fehlerhafte Vollaussteuerung auf allen Stream-Map-Zellen.
+        // Ohne Zellfläche wäre `pa[k] / 0` unendlich und jede Stream-Map-Zelle voll
+        // ausgesteuert.
         if cellArea > 0, cellArea.isFinite {
             // Per-Zelle unabhängig → parallel (bit-identisch zur sequenziellen Schleife).
             sd.withUnsafeMutableBufferPointer { sdb in
@@ -342,15 +296,9 @@ final class WaterFieldRenderer {
                         psd[k] = pdep[k]
                         let cu = pa[k] / cellArea
                         if cu < creek { continue }
-                        // Track-Maske und Abfluss-Abstufung stehen im Kalibrier-
-                        // Vertrag (`WaterRender`) statt hier und werden zusammen mit
-                        // diesem ausführbaren Pfad headless geprüft (Issues #51/#82).
-                        // Abfluss-Vertrauen (#174 C2, wie im Band): ein großer
-                        // D8-Lauf ist Wasser, auch wo die Stream-Map ihn nicht
-                        // trackt — sonst riss der Hauptlauf in der Übersicht ab.
-                        // Nur in den LÜCKEN des Bands: wo ein Band in der Nähe
-                        // malt, trägt es den Lauf, und das Vertrauen malte die
-                        // D8-Treppe als zweites Wasser daneben und darunter.
+                        // Abfluss-Vertrauen wie im Band: Ein großer D8-Lauf ist Wasser, auch
+                        // wo die Stream-Map ihn nicht trackt. Nur in den LÜCKEN des Bands,
+                        // daneben malte es die D8-Treppe als zweites Wasser.
                         let trust = WaterRender.ribbonTrust(dischargeCells: cu, referenceCells: creek)
                             * (1 - min(1, pnear[k]))
                         let m = max(WaterRender.trackMask(streamMap: psm[k]), trust)
@@ -361,25 +309,14 @@ final class WaterFieldRenderer {
                 }
             }}}}}}}
         }
-        // KONTINUITÄT: Intensität dem D8-Empfänger entlang bergab propagieren
-        // (leichter Abfall je Zelle, GEKLEMMT auf `continuityFloor`). Die
-        // Track-Maske lässt sonst Lücken — seit der Alle-Zellen-Dilatations-Pass
-        // weg ist (der überbrückte sie), zerfielen gealterte Läufe in
-        // Punktketten. Die Kette endet erst am offenen Wasser (See-Kanal/Meer
-        // übernimmt) oder am Kettenende — NICHT mehr, wenn der Abfall die
-        // Untergrenze erreicht: mit dem Abbruch dort trug eine Quelle knapp
-        // über dem Boden nur (val − floor)/decay ≈ 7 Zellen weit, und der
-        // „garantiert durchgängige" Lauf riss in der Praxis genau dann ab, wenn
-        // die Track-Maske ohnehin dünn war (User: „kein zusammenhängender
-        // Lauf"). Quellen UNTER dem Boden propagieren weiterhin nicht — sonst
-        // würde die Klemme isolierten Speckle zu langen Fäden verstärken.
-        // 1 Zelle breit; die Verbreiterung darunter gibt nur kräftigen
-        // Läufen zusätzliche Breite.
-        // TÜMPEL-EINTRITT: ob der Tümpel unter der Kette nasse Wiese ist (dann
-        // malt der See-Kanal ihn nicht und der Bach hätte dort eine Lücke),
-        // steht erst nach den Komponenten unten fest. Die Kette merkt sich
-        // deshalb, wo und mit welchem Wert sie am Tümpel-Rand endet, und läuft
-        // dort weiter (`pondEntries`, s. nach der nassen Wiese).
+        // KONTINUITÄT: Die Intensität läuft dem D8-Empfänger entlang bergab, eine Zelle
+        // breit, mit leichtem Abfall bis auf `WaterRender.continuityFloor`; ohne sie
+        // zerfielen gealterte Läufe an den Lücken der Track-Maske in Punktketten. Die Kette
+        // endet am offenen Wasser oder an einer stärker gemalten Zelle. Quellen UNTER dem
+        // Boden propagieren nicht, sonst würde aus Speckle ein langer Faden.
+        //
+        // Am Tümpel-Rand merkt sie sich Zelle und Wert: Ob er nasse Wiese ist und der Bach
+        // durch ihn weiterläuft, steht erst nach den Komponenten unten fest.
         waterPondEntries.removeAll(keepingCapacity: true)
         for start in 0..<(n * n) where sd[start] > WaterRender.continuityFloor {
             var val = max(sd[start] - WaterRender.continuityDecayPerCell,
@@ -404,19 +341,14 @@ final class WaterFieldRenderer {
         RiverWidening.widen(sd, into: &b, h: h, hf: hf, receiver: rec, n: n)
         swap(&sd, &b)
 
-        // KORRIDOR unter den Bändern (Issue #31): das Wasser der Mäander und
-        // Altarme tragen die Bänder, dieses Feld stempelt dort nur SAUM-
-        // Intensität, unter der Wasser-Schwelle (`riverMaskLo`, derselbe Wert ist
-        // unten die Kohärenz-Schwelle der Komponenten-Maske). Schwelle und Saum
-        // stehen zusammen in `WaterRender`, damit man sie nicht einzeln verschieben
-        // kann. Das Band liegt so in einem weichen Nass-Saum statt an einer harten
-        // Kante (die dokumentierte Rückbau-Ursache von f3556c8).
+        // KORRIDOR unter den Bändern: Ihr Wasser tragen sie selbst, dieses Feld stempelt dort
+        // nur SAUM-Intensität unter der Wasser-Schwelle `riverMaskLo`. Das Band liegt so in
+        // einem weichen Nass-Saum statt an einer harten Kante.
         let haloIntensity = WaterRender.ribbonHaloIntensity
         refill(&mdx, with: 0, count: cnt)
         refill(&mdz, with: 0, count: cnt)
         refill(&mstamp, with: false, count: cnt)
-        // Stempelt den Saum um eine Rasterposition. Als lokale Funktion, weil sie
-        // sd/mstamp/mdx/mdz schreibt. `mstamp` ist zugleich die Maske des
+        // Stempelt den Saum um eine Rasterposition. `mstamp` ist zugleich die Maske des
         // Raster-Deckels unten.
         func stampCorridor(cx: Int, cy: Int, rad: Int, dirX: Double, dirZ: Double) {
             let jLo = max(0, cy - rad), jHi = min(n - 1, cy + rad)
@@ -427,18 +359,12 @@ final class WaterFieldRenderer {
                     let dd = (ii - cx) * (ii - cx) + (jj - cy) * (jj - cy)
                     if dd > rad * rad { continue }
                     let kk = jj * n + ii
-                    // Nicht unter die Meeresoberfläche stempeln (Issue #34).
-                    // Dort ist die Wassersäule per Definition 0 (Priority-Flood
-                    // füllt das Meer nicht auf), der Ufer-Saum also voll
-                    // eingeschaltet: der Korridor malte eine HELLE Sandplatte auf
-                    // den Meeresgrund, die als rechteckiger Ausleger vor jeder
-                    // Mündung stand (im A/B-Screenshot gefunden). Der
-                    // Abfluss-Stempel selbst hält sich schon ans Land
-                    // (`ph[k] > sea`).
+                    // Nicht unter die Meeresoberfläche: Dort ist die Wassersäule 0 und der
+                    // Ufer-Saum voll eingeschaltet, vor jeder Mündung läge eine helle
+                    // Sandplatte auf dem Meeresgrund.
                     if h[kk] <= sea { continue }
-                    // Intensität mit der Stream-Map gewichten: wo dem gestempelten
-                    // Bett real kein Wasser folgt (verwaiste/verknäulte Linien),
-                    // verblasst der Stempel, statt voll zu leuchten.
+                    // Mit der Stream-Map gewichtet: Wo dem Bett kein Wasser folgt, verblasst
+                    // der Stempel.
                     let mM = WaterRender.corridorMask(streamMap: smap[kk])
                     let iM = haloIntensity * WaterRender.corridorWeight(mask: mM)
                     if sd[kk] < iM { sd[kk] = iM }
@@ -449,38 +375,27 @@ final class WaterFieldRenderer {
         for (chIndex, ch) in terrain.meander.channels.enumerated() {
             let nodes = ch.nodes
             if nodes.count < 2 { continue }
-            // Wie das Band: ohne das lange Endsegment zum Anschluss im
-            // Hauptlauf (`renderNodeCount`), sonst lag der Saum als gerade
-            // dunkle Linie quer über der Wiese.
-            // Ohne Haarnadel-Knoten wie das Band (`hairpinFreeIndices`), sonst
-            // lag der Rücklauf-Strich einer Z-Wende als Saum neben dem Band
-            // (Review #248).
+            // Dieselben Knoten wie das Band: ohne langes Endsegment und ohne Haarnadeln,
+            // sonst läge der Saum als gerade dunkle Linie daneben.
             let keep = hairpinFreeIndices(nodes, count: renderNodeCount(nodes))
-            // Kanäle mit unvollständigem/nicht-endlichem Abfluss oder extremen Koordinaten
-            // überspringen, um OOB-Traps und Double-to-Int-Konvertierungsfehler zu verhindern (analog RiverRibbonRenderer).
+            // Unvollständiger oder nicht-endlicher Abfluss und extreme Koordinaten:
+            // überspringen statt trappen.
             guard ch.discharge.count >= nodes.count else { continue }
             guard !nodes.contains(where: {
                 !$0.x.isFinite || !$0.z.isFinite || abs($0.x) > 1e9 || abs($0.z) > 1e9
             }) else { continue }
             guard !ch.discharge.prefix(nodes.count).contains(where: { !$0.isFinite || abs($0) > 1e9 }) else { continue }
-            // Korridor nur unter einem ECHTEN Band (Bau-Ergebnis des letzten
-            // Ribbon-Builds, s. Doc-Kommentar von `bytes`): Saum + Raster-Deckel.
-            // Kanäle OHNE Band werden hier GAR NICHT gestempelt — ihr Wasser
-            // malt das D8/MFD-Raster oben mit derselben Track-Masken-Disziplin
-            // wie die dendritischen Zubringer. Ein voller Stempel wäre die falsche
-            // Alternative: sein `corridorWeight`-Boden (0.3 × 0.6 = 0.18) läge
-            // ÜBER der Wasser-Schwelle 0.16 und malte in frischen Welten
-            // (Stream-Map leer) jede getrasste Linie als blaue Splitter in die
-            // Canyonwände. Ohne Eintrag (Aufruf ohne Band-Bau, nur Tests): Saum.
+            // Saum und Raster-Deckel nur unter einem ECHTEN Band. Kanäle ohne Band malt das
+            // Raster oben; gestempelt läge schon der Boden von `corridorWeight` über der
+            // Wasser-Schwelle und malte in frischen Welten jede Linie als blaue Splitter.
+            // Ohne Eintrag (Aufruf ohne Band-Bau, nur Tests) gilt der Saum.
             guard chIndex >= bandChannelFlags.count || bandChannelFlags[chIndex] else { continue }
             for k in 0..<(keep.count - 1) {
                 let i = keep[k], i1 = keep[k + 1]
                 let ax = nodes[i].x, az = nodes[i].z, bx = nodes[i1].x, bz = nodes[i1].z
                 let q = 0.5 * (ch.discharge[i] + ch.discharge[i1])   // Abfluss (Zellen) am Segment
-                // Render-Gate wie beim Abfluss-Feld: Mäander-ENTITÄTEN existieren ab
-                // meanderMinCells (85) und migrieren weiter, GEMALT werden Segmente
-                // erst ab der Render-Schwelle — sonst stempeln hunderte Mini-Läufe
-                // an renderMinCells vorbei (User: „zu viele Flüsse").
+                // Gemalt wird erst ab der Render-Schwelle; Mäander-Läufe gibt es schon ab
+                // `meanderMinCells`.
                 if q < creek { continue }
                 // Band-Halbbreite + Rand, damit der Saum das Band ganz umfasst.
                 let rad = Int((ribbonHalfWidthCells(q, cfg: terrain.cfg)
@@ -494,10 +409,8 @@ final class WaterFieldRenderer {
                     stampCorridor(cx: cx, cy: cy, rad: rad, dirX: tx, dirZ: tz)
                 }
             }
-            // MÜNDUNGS-KORRIDOR (Issue #34): das Band läuft über die
-            // Zentrumslinie hinaus bis in die Wasserfläche. Ohne den
-            // Saum-Stempel auf demselben Stück malte das D8-Raster dort unter
-            // dem Band die sprenklige Raster-Version des Laufs.
+            // MÜNDUNGS-KORRIDOR: Das Band läuft über die Zentrumslinie hinaus ins Wasser, der
+            // Saum auch.
             let last = nodes[keep[keep.count - 1]]
             let q = ch.discharge[keep[keep.count - 1]]
             if q >= creek {
@@ -516,19 +429,11 @@ final class WaterFieldRenderer {
                 }
             }
         }
-        // Nass-Saum der ALTARME (abgeschnürte Schleifen): ihr Wasser malt das
-        // Band, aber nur im Flachwasser (`lakeHandoverFade`). Ein Altarm, der
-        // tiefer als `lakeRawWetDepth` gefüllt ist, IST ein kleiner See und wird
-        // auch so behandelt (Uferkontur + Komponenten-Fade, #32) — `rawWet`
-        // bleibt deshalb unangetastet; eine Ausnahme dort würde genau die tiefen,
-        // ISOLIERT liegenden Altarme unsichtbar machen. Dieses Feld steuert nur
-        // denselben Saum bei wie unter den Fluss-Bändern, damit auch ein Altarm
-        // ein Ufer hat statt einer Farbkante.
-        // Filter und Trimmung (nur substanzielle Schleifen, offene Hals-Enden)
-        // stehen in `oxbowNodeRange` GEMEINSAM mit der Geometrie
-        // (`appendOxbowRibbons`) und dem Gürtel-Material: alle müssen dieselben
-        // Schleifen meinen. Gestempelt wird nur auf echter Wassersäule über dem
-        // Fuß der Uferkontur.
+        // Nass-Saum der ALTARME: Ihr Wasser malt im Flachwasser das Band
+        // (`lakeHandoverFade`). Ist einer tiefer als `lakeRawWetDepth` gefüllt, IST er ein
+        // kleiner See und bleibt in `rawWet`, eine Ausnahme dort machte gerade die tiefen
+        // Altarme unsichtbar. Die Auswahl der Schleifen teilen alle Leser (`oxbowNodeRange`).
+        // Gestempelt wird nur auf Wassersäule über dem Fuß der Uferkontur.
         for oxbowIndex in terrain.meander.oxbows.indices {
             let oxbow = terrain.meander.oxbows[oxbowIndex]
             guard let nodeRange = oxbowNodeRange(count: oxbow.count) else { continue }
@@ -552,41 +457,23 @@ final class WaterFieldRenderer {
             }
         }
 
-        // See-Feld (substanzielle Seen, Tiefe > 0.03 — seichte Flutungs-Pfützen
-        // NICHT malen, User: „zu viele Seen").
-        // KOHÄRENZ-FILTER über Fluss- UND See-Zellen GEMEINSAM: die rauen Braid-
-        // Ebenen tragen tausende isolierte Wasser-Fetzen (Pfützen-Cluster +
-        // Stream-Map-Patches, seit die Track-Maske Zufallspfade strenger schneidet),
-        // die als blaue Punktfelder dithern („zu viele Flüsse/Seen"-Eindruck im
-        // gealterten Terrain). Zusammenhängende Wasser-Komponenten (4er-Nachbar-
-        // schaft) unter `componentFadeLoCells` bleiben unsichtbar, bis
-        // `componentFadeHiCells` steigt die Deckkraft linear (Issue #32: FADE statt
-        // hartem Cutoff bei 25 — beim Überschreiten PLOPPTEN wachsende Seen).
-        // Echte Flüsse sind dank der Downstream-Propagation LANGE Ketten bis See/Meer,
-        // echte Seen große Flächen — beide liegen weit über dem Fenster. Zubringer,
-        // die in einen See münden, überleben über die gemeinsame Komponente.
-        // Flood-Fill ist O(n²) und läuft eh nur je Frame.
-        // Der Fade wirkt auf die beiden Kanäle VERSCHIEDEN: der See-Kanal blendet
-        // weich ein (dort lag die Ploppe), der Fluss-Kanal wird nur GEGATET —
-        // Herleitung und Fenster in `WaterRender`, headless abgesichert durch
-        // `SimCoreTests/WaterRenderTests.swift`.
+        // KOHÄRENZ-FILTER über Fluss- UND See-Zellen gemeinsam (4er-Nachbarschaft): Die
+        // Braid-Ebenen tragen tausende isolierte Wasser-Fetzen, die als blaue Punktfelder
+        // erschienen. Unter `componentFadeLoCells` bleibt eine Komponente unsichtbar, bis
+        // `componentFadeHiCells` steigt die Deckkraft linear, damit wachsende Seen nicht
+        // aufploppen. Flüsse sind durch die Kette oben lange Komponenten, Zubringer hängen am
+        // See. Der See-Kanal blendet weich ein, der Fluss-Kanal wird nur GEGATET (Herleitung
+        // in `WaterRender`, Wächter: `WaterRenderTests`).
         refill(&rawWet, with: false, count: cnt)
         refill(&capped, with: false, count: cnt)
-        // EIN Durchlauf für zwei Dinge, die beide vor der Kohärenz-Maske stehen
-        // müssen (jede eigene Vollbild-Schleife kostete hier messbar Zeit):
-        //  1. `rawWet` — Schwelle == `WaterRender.lakeRawWetDepth` (0.03,
-        //     unverändert): sie ist seit #34 zugleich die Delta-FRONT der
-        //     Bänder — der Fächer malt den Apron davor, der See-Kanal die
-        //     Fläche dahinter.
-        //  2. Korridor-Deckel: unter einem ECHTEN Band darf
-        //     auch das D8-Abflussfeld nur Saum-Intensität tragen — die
-        //     D8-Drainage folgt dem gecarvten Bett und würde sonst die
-        //     „sprenklige" Raster-Version UNTER dem Band rendern. Der Deckel
-        //     gilt nur für `mstamp`-Zellen (Band- und Altarm-Korridore):
-        //     Kanäle OHNE Band (Strahler-/Kohärenz-Gate) stempeln keinen
-        //     Korridor, und ihr D8-Raster-Wasser zu deckeln hieße Saum ohne
-        //     Wasser darin.
-        // Bank-Schranke (`WaterRender.rasterBarBandReachCells`): Abfluss der
+        // EIN Durchlauf für alles, was vor der Kohärenz-Maske stehen muss (eigene
+        // Vollbild-Schleifen kosteten messbar Zeit): `rawWet` (die Schwelle ist zugleich die
+        // Delta-FRONT der Bänder), der Korridor-Deckel und die Bank-Schranke.
+        //
+        // Der Deckel nimmt das D8-Raster unter einem Band auf den Saum zurück. Er gilt nur
+        // für `mstamp`-Zellen: Ohne Band hieße er Saum ohne Wasser darin.
+        //
+        // Bank-Schranke (`WaterRender.rasterBarBandReachCells`): zuerst der Abfluss der
         // sichtbaren Bänder an ihren Zentrumslinien-Zellen.
         let barAge = terrain.barAge
         let barCheck = bandCoverage.count == cnt && barAge.count == cnt
@@ -607,13 +494,10 @@ final class WaterFieldRenderer {
         let reach = WaterRender.rasterBarBandReachCells
         let bandQ = waterBandQ   // lokal: die Suche liest es je Kandidat bis zu 33² Mal
         for k in 0..<cnt {
-            // Raster-Fluss auf einer Bank neben einem Band, das denselben oder
-            // einen größeren Fluss trägt: das ist die D8-Abkürzung über den
-            // Gleithang, das Band ist hier der Fluss → nur Saum. Gesucht wird
-            // nur für die wenigen Bank-Zellen mit Raster-Fluss (Abbruch beim
-            // ersten Treffer); ein Vollbild-Maximumfilter kostete gemessen
-            // 2 ms je Aufruf.
-            // Ein Abzweig kehrt nicht zum Band zurück, er ist keine Abkürzung.
+            // Raster-Fluss auf einer Bank neben einem Band mit mindestens so großem Fluss ist
+            // die D8-Abkürzung über den Gleithang, dort nur Saum. Ein Abzweig kehrt nicht
+            // zurück und zählt nicht dazu. Gesucht wird nur für die wenigen Bank-Zellen, ein
+            // Vollbild-Maximumfilter kostete gemessen 2 ms je Aufruf.
             if barCheck && barAge[k] >= 0 && sd[k] > haloIntensity && waterDeparture[k] == 0 {
                 let need = WaterRender.rasterBarBandDischargeRatio * area[k] / cellArea
                 let i = k % n, j = k / n
@@ -626,42 +510,26 @@ final class WaterFieldRenderer {
                 }
                 if found { sd[k] = haloIntensity }
             }
-            // Strandsee (Lagune): Boden unter dem Meer, Spiegel nur eine
-            // flache Schwelle darüber. Sie liegt unter der Ozean-Ebene und ist
-            // Meerwasser im Bild; als See gemalt stand sie dunkel neben dem
-            // Türkis (Befund #174, Delta Seed 1337). `openWaterSurface` liest
-            // solche Zellen ebenfalls als Meer.
+            // Strandsee (Lagune): Boden unter dem Meer, Spiegel nur eine flache Schwelle
+            // darüber. Im Bild ist sie Meerwasser (wie in `openWaterSurface`), als See stünde
+            // sie dunkel im Türkis.
             let lagoon = h[k] <= sea && hf[k] - sea < WaterRender.lagoonMaxRise
             rawWet[k] = hf[k] > sea && hf[k] - h[k] > WaterRender.lakeRawWetDepth && !lagoon
-            // Deckung des Bands an DIESER Zelle (echtes Bau-Ergebnis,
-            // s. RiverRibbonRenderer.bandCoverage). Fehlt das Feld (Aufruf
-            // ohne Band-Bau, nur Tests), gilt „voll".
+            // Deckung des Bands an DIESER Zelle. Vor dem ersten Band-Bau gilt „voll".
             let cover = k < bandCoverage.count ? bandCoverage[k] : 1.0
             if mstamp[k] && sd[k] > haloIntensity {
-                // ANTEILIG statt binär: nur so weit zurücknehmen, wie das
-                // Band an dieser Stelle wirklich deckt. Wo sein Alpha
-                // ausläuft (Enden-Taper, Abfluss-Rampe, Kohärenz, und an
-                // KASKADEN über `WaterRender.cascadeWeight`), behält das
-                // Raster sein Wasser — sonst reißt der Lauf dort ab, wo
-                // beide Pfade schweigen.
-                // Bis #174 C2 stand hier zusätzlich eine eigene
-                // Kaskaden-Ausnahme (Max-Gefälle zur 8er-Nachbarschaft,
-                // Raster dann ungedeckelt). Die Deckung trägt die
-                // Kaskaden-Blende des Bands aber schon; die Zell-Neigung
-                // sah dagegen auch das Quergefälle an Talwänden und ließ
-                // das Raster unter einem voll deckenden Band stehen:
-                // doppeltes Wasser in Zellblöcken (Review #181, Messung:
-                // docs/river-belt-render-measurements.md §C).
+                // ANTEILIG: nur so weit zurücknehmen, wie das Band hier wirklich deckt. Wo
+                // seine Deckkraft ausläuft (Taper, Abfluss-Rampe, Kohärenz, Kaskaden), behält
+                // das Raster sein Wasser, sonst risse der Lauf ab. Eine eigene
+                // Kaskaden-Ausnahme über die Zell-Neigung ist verworfen: Sie sah auch das
+                // Quergefälle an Talwänden und gab doppeltes Wasser
+                // (`docs/river-belt-render-measurements.md` § C).
                 sd[k] += (haloIntensity - sd[k]) * cover
-                // Als Rest-Kandidat zählt nur, wo das Band wirklich trägt
-                // (`remnantMinBandCoverage`). An einer Steilstufe läuft
-                // seine Deckung über kleine Werte gegen 0 aus; dort ist
-                // das Raster die Kaskade, und ein kleines Stück davon
-                // fiele sonst als „Rest-Fleck" auf den Saum zurück.
+                // Rest-Kandidat nur, wo das Band wirklich trägt: An einer Steilstufe läuft
+                // seine Deckung gegen 0 aus, dort ist das Raster die Kaskade.
                 if cover >= WaterRender.remnantMinBandCoverage { capped[k] = true }
             }
-            // Kohärenz-Maske über die Wasser-Schwelle des Flusskanals: was als
-            // Fluss gemalt WÜRDE, zählt für die Komponente.
+            // Was als Fluss gemalt WÜRDE, zählt für die Komponente.
             mask[k] = rawWet[k] || sd[k] >= WaterRender.riverMaskLo
         }
         refill(&componentFade, with: 0, count: cnt)
@@ -670,21 +538,11 @@ final class WaterFieldRenderer {
         let departureOpen = waterDepartureOpen
         for start in 0..<cnt where mask[start] && !seen[start] {
             floodFill(from: start, inside: mask, n: n, seen: &seen, stack: &waterStack, into: &waterComponent)
-            // REST-FLECKEN am Band (Issue #174 C): eine kleine Komponente, die
-            // NUR aus anteilig gedeckelten Korridor-Zellen besteht (Band deckt
-            // dort, aber nicht voll), ist kein eigener Lauf, sondern der
-            // Raster-Rest unter einer Bandkante. Korridor-Zellen sind vom
-            // Kohärenz-Gate ausgenommen; diese Reste standen deshalb als
-            // blaue Flecken neben den Bändern (Messreihe §A: 95 % der
-            // sichtbaren Fluss-Fragmente unter 50 Zellen liegen ≤ 2 Zellen
-            // an einem Band). Sie fallen auf den Saum zurück und werden
-            // nasse Wiese. `capped` heißt: das Band deckt dort mindestens
-            // `remnantMinBandCoverage`. Kaskaden-Zellen, an denen das Band
-            // ausblendet, erreichen die Schwelle nicht (eine eigene
-            // Kaskaden-Ausnahme gibt es seit #174 C2 nicht mehr, s. o.): die
-            // Raster-Übergabe an Steilstrecken bleibt unberührt.
-            // Stehendes Wasser gehört nie zum Rest: ein Mündungs-Korridor
-            // reicht in den See, und dessen Fläche malt das Raster.
+            // REST-FLECKEN am Band: Eine kleine Komponente NUR aus gedeckelten
+            // Korridor-Zellen ist kein eigener Lauf, sondern der Raster-Rest unter einer
+            // Bandkante; vom Gate sind Korridor-Zellen ausgenommen. Sie fällt auf den Saum
+            // zurück. Stehendes Wasser gehört nie dazu, ein Mündungs-Korridor reicht in den
+            // See.
             if waterComponent.count < WaterRender.wetMeadowMaxCells
                 && waterComponent.allSatisfy({ capped[$0] && !rawWet[$0] }) {
                 for k in waterComponent {
@@ -693,24 +551,19 @@ final class WaterFieldRenderer {
                 }
                 continue
             }
-            // Ein Abzweig, der vom Band bis ins Meer läuft, ist kein Speckle,
-            // auch wenn er kurz ist (das Meer zählt nicht zur Komponente, ein
-            // See schon). Ein kurzer zwischen zwei Bändern bleibt unter dem
-            // Gate: dort tragen die Bandkanten das Bild.
+            // Ein Abzweig vom Band bis ins Meer ist kein Speckle, auch wenn er kurz ist: Das
+            // Meer zählt nicht zur Komponente. Ein kurzer zwischen zwei Bändern bleibt unter
+            // dem Gate.
             let fade = waterComponent.contains { departureOpen[$0] }
                 ? 1 : WaterRender.componentFade(cells: waterComponent.count)
             if fade > 0 {
                 for k in waterComponent { componentFade[k] = fade }
             }
         }
-        // NASSE WIESE statt Tümpel-Teppich (Issue #174 C): stehendes Wasser
-        // (`rawWet`) als EIGENE Komponenten, ohne die Zubringer — ein Tümpel,
-        // den ein Bach mit dem Flussnetz verbindet, bleibt ein Tümpel. Kleine
-        // Tümpel ohne Band-/Altarm-Korridor malt der See-Kanal nicht; sie
-        // gehen als `wetMeadow` an Material und Schutzmaske. Der Korridor
-        // liegt mit Saum-Intensität außerhalb von `rawWet` (Mündungs-
-        // Korridore reichen dagegen IN den See), deshalb zählt auch der
-        // 4er-Nachbar. Die Fluss-Intensität der Zellen bleibt unberührt.
+        // NASSE WIESE statt Tümpel-Teppich: stehendes Wasser als EIGENE Komponenten, ohne die
+        // Zubringer. Kleine Tümpel ohne Band-/Altarm-Korridor malt der See-Kanal nicht, sie
+        // gehen als `wetMeadow` an Material und Schutzmaske. Der Korridor liegt meist
+        // außerhalb von `rawWet`, deshalb zählt auch der 4er-Nachbar.
         refill(&seen, with: false, count: cnt)
         for start in 0..<cnt where rawWet[start] && !seen[start] {
             floodFill(from: start, inside: rawWet, n: n, seen: &seen, stack: &waterStack, into: &waterComponent)
@@ -723,15 +576,10 @@ final class WaterFieldRenderer {
                 for k in waterComponent { wetMeadow[k] = true }
             }
         }
-        // BACH DURCH NASSE WIESE: die Kontinuitäts-Kette oben endet an jedem
-        // Tümpel-Rand, weil dort der See-Kanal übernimmt. Bei nasser Wiese
-        // malt er nicht, und der Bach risse an ihr ab (Review #174 C): Fluss-
-        // Pass und Kette lassen die Tümpel-Zellen aus, hinter dem Tümpel
-        // beginnt der Bach neu. Die Kette läuft deshalb durch die Wiese weiter,
-        // mit derselben Regel wie oben (Abfall je Zelle, geklemmt, Ende an
-        // einer stärker gemalten Zelle, am Meer oder an einem Tümpel, der
-        // Wasser BLEIBT). Der Tümpel selbst bleibt Wiese: es ist ein Faden
-        // von einer Zelle, kein See-Gate.
+        // BACH DURCH NASSE WIESE: Dort malt der See-Kanal nicht, die Kette oben endete aber
+        // am Tümpel-Rand. Sie läuft deshalb nach denselben Regeln weiter, bis zum Meer oder
+        // zu einem Tümpel, der Wasser BLEIBT. Es ist ein Faden von einer Zelle, der Tümpel
+        // selbst bleibt Wiese.
         for entry in waterPondEntries where wetMeadow[entry.cell] {
             var val = entry.value
             var ri = entry.cell
@@ -747,12 +595,9 @@ final class WaterFieldRenderer {
             }
         }
 
-        // G-Kanal = See-GATE statt Tiefen-Rampe (Issue #32): WO ein See sichtbar
-        // ist (inkl. Komponenten-Fade), sagt dieses Feld — die FORM der Uferlinie
-        // und die Tiefe rechnet der Renderer aus waterLevel − h (volle
-        // Sim-Auflösung, bilinear). Ein zell-binär geschwelltes Tiefenfeld kann
-        // nach Blur + Smoothstep nur Zell-Treppen liefern; das Gate darf grob
-        // sein, die Kontur aus der Wassersäule schneidet es zu.
+        // Der G-Kanal ist ein See-GATE: Er sagt, WO ein See sichtbar ist. Uferlinie und Tiefe
+        // kommen aus `waterLevel − h`; ein zell-binär geschwelltes Tiefenfeld gäbe nur
+        // Treppen.
         refill(&lk, with: 0, count: cnt)
         sd.withUnsafeMutableBufferPointer { sdb in
         lk.withUnsafeMutableBufferPointer { lkb in
@@ -766,37 +611,24 @@ final class WaterFieldRenderer {
             let prw = rwb.baseAddress!
             parallelChunks(cnt) { lo, hi in
                 for k in lo..<hi {
-                    // Fluss-Kanal: GATE, kein weicher Fade. Er ist eine
-                    // Intensität, und sein Unter-Wasser-Bereich IST das Saum-Fenster —
-                    // ein skalierter voller Lauf (stream 0.15) malt sandbraunen Saum ohne
-                    // Wasser darin. `WaterRender.streamGate` schaltet erst ab der Fade-
-                    // Höhe, bei der ein voller Lauf schon deckt (28 Zellen).
-                    // Der Ribbon-Saum (WaterRender.ribbonHaloIntensity) ist davon
-                    // ausgenommen: Korridor-Zellen sind per Definition Teil eines echten
-                    // Laufs (Zentrumslinie), nicht Speckle (Issue #31).
-                    // Seit #174 gilt die Ausnahme nur für den Saum selbst: was ein
-                    // Korridor darüber trägt (D8-Raster neben der Bandkante, wo
-                    // das Band nicht deckt), unterliegt dem Gate wie überall —
-                    // sonst standen Ein- bis Drei-Zell-Flecken als runde blaue
-                    // Punkte mit Uferring neben den Bändern.
+                    // Der Fluss-Kanal wird gegatet statt geblendet: Ein skalierter voller
+                    // Lauf läge im Saum-Fenster und malte Saum ohne Wasser. Ausgenommen ist
+                    // nur der Saum der Korridore; was ein Korridor darüber trägt, unterliegt
+                    // dem Gate, sonst stünden Ein- bis Drei-Zell-Flecken neben den Bändern.
                     let gate = WaterRender.streamGate(componentFade: pcf[k])
                     if pms[k] {
                         if gate == 0 && psd[k] > haloIntensity { psd[k] = haloIntensity }
                     } else {
                         psd[k] *= gate
                     }
-                    // See-Kanal: weicher Fade (Issue #32) — und NICHT vom Korridor
-                    // ausgenommen, ein Ribbon-Korridor darf keine Kleinst-Pfütze als See
-                    // malen.
+                    // Der See-Kanal blendet weich ein, auch im Korridor: Er darf keine
+                    // Kleinst-Pfütze als See malen.
                     if prw[k] && !pwm[k] { plk[k] = pcf[k] }
                 }
             }
         }}}}}}
-        // RÄUMLICH glätten: die Felder sind zell-binär geschwellt (creek/Tiefe) →
-        // ohne Glättung wirken Flussränder und Seeufer als Pixel-Grieß. max(Kern,
-        // 3×3-Blur) statt reinem Blur: die Kern-Intensität bleibt voll (sonst
-        // verblassen dünne Läufe in der Übersicht), nur die Ränder bekommen einen
-        // weichen Saum.
+        // RÄUMLICH glätten, sonst wirken die zell-binären Ränder als Pixel-Grieß. max(Kern,
+        // Blur) statt reinem Blur: Die Kern-Intensität dünner Läufe bleibt voll.
         func blur3(_ src: [Double], into dst: inout [Double]) {
             // Schreibt nur dst[k] → zeilenparallel, bit-identisch.
             src.withUnsafeBufferPointer { sb in
@@ -865,8 +697,7 @@ final class WaterFieldRenderer {
             }
             }
         }}}}}}}
-        // Der Byte-Puffer bleibt über den `defer`-Rücktausch im Renderer und
-        // wird wiederverwendet; `[UInt8]` teilt ihn per CoW.
+        // `defer` tauscht den Byte-Puffer zurück; `[UInt8]` teilt ihn per CoW.
         return out
     }
 }
