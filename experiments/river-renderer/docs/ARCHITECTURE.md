@@ -21,20 +21,21 @@ Extension (zwei Renderer, zwei GPU-Kontexte). Ein eigener Sim-Prozess ist der R�
 Abstürze in Swift im Betrieb vorkommen.
 
 **Nur der Sim-Thread fasst die Welt an** (`crates/sim/src/engine.rs`). Der Hauptthread schickt Befehle
-und holt Pakete, er wartet nie. Einen neuen Weltstand baut ein Worker, getauscht wird am Stück: nie
-Felder aus zwei Weltständen mischen.
+und holt Pakete, er wartet nie. Einen neuen Weltstand baut ein Worker, getauscht wird am Stück:
+Ein Weltstand stammt immer aus EINEM Schritt, sonst steht Wasser neben dem Gerinne. Nach dem Tausch
+gleitet das Bild über `frame.settle` vom alten in den neuen Stand und fragt jeden in seinem Bezugsraum ab.
 
 **Zwei Wege ins Bild.** Je Takt kommt nur die Höhe und wird als Verschiebung `V` gezeigt, das volle
 Detail folgt mit dem nächsten Stand. **Wer Geometrie ausgibt, addiert `V`. Wer ein gebackenes Feld
 liest, zieht `V` vorher ab:** `sun_h` speichert absolute Höhen, ein gesunkener Hang würde sonst
 schwarz (`common/lift.wgsl`, `fields/lift.rs`).
 
-**Keine Stufe holt Arbeit nach, die mit einem Zeitsprung wächst.** Was in fester Rate läuft (Wasser,
-Wolken), lässt verfallen, was über sein Budget geht.
+**Keine Stufe holt Arbeit nach, die mit einem Zeitsprung wächst.** Die Strömung rechnet in
+festen Schritten und lässt verfallen, was über `water_sim_budget` geht. Wolken folgen direkt aus der Zeit.
 
 ## Aufteilung
 
-Die Kisten und Ordner stehen in der README § Aufbau. Regeln, damit mehrere Agenten parallel bauen
+Die Kisten nennt `AGENTS.md` § Architektur, den Renderer von innen die README § Aufbau. Regeln, damit mehrere Agenten parallel bauen
 können:
 
 - **Ein Pass = ein Modul = eigene WGSL-Dateien.** Gemeinsame Typen stehen in
@@ -116,8 +117,8 @@ Spiegel, Bettgrenzen und Strömung als Felder; die Höhen-Synthese endet mit
 
 ## Geprüft und verworfen
 
-Bewertet beim Entwurf im Dezember 2026, nicht gebaut. Die Entwürfe für Licht, Wasser und Oberfläche
-samt Quellen listet `git show 9b200936:experiments/river-renderer/research/`.
+Bewertet beim Entwurf im Dezember 2026, nicht gebaut. Die Entwürfe für Licht, Wasser, Oberfläche,
+Aue und Schauer und die Recherchen samt Quellen listet `git show 9b200936:experiments/river-renderer/research/`.
 
 | Verfahren | Warum nicht |
 | --- | --- |
@@ -141,3 +142,13 @@ Screenshot-Läufe sind davon ausgenommen.
 Wann ein Bild wirklich am Schirm stand, weiß nur `renderer/src/shown.rs` (macOS, Fenster): je Bild Art, Inhalt,
 jüngste Eingabe und gemeldeter Bildwechsel, daraus gezeigte und echte Bilder/s, Eingabe bis Schirm und Ruck. Die
 Zeile „gezeigt“ aus `pace.rs` ist dagegen aus dem Ende der GPU gerechnet. Im Spiel schaltet `--set screen_age=1` es ein.
+
+Vergleichswerte (M4 Pro, 3456×2104, 2026-12-23, Netz, `riversim --still --timings`, Median über 60
+Bilder, ein Lauf), in ms:
+
+| | F1 | F2 | F3 |
+| --- | ---: | ---: | ---: |
+| ganzes Bild | 30,2 | 36,5 | 35,1 |
+| Wasser | 8,8 | 8,9 | 9,6 |
+| Wolken-Marsch | 1,0 | 3,8 | 1,9 |
+| Luft-Volumen | 1,2 | 1,3 | 1,1 |

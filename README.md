@@ -98,8 +98,8 @@ in der die Werkzeuge gehen, aber nichts erodiert.
 
 ## Tests
 
-Die Simulation läuft ohne Grafik und wird headless getestet, der Renderer zum größten Teil
-ohne GPU. Die Befehle stehen in [AGENTS.md](AGENTS.md) § Befehle.
+Die Simulation läuft ohne Grafik und wird headless getestet, die Rust-Seite zum größten Teil
+ohne GPU. Die Bildtests des Renderers brauchen eine und laufen nur mit `RR_GPU_TESTS=1`. Die Befehle stehen in [AGENTS.md](AGENTS.md) § Befehle.
 
 ## Lizenz
 

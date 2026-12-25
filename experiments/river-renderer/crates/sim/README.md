@@ -70,7 +70,8 @@ cargo run --release -p sim --features bridge --example record -- target/record \
 `deltas.md` stellt den Schritt neben die ruhigen davor. Seed 1337, Linux (2026-12-22): Rund 12 % der
 Mäanderlinien liegen danach woanders, auch an den größten Flüssen (2036 neue und 1544 verlassene
 Zellen von rund 17.000, sonst höchstens 20 und 10). Alles, was der Renderer aus `sim_meander_*`
-baut (Gerinne, Aue), springt mit. Höhen folgen kaum (p99 0,004 an den gewechselten Läufen), die
+baut (Gerinne, Aue), springt mit. `water` R springt um mehr als 64 (von 255)
+in 1057 Zellen heller und in 1140 dunkler (ruhig 321–631 und 257–926), `protect` wechselt in 4603 (ruhig 2527–3487). Höhen folgen kaum (p99 0,004 an den gewechselten Läufen), die
 Waldmaske verliert in dem Schritt nur Zellen und wächst am alten Lauf langsam nach.
 
 Zum Abfangen: `sim_meander_born` nennt je Knoten das Jahr der Kopplung, die ihn einsetzte

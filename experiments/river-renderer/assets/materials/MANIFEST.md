@@ -11,6 +11,9 @@ Poly Haven: „CC0 1.0 Universal - public domain dedication, no attribution
 required“ (https://polyhaven.com/license). ambientCG: „Creative Commons CC0
 1.0 Universal License“ (https://ambientcg.com/license).
 
+Ins Repo dürfen nur CC0, MIT, Apache-2.0, BSD und MPL-2.0 (dateiweise), für
+Schriften auch die OFL 1.1, kein CC-BY, keine GPL. Das FidelityFX-SDK hat eine eigene AMD-Lizenz (Weitergabe nur binär).
+
 Für neue Assets geprüft (Dezember 2026, vor der Aufnahme erneut nachsehen): CC0 sind auch
 cgbookcase, 3dtextures.me, ShareTextures und Kenney. Nicht ins Repo dürfen Quaternius (seit
 2026 eigene Lizenz ohne Weitergabe), Quixel Megascans (Fab-EULA, keine Weitergabe) und

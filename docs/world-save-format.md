@@ -118,7 +118,8 @@ Eigenes Binärformat, Little-Endian, Zahlenfelder als Blocktransfer.
 * **Konstante Felder** (überall derselbe Wert — der Normalfall für `disturb`,
   `regenPending`, `isChannel` … in einer unangetasteten Welt) stehen als EIN Wert
   in der Datei. Verlustfrei, nur weniger Bytes.
-* **Keine Kompression:** eine Welt hat bei n = 720 gemessen 107,6 MB. zlib würde das
+* **Keine Kompression:** eine Welt aus dem Spiel hat bei n = 720 gemessen 107,6 MB
+  (Dezember 2026; die 181,8 Byte je Zelle unten stammen aus Version 3). zlib würde das
   grob halbieren, holte aber eine System-Bibliothek ins reine Swift-Package. Bewusst nicht
   getan, bis die Dateigröße real stört.
 

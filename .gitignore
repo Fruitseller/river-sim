@@ -15,5 +15,5 @@ scratch_*.png
 # Claude-Code-Worktrees (temporär, für parallele Agents)
 .claude/worktrees/
 
-# Python-Bytecode der Look-Skripte
+# Python-Bytecode
 __pycache__/

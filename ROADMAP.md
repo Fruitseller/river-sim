@@ -14,20 +14,29 @@ Architektur und Entscheidungen: `PLAN.md`. Erledigtes fällt hier heraus.
 - **Es fehlen** Diagnose-Kennzahlen, Warnung bei ungültigen Höhen, Δ-Karte mit Referenzpunkt,
   wählbare Qualitätsstufen, die Eingabe eines Seeds und die freie Wahl der
   Spielstand-Datei. Den Seed setzt bisher nur `riversim --seed`.
+- **Offen für den Eigner:** Soll die Detailstärke des Geländes mit dem Sim-Jahr gehen, und sollen
+  Wasser und Wolken im Zeitraffer schneller laufen? Godot tat beides (× 2,5, sonst × 0,7).
+  Soll das Bild ohne Eingabe anhalten oder langsamer laufen? Godot hielt nach 3 s an.
+- **GPU-Gerät verloren:** wird nur nach stderr gemeldet. Es fehlen ein Hinweis im Spiel, das Sichern
+  der Welt und der Neuaufbau des Renderers.
 - **Bild:** Wasserfälle und Schnellen wirken ganz nah fleckig, an Steilwänden ist die
-  Felstextur gestreckt. Die Grenzen von Wasser, Fels-Verschiebung und Vegetation nennt
+  Felstextur gestreckt. Die Grenzen von Wasser, Vegetation und Relief nennt
   `experiments/river-renderer/README.md` § Offene Punkte.
 - **Abnahme am Bild** durch den Eigner: der Bogen aus #174 und das Ziel „2+" aus #341 sind
   für das Rust-Bild nicht bewertet.
 
 **Simulation:**
-- **dt-Invarianz (#275):** zwei benannte Reste, die Operator-Splitting-Drift der Tropfen und
-  der Scour-Deckel in `braidPass` (`docs/dt-invariance-measurements.md` § 5 und § 6).
+- **dt-Invarianz (#275):** drei benannte Reste, die Operator-Splitting-Drift der Tropfen, das
+  See-Kern-Gate der Pfützen-Verlandung und der Scour-Deckel in `braidPass`
+  (`docs/dt-invariance-measurements.md` § 5 und § 6).
 - **Mäandergürtel im Zeitraffer (#278):** Bei Schritten von 100 und 1000 Jahren laufen späte
   Sinuosität und Gürtelbreite noch auseinander (`docs/zielbild-measurements.md` § Gürtel im
   Zeitraffer).
-- **Bankvoll-Profil (#306):** Die Stream-Map verfolgt große Läufe im Oberlauf lückenhaft, der
-  Hauptlauf steht am Breiten-Deckel (`docs/river-belt-render-measurements.md`).
+- **Bankvoll-Profil (#306):** Breite zu Tiefe liegt im Physik-Maßstab bei rund 120 statt 10 bis 30,
+  und die Hälfte der Abschnitte steht am Breiten-Deckel. Zu entscheiden: Gilt dieser Maßstab für
+  die Kalibrierung, und wenn ja, tieferes Profil oder schmalere Flüsse?
+- **Stream-Map:** Sie verfolgt große Läufe im Oberlauf lückenhaft
+  (`docs/river-belt-render-measurements.md`).
 - **Deltas (#292):** Die Verteilerarme verzweigen und verlegen sich nicht selbst. Die Arme im
   Bild teilt der Renderer auf.
 - **Gestein (#250):** Sweeps über Paketdicke, Fallen und Kontrast, Gegenprobe über mehrere

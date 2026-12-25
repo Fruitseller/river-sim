@@ -28,12 +28,15 @@ Stand Dezember 2026: Der Workflow lief für `v0.0.1-pre` bis `v0.0.5` durch.
    Stand des TAGS, eine Korrektur auf `main` braucht also einen neuen Tag.
 
 Die macOS-Minuten sind für öffentliche Repos frei, sonst zählen sie zehnfach. Der Cargo-Cache
-eines Tag-Laufs gilt nur für diesen Tag, der erste Lauf je Version baut also immer kalt.
+eines Tag-Laufs gilt nur für diesen Tag. Warm baut ein Release nur, wenn vorher ein Lauf von `main` den
+Cache gefüllt hat.
 
 **Probelauf ohne Release:** „Run workflow“ mit `tag` = `main` lädt nichts hoch, ZIP und Prüfsumme
 liegen 14 Tage als Artefakt `RiverSim-macos-arm64` am Lauf. Der Schritt „Rauchtest Vorführung
 (nicht blockierend)“ darf rot sein: Ob die Apple-Silicon-VM von GitHub wgpu ein Metal-Gerät gibt,
 ist nicht zugesagt. Ein Vorab-Release dagegen ist öffentlich und benachrichtigt Watcher.
+Danach Release UND Tag löschen (`git push origin :refs/tags/<tag>`), sonst baut derselbe Tag wieder den
+alten Stand.
 
 ## Was im ZIP liegt
 
@@ -140,8 +143,8 @@ Release-Lauf am Bundle (Rauchtest Vorführung).
 
 Der Cache liegt damit je Nutzer und nicht mehr je Checkout: Zwei Checkouts mit
 verschiedenen Quellen von `flora` oder `lithos` rechnen ihn sich gegenseitig neu.
-Wer das vermeiden will, setzt `RR_CACHE=target/cache`. Tests und Entwickler-Werkzeuge (`rr`, `rc`,
-Vorschauen) lesen aus dem Quellbaum.
+Wer das vermeiden will, setzt `RR_CACHE=target/cache`. `rr` und die Renderer-Tests
+suchen wie das Spiel. `rc`, die Vorschauen und die übrigen Tests lesen aus dem Quellbaum.
 
 ## Swift-Brücke
 

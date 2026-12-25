@@ -1,6 +1,7 @@
 //! Was aus den Shadern entsteht (Module, Layouts, Pipelines), gehört dem GPU-Gerät, nicht dem
 //! Renderer. Im Spiel baut jeder neue Weltstand einen Renderer, an den Shadern ändert sich
-//! dabei nichts.
+//! dabei nichts. Gemessen (M4 Max, 1728×1052, 20 Übernahmen, 2026-12-24): Bau des Nachfolgers 706
+//! statt 1349 ms, weiter etwa zwei Bilder über 25 ms je Übernahme.
 //!
 //! Schlüssel ist der ganze Inhalt: beim Modul Name und zusammengesetzter Text, sonst die
 //! vollständige Beschreibung. Ein geänderter Shader oder Schalter trifft also nie auf etwas Altes.

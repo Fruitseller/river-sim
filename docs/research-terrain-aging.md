@@ -59,7 +59,7 @@ Der Standard-LEM (FastScape, Landlab, CHILD) überlagert drei Prozesse:
 - **Stream-Power** `K·A^m·S^n` **zerschneidet** die Landschaft: Erosion ∝
   Einzugsgebiet A → konzentriert sich in Tälern, tieft sie ein, macht Grate
   *relativ* schärfer. Das ist im Repo `outletIncision` (Produktionspfad; der frühere
-  `streamPower` ist mit `eaa3425` entfernt) bzw. `transportLimited` im Testpfad.
+  `streamPower` ist seit `eaa3425` ungenutzt und mit `1359bdea` entfernt) bzw. `transportLimited` im Testpfad.
 - **Lineare Diffusion** `D·∇²z` **rundet**: der Fluss ist ∝ Krümmung. Konvexe
   Kuppen (∇²z<0) verlieren Material, konkave Mulden gewinnen → Grate werden zu
   **glatten konvexen Kuppen** (genau das Appalachen-Signal). Das ist `diffusionPass`.

@@ -36,7 +36,10 @@ dasselbe in Rust.
    weiter, bleibt jeder Wall, wo er steht, und nur am jungen Ufer kommen neue dazu. Ein
    schwächeres findet nur Platz, wo kein stärkeres zu nahe steht. Abstand 0,22 bis gut 2
    Kanalbreiten, Mittel eine halbe (Strick et al. 2018); neben hohen Wällen liegen breite
-   Senken.
+   Senken. Verworfen: Wälle direkt auf den Jahren der Chronik. Sie standen im Median 0,16
+   Kanalbreiten auseinander, enger als der Lagefehler von `barAge`, und zeichneten dessen
+   Rauschen als Höhenlinien und Ringe. Gleich hohe Wälle in gleichem Abstand lasen sich
+   als Terrassen.
 4. *Auslaufen und Gabeln.* Der Weg schwankt entlang der Linie um 0,15 Breiten (weniger
    als der Lagefehler der Sim): Nachbarn laufen zusammen und auseinander. Schwache Wälle
    brechen ab und setzen neu an, starke laufen durch.

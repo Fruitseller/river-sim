@@ -54,6 +54,8 @@ pub const SWITCHES: &[Switch] = &[
     Switch {
         name: "veg_full", default: 0.0, doc: "Qualitätsstufe: fünffaches Dreiecks-Budget, keine Bestands-Körper"
     },
+    // Ziel im Bild: höchstens 7,5 Mio. Dreiecke in `nah`, 7 Mio. in `tal`. Mit `veg_leaf_face` 0,7 von
+    // 0,35 auf 0,26 gesenkt: Karten, die sich zum Blick drehen, schließen die Krone mit weniger.
     Switch { name: "veg_budget", default: 0.26, doc: "Dreiecke je Pixel Pflanzenfläche (LOD-Wahl)" },
     Switch { name: "veg_prune", default: 1.0, doc: "Laub innerhalb einer LOD-Stufe stetig ausdünnen" },
     Switch { name: "veg_occlude", default: 1.0, doc: "Pflanzen hinter dem Gelände auslassen" },

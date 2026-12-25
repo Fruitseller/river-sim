@@ -11,7 +11,9 @@ Projektsprache ist **Deutsch**: Code-Kommentare, Doc-Kommentare und alle Dokumen
 
 Messprotokolle unter `docs/` von vor dem 25.12.2026 nennen Godot-Pfade und -Schalter, die Werkzeuge
 in `scripts/look` und Typen und Wächter aus `SimRender`, die nur Godot dienten. Diese Dateien stehen
-noch in `e6439904` (`git show e6439904:<pfad>`).
+noch in `e6439904` (`git show e6439904:<pfad>`), ebenso die Protokolle des visuellen Bewerters:
+„Look-Iteration N" und „Hill-Climber Nr. N" in Kommentaren sind Zeile Nr. N in
+`docs/look-hillclimb-log.md` vor § #341, „Review Neon" ist dort § Zweitmeinung zum Gesamt-Diff.
 
 ## Befehle
 
@@ -172,12 +174,13 @@ den Pfadfilter nicht, meldet GitHub den Check nie, und der PR bliebe für immer 
 
 ### Verifikation über CI
 
-- **Merge-Gate ist CI:** `test` muss grün sein, `rust-sim` und `rust-scripts` auch, wenn sie laufen.
-  Ein grüner lokaler Lauf ist ein Vorab-Filter, kein Ersatz. Gemergt wird von Hand, ohne
-  Merge-Commits; einen Auto-Merger gibt es nicht.
+- **Merge-Gate sind CI und Hermes** (§ Review vor dem PR): `test` muss grün sein, `rust-sim` und
+  `rust-scripts` auch, wenn sie laufen. Ein grüner lokaler Lauf ist ein Vorab-Filter, kein Ersatz.
+  Gemergt wird von Hand, ohne Merge-Commits; einen Auto-Merger gibt es nicht.
 - **Wo gebaut wird, entscheidet der Speicher des Hosts.** Bleibt neben der Parallellast genug Luft
   (Faustregel: ab 16 GB RAM), erst lokal bauen und gezielt testen. Auf der agentbox (7,8 GB) ist CI
-  die Verifikationsebene für schwere Builds: committen, dann
+  die Verifikationsebene für schwere Builds: committen, die Reviews abschließen
+  (§ Review vor dem PR), dann
   `~/git/agentbox/bin/ci-verify.sh <task> --watch` im Hintergrund (pusht, stellt den Draft-PR
   sicher, wartet auf die Checks, druckt bei Rot das Log-Ende). Für die SimCore-Suite reicht der
   Speicher überall (Teil 1 allein braucht in der Spitze 2,2 GB). Wann sie lokal voll läuft, steht
@@ -195,8 +198,9 @@ den Pfadfilter nicht, meldet GitHub den Check nie, und der PR bliebe für immer 
   eine eigene Runde zu starten.
 - **Die Übergabe nennt** Commit, Zahl der abgeschlossenen Reviews, Schwerpunkte, Befunde und Erledigung.
 - **Reichen die Ressourcen nicht, melden** und warten, statt mit weniger Reviewern weiterzugehen.
-- Danach gelten weiter grüne CI, die Fachnachweise und ein sauberes Review von Hermes (GitHub-Bot) auf
-  genau dem aktuellen Head. Nur die Mac-Integration merged.
+- Danach gelten weiter grüne CI, die Messungen und Bildvergleiche zur Änderung und der jüngste
+  Bericht von Hermes (Kommentar mit „via hermes-pr-review") mit `REVIEW_RESULT: CLEAN`, dessen
+  `REVIEW_HEAD` der aktuelle Head und dessen `REVIEW_BASE` die aktuelle Basis ist. Agenten mergen nicht selbst, das macht allein der Integrations-Thread auf dem Mac.
 
 ## Architektur
 
@@ -276,8 +280,8 @@ Raute statt Scheibe beim Verbreitern der Flüsse im Wasserfeld). Sie wirkt auch 
 
 `Terrain.swift` ist absichtlich **eine** große Datei: Klima, Vegetation, Tektonik, Küste, Braiding und
 Auslass-Inzision sind Pässe auf denselben Grids, und ihre **Reihenfolge pro Zeitschritt muss zusammen
-lesbar sein**. Sie ist LEM-Konvention und nicht beliebig: Reihenfolge und Grund je Pass stehen in
-`Terrain.step()`. Nicht umsortieren. Ein neuer Pass hängt sich dort mit eigener Begründung und
+lesbar sein**. Sie ist LEM-Konvention und nicht beliebig: Reihenfolge und Gründe stehen in
+`Terrain.step()` und `floodAndRoute`. Nicht umsortieren. Ein neuer Pass hängt sich dort mit eigener Begründung und
 `mark(…)` ein.
 
 - **Jede Bett-Bewegung geht über den EINEN Funnel** `Terrain.Bed.erode/deposit`: erst Sediment, dann
@@ -364,12 +368,15 @@ Drei Konfigurations-Ebenen, die absichtlich auseinanderlaufen:
      Halbwertszeit statt τ (`stepCapFraction`).
   3. Raten-Zähler mit Übertrag statt `max(1, …)` (Tropfenzahl, `dropCarry`).
 
-  Wächter: `DtInvariance.swift`, `RelaxationTests.swift`. Zwei **benannte Reste** (#275) bleiben
-  bewusst stehen: die Operator-Splitting-Drift der Tropfen (der Löwenanteil) und der Scour-Deckel in
-  `braidPass`, der JE SCHRITT gilt. Wer eine dt-Abweichung misst, prüft zuerst gegen sie
+  Wächter: `DtInvariance.swift`, `RelaxationTests.swift`. Drei **benannte Reste** (#275) bleiben
+  bewusst stehen: die Operator-Splitting-Drift der Tropfen (der Löwenanteil), das See-Kern-Gate der
+  Pfützen-Verlandung (`puddleLakeCoreCells`) und der Scour-Deckel in `braidPass`, der JE SCHRITT gilt. Wer eine dt-Abweichung misst, prüft zuerst gegen sie
   (`docs/dt-invariance-measurements.md` § 5 und § 6).
 - **Masse-Erhaltung gilt nicht** (detachment-limited Stream-Power trägt Material aus). Die Invariante
   ist beschränktes Relief / Fließgleichgewicht, Wächter: `LongRunCollapse.swift`.
+- **Bildurteile von Modellen sind nur ein Hinweis.** In verkleinerten Bildern übersehen sie feine
+  Struktur, und bei knappen Paaren wählen manche nach der Reihenfolge. Vorher und nachher in voller
+  Auflösung zeigen, der Eigner entscheidet.
 - **Quelltext-Wächter** (z. B. „jeder Bett-Schreiber nutzt den Funnel") lesen den Code über
   `RepoSource.swift` und `SourceProbe.swift` in den Tests, nicht mit eigener Textsuche. Was
   ausführbar ist, prüft ein Verhaltenstest.
@@ -380,12 +387,14 @@ Drei Konfigurations-Ebenen, die absichtlich auseinanderlaufen:
 Das Repo beschreibt, was heute gilt. Der Weg dorthin steht im PR.
 
 - **Messdokumente** (`docs/*-measurements.md`) behalten den Endwert, verworfene Varianten mit Grund und
-  das Datum. Rohdaten gehören in den PR.
+  das Datum. Rohdaten gehören in die PR-Beschreibung.
 - **`ROADMAP.md`** enthält nur offene Punkte.
-- **Messläufe im Testcode** (`…Diagnostic`) löscht, wer ihr Issue schließt.
-- **Kommentare** sagen, was heute gilt und warum, ohne Ticketnummern und Vorher-Nachher-Geschichten.
+- **Messläufe im Testcode** (`…Diagnostic`) löscht, wer ihr Issue schließt. Neue nennen es deshalb im
+  Doc-Kommentar.
+- **Kommentare** sagen, was heute gilt und warum, sonst ohne Ticketnummern und
+  Vorher-Nachher-Geschichten. Verworfene Werte mit Grund bleiben (§ Konfiguration).
 - **Schutzabfragen:** Sie oder ihr Test nennen eine Eingabe, die sie wirklich erreichen kann.
-- **Fertige Pläne, Recherchen und Beweisbilder** kommen in den PR.
+- **Fertige Pläne, Recherchen und Beweisbilder** kommen in die PR-Beschreibung, nicht in den Diff.
 - **Die README des Renderers** verweist auf den Kopf der jeweiligen Datei, statt ihn zu wiederholen.
 
 ## Agent skills

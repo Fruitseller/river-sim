@@ -152,12 +152,12 @@ einen Rechner:
 EIN Licht für alle Flächen: Felder über dem Grundriss (`src/fields/light/`, Tabelle
 mit Formaten im Modulkopf), gelesen nur über `common/light.wgsl`, `common/sky.wgsl`
 und `common/air.wgsl` (Gruppe 4, in allen Stufen nach `geometry` gebunden, dazu
-Gruppe 1). Ihre Funktionen stehen dort im Kopf. Wie etwas arbeitet:
+Gruppe 1). Die Funktionen von `light.wgsl` und `air.wgsl` stehen dort im Kopf. Wie etwas arbeitet:
 
 | Thema | Datei (`fields/`, `passes/`: `shaders/` und `crates/renderer/src/`) |
 | --- | --- |
 | Bergschatten, Verdeckung durch das Gelände | `fields/light/{sun,hull}.wgsl` |
-| Himmelslicht und Abpraller, über mehrere Bilder verteilt | `fields/light/{bounce.wgsl,indirect.rs}` |
+| Himmelslicht und Abpraller, über mehrere Bilder verteilt | `fields/light/{horizon,bounce}.wgsl`, `fields/light/indirect.rs` |
 | Schatten der Bäume | `fields/light/tree_shadow.rs`, `crown_*` in `common/light.wgsl` |
 | Himmel, Farbe der Sonne | `fields/light/atmosphere.rs`, `common/sky.wgsl` |
 | Kumuli, Türme, Hangwolken, Wolkenmeer | `common/clouds.wgsl`, `fields/light/{cloud_bank,tower_shape}.wgsl` |
@@ -182,7 +182,8 @@ Gruppe 1). Ihre Funktionen stehen dort im Kopf. Wie etwas arbeitet:
   warmer Abgleich (7000) nimmt Himmel und Meer das Blau; die Wärme soll aus der Sonne kommen.
   Die Vorgabe (6250) macht besonnten Fels golden und lässt das Meer blau.
 - **Klare Luft vor Sättigung:** Wirkt das Bild blass, zuerst `air_ap` und `air_layer` senken, dann
-  erst `agx_saturation` heben. `air_layer` 0,002 mit `air_ap` 0,11 trennte die Grate stärker, legte aber einen
+  erst `agx_saturation` heben. Der Dunst hob die dunkelsten 5 % des Lands von 53 auf 72 (von 255) und
+  nahm ihm ein Drittel der Sättigung. `air_layer` 0,002 mit `air_ap` 0,11 trennte die Grate stärker, legte aber einen
   Schleier über Land und Meer, der Fels grau und Schatten blau machte. Den weichen Horizont hält `air_far`.
 - **Belichtung** in zwei Schritten (`passes/tonemap`): global nach dem einfallenden Licht,
   dann lokal, wo der Berg die Sonne nimmt (`local_shadows`: Anteil der fehlenden Blenden;

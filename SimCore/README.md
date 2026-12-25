@@ -56,7 +56,7 @@ Landschaftsentwicklung als Kombination aus:
   Erosionsschutz.
 
 Die Reihenfolge der Pässe pro Zeitschritt ist LEM-Konvention und nicht beliebig. Sie
-steht mit der Begründung je Pass in `Terrain.step()`, kurz im Klassenkopf von `Terrain`.
+steht samt den Gründen in `Terrain.step()` und `floodAndRoute`, kurz im Klassenkopf von `Terrain`.
 
 ## Verwendung
 

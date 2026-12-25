@@ -61,7 +61,7 @@ Es fehlt die Messung, ob das Muster an der richtigen Stelle entsteht.
   `braidPass`, sondern aus einem Auen-/Avulsions-Mechanismus. Der frühere
   Auen-Pass `floodplainAggradation` war keiner davon (per-Zell-Aggradation ohne
   Superelevation und Laufwechsel). Er machte die Aue 2,7-mal so zerklüftet und ist mit
-  Issue #251 entfernt (letzter Stand mit dem Code: `8cfec84c`). Die Aue baut seit #174 der
+  Issue #251 entfernt (ein Stand mit dem Code: `8cfec84c`). Die Aue baut seit #174 der
   Mäandergürtel.
 - **Avulsion**: Aufhöhung des Gerinnes über die Aue (Superelevation) löst den
   Laufwechsel aus (Jerolmack & Paola 2007, „Complexity in a cellular model of river avulsion", Geomorphology 91). Auf Deltas sitzt der Avulsionsknoten

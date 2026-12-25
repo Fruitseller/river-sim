@@ -153,6 +153,6 @@ jobs:
             jq -r '.jobs[] | select(.conclusion != "success" and (.name | test("^test-teil"))) | "\(.id) \(.conclusion) \(.name)"' |
             while read -r id ergebnis name; do
               echo "--- $name: $ergebnis"
-              api "jobs/$id/logs" | grep -E 'error: |Test Case .* failed|(FAIL|ERROR): |##\[error\]' | tail -20 || true
+              api "jobs/$id/logs" | grep -E 'error: |Test Case .* failed|##\[error\]' | tail -20 || true
             done || true
           exit 1
