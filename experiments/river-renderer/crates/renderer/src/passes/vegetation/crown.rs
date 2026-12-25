@@ -83,19 +83,7 @@ impl Crown {
             ],
         });
         let mips = (1..MIPS)
-            .map(|m| {
-                device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some("crown mip"),
-                    layout: &mip_layout,
-                    entries: &[
-                        wgpu::BindGroupEntry {
-                            binding: 0,
-                            resource: wgpu::BindingResource::TextureView(&level(m - 1)),
-                        },
-                        wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&level(m)) },
-                    ],
-                })
-            })
+            .map(|m| frame::view_group(device, "crown mip", &mip_layout, &[&level(m - 1), &level(m)]))
             .collect();
         let mip_pipeline_layout = device.pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("crown mip"),

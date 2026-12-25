@@ -67,14 +67,7 @@ struct FromSynth {
 
 impl FromSynth {
     fn step(&self, out: &wgpu::TextureView) -> Dispatch {
-        let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("cs_copy"),
-            layout: &self.layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(out) },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&self.target) },
-            ],
-        });
+        let group = frame::view_group(&self.device, "cs_copy", &self.layout, &[out, &self.target]);
         (self.pipeline.clone(), group, self.size)
     }
 }

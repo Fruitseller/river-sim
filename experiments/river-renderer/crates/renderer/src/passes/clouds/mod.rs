@@ -9,7 +9,7 @@ use std::cell::{Cell, RefCell};
 
 use wgpu::TextureFormat as F;
 
-use crate::frame::{self, FrameCtx, PassInit, storage_entry, tex_entry};
+use crate::frame::{self, FrameCtx, PassInit, storage_entry, tex_entry, view_group};
 use crate::switches::Switch;
 use crate::targets::{HDR_FORMAT, Targets};
 
@@ -69,15 +69,6 @@ fn layout(device: &wgpu::Device, label: &str, read: u32, write: &[F]) -> wgpu::B
     device.group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(label), entries: &entries })
 }
 
-fn group(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, views: &[&wgpu::TextureView]) -> wgpu::BindGroup {
-    let entries: Vec<_> = views
-        .iter()
-        .enumerate()
-        .map(|(k, v)| wgpu::BindGroupEntry { binding: k as u32, resource: wgpu::BindingResource::TextureView(v) })
-        .collect();
-    device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("clouds"), layout, entries: &entries })
-}
-
 impl Sized {
     fn new(
         device: &wgpu::Device,
@@ -109,9 +100,9 @@ impl Sized {
         let now = [color, dist];
         Sized {
             size,
-            march: group(device, march, &[&now[0], &now[1]]),
+            march: view_group(device, "clouds", march, &[&now[0], &now[1]]),
             resolve: [0, 1].map(|k| resolve_group(device, resolve, &now, &history[1 - k], &history[k])),
-            shown: [0, 1].map(|k: usize| group(device, shown, &[&history[k][0], &history[k][1]])),
+            shown: [0, 1].map(|k: usize| view_group(device, "clouds", shown, &[&history[k][0], &history[k][1]])),
             now,
             history,
         }
@@ -126,7 +117,7 @@ fn resolve_group(
     before: &[wgpu::TextureView; 2],
     after: &[wgpu::TextureView; 2],
 ) -> wgpu::BindGroup {
-    group(device, layout, &[&now[0], &now[1], &before[0], &before[1], &after[0], &after[1]])
+    view_group(device, "clouds", layout, &[&now[0], &now[1], &before[0], &before[1], &after[0], &after[1]])
 }
 
 impl CloudPass {

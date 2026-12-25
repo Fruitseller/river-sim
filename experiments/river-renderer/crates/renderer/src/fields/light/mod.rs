@@ -1181,15 +1181,8 @@ impl LightField {
 
     pub fn resize(&mut self, device: &wgpu::Device, targets: &crate::targets::Targets) {
         let air = air_volumes(device, targets.size);
-        let bind = |binding, resource| wgpu::BindGroupEntry { binding, resource };
-        self.air.own = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("air/volume"),
-            layout: &self.air.pipeline.get_bind_group_layout(3),
-            entries: &[
-                bind(0, wgpu::BindingResource::TextureView(&air[0])),
-                bind(1, wgpu::BindingResource::TextureView(&air[1])),
-            ],
-        });
+        let layout = self.air.pipeline.get_bind_group_layout(3);
+        self.air.own = frame::view_group(device, AIR_PASS, &layout, &[&air[0], &air[1]]);
         self.air.groups = air_groups(targets.size);
         for (slot, view) in [Slot::AirScatter, Slot::AirTransmit].into_iter().zip(air) {
             self.bank.views[slot as usize] = view;

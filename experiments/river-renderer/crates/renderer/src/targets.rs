@@ -5,7 +5,7 @@
 use crate::memory::Tracked;
 use std::fmt::Write;
 
-use crate::frame::Layouts;
+use crate::frame::{Layouts, view_group};
 
 pub const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 /// Reverse-Z: nah 1, fern 0.
@@ -102,21 +102,8 @@ impl Targets {
         let hdr = target("hdr", HDR_FORMAT, U::RENDER_ATTACHMENT | U::COPY_SRC);
         let scene_color = target("scene_color", HDR_FORMAT, U::COPY_DST);
         let scene_depth = target("scene_depth", DEPTH_FORMAT, U::COPY_DST);
-        let read = |label, depth: &wgpu::TextureView, color: &wgpu::TextureView| {
-            let views = [&albedo, &normal, &id, &motion, depth, color];
-            let entries: Vec<_> = views
-                .iter()
-                .enumerate()
-                .map(|(k, v)| wgpu::BindGroupEntry {
-                    binding: k as u32,
-                    resource: wgpu::BindingResource::TextureView(v),
-                })
-                .collect();
-            device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some(label),
-                layout: &layouts.image,
-                entries: &entries,
-            })
+        let read = |label, depth, color| {
+            view_group(device, label, &layouts.image, &[&albedo, &normal, &id, &motion, depth, color])
         };
         let read_opaque = read("read_opaque", &depth, &scene_color);
         let read_scene = read("read_scene", &scene_depth, &scene_color);

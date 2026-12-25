@@ -121,16 +121,7 @@ impl TonemapPass {
         let [far, near] = input.blur.unwrap_or([&self.black; 2]);
         let [fine, coarse] = input.bloom.unwrap_or([&self.black; 2]);
         let views = [&self.base.views[0], input.source, far, near, fine, coarse];
-        let mut binding = 0..;
-        let entries = views.map(|v| wgpu::BindGroupEntry {
-            binding: binding.next().expect("endlos"),
-            resource: wgpu::BindingResource::TextureView(v),
-        });
-        let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("tonemap"),
-            layout: &self.layout,
-            entries: &entries,
-        });
+        let group = frame::view_group(&self.device, "tonemap", &self.layout, &views);
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("tonemap"),
             color_attachments: &[frame::color_attachment(ctx.output, true)],

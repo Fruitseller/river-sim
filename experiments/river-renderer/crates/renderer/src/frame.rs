@@ -620,6 +620,21 @@ pub fn storage_entry(binding: u32, format: wgpu::TextureFormat) -> wgpu::BindGro
     }
 }
 
+/// Gruppe nur aus Texturansichten, Bindung = Stelle in `views`.
+pub fn view_group(
+    device: &wgpu::Device,
+    label: &str,
+    layout: &wgpu::BindGroupLayout,
+    views: &[&wgpu::TextureView],
+) -> wgpu::BindGroup {
+    let entries: Vec<_> = views
+        .iter()
+        .zip(0..)
+        .map(|(v, binding)| wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(v) })
+        .collect();
+    device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some(label), layout, entries: &entries })
+}
+
 /// Rechen-Schritt der Stufe `post`: liest das Bild (Gruppe 2) und eigene
 /// Texturen (Gruppe 3), schreibt eine Speicher-Textur. Die Bind-Group entsteht
 /// je Bild, weil Quelle und Verlauf wechseln.
@@ -667,16 +682,7 @@ impl ImageCompute {
         views: &[&wgpu::TextureView],
         size: [u32; 2],
     ) {
-        let entries: Vec<_> = views
-            .iter()
-            .enumerate()
-            .map(|(k, v)| wgpu::BindGroupEntry { binding: k as u32, resource: wgpu::BindingResource::TextureView(v) })
-            .collect();
-        let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some(self.label),
-            layout: &self.layout,
-            entries: &entries,
-        });
+        let group = view_group(&self.device, self.label, &self.layout, views);
         let mut pass = ctx.compute(encoder, self.label);
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(2, read, &[]);

@@ -1133,11 +1133,7 @@ impl Top {
         let steps = mip_steps(init, std::slice::from_ref(&top))?;
         let out = Top {
             pipeline,
-            group: device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("surface_top"),
-                layout: &layout,
-                entries: &[view_entry(0, disp)],
-            }),
+            group: frame::view_group(device, "surface_top", &layout, &[disp]),
             index_count: idx.len() as u32,
             indices: frame::index_buffer(device, "surface_top", &idx),
             tiles: (n / PATCH).pow(2),
