@@ -142,4 +142,4 @@ jobs:
 
       - name: Tests der Brücke und der Szene
         timeout-minutes: 30
-        run: cargo test --release --locked -p simbridge -p scene
+        run: cargo test --release --locked --no-fail-fast -p simbridge -p scene
