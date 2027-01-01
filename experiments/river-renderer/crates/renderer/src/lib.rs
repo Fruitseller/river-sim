@@ -792,7 +792,8 @@ impl Renderer {
         self.draw(gpu, camera, time, dt, output, false)
     }
 
-    /// `aside`: in Stücken, jedes abgewartet (`frame::Parts`).
+    /// `aside`: in Stücken, jedes abgewartet (`frame::Parts`). So kommt auch das erste Bild ohne Deckel für die Strömung
+    /// (Standbild, Film): Sie läuft darin Sekunden lang ein.
     fn draw(
         &mut self,
         gpu: &Gpu,
@@ -867,6 +868,7 @@ impl Renderer {
         let new_encoder =
             || gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame") });
         let mut encoder = new_encoder();
+        let aside = aside || self.fields_state.is_none() && self.switches.get("water_sim_budget") <= 0.0;
         let parts = aside.then(|| frame::Parts { device: gpu.device.clone(), done: Default::default() });
         let halves = self.halves && !aside;
         let ctx = FrameCtx {

@@ -36,6 +36,9 @@ const DT: f64 = 1.0 / 180.0;
 const MAX_LAG: f64 = 0.1;
 /// So viele Kacheln laufen bei 45 Bildern je Sekunde noch in Echtzeit unter dem Deckel.
 const MAX_TILES: usize = 5500;
+/// So viel Arbeit (Schritte mal Kacheln) steht höchstens in einem Pass. Der Einlauf eines Standbilds sind 18 Mio., auf
+/// einer Radeon 890M hochgerechnet 6 bis 8 s: Windows bricht einen Auftrag nach rund 2 s ab, und das Gerät ist verloren.
+const PASS_WORK: u32 = 500_000;
 /// Schritte je Transport von Schaum und Farbe (1/60 s).
 const STEPS_PER_CARRY: u32 = 3;
 /// Kacheln je Zeile des Atlas und Texel je Kachelkante samt Rand, s. `sim_atlas.wgsl`.
@@ -438,7 +441,12 @@ impl Sim {
             ctx.trace.event(format!("Strömung {steps} Schritte"));
         }
         let mut pass = ctx.compute(encoder, "water/sim");
-        for _ in 0..steps {
+        let most = (PASS_WORK / tiles).max(1);
+        for k in 0..steps {
+            if k > 0 && k.is_multiple_of(most) {
+                drop(pass);
+                pass = ctx.compute(encoder, "water/sim");
+            }
             pass.set_bind_group(3, &self.core, &[]);
             for stage in &self.stages {
                 pass.set_pipeline(stage);

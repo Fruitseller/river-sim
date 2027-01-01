@@ -57,6 +57,8 @@ impl Still {
         std::fs::create_dir_all(&self.out).with_context(|| format!("Ordner {}", self.out.display()))?;
         let mut renderer = Renderer::new(&gpu, scene, switches, shaders, Offscreen::FORMAT, self.size)?;
         let target = Offscreen::new(&gpu.device, self.size);
+        // Am Stück bräche Windows den Auftrag auf einer langsamen GPU ab.
+        renderer.fields_aside(&gpu, || cameras[0].1);
         for (name, camera) in &cameras {
             renderer.mark_history_lost();
             for _ in 0..SETTLE_FRAMES {
