@@ -19,7 +19,7 @@ use crate::frame::FrameCtx;
 
 /// Ein unteilbares Stück Arbeit.
 pub(super) struct Job {
-    /// Grob in ms auf dem M4 Max, für `light_budget`.
+    /// Grob in ms auf dem M4 Max, für `light_budget`. Was es hier kostet, sagt `FrameCtx::rate`.
     pub cost: f32,
     /// Nur ab so vielen Abprallern (`gi_bounce`).
     pub min_bounce: u32,
@@ -119,7 +119,7 @@ impl Indirect {
             let jobs = &self.jobs[(self.shown.get() + 1) % SETS];
             let bounces = ctx.switches.get("gi_bounce") as u32;
             let budget = if self.slow.get() { 0.25 * budget } else { budget };
-            let mut left = if at_once { f32::MAX } else { budget };
+            let mut left = if at_once { f32::MAX } else { budget * ctx.share };
             let mut k = first;
             let mut steps: Vec<&Step> = Vec::new();
             while k < jobs.len() && left > 0.0 {
@@ -128,7 +128,15 @@ impl Indirect {
                 if job.min_bounce > bounces || (job.horizon && !self.working_horizon.get()) {
                     continue;
                 }
-                left -= job.cost;
+                let pass = job.steps[0].pass;
+                let rate = ctx.rate(pass);
+                // Wo ein Stück ein Mehrfaches kostet, überzöge es das Budget zu weit. Eines kommt immer dran.
+                if rate > 1.0 && job.cost * rate > left && !steps.is_empty() && !at_once {
+                    k -= 1;
+                    break;
+                }
+                left -= job.cost * rate;
+                ctx.expect(pass, job.cost);
                 steps.extend(&job.steps);
             }
             for part in steps.chunk_by(|a, b| a.pass == b.pass) {

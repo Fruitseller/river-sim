@@ -18,7 +18,7 @@ use crate::frame::{self, FLOAT, FrameCtx, PassInit, storage_entry, texture_2d};
 use crate::switches::Switch;
 
 pub const PASS: &str = "fields/height";
-const PASS_SYNTH: &str = "fields/height_synth";
+pub(super) const PASS_SYNTH: &str = "fields/height_synth";
 
 pub const SWITCHES: &[Switch] =
     &[Switch {
@@ -207,7 +207,8 @@ impl HeightField {
         if synth && pending == Pending::Synth {
             let mut pass = ctx.compute(encoder, PASS_SYNTH);
             pass.set_bind_group(1, &self.channel, &[]);
-            let done = self.synth.record(&mut pass, texels.unwrap_or(u64::MAX));
+            let (done, spent) = self.synth.record(&mut pass, texels.unwrap_or(u64::MAX));
+            ctx.expect(PASS_SYNTH, spent as f32 / super::synth::TEXELS_PER_MS);
             if texels.is_some() {
                 // Kopie, Mips und Schranken kosten selbst rund 2 ms: ein Bild für sich.
                 ctx.trace.event("Synthese-Scheibe");

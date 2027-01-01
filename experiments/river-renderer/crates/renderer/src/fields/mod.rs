@@ -132,7 +132,7 @@ impl FieldStage {
         let next = match self.ahead.get() {
             stage @ (Ahead::Start | Ahead::Height) => {
                 self.height_dirty.check(ctx, false);
-                let texels = (ms * synth::TEXELS_PER_MS) as u64;
+                let texels = (ms / ctx.rate(height::PASS_SYNTH) * synth::TEXELS_PER_MS) as u64;
                 if self.height.record(encoder, ctx, stage == Ahead::Start, Some(texels)) {
                     Ahead::Relief
                 } else {

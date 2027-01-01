@@ -299,21 +299,21 @@ impl Synth {
     }
 
     /// Rechnet am Auftrag weiter, bis `texels` verbraucht sind, mindestens einen Schritt.
-    /// `true`: fertig, das Ergebnis steht in `out`.
-    pub fn record(&self, pass: &mut wgpu::ComputePass<'_>, texels: u64) -> bool {
+    /// `true`: fertig, das Ergebnis steht in `out`. Dazu, was es kostete.
+    pub fn record(&self, pass: &mut wgpu::ComputePass<'_>, texels: u64) -> (bool, u64) {
         let mut held = self.job.borrow_mut();
         let job = held.get_or_insert_default();
         let mut spent = 0;
         loop {
             while job.steps.is_empty() {
                 if job.out.is_some() {
-                    return true;
+                    return (true, spent);
                 }
                 self.stage(job);
             }
             let next = job.steps[0].cost;
             if spent > 0 && spent + next > texels {
-                return false;
+                return (false, spent);
             }
             spent += next;
             let s = job.steps.pop_front().expect("eben gezählt");

@@ -14,7 +14,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 const MAX_PASSES: u32 = 128;
-const SLOTS: usize = 5;
+/// Bis zu fünf Bilder unterwegs, und neben jedem eine Scheibe des nächsten Weltstands.
+const SLOTS: usize = 10;
 
 /// Millisekunden je Pass eines Bilds in Aufzeichnungsreihenfolge, zuletzt `gesamt`.
 pub type FrameTimes = Vec<(&'static str, f64)>;
@@ -127,6 +128,50 @@ impl Ledger {
     }
 }
 
+/// Wie viel Mal so lange diese GPU je Pass braucht, wie seine geschätzten Kosten sagen. Geschätzt ist auf dem M4 Max; eine
+/// langsamere GPU bräuchte für ein Budget in Millisekunden sonst ein Vielfaches. Je Pass für sich: Auf einer integrierten
+/// Radeon 890M sind es beim Relief gut 2, bei den Horizonten 2,4 und beim indirekten Licht 7.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Rates(Vec<(&'static str, f32)>);
+
+/// Darunter gilt die Schätzung: Auch der M4 Max schwankt mit seinem Takt und mit fremder Last.
+const SAME: f32 = 2.0;
+/// Kürzere Arbeit (geschätzte ms) sagt nichts, da zählen Stempel und Übergänge mit.
+const TELLING: f32 = 0.5;
+/// Mehr glaubt niemand einer einzelnen Messung.
+const MOST: f32 = 20.0;
+
+impl Rates {
+    fn learn(&mut self, pass: &'static str, expected: f32, ms: f64) {
+        if expected < TELLING {
+            return;
+        }
+        let new = (ms as f32 / expected).clamp(1.0, MOST);
+        match self.0.iter_mut().find(|r| r.0 == pass) {
+            Some((_, rate)) => *rate += (new - *rate) * 0.2,
+            None => self.0.push((pass, new)),
+        }
+    }
+
+    /// 1 = wie geschätzt. Solange ein Pass nicht gemessen ist, so langsam wie der langsamste bekannte.
+    fn of(&self, pass: &str) -> f32 {
+        let known = self.0.iter().find(|r| r.0 == pass).map(|r| r.1);
+        let rate = known.unwrap_or_else(|| self.0.iter().map(|r| r.1).fold(1.0, f32::max));
+        if rate < SAME { 1.0 } else { rate }
+    }
+
+    fn slow(&self) -> bool {
+        self.0.iter().any(|r| r.1 >= SAME)
+    }
+}
+
+impl std::fmt::Display for Rates {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        let all: Vec<_> = self.0.iter().map(|(pass, rate)| format!("{pass} {rate:.1}×")).collect();
+        f.write_str(&all.join(", "))
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Phase {
     Free,
@@ -144,6 +189,12 @@ struct Slot {
     /// So viele Passe hat die erste Hälfte, und wann (ns) sie eingereicht war, s. [`GpuTimer::halved`].
     seam: Cell<Option<(usize, f64)>>,
     serial: Cell<u64>,
+    /// Arbeit neben den Bildern, s. [`GpuTimer::begin_aside`].
+    aside: Cell<bool>,
+    /// Reihenfolge, in der Bilder und Scheiben begannen.
+    order: Cell<u64>,
+    /// Geschätzte Kosten (ms) je Pass, s. [`GpuTimer::expect`].
+    expected: RefCell<Vec<(&'static str, f32)>>,
     phase: Cell<Phase>,
     done: RefCell<Arc<AtomicBool>>,
 }
@@ -152,12 +203,16 @@ pub struct GpuTimer {
     slots: Vec<Slot>,
     /// Platz des Bilds, das gerade aufgezeichnet wird.
     current: Cell<Option<usize>>,
-    /// Begonnene Bilder.
+    /// Begonnene Bilder, und Bilder und Scheiben zusammen.
     count: Cell<u64>,
-    /// Spätestes Ende (Ticks) aller schon gelesenen Bilder.
+    begun: Cell<u64>,
+    /// Spätestes Ende (Ticks) aller schon gelesenen Bilder, und dasselbe samt Scheiben.
     ended: Cell<u64>,
+    ended_any: Cell<u64>,
     period_ns: f32,
     ends: RefCell<Vec<Done>>,
+    asides: RefCell<Vec<f64>>,
+    rates: RefCell<Rates>,
 }
 
 impl GpuTimer {
@@ -184,6 +239,9 @@ impl GpuTimer {
             names: Default::default(),
             seam: Default::default(),
             serial: Default::default(),
+            aside: Default::default(),
+            order: Default::default(),
+            expected: Default::default(),
             phase: Cell::new(Phase::Free),
             done: Default::default(),
         };
@@ -191,22 +249,70 @@ impl GpuTimer {
             slots: (0..slots).map(|_| slot()).collect(),
             current: Cell::new(None),
             count: Cell::new(0),
+            begun: Cell::new(0),
             ended: Cell::new(0),
+            ended_any: Cell::new(0),
             period_ns: queue.get_timestamp_period(),
             ends: Default::default(),
+            asides: Default::default(),
+            rates: Default::default(),
         })
     }
 
     /// Vor dem Aufzeichnen eines Bilds. Ohne freien Platz bleibt es ungemessen.
     pub fn begin(&self) {
-        let free = self.slots.iter().position(|s| s.phase.get() == Phase::Free);
         self.count.set(self.count.get() + 1);
-        if let Some(k) = free {
-            self.slots[k].names.borrow_mut().clear();
-            self.slots[k].seam.set(None);
-            self.slots[k].serial.set(self.count.get());
+        self.reset(false);
+    }
+
+    /// Statt `begin` für Arbeit neben den Bildern (`Renderer::advance`). Sie zählt nicht als Bild: Ihre Zeit steht allein
+    /// in [`GpuTimer::take_asides`], und die Passe lernen daraus (`rate`).
+    pub fn begin_aside(&self) {
+        self.reset(true);
+    }
+
+    fn reset(&self, aside: bool) {
+        let free = self.slots.iter().position(|s| s.phase.get() == Phase::Free);
+        self.begun.set(self.begun.get() + 1);
+        if let Some(slot) = free.map(|k| &self.slots[k]) {
+            slot.names.borrow_mut().clear();
+            slot.expected.borrow_mut().clear();
+            slot.seam.set(None);
+            slot.serial.set(self.count.get());
+            slot.aside.set(aside);
+            slot.order.set(self.begun.get());
         }
         self.current.set(free);
+    }
+
+    /// Dieser Pass kostet im laufenden Bild geschätzt `ms`. Aus dem Vergleich mit den Stempeln lernt [`GpuTimer::rate`].
+    pub fn expect(&self, pass: &'static str, ms: f32) {
+        let Some(slot) = self.current.get().map(|k| &self.slots[k]) else { return };
+        let mut expected = slot.expected.borrow_mut();
+        match expected.iter_mut().find(|e| e.0 == pass) {
+            Some(e) => e.1 += ms,
+            None => expected.push((pass, ms)),
+        }
+    }
+
+    /// Wie viel Mal so lange dieser Pass hier braucht wie geschätzt, mindestens 1, s. [`Rates`].
+    pub fn rate(&self, pass: &str) -> f32 {
+        self.rates.borrow().of(pass)
+    }
+
+    /// Ist diese GPU deutlich langsamer als die, auf der die Kosten geschätzt sind?
+    pub fn slow(&self) -> bool {
+        self.rates.borrow().slow()
+    }
+
+    /// Alle gemessenen Verhältnisse, fürs Protokoll.
+    pub fn rates(&self) -> String {
+        self.rates.borrow().to_string()
+    }
+
+    /// GPU-Zeiten (ms) der Scheiben seit dem letzten Abholen.
+    pub fn take_asides(&self) -> Vec<f64> {
+        std::mem::take(&mut self.asides.borrow_mut())
     }
 
     /// Die erste Hälfte des Bilds ist eingereicht. Dazwischen liegt fremde Arbeit, und die GPU kann warten.
@@ -279,7 +385,7 @@ impl GpuTimer {
         let mut out = Vec::new();
         // In der Reihenfolge der Bilder: jedes zählt ab dem Ende des vorigen.
         let mut slots: Vec<&Slot> = self.slots.iter().collect();
-        slots.sort_by_key(|s| s.serial.get());
+        slots.sort_by_key(|s| s.order.get());
         for slot in slots {
             if slot.phase.get() == Phase::Free || !slot.done.borrow().load(Ordering::Acquire) {
                 continue;
@@ -305,9 +411,27 @@ impl GpuTimer {
             if let Some(ticks) = ticks {
                 slot.readback.unmap();
                 let (seam, handed) = slot.seam.get().unzip();
-                let times = frame_times(&slot.names.borrow(), &ticks, seam, self.ended.get(), self.period_ns);
-                self.ended.set(ticks.iter().copied().fold(self.ended.get(), u64::max));
+                let aside = slot.aside.get();
+                let before = if aside { &self.ended_any } else { &self.ended };
+                let times = frame_times(&slot.names.borrow(), &ticks, seam, before.get(), self.period_ns);
+                let end = ticks.iter().copied().fold(0, u64::max);
+                self.ended_any.set(self.ended_any.get().max(end));
+                for &(pass, expected) in slot.expected.borrow().iter() {
+                    if let Some((_, ms)) = times.iter().find(|t| t.0 == pass) {
+                        self.rates.borrow_mut().learn(pass, expected, *ms);
+                    }
+                }
                 let total = times.last().map_or(0.0, |t| t.1);
+                if aside {
+                    let mut asides = self.asides.borrow_mut();
+                    // Ohne Abnehmer nicht wachsen.
+                    if asides.len() < 1024 {
+                        asides.push(total);
+                    }
+                    slot.phase.set(Phase::Free);
+                    continue;
+                }
+                self.ended.set(self.ended.get().max(end));
                 let ns = |t: u64| t as f64 * self.period_ns as f64;
                 let pairs = ticks.as_chunks::<2>().0;
                 let done = Done {
@@ -418,6 +542,31 @@ mod tests {
         ledger.add(Work::Scene, &passes(1, &[[0.0, 4.0], [3.0, 7.0], [11.5, 17.0], [18.0, 24.5]]));
         ledger.add(Work::Show, &done(9, 6.0, &[7.5]));
         assert_eq!(settled(&mut ledger, 24.5), [(Work::Show, 9, 0.5), (Work::Scene, 1, 20.0)]);
+    }
+
+    /// Eine schnelle GPU rechnet weiter mit der Schätzung, auch wenn sie schwankt. Eine langsame lernt je Pass, und ein
+    /// noch ungemessener gilt als so langsam wie der langsamste.
+    #[test]
+    fn rates_follow_the_measurement_only_on_a_slow_gpu() {
+        let mut fast = Rates::default();
+        for ms in [0.3, 4.0, 6.5, 3.0, 9.0, 4.0] {
+            fast.learn("licht", 4.0, ms);
+            assert_eq!((fast.of("licht"), fast.of("anderes"), fast.slow()), (1.0, 1.0, false));
+        }
+        let mut slow = Rates::default();
+        slow.learn("licht", 0.1, 50.0);
+        assert!(!slow.slow(), "zu kurz, um etwas zu sagen");
+        for _ in 0..3 {
+            slow.learn("relief", 1.5, 3.3);
+            slow.learn("licht", 4.0, 28.0);
+        }
+        assert!(slow.slow() && (slow.of("relief") - 2.2).abs() < 1e-3 && (slow.of("licht") - 7.0).abs() < 1e-3);
+        assert_eq!(slow.of("anderes"), slow.of("licht"));
+        // Ein einzelner Riese verzieht wenig, und fällt die Last ab, gilt bald wieder die Schätzung.
+        slow.learn("relief", 1.5, 300.0);
+        assert!(slow.of("relief") < 6.0);
+        (0..30).for_each(|_| slow.learn("relief", 1.5, 1.5));
+        assert_eq!(slow.of("relief"), 1.0);
     }
 
     #[test]

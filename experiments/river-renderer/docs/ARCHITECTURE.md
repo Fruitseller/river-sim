@@ -80,6 +80,11 @@ behält den Verlauf von TAAU und Wolken und lässt die Detailstufen stehen. Bis 
 nächsten Bilds schläft im Spiel die Ereignisschleife (`Pace::spare`, `about_to_wait`), damit Eingaben aus
 dieser Zeit noch ins Bild kommen.
 
+Budgets in Millisekunden (Scheiben des nächsten Stands, `relief_budget`, `light_budget`) rechnen mit Kosten vom M4 Max.
+Der `GpuTimer` vergleicht sie je Pass mit den Zeitstempeln. Braucht eine GPU mindestens doppelt so lange, rechnet sie je
+Bild entsprechend weniger (`FrameCtx::rate`), darunter gilt die Schätzung. Was er gemessen hat, steht je Übernahme im
+Protokoll des Spiels (Zeile „Scheiben“).
+
 Mit `between=1` (experimentell, im Fenster des Spiels ab Werk) zeigt das Spiel zwischen zwei echten Bildern ein oder
 zwei gerechnete, wenn die GPU Luft hat:
 `renderer/src/between/` hält die Bilder, entscheidet und rechnet (`own.rs`, zum Vergleichen MetalFX), `pace.rs`

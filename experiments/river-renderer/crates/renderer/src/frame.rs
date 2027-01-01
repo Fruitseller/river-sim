@@ -398,6 +398,8 @@ pub struct FrameCtx<'a> {
     /// Was der gezeigte Stand in diesem Bild an Feldern nachrechnen darf (ms GPU), s.
     /// `Renderer::field_ms`.
     pub field_ms: f32,
+    /// `Renderer::share`.
+    pub share: f32,
     /// Für Puffer, die ein Modul je Bild auf der CPU füllt (LOD-Auswahl).
     pub queue: &'a wgpu::Queue,
     /// Uniforms dieses Bilds (Kamera auf der CPU).
@@ -414,6 +416,18 @@ impl<'a> FrameCtx<'a> {
     /// Zeitstempel für einen Render-Pass, Name `stufe/modul` (None ohne Messung).
     pub fn timestamps(&self, name: &'static str) -> Option<wgpu::RenderPassTimestampWrites<'_>> {
         self.timer.and_then(|t| t.pass(name))
+    }
+
+    /// Was dieser Pass auf dieser GPU gegen die geschätzten Kosten braucht, 1 ohne Messung, s. `GpuTimer::rate`.
+    pub fn rate(&self, pass: &str) -> f32 {
+        self.timer.map_or(1.0, |t| t.rate(pass))
+    }
+
+    /// Meldet geschätzte Kosten (ms), s. `GpuTimer::expect`.
+    pub fn expect(&self, pass: &'static str, ms: f32) {
+        if let Some(t) = self.timer {
+            t.expect(pass, ms);
+        }
     }
 
     /// Rechen-Pass mit Zeitstempel. Gebunden sind Gruppe 0, Gruppe 1 (außer für den Erzeuger

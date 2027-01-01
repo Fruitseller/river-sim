@@ -192,6 +192,9 @@ pub struct Renderer {
     /// Höchstens so viel GPU-Zeit (ms) je Bild für Felder, die der Kamera nachlaufen. Wer im selben
     /// Bild am nächsten Stand rechnet (`advance`), senkt sie; `catching_up` sagt, ob es darauf ankommt.
     pub field_ms: f32,
+    /// So viel Mal das Budget in ms darf das Licht je Bild, das nachzieht (`light_budget`). Wo ein Bild länger steht, ist
+    /// auch mehr Platz darin.
+    pub share: f32,
     /// [`Renderer::render`] reicht nur ein, was vor dem Wasser liegt, etwa die Hälfte der GPU-Zeit. Den Rest holt
     /// [`Renderer::finish`]: Dazwischen kann ein fertiges Bild auf den Schirm, ohne auf dieses zu warten.
     pub halves: bool,
@@ -293,6 +296,7 @@ impl Renderer {
             accumulated: None,
             timer: None,
             field_ms: f32::INFINITY,
+            share: 1.0,
             halves: false,
             rest: None,
             trace: Default::default(),
@@ -422,6 +426,7 @@ impl Renderer {
             world_dirty: false,
             accumulate: false,
             field_ms: self.field_ms,
+            share: self.share,
             queue: &gpu.queue,
             uniforms: &self.uniforms,
             lifted: self.lift.revision(),
@@ -708,7 +713,8 @@ impl Renderer {
     /// Felder stehen, das nächste `render` rechnet sie nicht noch einmal. `camera` sagt, worum
     /// die feinen Relief-Fenster liegen sollen; was sich bis zum ersten Bild ändert, zieht
     /// dieses nach. Auch großer Speicher, den erst dieses Bild beschriebe, ist dann schon genullt
-    /// (`fresh`), deshalb darf der Stand noch kein Bild gezeichnet haben.
+    /// (`fresh`), deshalb darf der Stand noch kein Bild gezeichnet haben. Mit `timer` misst sie mit, und das Budget gilt
+    /// für diese GPU statt für die, auf der die Kosten geschätzt sind.
     pub fn advance(&mut self, gpu: &Gpu, camera: &Camera, budget_ms: f32) -> bool {
         self.slice(gpu, camera, budget_ms).0
     }
@@ -731,6 +737,9 @@ impl Renderer {
         fields::light::apply_sun(&mut uniforms, &self.switches);
         uniforms.sun_color.w = self.lod_texel();
         self.frame.update(&gpu.queue, &uniforms, &self.switches);
+        if let Some(t) = &self.timer {
+            t.begin_aside();
+        }
         let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("advance") });
         let ctx = FrameCtx {
             frame: &self.frame.bind_group,
@@ -742,10 +751,11 @@ impl Renderer {
             switches: &self.switches,
             camera: *camera,
             time: 0.0,
-            timer: None,
+            timer: self.timer.as_ref(),
             world_dirty: false,
             accumulate: false,
             field_ms: self.field_ms,
+            share: self.share,
             queue: &gpu.queue,
             uniforms: &uniforms,
             lifted: self.lift.revision(),
@@ -753,7 +763,11 @@ impl Renderer {
             parts: None,
         };
         let done = self.passes.advance(&mut encoder, &ctx, budget_ms);
-        (done, gpu.queue.submit([encoder.finish()]))
+        let submission = gpu.queue.submit([encoder.finish()]);
+        if let Some(t) = &self.timer {
+            t.submitted(&gpu.queue);
+        }
+        (done, submission)
     }
 
     /// Reicht den Rest des letzten Bilds ein (`halves`), falls er noch fehlt. Vorher liest niemand, was es schreibt:
@@ -868,6 +882,7 @@ impl Renderer {
             world_dirty: self.fields_state.is_none(),
             accumulate: self.accumulated.is_some(),
             field_ms: self.field_ms,
+            share: self.share,
             queue: &gpu.queue,
             uniforms: &uniforms,
             lifted: self.lift.revision(),

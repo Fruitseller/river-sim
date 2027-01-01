@@ -52,10 +52,18 @@ const SLICE_MS: f32 = 4.25;
 /// Davon für den gezeigten Stand, solange seine Relief-Fenster der Kamera nachlaufen: sonst
 /// stünden Scheibe und Relief im selben Bild.
 const CATCH_UP_MS: f32 = 1.5;
-/// So viele Bilder nach einem Tausch gehören dem Licht, das den neuen Stand nachzieht:
-/// 14 bei der Vorgabe 4 von `light_budget` (ms je Bild), mehr bei kleinerem Budget.
-fn light_frames(budget: f32) -> u32 {
-    2 + (48.0 / budget.max(1.0)).ceil() as u32
+/// So viele Bilder nach einem Tausch gehören dem Licht, das den neuen Stand nachzieht: 14 bei der Vorgabe 4 von
+/// `light_budget` (ms je Bild), mehr bei kleinerem Budget und wo die GPU ein Mehrfaches für dasselbe Licht braucht.
+fn light_frames(r: &Renderer) -> u32 {
+    let rate = r.timer.as_ref().map_or(1.0, |t| t.rate("light/gi"));
+    2 + (48.0 * rate / (r.switches.get("light_budget") * r.share).max(1.0)).ceil() as u32
+}
+/// Abstand der Bilder (ms), für den `SLICE_MS` und `light_budget` gemeint sind.
+const MEANT_FOR: f64 = 1000.0 / 60.0;
+/// So viel Mal diese Budgets darf ein Bild, s. `Renderer::share`. Eine langsame GPU hält 40 oder 30 Bilder/s, da ist je
+/// Bild mehr Zeit, und ein neuer Stand braucht sonst entsprechend länger.
+fn share(timer: Option<&GpuTimer>, interval: f64) -> f32 {
+    if timer.is_some_and(GpuTimer::slow) { (interval / MEANT_FOR).max(1.0) as f32 } else { 1.0 }
 }
 /// Größter Zeitschritt der Bewegungen (s). Die Strömungssimulation läuft bei Lücken ab
 /// 1 s neu ein; ungekappt zöge ein Ruck damit den nächsten nach sich.
@@ -1305,7 +1313,9 @@ impl Game {
         let s = self.shown.as_mut().expect("eben geprüft");
         // Scheibe, Nachzug des Lichts und Relief-Fenster teilen sich die Zeit eines Bilds.
         let sliced = self.ready.is_some() && !self.prepared && !held;
-        let lighting = self.since_swap <= light_frames(s.renderer.switches.get("light_budget"));
+        s.renderer.share =
+            self.pace.as_ref().map_or(1.0, |p| share(s.renderer.timer.as_ref(), p.governor().interval()));
+        let lighting = self.since_swap <= light_frames(&s.renderer);
         s.renderer.field_ms = if sliced || lighting { CATCH_UP_MS } else { f32::INFINITY };
         let started = Instant::now();
         s.renderer.set_scale(self.pace.as_ref().and_then(Pace::scale));
@@ -1611,10 +1621,14 @@ impl Game {
     /// Nach dem Bild: eine Scheibe des nächsten Stands, und ist er fertig, der Tausch.
     /// Während der Pinsel die Welt hält (`held`), zeigt `V` die Form.
     fn advance_next(&mut self, camera: &renderer::Camera) {
-        let budget = self.shown.as_ref().map_or(0.0, |s| s.renderer.switches.get("light_budget"));
-        let work = !self.held() && self.since_swap > light_frames(budget) && self.ready.is_some();
+        let (lit, share) = self
+            .shown
+            .as_ref()
+            .map_or((true, 1.0), |s| (self.since_swap > light_frames(&s.renderer), s.renderer.share));
+        let work = !self.held() && lit && self.ready.is_some();
+        let slice = SLICE_MS * share;
         if let Some(p) = &mut self.pace {
-            p.background(if work && !self.prepared { SLICE_MS as f64 } else { 0.0 });
+            p.background(if work && !self.prepared { slice as f64 } else { 0.0 });
         }
         let Some(mut b) = self.ready.take_if(|_| work) else { return };
         if self.latest.is_some_and(|l| l.world != b.stamp.world) {
@@ -1631,12 +1645,17 @@ impl Game {
         if !self.prepared {
             let since = Instant::now();
             let behind = self.shown.as_ref().is_some_and(|s| s.renderer.catching_up());
-            let budget = if behind { SLICE_MS - CATCH_UP_MS } else { SLICE_MS };
+            let budget = if behind { slice - CATCH_UP_MS } else { slice };
             // Im Zeitraffer braucht sein erstes Bild die Zellen der Strömung nicht. Beim Ausrollen schon: Bis zum
             // Tausch steht die Welt meist.
             let sim = if self.running { 0.0 } else { self.water_sim };
             let _ = b.renderer.switches.set("water_sim", sim);
+            // Sie misst mit: Danach richtet sich, wie viel die nächste rechnet.
+            b.renderer.timer = self.shown.as_mut().and_then(|s| s.renderer.timer.take());
             self.prepared = b.renderer.advance(&self.gpu, camera, budget);
+            if let Some(s) = &mut self.shown {
+                s.renderer.timer = b.renderer.timer.take();
+            }
             self.journal.stage("Scheibe", since.elapsed());
             self.slices += 1;
             self.journal.event(format!("Scheibe {}", self.slices));
@@ -1684,7 +1703,19 @@ impl Game {
         let other = self.shown.as_ref().is_some_and(|s| s.stamp.world != b.stamp.world);
         // Der Timer zieht um, seine Bildnummern laufen über die Übernahmen weiter.
         b.renderer.timer = match &mut self.shown {
-            Some(old) => old.renderer.timer.take(),
+            Some(old) => {
+                let timer = old.renderer.timer.take();
+                if let Some(t) = &timer {
+                    let slices = t.take_asides();
+                    let (sum, most) = (slices.iter().sum::<f64>(), slices.iter().copied().fold(0.0, f64::max));
+                    self.journal.write(&format!(
+                        "Scheiben: {} gemessen, {sum:.0} ms GPU, längste {most:.1} ms; GPU gegen Schätzung: {}",
+                        slices.len(),
+                        t.rates()
+                    ));
+                }
+                timer
+            }
             // Abschaltbar, um seine eigenen Kosten zu messen.
             None if std::env::var_os("RR_GPU_TIMES").is_some_and(|v| v == "0") => None,
             None => GpuTimer::new(&self.gpu.device, &self.gpu.queue),

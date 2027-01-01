@@ -95,6 +95,7 @@ const TEXEL_PER_PIXEL: f32 = 0.9;
 /// GPU-Zeit je Mio. Texel (Form und Schattierung) für flaches Land und Fels. Auf dem M4 Max allein
 /// gemessen 2,3 und 3,7 (`relief_cost_by_ground`), hier mit einem Drittel Reserve für volle Bilder.
 const MS_PER_MILLION: [f32; 2] = [3.0, 5.0];
+const PASS: &str = "fields/relief";
 /// Bildweite von `surface_top`, wie `height`.
 const TOP_FORMAT: F = F::R32Float;
 
@@ -836,7 +837,8 @@ impl Relief {
 
     /// Backt, was der Weltstufe und den Fenstern um die Kamera fehlt, höchstens `budget` ms GPU
     /// (`fresh`: alles verwerfen und neu). `true`: nichts fehlt mehr.
-    fn bake(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx, fresh: bool, mut budget: f32) -> bool {
+    fn bake(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx, fresh: bool, budget: f32) -> bool {
+        let mut budget = budget / ctx.rate(PASS);
         let mut windows = self.windows.borrow_mut();
         let n = self.n;
         let mut slots: Vec<Params> = Vec::new();
@@ -947,6 +949,7 @@ impl Relief {
                     self.effort.ms(&Rect::new(p.base, max), side)
                 })
                 .sum();
+            ctx.expect(PASS, ms);
             let texels = texels as f64 * 1e-6;
             ctx.trace.event(format!("Relief Stufe {} ({texels:.2} Mio. Texel, {ms:.1} ms)", levels.join("+")));
             let mut bytes = vec![0u8; slots.len() * STRIDE as usize];
@@ -955,7 +958,7 @@ impl Relief {
                 bytes[at..at + std::mem::size_of::<Params>()].copy_from_slice(bytemuck::bytes_of(p));
             }
             self.queue.write_buffer(&self.params, 0, &bytes);
-            let mut pass = ctx.compute(encoder, "fields/relief");
+            let mut pass = ctx.compute(encoder, PASS);
             for (level, form, shade) in runs {
                 for (pipeline, group, range) in [(&self.form, 0, form), (&self.shade, 1, shade)] {
                     pass.set_pipeline(pipeline);
