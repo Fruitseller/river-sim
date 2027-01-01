@@ -39,7 +39,8 @@ pub struct FrameUniforms {
     pub prev_view_proj: Mat4,
     /// xyz Kameraposition, w near.
     pub camera_pos: Vec4,
-    /// x far, y fov_y (rad), z Seitenverhältnis, w Eile im Übergang (`early` in common/lift.wgsl), 1 = keine.
+    /// x far, y fov_y (rad), z Seitenverhältnis, w über 1 = langsame GPU: Eile im Übergang
+    /// (`early` in common/lift.wgsl), weniger Proben in Dunst und Tonwerten.
     pub camera: Vec4,
     /// xyz Richtung ZUR Sonne (normiert), w Schranke der Verschiebung des Geländes (`common/lift.wgsl`).
     pub sun_dir: Vec4,

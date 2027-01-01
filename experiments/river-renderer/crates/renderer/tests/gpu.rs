@@ -4808,6 +4808,25 @@ fn advancing_in_slices_equals_the_first_frame() {
     }
 }
 
+/// Auf einer langsamen GPU spart schon der erste Stand an Dunst und Tonwerten, nicht erst der nach einer Übernahme: Sonst
+/// wechselte das ruhende Bild beim ersten Tausch sein Aussehen. Ohne Pflanzen und Blöcke, sie zeichnen nicht bitgleich.
+#[test]
+fn a_slow_gpu_saves_from_the_first_state_on() {
+    let picture = |slow: bool| {
+        let mut t = rig("langsam", &["vegetation=0", "boulders=0"])?;
+        let timer = renderer::timer::GpuTimer::new(&t.gpu.device, &t.gpu.queue).expect("GPU ohne Zeitstempel");
+        if slow {
+            timer.pretend_slow();
+        }
+        t.r.timer = Some(timer);
+        let camera = t.camera;
+        Some(t.frame(&camera))
+    };
+    let Some(fast) = picture(false) else { return };
+    assert!(picture(false).unwrap() == fast, "das Bild ist nicht wiederholbar");
+    assert!(picture(true).unwrap() != fast, "der erste Stand spart nicht");
+}
+
 /// Das erste Bild in Stücken (`first_frame`) und die Felder auf einem eigenen Faden (`fields_aside`) lassen jedes Bild
 /// danach bitgleich. Ohne Pflanzen und Blöcke, sie zeichnen bei gleicher Tiefe in wechselnder Reihenfolge
 /// (`assert_same`), und ohne Bloom, wie jeder `rig`. Danach gilt nichts mehr als vorausgerechnet: Wer die Felder neu

@@ -176,7 +176,9 @@ impl Rates {
         self.all.iter().filter_map(|r| Some((r.pass, r.value?)))
     }
 
-    /// 1 = wie geschätzt. Solange ein Pass nicht gemessen ist, so langsam wie der langsamste bekannte.
+    /// 1 = wie geschätzt. Gilt auch, wo nur ein Pass aus der Reihe fällt (`slow` ist dann falsch): Der Timer des Workers
+    /// misst nur die Höhe und braucht ihr Verhältnis ab dem ersten Bau. Solange ein Pass nicht gemessen ist, so langsam
+    /// wie der langsamste bekannte.
     fn of(&self, pass: &str) -> f32 {
         let known = self.known().find(|r| r.0 == pass).map(|r| r.1);
         let rate = known.unwrap_or_else(|| self.known().map(|r| r.1).fold(1.0, f32::max));
@@ -581,7 +583,7 @@ mod tests {
     /// Eine schnelle GPU rechnet weiter mit der Schätzung, auch wenn sie schwankt. Eine langsame lernt je Pass, und ein
     /// noch ungemessener gilt als so langsam wie der langsamste.
     #[test]
-    fn rates_follow_the_measurement_only_on_a_slow_gpu() {
+    fn rates_follow_a_lasting_measurement() {
         let mut fast = Rates::default();
         for ms in [0.3, 4.0, 6.5, 3.0, 9.0, 4.0] {
             fast.learn("licht", 4.0, ms);

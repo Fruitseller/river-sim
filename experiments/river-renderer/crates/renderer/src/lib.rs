@@ -176,7 +176,7 @@ pub struct Renderer {
     pub settle_at: Option<f32>,
     /// So weit lag der Boden beim Tausch höchstens neben dem dieses Stands (Welt-Y).
     swap_most: f32,
-    /// `HURRY`, wo die GPU beim Tausch als langsam gemessen war, sonst 1.
+    /// `HURRY` auf einer als langsam gemessenen GPU, sonst 1. Während eines Übergangs bleibt es, wie es beim Tausch war.
     hurry: f32,
     targets: Targets,
     passes: passes::Passes,
@@ -245,8 +245,9 @@ impl Renderer {
         carry: Option<Carry>,
         memory: &mut scene::Memory,
     ) -> anyhow::Result<Renderer> {
-        let at_once = || Ok(Some(f32::INFINITY));
-        Renderer::in_turns(gpu, scene, switches, shader_dir, output_format, size, carry, memory, &at_once, None)
+        // Am Stück bräche Windows den Auftrag auf einer langsamen GPU ab.
+        let aside = || Ok(None);
+        Renderer::in_turns(gpu, scene, switches, shader_dir, output_format, size, carry, memory, &aside, None)
     }
 
     /// Wie `following`, neben einem Renderer, der Bilder zeigt: Die Höhe rechnet schon der Bau auf der GPU, und vor
@@ -363,6 +364,10 @@ impl Renderer {
         let opening = self.fields.opening()?;
         (t < 1.0 && self.switches.on("lift") && self.switches.on("settle_drift"))
             .then(|| self.lift.local(opening, t))?
+    }
+
+    fn hurry_now(&self) -> f32 {
+        if self.timer.as_ref().is_some_and(timer::GpuTimer::slow) { HURRY } else { 1.0 }
     }
 
     /// Ist der Übergang vom vorigen Stand zu Ende? Vorher darf der nächste nicht ablösen.
@@ -609,7 +614,7 @@ impl Renderer {
             self.swap_most = self.lift.most();
             self.lift_changed = true;
             self.settle = [0.0; 2];
-            self.hurry = if self.timer.as_ref().is_some_and(timer::GpuTimer::slow) { HURRY } else { 1.0 };
+            self.hurry = self.hurry_now();
         }
         if old.targets.output != self.targets.output || old.targets.view != self.targets.view || old.seen.is_none() {
             return;
@@ -894,6 +899,10 @@ impl Renderer {
         // Und wo der alte Boden noch steht, liegt er so weit daneben wie beim Tausch; davon steckt in `most` noch,
         // was V vor sich hat.
         uniforms.sun_dir.w = most + if before < 1.0 { fields::rest::MOST + now * self.swap_most } else { 0.0 };
+        // Auch ohne Übergang: Dunst und Tonwerte sparen danach mit, und der erste Stand soll aussehen wie die späteren.
+        if self.settled() {
+            self.hurry = self.hurry_now();
+        }
         uniforms.camera.w = self.hurry;
         uniforms.sun_color.w = self.lod_texel();
         uniforms.jitter.z = if taa { scale.log2() } else { 0.0 };
