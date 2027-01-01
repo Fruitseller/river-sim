@@ -9,9 +9,8 @@ import SimCore
 /// eigenen Index schreiben: Das Ergebnis ist bit-identisch zur sequenziellen Schleife.
 /// Gegenstück zu `Terrain.parallel`; die nicht-`@Sendable`-Signatur und `nonisolated(unsafe)`
 /// sind dort begründet.
-private let hostCoreCount = ProcessInfo.processInfo.activeProcessorCount
 @inline(__always) func parallelChunks(_ count: Int, _ body: (Int, Int) -> Void) {
-    let chunks = min(count, max(1, hostCoreCount * 4))
+    let chunks = min(count, Workers.chunks)
     if chunks <= 1 { body(0, count); return }
     nonisolated(unsafe) let unsafeBody = body
     DispatchQueue.concurrentPerform(iterations: chunks) { c in

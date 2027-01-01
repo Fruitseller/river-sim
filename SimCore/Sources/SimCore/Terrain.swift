@@ -489,13 +489,10 @@ public final class Terrain {
 
     // MARK: - Datenparallelität
 
-    private static let coreCount = ProcessInfo.processInfo.activeProcessorCount
-
     /// Führt `body(lo, hi)` über disjunkte Index-Bereiche parallel aus. Nur für
     /// Pässe, deren Zellen unabhängig sind (jede schreibt ausschließlich ihren
     /// eigenen Index) — das Ergebnis ist BIT-IDENTISCH zur sequenziellen Schleife.
-    /// Mehr Chunks als Kerne, damit concurrentPerform die ungleich schnellen
-    /// P-/E-Kerne auslasten kann.
+    /// Zahl der Blöcke: `Workers.chunks`.
     ///
     /// Swift 6 (Issue #201): `concurrentPerform` verlangt eine `@Sendable`-
     /// Closure, und die Aufrufer-closures erfassen bewusst rohe Zeiger (die
@@ -507,7 +504,7 @@ public final class Terrain {
     /// bleibt nicht-`@Sendable`, damit die Aufrufstellen unverändert bleiben.
     /// Wer ein Rennen einbaut, baut es durch DIESEN Engpass.
     @inline(__always) private func parallel(_ count: Int, _ body: (Int, Int) -> Void) {
-        let chunks = min(count, max(1, Terrain.coreCount * 4))
+        let chunks = min(count, Workers.chunks)
         if chunks <= 1 { body(0, count); return }
         nonisolated(unsafe) let unsafeBody = body
         DispatchQueue.concurrentPerform(iterations: chunks) { c in
@@ -3536,7 +3533,7 @@ public final class Terrain {
         }}}}
         // Pass 1b (parallel in `order`-Reihenfolge rückwärts, rein lesend auf `pst`):
         // nur die ~3–4 % aktiven Zellen werden berechnet und kompaktiert.
-        let chunks = min(cnt, max(1, Terrain.coreCount * 4))
+        let chunks = min(cnt, Workers.chunks)
         var activeChunks = [BraidChunk](repeating: BraidChunk(), count: chunks)
         let fastMod = UInt64.max / UInt64(nn) &+ 1
         let lastRow = cnt - nn
@@ -6714,7 +6711,7 @@ public final class Terrain {
             // `nonisolated(unsafe)`-Erfassungsstelle statt Aufruf-Streuung —
             // dieselbe Begründung wie bei `parallel` (s. dort).
             nonisolated(unsafe) let unsafeWork = work
-            DispatchQueue.concurrentPerform(iterations: min(Terrain.coreCount, runs.count)) { _ in
+            DispatchQueue.concurrentPerform(iterations: min(Workers.count, runs.count)) { _ in
                 while let index = schedule.take() {
                     unsafeWork(index)
                     schedule.finish(index)
@@ -6944,7 +6941,7 @@ public final class Terrain {
             // Swift 6 (Issue #201): `BeltSchedule` garantiert disjunkte
             // Lese-/Schreibfenster je gleichzeitig aktivem Laufpaar.
             nonisolated(unsafe) let unsafeWork = work
-            DispatchQueue.concurrentPerform(iterations: min(Terrain.coreCount, active.count)) { _ in
+            DispatchQueue.concurrentPerform(iterations: min(Workers.count, active.count)) { _ in
                 while let idx = schedule.take() {
                     unsafeWork(idx)
                     schedule.finish(idx)
@@ -7219,11 +7216,11 @@ public final class Terrain {
             return best
         }
         // Quellen (große Zellen ohne großen Zufluss) UND je Quelle ihr kompletter
-        // Hack-Abschnitt parallel in Blöcken (auf coreCount geklemmt statt 64 Tasks):
+        // Hack-Abschnitt parallel in Blöcken (auf `Workers.count` geklemmt statt 64 Tasks):
         // Jeder Abschnitt liest nur `h`, `hf`, `area`, `receiver` und ist von allen
         // anderen Quellen völlig unabhängig; anschließendes Zusammenfügen in
         // Block-Reihenfolge ist bit-identisch zur seriellen Schleife.
-        let chunks = max(1, min(Terrain.coreCount, cnt / 4096))
+        let chunks = max(1, min(Workers.count, cnt / 4096))
         var found = [[DrainageSegment]](repeating: [], count: chunks)
         found.withUnsafeMutableBufferPointer { fb in
             nonisolated(unsafe) let pf = fb.baseAddress!
@@ -7373,7 +7370,7 @@ public final class Terrain {
             nonisolated(unsafe) let phf = hfb.baseAddress!, ph = hb.baseAddress!
             nonisolated(unsafe) let fs = fsb.baseAddress, fp = fpb.baseAddress
             let offsets = off
-            let lineChunks = max(1, min(old.count, Terrain.coreCount * 4))
+            let lineChunks = max(1, min(old.count, Workers.chunks))
             DispatchQueue.concurrentPerform(iterations: lineChunks) { cc in
             for l in (old.count * cc / lineChunks)..<(old.count * (cc + 1) / lineChunks) {
                 let ch = old[l], base = offsets[l]
