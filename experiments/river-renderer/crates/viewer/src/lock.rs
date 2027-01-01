@@ -191,8 +191,11 @@ fn measures(args: &[String]) -> bool {
     args.first().is_some_and(|a| a == "bench") || args.iter().any(|a| a == "--timings")
 }
 
-/// Nimmt die Sperre für einen schweren Job; wartet auf Akku und andere Jobs.
+/// Nimmt die Sperre für einen schweren Job; wartet auf Akku und andere Jobs. Unter Windows gibt es keine.
 pub fn heavy() -> anyhow::Result<Guard> {
+    if cfg!(windows) {
+        return Ok(Guard { held: false });
+    }
     let own = std::process::id();
     let all = processes();
     if holders(Path::new(LOCK)).into_iter().any(|h| descends(&all, own, h)) {
@@ -201,14 +204,17 @@ pub fn heavy() -> anyhow::Result<Guard> {
     // Hält kein Vorfahr einen Platz, geht es durch die Schleuse.
     let args: Vec<String> = std::env::args().collect();
     if let Some(gate) = gate(&args[1..], std::env::var_os("RR_GATE"))? {
-        use std::os::unix::process::CommandExt;
         let mut job = std::process::Command::new(&gate);
         job.arg(std::env::current_exe()?).args(&args[1..]);
         if measures(&args[1..]) {
             job.env("RR_MESSUNG", "1");
         }
         // Ersetzt diesen Prozess; kehrt nur bei einem Fehler zurück.
-        return Err(job.exec()).with_context(|| format!("Schleuse {} nicht startbar", gate.display()));
+        #[cfg(unix)]
+        let failed = std::os::unix::process::CommandExt::exec(&mut job);
+        #[cfg(not(unix))]
+        let failed = std::io::Error::from(std::io::ErrorKind::Unsupported);
+        return Err(failed).with_context(|| format!("Schleuse {} nicht startbar", gate.display()));
     }
     let least = least(std::env::var_os("RR_MIN_BATT"))?;
     let mut mark: Option<Waiting> = None;

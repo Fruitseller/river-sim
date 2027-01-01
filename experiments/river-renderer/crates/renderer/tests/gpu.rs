@@ -2319,7 +2319,12 @@ fn nudged(from: &std::path::Path, to: &std::path::Path, n: usize) {
     for sub in ["", "buffers"] {
         for file in std::fs::read_dir(from.join(sub)).unwrap().map(|f| f.unwrap()) {
             if file.file_type().unwrap().is_file() {
-                std::os::unix::fs::symlink(file.path(), to.join(sub).join(file.file_name())).unwrap();
+                let to = to.join(sub).join(file.file_name());
+                #[cfg(unix)]
+                std::os::unix::fs::symlink(file.path(), to).unwrap();
+                // Unter Windows braucht ein Verweis besondere Rechte.
+                #[cfg(not(unix))]
+                std::fs::copy(file.path(), to).unwrap();
             }
         }
     }

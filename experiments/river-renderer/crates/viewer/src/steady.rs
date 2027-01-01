@@ -525,6 +525,7 @@ mod tests {
     }
 
     /// Schwarzer Clip aus so vielen Pixeln, ohne ffmpeg.
+    #[cfg(unix)]
     fn clip(pixels: &str) -> Source {
         let child = std::process::Command::new("head")
             .args(["-c", pixels, "/dev/zero"])
@@ -536,6 +537,7 @@ mod tests {
 
     /// Ein abgebrochener Clip ergab sonst eine Tabelle aus dem Anfang der Fahrt.
     #[test]
+    #[cfg(unix)]
     fn a_clip_that_ends_early_is_an_error() {
         let mut clip = clip("100");
         assert_eq!(clip.frame(0, [8, 8]).unwrap(), vec![0.0; 64]);
@@ -556,6 +558,7 @@ mod tests {
 
     /// Ein zu langer Clip zeigt etwas anderes als die Fahrt, außer `--to` kürzt ihn von hinten.
     #[test]
+    #[cfg(unix)]
     fn a_clip_that_goes_on_is_noticed() {
         for (pixels, more) in [("64", false), ("128", true)] {
             let mut clip = clip(pixels);
