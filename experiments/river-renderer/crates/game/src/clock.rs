@@ -21,6 +21,9 @@
 //! käme: Ist der Vorlauf abgebaut, steht das Bild in weniger als einem Umlauf am zuletzt bestellten
 //! Stand.
 //!
+//! Wo die GPU langsam ist, liegt zwischen zwei Ständen noch eine Pause (`calm`): Jedes Bild, neben dem einer entsteht,
+//! kostet dort spürbar mehr. Jeder gleitet dann entsprechend länger hervor, und der Vorlauf ist um die Pause größer.
+//!
 //! Ein Pinselstrich wirkt in der Simulation, also in der Zukunft des Bilds. Sein Unterschied
 //! liegt sofort auf allen gepufferten Höhen und fällt weg, wo sie ihn selbst enthalten.
 //!
@@ -32,6 +35,8 @@ use std::sync::Arc;
 
 /// Vorlauf der Simulation in Umläufen.
 const LEAD: f64 = 2.2;
+/// Pause zwischen zwei Ständen auf einer langsamen GPU, in Umläufen.
+pub const CALM: f64 = 0.5;
 /// So träge (s) folgt die Anzeigezeit einem neuen Tempo.
 const EASE: f64 = 0.3;
 /// Auslaufen: Restweg durch diese Zeit (s) ist das Tempo.
@@ -92,6 +97,8 @@ pub struct Clock {
     soft: bool,
     /// So lange (s) braucht ein Stand von der Bestellung, bis er fertig ist.
     cycle: f64,
+    /// So viele Umläufe bleibt danach Ruhe, s. `CALM`.
+    calm: f64,
     /// Jahr des zuletzt bestellten Stands.
     ordered: f64,
     /// Ende des letzten Zeitsprungs (Jahr).
@@ -120,6 +127,7 @@ impl Clock {
             least: 1.0,
             soft: false,
             cycle: 3.0,
+            calm: 0.0,
             ordered: year,
             leap: year,
             roll: true,
@@ -129,9 +137,14 @@ impl Clock {
         }
     }
 
+    /// Vorlauf in Sekunden.
+    fn lead(&self) -> f64 {
+        (LEAD + self.calm) * self.cycle
+    }
+
     /// Womit die Simulation laufen soll, wenn `rate` gewählt ist.
     pub fn sim_rate(&mut self, rate: f64) -> f64 {
-        let lead = (self.last_year() - self.now) / (LEAD * rate * self.cycle);
+        let lead = (self.last_year() - self.now) / (rate * self.lead());
         self.hungry = if self.hungry { lead < 1.0 } else { lead < 0.6 };
         self.sated = if self.sated { lead > 1.1 } else { lead > 1.6 };
         if self.hungry {
@@ -167,7 +180,8 @@ impl Clock {
     /// Tempowechsel, stünde der Fluss sonst still, bis der nächste fertig ist.
     pub fn due(&self, rate: f64) -> bool {
         let new = self.last_year() - self.ordered;
-        new >= 0.48 * LEAD * rate * self.cycle || (new > 0.0 && self.ordered - self.now < self.cycle * self.speed)
+        new >= (0.48 * LEAD + self.calm) * rate * self.cycle
+            || (new > 0.0 && self.ordered - self.now < self.cycle * self.speed)
     }
 
     /// Der nächste Stand ist bestellt.
@@ -194,7 +208,7 @@ impl Clock {
         if year > last.year {
             self.frames.push_back(Frame { year, heights });
             // Ein Zeitsprung eilt von selbst.
-            self.coast = (year - self.now.max(self.leap)).max(0.0) / (LEAD * self.cycle);
+            self.coast = (year - self.now.max(self.leap)).max(0.0) / self.lead();
             return;
         }
         if self.layers.last().is_none_or(|l| l.until != number - 1) {
@@ -218,7 +232,7 @@ impl Clock {
         let lead = self.last_year() - self.now;
         let left = self.state - self.now;
         let (target, most) = if running {
-            let want = LEAD * rate * self.cycle;
+            let want = rate * self.lead();
             let off = ((lead - want) / want.max(1e-9)).max(-1.0);
             // Nach einem höheren Tempo klingt es ab, schneller als doppelt wird es nie.
             let most = self.speed.max(2.0 * rate);
@@ -269,10 +283,10 @@ impl Clock {
         self.soft = !rolling;
         // Der neue Renderer kennt die Höhen noch nicht.
         self.changed = true;
-        // Der nächste kommt frühestens nach einem Umlauf: So lange gleitet dieser mindestens. Sonst holten
+        // Der nächste kommt frühestens nach einem Umlauf samt Pause: So lange gleitet dieser mindestens. Sonst holten
         // die ersten nach dem Start ihren Rückstand hastig auf, und der Fluss stünde bis zum nächsten still.
         self.least = if running {
-            self.cycle
+            (1.0 + self.calm) * self.cycle
         } else if rolling {
             0.6 * self.cycle
         } else {
@@ -280,8 +294,10 @@ impl Clock {
         };
     }
 
-    /// Wie lange (s) der letzte Stand von der Bestellung bis fertig brauchte.
-    pub fn took(&mut self, seconds: f64) {
+    /// Wie lange (s) der letzte Stand von der Bestellung bis fertig brauchte, und wie viel Pause (Umläufe) zwischen zweien
+    /// liegen soll. Beides nur nach und nach: Der Vorlauf wächst mit.
+    pub fn took(&mut self, seconds: f64, calm: f64) {
+        self.calm += 0.5 * (calm - self.calm);
         self.cycle += 0.5 * (seconds.clamp(0.5, 12.0) - self.cycle);
     }
 
@@ -338,6 +354,7 @@ mod tests {
     /// Simulation und Spiel im Kleinen: Höhe = Jahr / 1000, Takt 0,25 s, ein Stand braucht `cycle` Sekunden.
     struct Play {
         cycle: f64,
+        calm: f64,
         seconds: f64,
         /// Danach hält die Simulation.
         pause: f64,
@@ -352,7 +369,16 @@ mod tests {
 
     impl Play {
         fn new(cycle: f64, seconds: f64) -> Play {
-            Play { cycle, seconds, pause: f64::MAX, order: None, late: usize::MAX, leap: f64::MAX, stubborn: false }
+            Play {
+                cycle,
+                calm: 0.0,
+                seconds,
+                pause: f64::MAX,
+                order: None,
+                late: usize::MAX,
+                leap: f64::MAX,
+                stubborn: false,
+            }
         }
 
         /// `rate`: Tempo zur Zeit t. `each` sieht jedes Bild: Zeit, Uhr und Jahr der Simulation. Liefert die Uhr,
@@ -386,7 +412,7 @@ mod tests {
                 let due = if running { c.due(rate) && (half || !self.stubborn) } else { c.state < sim };
                 if order.is_none() && due {
                     c.order();
-                    c.took(self.cycle);
+                    c.took(self.cycle, self.calm);
                     (since, order) = (0.0, Some(sim));
                 }
                 each(t, &mut c, sim);
@@ -580,7 +606,7 @@ mod tests {
                         c.push(sim, flat(0.0));
                     }
                     if k % 60 == 0 && k < 600 {
-                        c.took(cycle);
+                        c.took(cycle, 0.0);
                     }
                     c.step(DT, true, rate);
                     let want = LEAD * rate * c.cycle;
@@ -613,6 +639,23 @@ mod tests {
                 assert!(gaps.len() > 12 && gaps.iter().all(|g| (2.6..3.4).contains(g)), "{rate}: {gaps:.2?}");
                 assert!(gaps[6..].iter().all(|g| (2.85..3.0).contains(g)), "{rate}: {gaps:.2?}");
             }
+        }
+    }
+
+    /// Mit Pause kommen die Stände halb so oft, in gleichen Abständen, und jeder gleitet trotzdem bis zum nächsten.
+    #[test]
+    fn a_slow_gpu_gets_a_rest_between_states() {
+        for (cycle, rate) in [(2.6, 60.0), (5.0, 60.0), (5.0, 30.0)] {
+            let mut path = Vec::new();
+            let play = Play { calm: CALM, ..Play::new(cycle, 200.0) };
+            let (_, shown, _) = play.run(|_| rate, |_, c, _| path.push((c.now(), c.settle())));
+            let gaps: Vec<f64> = shown.windows(2).map(|w| w[1] - w[0]).collect();
+            let even = ((0.95 + CALM) * cycle)..((1.3 + CALM) * cycle);
+            assert!(gaps.len() > 12 && gaps[gaps.len() - 8..].iter().all(|g| even.contains(g)), "{cycle}: {gaps:.2?}");
+            let late = &path[path.len() / 2..];
+            let resting = late.iter().filter(|p| p.1 >= 1.0).count();
+            assert!(resting < late.len() / 12, "{cycle}: {resting} von {} Bildern ohne Bewegung", late.len());
+            assert!(path[60..].windows(2).all(|w| w[1].0 - w[0].0 > 0.2 * rate * DT), "{cycle}: die Zeit steht");
         }
     }
 

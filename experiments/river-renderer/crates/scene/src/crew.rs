@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Condvar, LazyLock, Mutex};
 
 static RESERVED: AtomicUsize = AtomicUsize::new(0);
+static SPARING: AtomicBool = AtomicBool::new(false);
 static TAKEN: Mutex<usize> = Mutex::new(0);
 static FREED: Condvar = Condvar::new();
 
@@ -22,6 +23,13 @@ thread_local! {
 /// baut neue Stände, während es zeichnet; auf allen Kernen stockte dabei das Bild.
 pub fn reserve_cores(count: usize) {
     RESERVED.store(count, Relaxed);
+}
+
+/// Sollen ab jetzt nur ein Viertel der Kerne rechnen, unter Windows sparsam (EcoQoS)? Wo Prozessor und GPU sich
+/// Leistung und Speicher teilen, zeichnet die GPU neben einem neuen Stand sonst nur halb so schnell. Er braucht dann
+/// länger, dafür bleibt das Bild gleichmäßig.
+pub fn spare_power(on: bool) {
+    SPARING.store(on, Relaxed);
 }
 
 /// Stuft den eigenen Faden hinter das Bild zurück (macOS: QoS „default"), wenn nebenher
@@ -44,10 +52,19 @@ pub fn step_back() {
         unsafe extern "system" {
             fn GetCurrentThread() -> *mut std::ffi::c_void;
             fn SetThreadPriority(thread: *mut std::ffi::c_void, priority: i32) -> i32;
+            fn SetThreadInformation(thread: *mut std::ffi::c_void, class: i32, what: *const u32, size: u32) -> i32;
         }
         const BELOW_NORMAL: i32 = -1;
-        // SAFETY: betrifft nur den eigenen Faden; ein Fehler lässt ihn, wie er ist.
-        unsafe { SetThreadPriority(GetCurrentThread(), BELOW_NORMAL) };
+        const POWER_THROTTLING: i32 = 3;
+        // Version, was gesetzt wird, worauf: Mit `spare_power` rechnet der Faden sparsam, sonst entscheidet Windows.
+        let spare = SPARING.load(Relaxed) as u32;
+        let state = [1, spare, spare];
+        // SAFETY: betrifft nur den eigenen Faden; ein Fehler lässt ihn, wie er ist. `state` ist ein
+        // THREAD_POWER_THROTTLING_STATE und lebt über den Aufruf hinaus.
+        unsafe {
+            SetThreadPriority(GetCurrentThread(), BELOW_NORMAL);
+            SetThreadInformation(GetCurrentThread(), POWER_THROTTLING, state.as_ptr(), size_of_val(&state) as u32);
+        }
     }
 }
 
@@ -55,7 +72,8 @@ pub fn step_back() {
 pub(crate) fn seats() -> usize {
     // Nur einmal gefragt: `take` ruft das je Auftrag, und unter Linux liest jede Abfrage die cgroup-Dateien.
     static CORES: LazyLock<usize> = LazyLock::new(|| std::thread::available_parallelism().map_or(4, |n| n.get()));
-    seats_on(*CORES, RESERVED.load(Relaxed))
+    let seats = seats_on(*CORES, RESERVED.load(Relaxed));
+    if SPARING.load(Relaxed) { seats.min(CORES.div_ceil(4)) } else { seats }
 }
 
 /// Mindestens die halbe Maschine: Mit vier Kernen bliebe dem neuen Stand sonst nur einer.

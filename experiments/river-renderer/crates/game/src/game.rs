@@ -17,7 +17,7 @@ use sim::{Command, Failed, Packet, Stamp, Trigger, WorldSource};
 
 use crate::brush::{Brush, Preview};
 use crate::camera::{Drive, GameCamera, PRESETS, Recall};
-use crate::clock::Clock;
+use crate::clock::{CALM, Clock};
 use crate::journal::Journal;
 use crate::notice::{self, About, Extra, Notice, Now, Pictures, Told};
 use crate::outlook::Cells;
@@ -53,10 +53,12 @@ const SLICE_MS: f32 = 4.25;
 /// stünden Scheibe und Relief im selben Bild.
 const CATCH_UP_MS: f32 = 1.5;
 /// So viele Bilder nach einem Tausch gehören dem Licht, das den neuen Stand nachzieht: 14 bei der Vorgabe 4 von
-/// `light_budget` (ms je Bild), mehr bei kleinerem Budget und wo die GPU ein Mehrfaches für dasselbe Licht braucht.
+/// `light_budget` (ms je Bild) und 3 Abprallern, mehr bei kleinerem Budget und wo die GPU ein Mehrfaches für dasselbe
+/// Licht braucht.
 fn light_frames(r: &Renderer) -> u32 {
     let rate = r.timer.as_ref().map_or(1.0, |t| t.rate("light/gi"));
-    2 + (48.0 * rate / (r.switches.get("light_budget") * r.share).max(1.0)).ceil() as u32
+    let cost = 12.0 * (1.0 + r.switches.get("gi_bounce")) * rate;
+    2 + (cost / (r.switches.get("light_budget") * r.share).max(1.0)).ceil() as u32
 }
 /// Abstand der Bilder (ms), für den `SLICE_MS` und `light_budget` gemeint sind.
 const MEANT_FOR: f64 = 1000.0 / 60.0;
@@ -1296,6 +1298,14 @@ impl Game {
         // im Strich weiter: Der nächste Stand übernimmt ihre Strömung (`Renderer::continue_from`).
         let still = !rolling;
         let _ = s.renderer.switches.set("water_sim", if still { self.water_sim } else { 0.0 });
+        // Ein Abpraller trägt fast alles, die übrigen kosten auf einer langsamen GPU je Stand 200 ms: Dort kommen sie erst,
+        // wenn die Welt steht.
+        let bounces = self.base.get("gi_bounce");
+        let hasty = rolling && s.renderer.timer.as_ref().is_some_and(GpuTimer::slow);
+        let _ = s.renderer.switches.set("gi_bounce", if hasty { bounces.min(1.0) } else { bounces });
+        let clouds = self.base.get("cloud_steps");
+        let _ = s.renderer.switches.set("cloud_steps", if hasty { clouds.min(0.5) } else { clouds });
+        scene::spare_power(hasty);
         let _ = s.renderer.switches.set("between", ask.moved.into());
         s.renderer.halves = ask.halves;
 
@@ -1313,8 +1323,11 @@ impl Game {
         let s = self.shown.as_mut().expect("eben geprüft");
         // Scheibe, Nachzug des Lichts und Relief-Fenster teilen sich die Zeit eines Bilds.
         let sliced = self.ready.is_some() && !self.prepared && !held;
-        s.renderer.share =
-            self.pace.as_ref().map_or(1.0, |p| share(s.renderer.timer.as_ref(), p.governor().interval()));
+        // Im Zeitraffer hat das Licht bis zur nächsten Scheibe Zeit, da soll es kein Bild verzögern.
+        s.renderer.share = match &self.pace {
+            Some(p) if sliced || !hasty => share(s.renderer.timer.as_ref(), p.governor().interval()),
+            _ => 1.0,
+        };
         let lighting = self.since_swap <= light_frames(&s.renderer);
         s.renderer.field_ms = if sliced || lighting { CATCH_UP_MS } else { f32::INFINITY };
         let started = Instant::now();
@@ -1660,7 +1673,8 @@ impl Game {
             self.slices += 1;
             self.journal.event(format!("Scheibe {}", self.slices));
             if let Some(s) = self.shown.as_mut().filter(|s| self.prepared && s.clock.rolling(self.running)) {
-                s.clock.took(self.ordered.elapsed().as_secs_f64());
+                let calm = if s.renderer.timer.as_ref().is_some_and(GpuTimer::slow) { CALM } else { 0.0 };
+                s.clock.took(self.ordered.elapsed().as_secs_f64(), calm);
             }
         }
         // Nie zwei Übergänge zugleich.

@@ -25,6 +25,10 @@ und holt Pakete, er wartet nie. Einen neuen Weltstand baut ein Worker, getauscht
 Ein Weltstand stammt immer aus EINEM Schritt, sonst steht Wasser neben dem Gerinne. Nach dem Tausch
 gleitet das Bild über `frame.settle` vom alten in den neuen Stand und fragt jeden in seinem Bezugsraum ab.
 
+**Langsame GPU** (`GpuTimer::slow`, gemessen, nicht nach Namen): Im Zeitraffer liegt zwischen zwei Ständen eine Pause
+(`clock::CALM`), der Worker rechnet sparsam (`scene::spare_power`), und Licht, Fels, Farbe und Gischt sind nach einem
+Teil des Übergangs beim neuen Stand (`HURRY`, `early` in `common/lift.wgsl`). Boden, Wasser und Bewuchs gleiten überall gleich lang.
+
 **Zwei Wege ins Bild.** Je Takt kommt nur die Höhe und wird als Verschiebung `V` gezeigt, das volle
 Detail folgt mit dem nächsten Stand. **Wer Geometrie ausgibt, addiert `V`. Wer ein gebackenes Feld
 liest, zieht `V` vorher ab:** `sun_h` speichert absolute Höhen, ein gesunkener Hang würde sonst
