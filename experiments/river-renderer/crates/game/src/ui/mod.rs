@@ -55,6 +55,20 @@ pub enum Surface {
 /// zählt nicht als Klick, und ein Regler behält seinen Wert.
 const NOWHERE: Pos2 = Pos2::new(-1e6, -1e6);
 
+/// Das kleinste Fenster (logische Pixel). Alles steht darin ganz da.
+pub const SMALLEST: [f32; 2] = [760.0, 520.0];
+
+/// So viel größer ist die Oberfläche, solange der Controller führt: Wer ihn hält, sitzt weiter weg oder vor 7 Zoll. Mit
+/// 1080p und 150 % hat dort auch die kleinste Schrift 18 Pixel, das verlangt Microsoft für Handhelds.
+const LARGER: f32 = 1.2;
+
+/// Pixel je logischem der Oberfläche, `scale` = je logischem des Fensters. Vergrößert wird nur, soweit dem Bild
+/// [`SMALLEST`] bleibt.
+fn enlarged(size: [u32; 2], scale: f32, pad: bool) -> f32 {
+    let room = (size[0] as f32 / SMALLEST[0]).min(size[1] as f32 / SMALLEST[1]) / scale;
+    if pad { scale * room.clamp(1.0, LARGER) } else { scale }
+}
+
 /// Wem die gedrückte linke Maustaste gehört.
 #[derive(Clone, Copy, PartialEq)]
 enum Held {
@@ -126,8 +140,8 @@ impl State {
     }
 }
 
-/// Menü, Hilfe, „Beenden?", eine andere Frage, ausgeblendet.
-type Open = (Option<Menu>, bool, bool, bool, bool);
+/// Menü, Hilfe, „Beenden?", eine andere Frage, ausgeblendet, und führt der Controller? Dann ist alles größer.
+type Open = (Option<Menu>, bool, bool, bool, bool, bool);
 
 /// Die Panels eines Aufbaus, die Klicks nehmen (logische Pixel).
 #[derive(Clone, Default)]
@@ -197,7 +211,9 @@ impl Ui {
     }
 
     /// Baut die Oberfläche für ein Bild und liefert, was seit dem letzten verlangt wurde.
+    /// `scale` = Pixel je logischem des Fensters.
     pub fn run(&mut self, hud: &Hud, size: [u32; 2], scale: f32) -> Vec<Request> {
+        let scale = enlarged(size, scale, self.state.pad.is_some());
         self.scale = scale;
         // egui sucht den Knopf dort, wo der Zeiger am Ende des Bilds steht. Was nach einem Druck
         // oder Loslassen kommt, wartet deshalb aufs nächste: Ein schneller Zug fasste sonst den
@@ -239,7 +255,8 @@ impl Ui {
     }
 
     fn open(&self) -> Open {
-        (self.state.menu, self.state.help, self.state.leaving, self.state.choosing, self.state.hidden)
+        let s = &self.state;
+        (s.menu, s.help, s.leaving, s.choosing, s.hidden, s.pad.is_some())
     }
 
     /// Steht alles, was offen ist, an seinem Platz?

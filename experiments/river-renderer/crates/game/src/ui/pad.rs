@@ -180,7 +180,6 @@ impl Key {
 }
 
 const TALL: f32 = 20.0;
-/// Schrift der Hinweise. Auf dem kleinen Schirm eines Handhelds ist sie sonst kaum zu lesen.
 const HINT: f32 = 13.5;
 const NEAR: f32 = 3.0;
 
@@ -205,7 +204,7 @@ pub const HELP: [(&[Key], &str); 16] = {
     [
         (&[LeftStick], "bewegen"),
         (&[RightStick], "drehen, neigen"),
-        (&[Upright], "Abstand, im Flug die Höhe"),
+        (&[Upright], "Zoom, im Flug die Höhe"),
         (&[Rt], "formen (auch A)"),
         (&[X], "halten: absenken, im Flug schnell"),
         (&[Sideways], "Werkzeug, mit LT das Tempo"),
@@ -261,12 +260,12 @@ fn hints(hud: &Hud, surface: Surface, fine: bool, lost: bool) -> Vec<Hint> {
             };
             let all = [
                 words(&[Rt], tool),
+                words(&[Upright], if hud.flying { "Höhe" } else { "Zoom" }),
                 words(&[Menu], "Menü"),
                 words(&[Lt], "Fein zielen, mehr"),
                 words(&[Sideways], "Werkzeug"),
                 words(&[Lb, Rb], "Radius"),
                 words(&[Y], if hud.running { "Anhalten" } else { "Zeitraffer" }),
-                words(&[Upright], if hud.flying { "Höhe" } else { "Abstand" }),
             ];
             let fast = hud.flying.then(|| words(&[X], "Schnell"));
             middle.into_iter().chain(leave).chain(all).chain(fast).collect()

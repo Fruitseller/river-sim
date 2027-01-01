@@ -150,19 +150,28 @@ impl Bench {
 
     /// Was das nächste Bild schreibt und wo, umbrochen wie in diesem Fenster.
     fn texts(&mut self) -> Vec<(String, Rect)> {
-        let screen = Rect::from_min_size(Pos2::ZERO, egui::vec2(self.size[0], self.size[1]));
-        let mut input = RawInput { screen_rect: Some(screen), ..Default::default() };
-        input.viewports.entry(ViewportId::ROOT).or_default().native_pixels_per_point = Some(self.scale);
+        self.written().into_iter().map(|(text, r, _)| (text, r)).collect()
+    }
+
+    /// Dazu die kleinste Schrift darin.
+    fn written(&mut self) -> Vec<(String, Rect, f32)> {
+        let mut input = RawInput { screen_rect: Some(self.screen()), ..Default::default() };
+        input.viewports.entry(ViewportId::ROOT).or_default().native_pixels_per_point = Some(self.ui.scale);
         let (hud, state) = (&self.hud, &mut self.ui.state);
         let output = self.ui.ctx.run_ui(input, |ui| panels::show(ui.ctx(), hud, state, &mut Vec::new()));
         let mut all = Vec::new();
         output.shapes.iter().for_each(|s| texts(&s.shape, &mut all));
-        all.retain(|(text, _)| !text.is_empty());
+        all.retain(|(text, ..)| !text.is_empty());
         all
     }
 
+    /// Das Fenster in logischen Pixeln der Oberfläche: Mit dem Controller sind es weniger.
+    fn screen(&self) -> Rect {
+        Rect::from_min_size(Pos2::ZERO, egui::vec2(self.size[0], self.size[1]) * self.scale / self.ui.scale)
+    }
+
     fn pixel(&self, at: Pos2) -> Vec2 {
-        Vec2::new(at.x, at.y) * self.scale
+        Vec2::new(at.x, at.y) * self.ui.scale
     }
 
     fn place(&self, name: &str) -> Rect {
@@ -196,7 +205,7 @@ impl Bench {
     }
 
     fn middle(&self) -> Pos2 {
-        Pos2::new(self.size[0], self.size[1]) * 0.5
+        self.screen().center()
     }
 }
 
@@ -879,7 +888,7 @@ fn panels_fit_side_by_side() {
             b.hud.flying = true;
             (b.ui.state.menu, b.ui.state.help) = (open, open.is_none());
             b.settle();
-            let screen = Rect::from_min_size(Pos2::ZERO, egui::vec2(size[0], size[1]));
+            let screen = b.screen();
             let all: Vec<(&str, Rect)> = PANELS.iter().filter_map(|n| Some((*n, b.panel(n)?))).collect();
             assert_eq!(all.len(), 5 + usize::from(pad.is_some() && open.is_some()), "{size:?} {open:?}: {all:?}");
             for (k, (name, r)) in all.iter().enumerate() {
@@ -1063,6 +1072,51 @@ fn the_bar_tells_what_the_buttons_do_now() {
     }
 }
 
+/// Auf dem Schirm eines Handhelds (7 Zoll, 1080p mit 150 %) hat mit dem Controller jeder Text mindestens 18 Pixel, und die
+/// Leiste zeigt alle Tasten, den Zoom gleich hinter dem Werkzeug. Mit der Maus und im kleinsten Fenster wird nichts größer.
+#[test]
+fn a_handheld_can_be_read() {
+    let size = |[w, h]: [f32; 2], scale: f32| [(w * scale) as u32, (h * scale) as u32];
+    let handheld = [1280.0, 720.0];
+    assert_eq!(enlarged(size(handheld, 1.5), 1.5, true), 1.5 * LARGER);
+    assert_eq!(enlarged(size(handheld, 1.5), 1.5, false), 1.5);
+    assert_eq!(enlarged(size(SMALLEST, 2.0), 2.0, true), 2.0);
+
+    let mut b = Bench::new(handheld, 1.5);
+    b.hud.extra = Some(Ok(EXTRA));
+    b.ui.pad(Some(false));
+    b.settle();
+    let bar = b.panel("tasten").unwrap();
+    let says = |b: &mut Bench| b.texts().into_iter().filter(|(_, r)| bar.contains_rect(*r)).map(|(t, _)| t);
+    let says: Vec<_> = says(&mut b).filter(|t| !["RT", "LT", "LB", "RB", "Y"].contains(&t.as_str())).collect();
+    assert_eq!(says, ["Anheben", "Zoom", "Menü", "Fein zielen, mehr", "Werkzeug", "Radius", "Zeitraffer"]);
+
+    let menus = [None, Some(Menu::Jump), Some(Menu::World), Some(Menu::Camera), Some(Menu::Picture)];
+    let opens = menus.into_iter().map(|m| (m, false, false)).chain([(None, true, false), (None, false, true)]);
+    for (menu, help, leaving) in opens {
+        (b.ui.state.menu, b.ui.state.help, b.ui.state.leaving) = (menu, help, leaving);
+        b.settle();
+        for (text, _, size) in b.written() {
+            let pixels = size * b.ui.scale;
+            assert!(pixels > 17.99, "{menu:?}, Hilfe {help}: „{text}“ hat {pixels} Pixel");
+        }
+    }
+}
+
+/// Die Maus übernimmt, und alles wird wieder kleiner: Der nächste Klick trifft, was er dann zeigt.
+#[test]
+fn a_click_after_the_controller_hits_its_button() {
+    let mut b = Bench::new([1280.0, 720.0], 1.5);
+    let at = b.pixel(b.place("Zeitsprung").center());
+    b.ui.pad(Some(false));
+    b.settle();
+    assert!(!b.place("Zeitsprung").contains(b.ui.logical(at)), "sonst prüft das nichts");
+    b.ui.pad(None);
+    assert_eq!(b.tap(at), (vec![], false));
+    b.settle();
+    assert_eq!(b.ui.state.menu, Some(Menu::Jump));
+}
+
 /// Wer mit dem Controller ein Werkzeug wählt, liest eine Weile, was es tut. Mit der Maus steht das am Knopf.
 #[test]
 fn a_picked_tool_explains_itself() {
@@ -1120,9 +1174,12 @@ fn longest_messages() -> Vec<Notice> {
     told.into_iter().chain([Notice { text: stays, error: true }]).collect()
 }
 
-fn texts(shape: &egui::Shape, out: &mut Vec<(String, Rect)>) {
+fn texts(shape: &egui::Shape, out: &mut Vec<(String, Rect, f32)>) {
     match shape {
-        egui::Shape::Text(t) => out.push((t.galley.text().into(), t.galley.rect.translate(t.pos.to_vec2()))),
+        egui::Shape::Text(t) => {
+            let least = t.galley.job.sections.iter().map(|s| s.format.font_id.size).fold(f32::MAX, f32::min);
+            out.push((t.galley.text().into(), t.galley.rect.translate(t.pos.to_vec2()), least));
+        }
         egui::Shape::Vec(all) => all.iter().for_each(|s| texts(s, out)),
         _ => {}
     }
@@ -1142,7 +1199,7 @@ fn the_longest_question_can_be_read() {
         let title = "Welche Welt darf weichen?";
         b.hud.choice = Some(Choice { title, text: text.into(), rows });
         b.settle();
-        let screen = Rect::from_min_size(Pos2::ZERO, egui::vec2(size[0], size[1])).shrink(8.0);
+        let screen = b.screen().shrink(8.0);
         // Die Frage liegt über allem anderen, ihre Texte kommen also zuletzt.
         let all: Vec<_> = b.texts().into_iter().skip_while(|(text, _)| text != title).collect();
         assert!(all.len() > 2 * crate::saves::SLOTS, "{size:?}: {all:?}");
@@ -1183,7 +1240,7 @@ fn every_text_can_be_read() {
                     b.settle();
                     let what =
                         format!("{size:?} mal {scale}, {menu:?}, Hilfe {help}, Vorgang {busy}, Controller {pad:?}");
-                    let screen = Rect::from_min_size(Pos2::ZERO, egui::vec2(size[0], size[1]));
+                    let screen = b.screen();
                     let card = b.panel("meldung").unwrap();
                     assert!(screen.contains_rect(card), "{what}: {card} ragt hinaus");
                     let panels: Vec<(&str, Rect)> = PANELS.into_iter().filter_map(|n| Some((n, b.panel(n)?))).collect();

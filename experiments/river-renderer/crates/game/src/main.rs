@@ -96,7 +96,7 @@ Bedienung (im Spiel: H)
   Shift             Anheben <-> Absenken                         Einebnen, Aufrauen, Spitzhacke
   [ ] Alt+Mausrad   Pinselradius                      Leertaste  Zeitraffer an/aus
   rechte Maustaste  drehen, neigen (auch Strg+Klick)  , .        langsamer / schneller
-  Mausrad, + -      Abstand                           F1 F2 F3   Diorama, Tal, Nah
+  Mausrad, + -      Zoom                              F1 F2 F3   Diorama, Tal, Nah
   F4                Blick merken, von überall dorthin, dort zurück; Shift+F4 merkt neu
   W A S D           schwenken                         F          freier Flug (dazu Q E, Shift)
   F5 F9             speichern, laden (auch Cmd/Strg   Tab        zuschauen (ohne Oberfläche)
@@ -107,7 +107,7 @@ Bedienung (im Spiel: H)
 Controller (Xbox-Namen, sonst zählt die Lage; Hinweise stehen unten im Bild)
   linker Stick      bewegen                           RT oder A  formen
   rechter Stick     drehen, neigen                    X halten   Anheben <-> Absenken, im Flug schnell
-  Steuerkreuz       auf, ab: Abstand, im Flug Höhe    LB RB      Pinselradius
+  Steuerkreuz       auf, ab: Zoom, im Flug Höhe       LB RB      Pinselradius
                     links, rechts: Werkzeug           Y          Zeitraffer an/aus
   LT halten         linker Stick zielt fein; LB RB Stärke, links rechts Tempo, Y freier Flug, Ansicht gemerkter Blick
   Ansicht           Diorama, Tal, Nah                 Menü       Menüs: A wählt, B schließt, LB RB wechseln
@@ -929,7 +929,7 @@ impl State {
         let attributes = Window::default_attributes()
             .with_title("RiverSim")
             .with_maximized(true)
-            .with_min_inner_size(LogicalSize::new(760, 520));
+            .with_min_inner_size(LogicalSize::<f32>::from(ui::SMALLEST));
         let window = Arc::new(el.create_window(attributes)?);
         let (gpu, screen) = Screen::new(window.clone(), window.inner_size().into(), options.vsync)?;
         let mut game = options.game(source, gpu, screen.format(), screen.size(), window.scale_factor() as f32);

@@ -578,7 +578,7 @@ const KEYS: [(&str, &str); 16] = [
     ("Leertaste", "Zeitraffer an, aus"),
     (",  .", "langsamer, schneller"),
     ("Rechte Maustaste", "drehen (auch Strg+Klick)"),
-    ("Mausrad  +  −", "Abstand"),
+    ("Mausrad  +  −", "Zoom"),
     ("W A S D", "bewegen"),
     ("F1  F2  F3  F4", "Diorama, Tal, Nah, gemerkt"),
     ("F", "freier Flug (Q E Höhe)"),
