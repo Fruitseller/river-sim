@@ -164,11 +164,13 @@ Alle Jobs laufen parallel, nur `test` und `rust-sim` warten auf ihre Teile und f
 | `rust-sim` | Swift-Brücke für Rust: `simbridge`, `sim` und `scene`, dazu `game`, die Formen (`bake`, `flora`, `lithos`), `rr` und die Tests des Renderers, die ohne GPU laufen. Drei parallele Jobs: `rust-teil (sim, rest)` und `formen` | in `experiments/river-renderer` die `cargo test`-Zeile mit `game/bridge` oben |
 | `rust-scripts` | Skripte des Renderers: `ab.py` (zwei Fassungen vergleichen) mit Schein-Renderer, ohne GPU | in `experiments/river-renderer`: `python3 scripts/test_ab.py` (braucht Pillow, `rustc` und `git`) |
 
-**`rust-sim` und `rust-scripts` dürfen keine Pflicht-Checks im Branch-Schutz werden:** trifft ein PR
+**`rust-sim`, `rust-scripts` und `windows-x64` dürfen keine Pflicht-Checks im Branch-Schutz werden:** trifft ein PR
 den Pfadfilter nicht, meldet GitHub den Check nie, und der PR bliebe für immer blockiert.
 
 - **GPU-Tests laufen in CI nie,** `rust-sim` übersetzt sie nur, ohne ihren macOS-Teil. Wer den Renderer ändert, fährt sie lokal.
-- Toolchain-Versionen stehen in je zwei Workflows und werden nur zusammen angehoben, s. dort.
+- **Windows:** `.github/workflows/windows.yml` (Check `windows-x64`) baut Brücke, Spiel und ZIP von Hand oder bei PRs,
+  die den Windows-Bau anfassen. Änderungen nur an `SimCore` lösen ihn nicht aus.
+- Toolchain-Versionen stehen in mehreren Workflows und werden nur zusammen angehoben, s. dort.
 - **Laufzeit-Budget:** Pflichtsuite ≤ 15 min Testzeit über alle drei Teile und ≤ 10 min je Teil,
   `rust-sim` ≤ 15 min. Wer einen langen Test hinzufügt, prüft die Zahlen in `docs/ci-measurements.md`
   mit; dort steht auch, was bei Überschreitung zu tun ist.
