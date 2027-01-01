@@ -1555,8 +1555,9 @@ impl Game {
                     }
                     let carry = same.map(|s| s.renderer.carry());
                     if self.shown.is_some() {
-                        // Im Zeitraffer fließt das Wasser analytisch: So spart der Bau den Speicher der Strömung.
-                        let sim = if carry.is_some() && self.running { 0.0 } else { self.water_sim };
+                        // Im Zeitraffer und beim Ausrollen fließt das Wasser analytisch: Der gezeigte Stand hält noch
+                        // seinen Vorgänger, daneben ist für die Strömung kein Platz. Sie kommt, wenn die Welt steht.
+                        let sim = if carry.is_some() && self.rolling() { 0.0 } else { self.water_sim };
                         self.worker.switches.set("water_sim", sim).expect("Schalter der Strömung");
                     }
                     self.builds.push_back((stamp, cut));
@@ -1700,6 +1701,7 @@ impl Game {
             // Tausch steht die Welt meist.
             let sim = if self.running { 0.0 } else { self.water_sim };
             let _ = b.renderer.switches.set("water_sim", sim);
+            b.renderer.windows_later(self.rolling());
             // Sie misst mit: Danach richtet sich, wie viel die nächste rechnet.
             b.renderer.timer = self.shown.as_mut().and_then(|s| s.renderer.timer.take());
             let advanced = self.gpu.validated(|| Ok(b.renderer.advance(&self.gpu, camera, budget)));
@@ -3427,6 +3429,8 @@ pub(crate) mod tests {
             while game.ready.is_none() {
                 assert!(Instant::now() < end && game.failed.is_none(), "kein Stand: {:?}", game.failed);
                 game.receive();
+                // Sonst gewährt sie das Bild, hier zeichnet niemand.
+                game.worker.grant(f32::INFINITY);
                 std::thread::sleep(Duration::from_millis(5));
             }
             let built = game.ready.take().unwrap();

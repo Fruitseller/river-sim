@@ -1,5 +1,6 @@
 //! Das indirekte Licht über mehrere Bilder verteilt. Drei Stände: der vorige und
-//! der gezeigte werden im Shader überblendet, der dritte ist in Arbeit. Ein
+//! der gezeigte werden im Shader überblendet, der dritte ist in Arbeit. Ein Stand belegt 163 MiB; ist der Speicher
+//! knapp (`super::tight`), sind es zwei, und die Arbeit beginnt erst, wenn der vorige ausgeblendet ist. Ein
 //! Stand wird erst gezeigt, wenn er vollständig ist; die Blende dauert so
 //! lange wie die Arbeit am nächsten, beim Gleiten in einen neuen Weltstand (`frame.settle`)
 //! bis zu dessen Ende: Licht und Gelände kommen zugleich an. Wandert die Sonne oder wächst das Gelände
@@ -8,13 +9,13 @@
 //!
 //! Bei der Übernahme eines Weltstands erbt der neue Renderer die Texturen des alten samt
 //! Inhalt (`crate::pool`). Er zeigt dessen Licht weiter und rechnet seins danach in
-//! Stücken: `mark` sagt ihm, welcher der drei Stände der gezeigte war.
+//! Stücken: `mark` sagt ihm, welcher Stand der gezeigte war.
 
 use std::cell::Cell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use super::{SETS, Step, run};
+use super::{Step, run};
 use crate::frame::FrameCtx;
 
 /// Ein unteilbares Stück Arbeit.
@@ -34,7 +35,7 @@ const MIN_BLEND: u32 = 6;
 const LATEST: f32 = 0.8;
 
 pub(super) struct Indirect {
-    jobs: [Vec<Job>; SETS],
+    jobs: Vec<Vec<Job>>,
     shown: Cell<usize>,
     /// Nächstes Stück im Stand `shown + 1`; None = nichts in Arbeit.
     next: Cell<Option<usize>>,
@@ -56,7 +57,7 @@ pub(super) struct Indirect {
 }
 
 impl Indirect {
-    pub fn new(jobs: [Vec<Job>; SETS], mark: Arc<AtomicU32>) -> Indirect {
+    pub fn new(jobs: Vec<Vec<Job>>, mark: Arc<AtomicU32>) -> Indirect {
         Indirect {
             jobs,
             shown: Cell::new(0),
@@ -77,7 +78,7 @@ impl Indirect {
     /// Im ersten Bild eines Nachfolgers: den geerbten Stand zeigen. false = es gibt keinen.
     pub fn inherit(&self) -> bool {
         let Some(set) = self.mark.load(Ordering::Relaxed).checked_sub(1) else { return false };
-        self.shown.set(set as usize % SETS);
+        self.shown.set(set as usize % self.jobs.len());
         true
     }
 
@@ -108,7 +109,8 @@ impl Indirect {
         let budget = ctx.switches.get("light_budget");
         // Erstes Bild, Referenzbild, Budget 0 oder noch gar kein Licht: vollständig, ohne Blende.
         let at_once = ctx.world_dirty || ctx.accumulate || budget <= 0.0 || self.mark.load(Ordering::Relaxed) == 0;
-        if self.next.get().is_none() && !self.ready.get() && self.wanted.get() {
+        let free = self.jobs.len() > 2 || at_once || self.blend.get() >= 1.0;
+        if free && self.next.get().is_none() && !self.ready.get() && self.wanted.get() {
             self.wanted.set(false);
             self.working_horizon.set(self.horizon.replace(false));
             self.next.set(Some(0));
@@ -116,7 +118,7 @@ impl Indirect {
         }
         if let Some(first) = self.next.get() {
             self.frames.set(self.frames.get() + 1);
-            let jobs = &self.jobs[(self.shown.get() + 1) % SETS];
+            let jobs = &self.jobs[(self.shown.get() + 1) % self.jobs.len()];
             let bounces = ctx.switches.get("gi_bounce") as u32;
             let budget = if self.slow.get() { 0.25 * budget } else { budget };
             let mut left = if at_once { f32::MAX } else { budget * ctx.share };
@@ -148,7 +150,7 @@ impl Indirect {
         }
         if self.ready.get() && (at_once || self.blend.get() >= 1.0) {
             self.ready.set(false);
-            self.shown.set((self.shown.get() + 1) % SETS);
+            self.shown.set((self.shown.get() + 1) % self.jobs.len());
             self.mark.store(self.shown.get() as u32 + 1, Ordering::Relaxed);
             self.blend.set(if at_once { 1.0 } else { 0.0 });
             self.blend_step.set(1.0 / self.frames.get().max(MIN_BLEND) as f32);

@@ -174,8 +174,6 @@ pub struct Relief {
     full: Cell<bool>,
     /// `clips` sind andere, seit das Gelände zuletzt danach fragte.
     grown: Cell<bool>,
-    /// So viele Stufen verlangte die Kamera zuletzt.
-    wanted: Cell<usize>,
     info: wgpu::Buffer,
     mips: Vec<MipStep>,
     top: Top,
@@ -190,6 +188,8 @@ pub struct Relief {
     ground: Vec<f32>,
     cells: usize,
     effort: Effort,
+    /// `advance` lässt die Fenster aus, s. `Renderer::windows_later`.
+    pub windows_later: Cell<bool>,
     /// Den Fenstern um die Kamera fehlt noch etwas.
     behind: Cell<bool>,
     windows: RefCell<[Window; LEVELS + 1]>,
@@ -211,16 +211,22 @@ struct Clips {
 
 /// Neue Texturen für mehr Stufen. Sie entstehen auf einem eigenen Faden: Hunderte MiB anzulegen hielte ein Bild auf.
 struct Growing {
-    layers: usize,
+    /// Welche der vier.
+    kinds: Vec<usize>,
     frames: u32,
     /// `None`: Der Grafikspeicher reicht nicht.
-    textures: std::thread::JoinHandle<Option<[wgpu::Texture; 4]>>,
+    textures: std::thread::JoinHandle<Option<Vec<wgpu::Texture>>>,
 }
 
-fn clip_textures(device: &wgpu::Device, n: u32, layers: usize) -> [wgpu::Texture; 4] {
+fn clip_texture(device: &wgpu::Device, n: u32, layers: usize, kind: usize) -> wgpu::Texture {
     // Ganz ohne Schichten geht es nicht.
     let (size, layers) = if layers == 0 { (1, 1) } else { (n, layers as u32) };
-    READ.map(|f| texture(device, "relief clip", size, layers, 1, f))
+    texture(device, "relief clip", size, layers, 1, READ[kind])
+}
+
+/// So viele Stufen fasst `t`.
+fn layers(t: &wgpu::Texture) -> usize {
+    if t.width() == 1 { 0 } else { t.depth_or_array_layers() as usize }
 }
 
 /// Was `bake.wgsl` auf jeder Stufe bindet.
@@ -265,7 +271,8 @@ impl Baking {
         shared
     }
 
-    fn clips(&self, textures: [wgpu::Texture; 4], layers: usize) -> Clips {
+    fn clips(&self, textures: [wgpu::Texture; 4]) -> Clips {
+        let layers = textures.iter().map(layers).min().expect("vier Texturen");
         let at = |k: usize, level: usize| {
             if level == 0 { slice(&self.whole[k], 0, 0) } else { slice(&textures[k], level as u32 - 1, 0) }
         };
@@ -424,8 +431,6 @@ struct Boulders {
 pub struct BoulderCarry {
     instances: wgpu::Buffer,
     slots: wgpu::Buffer,
-    /// Fenster-Stufen, die die Kamera zuletzt verlangte: Mit ihnen beginnt der nächste Stand.
-    levels: usize,
 }
 
 /// `surface_top`: Zeichnen von oben, dann Mips.
@@ -574,8 +579,8 @@ impl Relief {
             whole,
             empty: slice(&texture(device, "relief empty", 1, 1, 1, F::Rgba8Unorm), 0, 0),
         };
-        let levels = init.carry.and_then(|c| c.boulders.as_ref()).map_or(0, |b| b.levels);
-        let clips = baking.clips(clip_textures(device, n, levels), levels);
+        // Beim Bau weiß niemand, wo die Kamera steht, wenn die Fenster gebacken werden.
+        let clips = baking.clips(std::array::from_fn(|kind| clip_texture(device, n, 0, kind)));
         let whole = &baking.whole;
 
         let boulders = {
@@ -677,12 +682,12 @@ impl Relief {
             growing: RefCell::default(),
             full: Cell::new(false),
             grown: Cell::new(false),
-            wanted: Cell::new(levels),
             province,
             bed,
             maps,
             fracture,
             effort: Effort::new(&ground, world.n, world.cell),
+            windows_later: Cell::new(false),
             behind: Cell::new(false),
             ground,
             cells: world.n,
@@ -740,11 +745,7 @@ impl Relief {
     }
 
     pub fn carry(&self) -> BoulderCarry {
-        BoulderCarry {
-            instances: self.boulders.instances.clone(),
-            slots: self.boulders.slots.clone(),
-            levels: self.wanted.get(),
-        }
+        BoulderCarry { instances: self.boulders.instances.clone(), slots: self.boulders.slots.clone() }
     }
 
     /// Kleinster Abstand der Kamera zum Gelände, aus den Sim-Zellen der Umgebung.
@@ -863,7 +864,7 @@ impl Relief {
         let moved = self.dirty.check(ctx, upstream);
         let fresh = self.shade_dirty.check(ctx, moved);
         let budget = if fresh { f32::INFINITY } else { ctx.switches.get("relief_budget").min(ctx.field_ms) };
-        self.bake(encoder, ctx, fresh, budget);
+        self.bake(encoder, ctx, fresh, true, budget);
         if moved {
             self.top.draw(encoder, ctx);
             self.top.reduce(encoder, ctx);
@@ -880,7 +881,8 @@ impl Relief {
                 // Die Schalter gelten ab jetzt als gesehen, sonst backte das erste Bild noch einmal.
                 self.dirty.check(ctx, true);
                 self.shade_dirty.check(ctx, true);
-                if self.bake(encoder, ctx, stage == Ahead::Start, ms) { Ahead::Top } else { Ahead::Bake }
+                let windows = !self.windows_later.get();
+                if self.bake(encoder, ctx, stage == Ahead::Start, windows, ms) { Ahead::Top } else { Ahead::Bake }
             }
             Ahead::Top => {
                 self.top.draw(encoder, ctx);
@@ -908,48 +910,53 @@ impl Relief {
     }
 
     /// Sorgt für `wanted` Fenster-Stufen und liefert, wie viele davon es schon gibt. Mehr kommen nach `GROW_FRAMES`
-    /// Bildern dazu, mit `now` sofort. Bis dahin zeichnet die gröbere Stufe, und reicht der Speicher nicht, dabei bleibt es.
+    /// Bildern dazu, mit `now` sofort. Bis dahin zeichnet die gröbere Stufe, und reicht der Speicher nicht, bleibt es
+    /// dabei. Gibt es schon welche, zieht eine Textur nach der anderen um: So liegt nie der ganze alte Satz neben dem
+    /// neuen.
     fn grow(&self, encoder: &mut wgpu::CommandEncoder, wanted: usize, now: bool) -> usize {
-        self.wanted.set(wanted);
         let mut growing = self.growing.borrow_mut();
+        let mut clips = self.clips.borrow_mut();
         loop {
-            let held = self.clips.borrow().layers;
+            let held = clips.layers;
             if growing.is_none() && (wanted <= held || self.full.get()) {
                 return wanted.min(held);
             }
             let order = growing.get_or_insert_with(|| {
-                let (device, n) = (self.baking.device.clone(), self.n as u32);
+                let short = (0..READ.len()).filter(|&kind| layers(&clips.textures[kind]) < wanted);
+                let kinds: Vec<_> = short.take(if held == 0 { READ.len() } else { 1 }).collect();
+                let (device, n, make) = (self.baking.device.clone(), self.n as u32, kinds.clone());
                 let make = move || {
                     let scope = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
-                    let textures = clip_textures(&device, n, wanted);
+                    let textures = make.into_iter().map(|kind| clip_texture(&device, n, wanted, kind)).collect();
                     pollster::block_on(scope.pop()).is_none().then_some(textures)
                 };
-                Growing { layers: wanted, frames: 0, textures: std::thread::spawn(make) }
+                Growing { kinds, frames: 0, textures: std::thread::spawn(make) }
             });
             if !now && order.frames < GROW_FRAMES {
                 order.frames += 1;
                 return wanted.min(held);
             }
-            let Growing { layers, textures, .. } = growing.take().expect("eben bestellt");
-            let Some(textures) = textures.join().expect("Faden der Fenster-Stufen") else {
+            let Growing { kinds, textures, .. } = growing.take().expect("eben bestellt");
+            let Some(new) = textures.join().expect("Faden der Fenster-Stufen") else {
                 self.full.set(true);
                 continue;
             };
-            let mut clips = self.clips.borrow_mut();
-            if held > 0 {
-                for (from, to) in clips.textures.iter().zip(&textures) {
-                    let size = wgpu::Extent3d { depth_or_array_layers: held as u32, ..from.size() };
-                    encoder.copy_texture_to_texture(from.as_image_copy(), to.as_image_copy(), size);
+            let mut textures = clips.textures.clone();
+            for (kind, new) in kinds.into_iter().zip(new) {
+                if held > 0 {
+                    let size = wgpu::Extent3d { depth_or_array_layers: held as u32, ..new.size() };
+                    encoder.copy_texture_to_texture(textures[kind].as_image_copy(), new.as_image_copy(), size);
                 }
+                textures[kind] = new;
             }
-            *clips = self.baking.clips(textures, layers);
+            *clips = self.baking.clips(textures);
             self.grown.set(true);
         }
     }
 
     /// Backt, was der Weltstufe und den Fenstern um die Kamera fehlt, höchstens `budget` ms GPU
-    /// (`fresh`: alles verwerfen und neu). `true`: nichts fehlt mehr.
-    fn bake(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx, fresh: bool, budget: f32) -> bool {
+    /// (`fresh`: alles verwerfen und neu; ohne `near` nur die Weltstufe). `true`: nichts fehlt mehr.
+    fn bake(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx, fresh: bool, near: bool, budget: f32) -> bool {
         let mut budget = budget / ctx.rate(PASS);
         let now = budget == f32::INFINITY;
         let mut windows = self.windows.borrow_mut();
@@ -1011,7 +1018,7 @@ impl Relief {
         let px = 2.0 * (u.camera.y * 0.5).tan() * u.viewport.w * self.ground_distance(eye);
         // Eine Stufe mehr: Wände wollen feiner gelesen werden als der Boden davor.
         let need = ((self.texel / (px * TEXEL_PER_PIXEL)).log2().ceil() + 1.0).max(0.0) as usize;
-        let wanted = need.min(ctx.switches.get("relief_levels") as usize).min(LEVELS);
+        let wanted = if near { need.min(ctx.switches.get("relief_levels") as usize).min(LEVELS) } else { 0 };
         let levels = self.grow(encoder, wanted, now);
         let forward = -u.inv_view.z_axis.truncate();
         let ahead = glam::Vec2::new(forward.x, forward.z);

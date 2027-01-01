@@ -755,6 +755,13 @@ impl Renderer {
         self.slice(gpu, camera, budget_ms).0
     }
 
+    /// Die feinen Relief-Fenster backt nicht `advance`, sondern erst das Bild nach dem Tausch. Im Zeitraffer genügt das:
+    /// Dort zeigt es noch lange fast nur den Fels des Vorgängers. Bis zum Tausch hält der gezeigte Stand selbst die
+    /// Fenster seines Vorgängers, ein dritter Satz kostete bis zu 320 MiB.
+    pub fn windows_later(&self, later: bool) {
+        self.passes.fields.relief().windows_later.set(later);
+    }
+
     fn slice(&mut self, gpu: &Gpu, camera: &Camera, budget_ms: f32) -> (bool, Option<wgpu::SubmissionIndex>) {
         assert!(self.frame_index == 0, "`advance` nach dem ersten Bild löschte dessen Wasser");
         self.trace.begin();
@@ -829,7 +836,8 @@ impl Renderer {
     ) -> Option<wgpu::SubmissionIndex> {
         self.finish(gpu);
         self.trace.begin();
-        if self.settled() {
+        // Wer sein erstes Bild schon vor dem Tausch zeichnet, braucht den Vorgänger danach noch.
+        if self.settled() && self.frame_index > 0 {
             self.passes.release_then();
         }
         self.fit_targets(gpu, self.targets.view);

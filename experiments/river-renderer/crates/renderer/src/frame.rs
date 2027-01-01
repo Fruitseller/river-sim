@@ -358,7 +358,7 @@ pub struct PassInit<'a> {
     pub output_format: wgpu::TextureFormat,
     /// GPU-Zustand des vorigen Stands derselben Welt; ohne ihn beginnt alles von vorn.
     pub carry: Option<&'a crate::Carry>,
-    /// Die Höhe schon beim Bau rechnen (`HeightField::compute`), `None` = im ersten Bild.
+    /// Die Höhe schon beim Bau rechnen (`Synth::compute`, `HeightField::compute`), `None` = im ersten Bild.
     pub turns: Option<Turns<'a>>,
     /// Sprung der Sim-Höhe gegen dessen Boden (`GroundCarry::step`); ohne Vorgänger keiner.
     pub step: Option<Vec<f32>>,
@@ -374,6 +374,30 @@ pub struct Turns<'a> {
     /// Wartet, bis die nächste Scheibe dran ist, und sagt, wie viel GPU-Zeit (ms) sie haben darf. `None`: Niemand teilt
     /// ein, nach jeder `ASIDE_MS` wird gewartet. `Err` bricht den Bau ab.
     pub next: &'a dyn Fn() -> anyhow::Result<Option<f32>>,
+}
+
+impl Turns<'_> {
+    /// Wartet auf die nächste Scheibe und reicht ein, was `run` in ihrer Zeit (ms) rechnet. Gruppe 0 ist gebunden.
+    pub fn slice(
+        &self,
+        init: &PassInit,
+        label: &str,
+        run: impl FnOnce(&mut wgpu::ComputePass<'_>, f32),
+    ) -> anyhow::Result<()> {
+        let ms = (self.next)()?;
+        let mut encoder = init.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some(label) });
+        {
+            let desc = wgpu::ComputePassDescriptor { label: Some(label), timestamp_writes: None };
+            let mut pass = encoder.begin_compute_pass(&desc);
+            pass.set_bind_group(0, self.frame, &[]);
+            run(&mut pass, ms.unwrap_or(ASIDE_MS));
+        }
+        let submission = init.queue.submit([encoder.finish()]);
+        if ms.is_none() {
+            crate::gpu::wait_aside(init.device, submission);
+        }
+        Ok(())
+    }
 }
 
 /// Ein Bild, das neben anderen entsteht, in Stücken: Ein Auftrag am Stück hielte die Bilder dahinter so lange auf.

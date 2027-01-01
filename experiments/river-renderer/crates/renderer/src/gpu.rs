@@ -48,6 +48,9 @@ pub(crate) fn wait_aside(device: &wgpu::Device, submission: Option<wgpu::Submiss
     }
 }
 
+/// Blockgröße des Allokators in Byte.
+const BLOCK: u64 = 4 << 20;
+
 pub struct Gpu {
     pub instance: wgpu::Instance,
     pub adapter: wgpu::Adapter,
@@ -86,9 +89,10 @@ impl Gpu {
             required_features,
             required_limits: adapter.limits(),
             // Kleine Blöcke: In großen hält ein kurzlebiges Stück neben einem langlebigen bis zu 256 MiB fest, und
-            // Grafikchips ohne eigenen Speicher haben davon wenig. Große Texturen bekommen so einen eigenen Block, der
-            // mit ihnen frei wird. Metal kennt keine Blöcke.
-            memory_hints: wgpu::MemoryHints::MemoryUsage,
+            // Grafikchips ohne eigenen Speicher haben davon wenig. Was nicht hineinpasst, bekommt einen eigenen Block,
+            // der mit ihm frei wird. Im Zeitraffer bleiben so 85 MiB ungenutzt, mit 16 MiB je Block 165. Metal kennt
+            // keine Blöcke.
+            memory_hints: wgpu::MemoryHints::Manual { suballocated_device_memory_block_size: BLOCK..BLOCK },
             ..Default::default()
         }))
         .context("GPU-Gerät nicht anlegbar")?;

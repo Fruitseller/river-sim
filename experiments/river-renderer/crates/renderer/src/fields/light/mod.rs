@@ -4,7 +4,7 @@
 //!
 //! | Feld | Größe | Format | Inhalt |
 //! | --- | --- | --- | --- |
-//! | `sun_h` | 4096² Sonnenraum (`sun_res`), 5 Mips | Rgba16Unorm über `SUN_H` | Schattenhöhe (Welt-Y) für vier Höhen auf der Sonnenscheibe; je Stand eine eigene, die des vorigen bleibt gebunden |
+//! | `sun_h` | 4096² Sonnenraum (`sun_res`), bei knappem Speicher (`tight`) 2048², 5 Mips | Rgba16Unorm über `SUN_H` | Schattenhöhe (Welt-Y) für vier Höhen auf der Sonnenscheibe; je Stand eine eigene, die des vorigen bleibt gebunden |
 //! | `horizon` | 2048² | Rgba32Uint | 16 Horizontwinkel à 8 Bit (unabhängig von der Sonne) |
 //! | `irr_sky_*` | 2048² | 3 × Rgba16Float | SH L1 des sichtbaren Himmels je Farbkanal |
 //! | `irr_gi_*` | 1024² | 3 × Rgba16Float | SH L1 der Abstrahlung sichtbarer Hänge |
@@ -489,8 +489,6 @@ const SLOTS_2D: usize = 13;
 const SLOTS_3D: usize = 5;
 /// Felder eines Stands des indirekten Lichts: `irr_sky_*`, `irr_gi_*`, `rad`.
 const SET: usize = 7;
-/// Drei Stände: der vorige, der gezeigte, der in Arbeit.
-const SETS: usize = 3;
 /// Bindungen des vorigen Stands.
 const PREV_BINDING: u32 = 4 + (SLOTS_2D + SLOTS_3D) as u32;
 /// Weitere 2D-Felder ab `Slot::FogPool`.
@@ -549,7 +547,7 @@ struct Bank {
     no_globals: wgpu::Buffer,
     views: Vec<wgpu::TextureView>,
     /// Stände des indirekten Lichts, Reihenfolge wie `Slot::IrrSkyR`… `Rad`.
-    sets: [Vec<wgpu::TextureView>; SETS],
+    sets: Vec<Vec<wgpu::TextureView>>,
     /// Ersatz für beschriebene Felder: 2D, 3D.
     dummy: [wgpu::TextureView; 2],
     wrap: wgpu::Sampler,
@@ -624,7 +622,7 @@ pub struct LightField {
     rect: [f32; 4],
     sun: Vec3,
     /// Gruppe 4 je gezeigtem Stand des indirekten Lichts.
-    groups: [wgpu::BindGroup; SETS],
+    groups: Vec<wgpu::BindGroup>,
     indirect: Indirect,
     steps: Vec<Step>,
     dirty: Vec<Dirty>,
@@ -707,7 +705,8 @@ impl LightField {
                 )
             })
         };
-        let sun_res = sun_res(init.switches, &device.adapter_info());
+        let tight = tight(&device.adapter_info());
+        let sun_res = sun_res(init.switches, tight);
         let transmittance = tex("lut transmittance", [256, 64], 1, HALF);
         let multi = tex("lut multi", [32, 32], 1, HALF);
         let sky = tex("lut sky", [256, 256], 1, HALF);
@@ -725,12 +724,15 @@ impl LightField {
             )
         });
         // Je Stand: drei Farbkanäle Himmel, drei Abpraller, Abstrahlung.
-        let sets: [Vec<wgpu::Texture>; SETS] = std::array::from_fn(|_| {
+        let set = || {
             let mut set: Vec<_> = (0..3).map(|_| tex("irr_sky", [SKY_RES; 2], 1, HALF)).collect();
             set.extend((0..3).map(|_| tex("irr_gi", [GI_RES; 2], 1, HALF)));
             set.push(tex("rad", [RAD_RES; 2], RAD_RES.ilog2() + 1, HALF));
             set
-        });
+        };
+        // Der vorige, der gezeigte und der in Arbeit. Mit zweien wartet die Arbeit, bis der vorige ausgeblendet ist
+        // (`Indirect::advance`); ein Stand belegt 163 MiB.
+        let sets: Vec<_> = (0..if tight { 2 } else { 3 }).map(|_| set()).collect();
         let horizon = tex("horizon", [SKY_RES; 2], 1, wgpu::TextureFormat::Rgba32Uint);
         let air = air_volumes(device, init.targets.size);
         let noise = volume(device, "noise", [NOISE_RES; 3], wgpu::TextureFormat::Rgba8Unorm);
@@ -795,7 +797,7 @@ impl LightField {
                 whole(&cloud_od[1]),
                 whole(&noise),
             ],
-            sets: std::array::from_fn(|k| sets[k].iter().map(whole).collect()),
+            sets: sets.iter().map(|set| set.iter().map(whole).collect()).collect(),
             wrap,
             tree_map: trees.view.clone(),
             extra: [
@@ -1026,9 +1028,8 @@ impl LightField {
         let horizon_view = whole(&horizon);
         let sky_slots = [Slot::IrrSkyR, Slot::IrrSkyG, Slot::IrrSkyB];
         let gi_slots = [Slot::IrrGiR, Slot::IrrGiG, Slot::IrrGiB];
-        let mut jobs: [Vec<Job>; SETS] = Default::default();
-        for (set, jobs) in jobs.iter_mut().enumerate() {
-            let t = &sets[set];
+        let mut jobs: Vec<Vec<Job>> = sets.iter().map(|_| Vec::new()).collect();
+        for (set, (jobs, t)) in jobs.iter_mut().zip(&sets).enumerate() {
             let mut job = |cost: f32, min_bounce: u32, horizon: bool, steps: &mut Vec<Step>, from: usize| {
                 jobs.push(Job { cost, min_bounce, horizon, steps: steps.split_off(from) });
             };
@@ -1359,21 +1360,26 @@ fn run(encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx, name: &'static str, s
     }
 }
 
-/// Windows gibt einem Grafikchip ohne eigenen Speicher nur einen Teil des Arbeitsspeichers (gemessen 7,6 von 24 GB).
-/// Drei Stände halten im Zeitraffer je eine Karte zu 171 MiB; die halbe Kante spart davon drei Viertel, und bei
-/// 1920×1010 ist in den drei Ansichten der Messwelt kein Unterschied zu sehen.
-fn sun_res(switches: &Switches, adapter: &wgpu::AdapterInfo) -> u32 {
-    let shared = cfg!(windows) && adapter.device_type == wgpu::DeviceType::IntegratedGpu;
+/// Windows gibt einem Grafikchip ohne eigenen Speicher nur einen Teil des Arbeitsspeichers (gemessen 7,6 von 24 GB), und
+/// im Zeitraffer leben drei Weltstände.
+fn tight(adapter: &wgpu::AdapterInfo) -> bool {
+    cfg!(windows) && adapter.device_type == wgpu::DeviceType::IntegratedGpu
+}
+
+/// Drei Stände halten im Zeitraffer je eine Karte zu 171 MiB; die halbe Kante spart davon drei Viertel. In
+/// den drei Ansichten der Messwelt bei 1920×1010 ändert sie weniger als 0,5 % der Bildpunkte um mehr als 8 von 255.
+fn sun_res(switches: &Switches, tight: bool) -> u32 {
     match switches.get("sun_res") {
-        0.0 if shared => 2048,
+        0.0 if tight => 2048,
         0.0 => 4096,
         set => (set.clamp(1024.0, 8192.0) as u32).next_power_of_two(),
     }
 }
 
 /// Gruppe 4 je gezeigtem Stand, jeweils mit dem vorigen.
-fn shown_groups(bank: &Bank) -> [wgpu::BindGroup; SETS] {
-    std::array::from_fn(|k| bank.group(&[], true, k, (k + SETS - 1) % SETS))
+fn shown_groups(bank: &Bank) -> Vec<wgpu::BindGroup> {
+    let sets = bank.sets.len();
+    (0..sets).map(|k| bank.group(&[], true, k, (k + sets - 1) % sets)).collect()
 }
 
 /// Arbeitsgruppen des Luft-Volumens zu einer Bildgröße.

@@ -1736,8 +1736,8 @@ fn islands(dir: &std::path::Path, shift: usize) -> scene::Scene {
     scene
 }
 
-/// Der Nachfolger lässt seinen Vorgänger los: Zehn Übernahmen brauchen nicht mehr Speicher als drei.
-/// Der Treiber zählt den ganzen Prozess, nebenher laufende Tests zählten mit.
+/// Der Nachfolger lässt seinen Vorgänger los: Zehn Übernahmen brauchen nicht mehr Speicher als vier, nach
+/// denen derselbe Stand steht. Der Treiber zählt den ganzen Prozess, nebenher laufende Tests zählten mit.
 #[ignore = "braucht --test-threads=1"]
 #[test]
 fn ten_takeovers_do_not_grow() {
@@ -1764,12 +1764,13 @@ fn ten_takeovers_do_not_grow() {
         after.push(megabytes(&t));
     }
     println!("Speicher nach jeder Übernahme (MB): {after:?}, Spitze beim Bau {peak}");
-    assert!(after[10] <= after[3] + 20, "wächst: {after:?}");
+    assert!(after[10] <= after[4] + 20, "wächst: {after:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Ist der Übergang zu Ende, hält der Nachfolger nichts mehr von seinem Vorgänger: Es lebt genau das, was vor der
-/// Übernahme lebte. Nur der Allokator von wgpu nennt je Label, was noch lebt, unter Metal gibt es ihn nicht.
+/// Ist der Übergang zu Ende, hält der Nachfolger von seinem Vorgänger nur noch die Sim-Höhe (2 MiB), für die Pflanzen.
+/// Sonst lebt genau das, was vor der Übernahme lebte. Nur der Allokator von wgpu nennt je Label, was noch lebt, unter
+/// Metal gibt es ihn nicht.
 #[cfg(not(target_os = "macos"))]
 #[test]
 fn nothing_of_the_predecessor_outlives_the_glide() {
@@ -1786,6 +1787,8 @@ fn nothing_of_the_predecessor_outlives_the_glide() {
         // Was wgpu für sich anlegt, hat keinen Vorgänger.
         let all = t.gpu.device.generate_allocator_report().unwrap().allocations;
         let ours = all.into_iter().filter(|a| !a.name.starts_with("(wgpu"));
+        // Die Blöcke der Synthese hat nur, wer von einem anderen erbt.
+        let ours = ours.filter(|a| !["heights", "synth blocks"].contains(&&*a.name));
         ours.for_each(|a| *count.entry(a.name).or_default() += 1);
         count
     };
@@ -1811,8 +1814,8 @@ fn nothing_of_the_predecessor_outlives_the_glide() {
 }
 
 /// Passt etwas nicht mehr in den Grafikspeicher, sagt der Fehler genau das, auch wenn danach alles an der ungültigen
-/// Textur scheitert. Das Gerät rechnet danach weiter. Die Schwelle von 1 % des Budgets stellt den vollen Speicher nach,
-/// das kann nur Vulkan.
+/// Textur scheitert. Das Gerät rechnet danach weiter. Die Schwelle hält den Treiber davon ab, es mit Auslagern zu
+/// versuchen, das kann nur Vulkan.
 #[cfg(not(target_os = "macos"))]
 #[test]
 fn full_memory_is_told_as_such() {
@@ -1820,46 +1823,42 @@ fn full_memory_is_told_as_such() {
         return;
     }
     let mut desc = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
-    (desc.backends, desc.memory_budget_thresholds.for_resource_creation) = (wgpu::Backends::VULKAN, Some(1));
+    (desc.backends, desc.memory_budget_thresholds.for_resource_creation) = (wgpu::Backends::VULKAN, Some(70));
     let gpu = Gpu::with_instance(wgpu::Instance::new(desc), None).unwrap();
-    let clear = |sizes: &[u32]| {
+    let clear = |size: u32, layers: u32| {
         gpu.validated(|| {
-            let usage = wgpu::TextureUsages::RENDER_ATTACHMENT;
-            let made: Vec<_> = (sizes.iter())
-                .map(|&size| {
-                    let desc = wgpu::TextureDescriptor {
-                        label: Some("voll"),
-                        size: wgpu::Extent3d { width: size, height: size, depth_or_array_layers: 1 },
-                        mip_level_count: 1,
-                        sample_count: 1,
-                        dimension: wgpu::TextureDimension::D2,
-                        format: wgpu::TextureFormat::Rgba16Float,
-                        usage,
-                        view_formats: &[],
-                        texture_binding_view_dimension: None,
-                    };
-                    gpu.device.create_texture(&desc).create_view(&Default::default())
-                })
-                .collect();
+            let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("voll"),
+                size: wgpu::Extent3d { width: size, height: size, depth_or_array_layers: layers },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba16Float,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+                texture_binding_view_dimension: None,
+            });
+            let view = texture.create_view(&wgpu::TextureViewDescriptor {
+                dimension: Some(wgpu::TextureViewDimension::D2),
+                array_layer_count: Some(1),
+                ..Default::default()
+            });
+            let ops = wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store };
+            let target = wgpu::RenderPassColorAttachment { view: &view, depth_slice: None, resolve_target: None, ops };
             let mut encoder = gpu.device.create_command_encoder(&Default::default());
-            for view in &made {
-                let ops =
-                    wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store };
-                let target = wgpu::RenderPassColorAttachment { view, depth_slice: None, resolve_target: None, ops };
-                drop(encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    color_attachments: &[Some(target)],
-                    ..Default::default()
-                }));
-            }
+            drop(encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                color_attachments: &[Some(target)],
+                ..Default::default()
+            }));
             gpu.queue.submit([encoder.finish()]);
             Ok(())
         })
     };
-    // Zusammen 2 GiB.
-    let full = clear(&[4096; 16]).unwrap_err();
+    // 128 GiB.
+    let full = clear(16384, 64).unwrap_err();
     assert!(full.is::<renderer::gpu::OutOfMemory>(), "{full:#}");
     assert_eq!(full.to_string(), "Der Grafikspeicher ist voll");
-    clear(&[64]).unwrap();
+    clear(64, 1).unwrap();
     renderer::gpu::check_errors().unwrap();
 }
 
@@ -2653,7 +2652,8 @@ fn world_fields_rest_once_the_world_stands() {
     }
     assert!(again.contains("fields/sun_h"), "{again:?}");
     for still in ["fields/veg_plants", "fields/crown", "fields/boulders", "fields/height"] {
-        assert!(last.contains_key(still), "{still} fehlt im neuen Stand: {last:?}");
+        // Die Höhe steht schon seit dem Bau.
+        assert_eq!(last.contains_key(still), still != "fields/height", "{still} im neuen Stand: {last:?}");
         assert!(!again.contains(still), "{still} bei jeder Sonne: {again:?}");
     }
 }
@@ -4866,6 +4866,39 @@ fn a_closer_camera_gets_the_missing_windows() {
     assert!(frames > 3, "nirgends kommen Fenster dazu");
     let near = views.last().unwrap();
     assert!(t.frame(near) == want.frame(near), "nach dem Wachsen steht ein anderes Bild");
+}
+
+/// Backt ein Nachfolger seine Fenster erst nach dem Tausch (`windows_later`), sieht man es nicht: Beim Tausch steht noch
+/// der Fels des Vorgängers da, und bis der eigene zu sehen ist, sind sie fertig.
+#[test]
+fn windows_baked_after_the_takeover_stay_unseen() {
+    if std::env::var_os("RR_GPU_TESTS").is_none() {
+        return;
+    }
+    let run = |later: bool| {
+        let mut t = small_rig(raised("fenster", 0.0), &["vegetation=0", "clouds=0", "water_sim=0", "relief_res=512"]);
+        let camera = t.camera;
+        t.rest(&camera);
+        let (switches, carry) = (t.r.switches.clone(), Some(t.r.carry()));
+        let (dir, memory) = (renderer::resources::shaders(), &mut Default::default());
+        let next = raised("fenster", 0.3);
+        let next = Renderer::following(&t.gpu, next, switches, &dir, Offscreen::FORMAT, SIZE, carry, memory);
+        let mut next = next.unwrap();
+        next.windows_later(later);
+        while !next.advance(&t.gpu, &camera, 4.0) {}
+        next.continue_from(&t.r);
+        t.r = next;
+        t.r.settle_at = Some(0.0);
+        let first = t.frame(&camera);
+        assert_eq!(t.r.catching_up(), later, "fehlen nach dem Tausch Fenster?");
+        (0..20).for_each(|_| drop(t.frame(&camera)));
+        assert!(!t.r.catching_up());
+        t.r.settle_at = Some(1.0);
+        [first, t.frame(&camera), t.frame(&camera)]
+    };
+    for (k, (ahead, later)) in run(false).iter().zip(&run(true)).enumerate() {
+        assert_same(ahead, later, ["beim Tausch", "danach", "ohne Vorgänger"][k]);
+    }
 }
 
 /// Den Speicher, den `advance` nullt, nullt wgpu im ersten Bild nicht noch einmal. Der Test legt an

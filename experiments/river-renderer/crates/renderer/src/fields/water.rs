@@ -50,11 +50,15 @@ pub fn delta_wgsl() -> String {
     )
 }
 
-/// Rechnet und registriert die Felder samt denen der Aue (`aue`): beide teilen den
-/// teuersten Teil der Rechnung. Einmal je Szene, `R` rechnet nicht neu.
-pub fn register(init: &PassInit) -> anyhow::Result<()> {
+/// Gerechnet, aber noch nicht auf der GPU.
+pub struct Pending(scene::channel::WaterFields, scene::floodplain::AueFields);
+
+/// Rechnet die Felder samt denen der Aue (`aue`): beide teilen den teuersten Teil der Rechnung. Auf die GPU kommt
+/// davon erst `water_level`, mehr braucht die Höhen-Synthese nicht, und neben ihren Zwischenstufen ist wenig Platz.
+/// Einmal je Szene, `R` rechnet nicht neu.
+pub fn compute(init: &PassInit) -> anyhow::Result<Option<Pending>> {
     if init.fields.get("water_level").is_ok() {
-        return Ok(());
+        return Ok(None);
     }
     let params = scene::channel::Params {
         res: (init.switches.get("channel_res").clamp(256.0, 8192.0) as usize).next_power_of_two(),
@@ -64,11 +68,19 @@ pub fn register(init: &PassInit) -> anyhow::Result<()> {
     let memory = &mut init.memory.borrow_mut();
     let (f, aue) =
         scene::channel::fields_with_floodplain(init.scene, &params, memory).context("Gerinne- und Aue-Felder")?;
+    upload(init, "water_level", f.res, 1, wgpu::TextureFormat::Rg32Float, bytemuck::cast_slice(&f.level));
+    Ok(Some(Pending(f, aue)))
+}
+
+fn upload(init: &PassInit, name: &str, size: usize, mips: u32, format: wgpu::TextureFormat, bytes: &[u8]) {
+    init.fields.create(name, [size, size], mips, format, bytes, world_rect(&init.scene.manifest.world));
+}
+
+/// Der Rest von `compute`.
+pub fn register(init: &PassInit, pending: Pending) {
+    let Pending(f, aue) = pending;
     super::aue::upload(init, &aue);
-    let rect = world_rect(&init.scene.manifest.world);
-    let upload = |name: &str, size: usize, mips: u32, format: wgpu::TextureFormat, bytes: &[u8]| {
-        init.fields.create(name, [size, size], mips, format, bytes, rect);
-    };
+    let upload = |name: &str, size, mips, format, bytes: &[u8]| upload(init, name, size, mips, format, bytes);
     use wgpu::TextureFormat as F;
     upload("channel", f.res, 1, F::Rgba16Float, bytemuck::cast_slice(&f.channel));
     upload("flow_velocity", f.res / 2, (f.res / 2).ilog2() + 1, F::Rgba16Float, bytemuck::cast_slice(&f.flow));
@@ -88,8 +100,6 @@ pub fn register(init: &PassInit) -> anyhow::Result<()> {
     let delta = if f.delta.size == 0 { (1, &[[0; 2]][..]) } else { (f.delta.size, &f.delta.data[..]) };
     upload("delta", delta.0, 1, F::Rg16Float, bytemuck::cast_slice(delta.1));
     upload("coast", f.coast.n, 1, F::Rg32Float, bytemuck::cast_slice(&f.coast.data));
-    upload("water_level", f.res, 1, F::Rg32Float, bytemuck::cast_slice(&f.level));
-    Ok(())
 }
 
 /// Bindungen 2–4 der Gruppe 1, in dieser Reihenfolge.

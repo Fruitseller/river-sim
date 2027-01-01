@@ -7,6 +7,8 @@
 //! gepackt nach `common/past_water.wgsl`. Der Abstand zur Uferlinie steht noch einmal allein und
 //! filterbar in `past_shore` (R32Float): Der Bewuchs fragt ihn je Pflanze mehrmals und hielte sonst
 //! `channel` des Vorgängers fest (128 MiB). Ohne Vorgänger beide 1×1.
+//!
+//! Gerechnet wird im ersten eigenen Bild: So darf der Nachfolger dieselben Texturen nehmen (`pool`).
 
 use std::cell::RefCell;
 
@@ -42,7 +44,7 @@ pub fn register(init: &PassInit) -> anyhow::Result<()> {
     let usage =
         wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC;
     for (name, format) in [("past_water", FORMAT), ("past_shore", SHORE)] {
-        let texture = init.device.texture_own(&texture_2d(name, [size; 2], format, usage));
+        let texture = init.device.texture(&texture_2d(name, [size; 2], format, usage));
         init.fields.register(name, Field::new(texture, world_rect(&init.scene.manifest.world)));
     }
     Ok(())

@@ -380,9 +380,10 @@ Wasser laufen weiter. Shader und Pipelines gehören dem GPU-Gerät
 Vor dem Tausch rechnet er seine Felder in Scheiben, je Bild des alten Stands eine: die Synthese noch beim Bau
 (`Worker::grant`), damit ihre Zwischenstufen von bis zu 1,1 GiB frei sind, bevor der Rest entsteht, dann Relief und
 Bewuchs mit `Renderer::advance`. Im Zeitraffer fließt das Wasser analytisch, ein Stand entsteht dort deshalb ohne
-Strömungssimulation; bleibt die Welt auf ihm stehen, kommt er noch einmal mit ihr. Reicht der Grafikspeicher trotzdem
-nicht, bleibt der gezeigte Stand, das Spiel sagt es und bestellt alle 5 s neu. Nach dem Übergang hält der Neue nichts
-mehr vom Alten. Das erste Bild eines Nachfolgers zeigt das Wasser des alten Stands ohne einen
+Strömungssimulation, auch beim Ausrollen; bleibt die Welt auf ihm stehen, kommt er noch einmal mit ihr. Seine feinen
+Relief-Fenster backt er dort erst nach dem Tausch (`Renderer::windows_later`). Reicht der Grafikspeicher trotzdem nicht,
+bleibt der gezeigte Stand, das Spiel sagt es und bestellt alle 5 s neu. Nach dem Übergang hält der Neue vom Alten nur
+noch die Sim-Höhe. Das erste Bild eines Nachfolgers zeigt das Wasser des alten Stands ohne einen
 Schritt. Eine andere Welt und die erste nach dem Start rechnet der Worker selbst so und wartet jede
 Scheibe mit `Gpu::wait_aside` ab: `Device::poll(Wait)` hielte `Queue::present` an, und ein Auftrag
 am Stück hielte jedes Bild dahinter auf, beides rund 0,4 s. Die Relief-Fenster folgen dabei der

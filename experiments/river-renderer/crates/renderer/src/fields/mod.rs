@@ -65,8 +65,8 @@ pub struct Ground {
 }
 
 impl Ground {
-    pub fn new(init: &PassInit, prepared: synth::Prepared) -> anyhow::Result<Ground> {
-        let height = height::HeightField::new(init, prepared)?;
+    pub fn new(init: &PassInit, synth: synth::Synth) -> anyhow::Result<Ground> {
+        let height = height::HeightField::new(init, synth)?;
         if let Some(turns) = &init.turns {
             height.compute(init, turns)?;
         }

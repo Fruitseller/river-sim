@@ -6,8 +6,8 @@
 //! ```
 //!
 //! Damit beginnt der neue Stand mit der alten Form und gleitet in seine eigene, s.
-//! `Renderer::continue_from`. Die Höhe jetzt kommt nicht vor: Gerechnet wird vor dem Tausch,
-//! gültig bleibt er danach.
+//! `Renderer::continue_from`. Die Höhe jetzt kommt nicht vor: Gerechnet wird einmal, im ersten eigenen
+//! Bild. So darf der Nachfolger dieselbe Textur nehmen (`pool`).
 //!
 //! Daneben steht die ganze Differenz `Höhe_alt − Höhe_neu`, für Abfragen im Bezugsraum des vorigen Stands.
 //!
@@ -81,8 +81,7 @@ pub fn register(init: &PassInit) -> anyhow::Result<()> {
     init.fields.create("sim_step", [n; 2], 1, wgpu::TextureFormat::R32Float, bytemuck::cast_slice(step), rect);
     let height = (init.switches.get("height_res").clamp(256.0, 8192.0) as u32).next_power_of_two();
     let size = if init.carry.is_some_and(|c| c.ground.is_some()) { (height / 2).min(2048) } else { 1 };
-    // Nie geteilt: Der Vorgänger gleitet vielleicht noch, während hier schon gerechnet wird.
-    let texture = init.device.texture_own(&texture_2d(
+    let texture = init.device.texture(&texture_2d(
         "rest",
         [size; 2],
         FORMAT,
@@ -147,7 +146,7 @@ impl Rest {
         pass.dispatch_workgroups(size.div_ceil(8), size.div_ceil(8), 1);
     }
 
-    /// Mit dem Stand zur Bezugshöhe `base` als Vorgänger gebaut? Spätestens das erste Bild rechnet den
+    /// Mit dem Stand zur Bezugshöhe `base` als Vorgänger gebaut? Das erste Bild rechnet den
     /// Unterschied, bevor es zeichnet.
     pub fn follows(&self, base: &Arc<Vec<f32>>) -> bool {
         self.from.as_ref().is_some_and(|from| std::ptr::eq(from.as_ptr(), Arc::as_ptr(base)))

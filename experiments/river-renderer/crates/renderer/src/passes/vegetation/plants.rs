@@ -124,8 +124,9 @@ impl Plants {
         let counter = storage("plant counter", 64, U::INDIRECT);
         let cells = |cell: f32| (rect[3] / cell).ceil() as u32;
         let trees = cells(TREE_CELL) as u64 * cells(TREE_CELL) as u64;
-        let candidates = storage("tree candidates", trees * CANDIDATE_BYTES, U::empty());
-        let state = storage("tree state", trees * 4, U::empty());
+        // Der Nachfolger führt den Bestand in denselben Puffern weiter: Gelesen werden sie nur beim Setzen.
+        let handed = |label, size| device.buffer_refilled(label, size, U::STORAGE | U::COPY_DST | U::COPY_SRC);
+        let (candidates, state) = (handed("tree candidates", trees * CANDIDATE_BYTES), handed("tree state", trees * 4));
 
         let hs = world.height_scale;
         let bands = match init.scene.buffer("bands") {
@@ -270,12 +271,18 @@ impl Plants {
     pub fn place(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx) {
         encoder.clear_buffer(&self.counter, 0, None);
         let legacy = self.legacy.borrow();
+        let first = !self.own.placed.swap(true, Ordering::Relaxed);
         if let Some(Legacy { from, .. }) = legacy.as_ref().filter(|old| old.stands()) {
             for (from, to) in [(&from.candidates, &self.own.candidates), (&from.state, &self.own.state)] {
-                encoder.copy_buffer_to_buffer(from, 0, to, 0, None);
+                if from != to {
+                    encoder.copy_buffer_to_buffer(from, 0, to, 0, None);
+                }
             }
+        } else if first {
+            // Aus dem Vorrat (`pool`) kann noch der Bestand einer anderen Welt darin liegen.
+            encoder.clear_buffer(&self.own.candidates, 0, None);
+            encoder.clear_buffer(&self.own.state, 0, None);
         }
-        self.own.placed.store(true, Ordering::Relaxed);
         self.run(encoder, ctx, SITE_STEPS..self.steps.len(), legacy.as_ref());
     }
 

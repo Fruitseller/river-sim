@@ -26,7 +26,7 @@ use std::cell::Cell;
 use crate::fields::FieldStage;
 use crate::fields::past_water::PastWater;
 use crate::fields::rest::Rest;
-use crate::fields::synth::Prepared;
+use crate::fields::synth::{Prepared, Synth};
 use crate::frame::{FrameCtx, PassInit};
 use crate::fresh::{self, Fresh};
 use crate::switches::Switch;
@@ -92,7 +92,6 @@ pub struct Passes {
 enum Ahead {
     Fields,
     Plants,
-    Rest,
     /// Ab diesem Byte von `Passes::fresh`.
     Memory(u64),
     Sun,
@@ -105,29 +104,35 @@ impl Passes {
         let mut since = std::time::Instant::now();
         let mut lap = |name| build.push((name, std::mem::replace(&mut since, std::time::Instant::now()).elapsed()));
         let (scene, min_discharge) = (init.scene, scene::channel::Params::default().min_discharge);
-        let (prepared, registered) = std::thread::scope(|scope| {
+        // Zuerst das Wasser: Synthese, Bewuchs und Licht lesen dessen Felder.
+        let (prepared, water) = std::thread::scope(|scope| {
             // Rechnet auf einem Kern und liest nur die Szene, muss also nicht auf die Felder warten.
             let prepared = scope.spawn(|| scene::seated(|| Prepared::new(scene, min_discharge)));
-            let registered = (|| {
-                // Zuerst Wasser und Aue: Bett-Einschnitt, Bewuchs und Licht lesen dessen Felder.
-                crate::fields::water::register(init)?;
-                lap("Gerinne");
-                crate::fields::aue::register(init)?;
-                lap("Aue");
-                crate::fields::wind::register(init)?;
-                crate::fields::lift::register(init);
-                crate::fields::rest::register(init)?;
-                crate::fields::live::register(init);
-                crate::fields::past_water::register(init)?;
-                lap("Wind");
-                anyhow::Ok(())
-            })();
+            let water = crate::fields::water::compute(init);
+            lap("Gerinne");
             // Auch nach einem Fehler abholen: Eine Panik des Fadens machte `scope` sonst zu seiner eigenen.
-            (prepared.join(), registered)
+            (prepared.join(), water)
         });
-        registered?;
+        let water = water?;
         let prepared = prepared.unwrap_or_else(|panic| std::panic::resume_unwind(panic))?;
-        let ground = crate::fields::Ground::new(init, prepared)?;
+        let synth = Synth::new(init, prepared)?;
+        if let Some(turns) = &init.turns {
+            synth.compute(init, turns)?;
+        }
+        lap("Synthese");
+        // Erst jetzt: Die Zwischenstufen der Synthese sind frei.
+        if let Some(water) = water {
+            crate::fields::water::register(init, water);
+        }
+        crate::fields::aue::register(init)?;
+        lap("Aue");
+        crate::fields::wind::register(init)?;
+        crate::fields::lift::register(init);
+        crate::fields::rest::register(init)?;
+        crate::fields::live::register(init);
+        crate::fields::past_water::register(init)?;
+        lap("Wind");
+        let ground = crate::fields::Ground::new(init, synth)?;
         let rest = Rest::new(init)?;
         let past_water = PastWater::new(init)?;
         lap("Boden");
@@ -171,12 +176,7 @@ impl Passes {
         // selbst.
         let next = match self.ahead.get() {
             Ahead::Fields if self.fields.advance(encoder, ctx, ms) => Ahead::Plants,
-            Ahead::Plants if self.vegetation.advance(encoder, ctx) => Ahead::Rest,
-            Ahead::Rest => {
-                self.rest.record(encoder, ctx);
-                self.past_water.record(encoder, ctx);
-                Ahead::Memory(0)
-            }
+            Ahead::Plants if self.vegetation.advance(encoder, ctx) => Ahead::Memory(0),
             Ahead::Memory(from) => {
                 let list = self.fresh(ctx.switches.on("water_sim"));
                 fresh::clear(encoder, &list, from, ms).map_or(Ahead::Sun, Ahead::Memory)

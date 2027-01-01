@@ -11,7 +11,7 @@ use scene::Scene;
 use wgpu::TextureFormat as F;
 
 use crate::fields::{Field, world_rect};
-use crate::frame::{self, FLOAT, PassInit, buffer_entry, storage_entry, tex_entry, texture_2d};
+use crate::frame::{self, FLOAT, PassInit, Turns, buffer_entry, storage_entry, tex_entry, texture_2d};
 use crate::memory::Tracked;
 use crate::programs::Reused;
 use crate::switches::Switch;
@@ -67,9 +67,11 @@ const MOVED: f32 = 0.06;
 /// Ganz neu bis zu diesem Abstand (Sim-Zellen) von so einer Stelle, ganz alt ab dem zweiten.
 const FEATHER: [f32; 2] = [1.0, 4.0];
 /// Kosten nach `PASSES` je Millisekunde GPU (M4 Max: 1,59 Mrd. in 183 ms).
-pub const TEXELS_PER_MS: f32 = 8.7e6;
+const TEXELS_PER_MS: f32 = 8.7e6;
 /// Welt-Gefälle, mit dem Schutt liegt (sechsfach überhöhte Welt).
 const TALUS_SLOPE: f32 = 0.78;
+
+pub const PASS_SYNTH: &str = "fields/height_synth";
 
 /// Pässe von `synth.wgsl`: Zahl der Eingänge (Bindungen ab 0), Formate der Ausgänge und Kosten
 /// je Texel, gemessen am Erosionsschritt. Bei `cs_base` zählt das Nullen der neuen Stufe mit.
@@ -180,6 +182,8 @@ pub struct Synth {
     old: RefCell<Option<ShapeCarry>>,
     /// Je Stufe von der feinsten an, wie `AROUND`.
     blocks: Vec<Blocks>,
+    /// Gruppe 1: nur der Spiegel (`water_level`), die übrigen Felder gibt es noch nicht (`water::compute`).
+    water: wgpu::BindGroup,
     pipelines: Vec<Pipeline>,
     job: RefCell<Option<Job>>,
 }
@@ -222,8 +226,10 @@ struct Level {
 }
 
 impl Synth {
-    pub fn new(init: &PassInit, res: u32, input: Prepared) -> anyhow::Result<Synth> {
+    /// `water_level` steht schon.
+    pub fn new(init: &PassInit, input: Prepared) -> anyhow::Result<Synth> {
         let device = init.device;
+        let res = (init.switches.get("height_res").clamp(256.0, 8192.0) as u32).next_power_of_two();
         let module = init.shaders.module(device, "fields/synth.wgsl")?;
         let w = &init.scene.manifest.world;
         let old = init.carry.and_then(|c| c.shape.clone()).filter(|old| {
@@ -243,6 +249,15 @@ impl Synth {
             }
             None => (vec![255; w.n * w.n], now),
         };
+        let water_layout = device.group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("synth water"),
+            entries: &[tex_entry(2, FLOAT)],
+        });
+        let water = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("synth water"),
+            layout: &water_layout,
+            entries: &[init.fields.get("water_level")?.entry(2)],
+        });
         let pipelines = PASSES
             .iter()
             .map(|&(entry, inputs, outputs, cost)| {
@@ -255,8 +270,12 @@ impl Synth {
                 }
                 let layout =
                     device.group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(entry), entries: &entries });
-                let shared = init.layouts.height_producer(device, &layout);
-                Pipeline { entry, cost, pipeline: frame::compute_pipeline(device, &module, &shared, entry), layout }
+                let groups = device.pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                    label: Some(PASS_SYNTH),
+                    bind_group_layouts: &[Some(&init.layouts.frame), Some(&water_layout), None, Some(&layout)],
+                    immediate_size: 0,
+                });
+                Pipeline { entry, cost, pipeline: frame::compute_pipeline(device, &module, &groups, entry), layout }
             })
             .collect();
         let maps = texture(device, "terrain_maps", res, F::Rgba8Unorm);
@@ -280,6 +299,7 @@ impl Synth {
             renewed: upload(init, "synth renewed", F::R8Unorm, &renewed),
             old: old.into(),
             blocks: lists,
+            water,
             pipelines,
             job: RefCell::default(),
         })
@@ -293,27 +313,48 @@ impl Synth {
         }
     }
 
+    /// Kantenlänge der Höhe.
+    pub fn res(&self) -> u32 {
+        self.res
+    }
+
+    /// Rechnet schon beim Bau, Scheibe für Scheibe im Takt von `turns`. Die Zwischenstufen belegen bis zu 1,1 GiB:
+    /// Hier liegt der Rest des Renderers noch nicht daneben.
+    pub fn compute(&self, init: &PassInit, turns: &Turns) -> anyhow::Result<()> {
+        if !init.switches.on("surface_synth") {
+            return Ok(());
+        }
+        self.start();
+        let mut done = false;
+        while !done {
+            turns.slice(init, PASS_SYNTH, |pass, ms| done = self.record(pass, ms).0)?;
+        }
+        Ok(())
+    }
+
     /// Beginnt von vorn.
     pub fn start(&self) {
         *self.job.borrow_mut() = Some(Job::default());
     }
 
-    /// Rechnet am Auftrag weiter, bis `texels` verbraucht sind, mindestens einen Schritt.
-    /// `true`: fertig, das Ergebnis steht in `out`. Dazu, was es kostete.
-    pub fn record(&self, pass: &mut wgpu::ComputePass<'_>, texels: u64) -> (bool, u64) {
+    /// Rechnet am Auftrag weiter, bis geschätzt `ms` verbraucht sind, mindestens einen Schritt.
+    /// `true`: fertig, das Ergebnis steht in `out`. Dazu, was es geschätzt kostete (ms).
+    pub fn record(&self, pass: &mut wgpu::ComputePass<'_>, ms: f32) -> (bool, f32) {
+        let texels = (ms * TEXELS_PER_MS) as u64;
         let mut held = self.job.borrow_mut();
         let job = held.get_or_insert_default();
+        pass.set_bind_group(1, &self.water, &[]);
         let mut spent = 0;
         loop {
             while job.steps.is_empty() {
                 if job.out.is_some() {
-                    return (true, spent);
+                    return (true, spent as f32 / TEXELS_PER_MS);
                 }
                 self.stage(job);
             }
             let next = job.steps[0].cost;
             if spent > 0 && spent + next > texels {
-                return (false, spent);
+                return (false, spent as f32 / TEXELS_PER_MS);
             }
             spent += next;
             let s = job.steps.pop_front().expect("eben gezählt");
@@ -549,7 +590,7 @@ impl Synth {
 }
 
 /// Nie geteilt: der gezeigte Renderer zeichnet noch, während der nächste entsteht
-/// (`HeightField::compute`), und ein Vorrat hielte die Zwischenstufen für immer.
+/// (`Synth::compute`), und ein Vorrat hielte die Zwischenstufen für immer.
 fn texture(device: &wgpu::Device, label: &str, size: u32, format: F) -> wgpu::Texture {
     let usage = wgpu::TextureUsages::TEXTURE_BINDING
         | wgpu::TextureUsages::STORAGE_BINDING
