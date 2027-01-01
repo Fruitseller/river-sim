@@ -1,0 +1,145 @@
+name: Windows
+
+# Baut das Spiel samt Swift-Simulation unter Windows und legt es als ZIP ab. Geprüft wird, was ohne GPU geht:
+# `simperf`, die Tests der Brücke und der Szene, und ob das Paket ohne installiertes Swift startet.
+#
+# Auslöser eng: von Hand und bei PRs, die den Windows-Bau selbst anfassen. NICHT als Pflicht-Check in
+# den Branch-Schutz aufnehmen, Grund wie in rust-sim.yml.
+
+on:
+  workflow_dispatch:
+  # Vorläufig, bis der Bau steht.
+  push:
+    branches: [t3/windows-build]
+  pull_request:
+    paths:
+      - ".github/workflows/windows.yml"
+      - "experiments/river-renderer/scripts/package-windows.py"
+      - "experiments/river-renderer/simbridge/**"
+      - "experiments/river-renderer/crates/simbridge/**"
+
+concurrency:
+  group: windows-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # Wie in ci.yml und rust-sim.yml, nur zusammen anheben.
+  SWIFT_VERSION: "6.3.3"
+  # sha256 von swift-6.3.3-RELEASE-windows10.exe, gleich dem InstallerSha256 in
+  # microsoft/winget-pkgs, manifests/s/Swift/Toolchain/6.3.3. Eine .sig gibt es für Windows nicht.
+  SWIFT_SHA256: "235626548F249CD516D3D4D90EEE980DCCAD46F3822DAC1F8E3119B0FEDE94B7"
+  # Wie in release.yml und rust-sim.yml, nur zusammen anheben.
+  RUST_VERSION: "1.100.1"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows-x64:
+    # Visual Studio 2022 und das Windows-SDK, die Swift zum Übersetzen braucht, sind im Image.
+    runs-on: windows-2025
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: experiments/river-renderer
+    steps:
+      # Sonst kämen Shader und Lizenzen mit CRLF ins Paket.
+      - name: Zeilenenden lassen, wie sie sind
+        working-directory: .
+        run: git config --global core.autocrlf false
+
+      # Commit-SHA statt Tag wie in ci.yml (Supply-Chain-Härtung); Updates via Dependabot.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Swift installieren
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $name = "swift-$env:SWIFT_VERSION-RELEASE"
+          $setup = "$env:RUNNER_TEMP\swift.exe"
+          curl.exe -fsSL --retry 3 -o $setup "https://download.swift.org/swift-$env:SWIFT_VERSION-release/windows10/$name/$name-windows10.exe"
+          $hash = (Get-FileHash $setup -Algorithm SHA256).Hash
+          if ($hash -ne $env:SWIFT_SHA256) { throw "Prüfsumme von Swift stimmt nicht: $hash" }
+          $off = "AndroidPlatform", "WindowsSDKX86", "WindowsRedistX86", "WindowsSDKARM64", "WindowsRedistARM64", "IDE" |
+            ForEach-Object { "OptionsInstall$_=0" }
+          $run = Start-Process $setup -ArgumentList (@("/quiet", "/log", "$env:RUNNER_TEMP\swift.log") + $off) -Wait -PassThru
+          # 3010: fertig, Windows möchte neu starten.
+          if ($run.ExitCode -notin 0, 3010) { Get-Content "$env:RUNNER_TEMP\swift.log" -Tail 50; throw "Installation endet mit $($run.ExitCode)" }
+          Remove-Item $setup
+          # PATH und SDKROOT stehen danach in der Registry, die Schritte danach erben sie nicht von selbst.
+          $old = $env:Path -split ";"
+          "Machine", "User" | ForEach-Object { [Environment]::GetEnvironmentVariable("Path", $_) -split ";" } |
+            Where-Object { $_ -and $_ -notin $old } | Select-Object -Unique | Add-Content $env:GITHUB_PATH
+          $sdk = "User", "Machine" | ForEach-Object { [Environment]::GetEnvironmentVariable("SDKROOT", $_) } |
+            Where-Object { $_ } | Select-Object -First 1
+          if (-not $sdk) { throw "Der Installer hat kein SDKROOT gesetzt" }
+          "SDKROOT=$sdk" | Add-Content $env:GITHUB_ENV
+
+      - name: Rust-Toolchain
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          rustup toolchain install $env:RUST_VERSION --profile minimal
+          rustup default $env:RUST_VERSION
+          cargo --version
+          swift --version
+
+      # Eigene Schritte vor cargo, damit ein Fehler in Swift als solcher dasteht.
+      - name: Sim-Kern bauen
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          swift build -c release --package-path ../../SimCore --product simperf
+          $bin = swift build -c release --package-path ../../SimCore --show-bin-path
+          "SIMPERF=$bin\simperf.exe" | Add-Content $env:GITHUB_ENV
+
+      - name: Swift-Brücke bauen
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          swift build -c release --package-path simbridge
+          $bin = swift build -c release --package-path simbridge --show-bin-path
+          "SIMBRIDGE_LIB_DIR=$bin" | Add-Content $env:GITHUB_ENV
+
+      - name: Spiel bauen (release, --locked)
+        run: cargo build --release --locked -p game --features bridge
+
+      # Vor den Tests, damit ein roter Test das Paket nicht verhindert.
+      - name: ZIP und SHA-256
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $runtime = Split-Path (where.exe swiftCore.dll | Select-Object -First 1)
+          $commit = git rev-parse --short=9 HEAD
+          python scripts/package-windows.py --version $commit --dll-dir $runtime
+
+      - name: Artefakt ablegen
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: RiverSim-windows-x64
+          path: |
+            experiments/river-renderer/dist/*.zip
+            experiments/river-renderer/dist/*.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+      # Ohne Swift im Suchpfad: Was das Programm lädt, liegt im Paket oder gehört zu Windows. Die
+      # Visual-C++-Laufzeit hat der Runner, sie ist Voraussetzung (docs/RELEASE.md § Windows).
+      - name: Rauchtest (Start aus dem Paket, Hilfe)
+        timeout-minutes: 2
+        run: |
+          $env:Path = "$env:SystemRoot\System32;$env:SystemRoot"
+          $help = & dist\RiverSim\RiverSim.exe --help | Out-String
+          if ($LASTEXITCODE -ne 0 -or $help -notmatch "Leertaste") { throw "Ende $LASTEXITCODE`n$help" }
+
+      # Der Fingerabdruck darf nicht an der Fadenzahl hängen.
+      - name: simperf
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          & $env:SIMPERF --repeat 3
+          $all = & $env:SIMPERF --hash | Out-String
+          $env:RS_THREADS = "2"
+          $two = & $env:SIMPERF --hash | Out-String
+          Write-Output $all
+          if ($all -ne $two) { throw "Mit zwei Fäden ein anderes Ergebnis:`n$two" }
+
+      - name: Tests der Brücke und der Szene
+        timeout-minutes: 30
+        run: cargo test --release --locked -p simbridge -p scene
