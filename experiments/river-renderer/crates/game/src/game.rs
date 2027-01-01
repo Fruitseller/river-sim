@@ -1312,7 +1312,11 @@ impl Game {
         // Ein Abpraller trägt fast alles, die übrigen kosten auf einer langsamen GPU je Stand 200 ms: Dort kommen sie erst,
         // wenn die Welt steht.
         let bounces = self.base.get("gi_bounce");
-        let hasty = rolling && s.renderer.timer.as_ref().is_some_and(GpuTimer::slow);
+        let weak = s.renderer.timer.as_ref().is_some_and(GpuTimer::slow);
+        if let Some(p) = self.pace.as_mut().filter(|_| weak) {
+            p.weak();
+        }
+        let hasty = rolling && weak;
         let _ = s.renderer.switches.set("gi_bounce", if hasty { bounces.min(1.0) } else { bounces });
         let clouds = self.base.get("cloud_steps");
         let _ = s.renderer.switches.set("cloud_steps", if hasty { clouds.min(0.5) } else { clouds });

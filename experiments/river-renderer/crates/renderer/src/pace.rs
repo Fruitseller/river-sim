@@ -117,6 +117,8 @@ const COST: f64 = 0.1;
 pub struct Governor {
     /// Abstand der Bilder je Stufe (ms): schnell, langsam und, wo der Schirm es hergibt, `LAST_MS`.
     stages: Vec<f64>,
+    /// Darf es auf die letzte Stufe? S. `Pace::weak`.
+    weak: bool,
     stage: usize,
     scale: usize,
     /// Kleinste erlaubte Auflösung, Stelle in `SCALES`.
@@ -161,6 +163,7 @@ impl Governor {
         let ticks = [fast, fast + 1.0, last];
         Governor {
             stages: ticks[..if last > fast + 1.0 { 3 } else { 2 }].iter().map(|t| t * period).collect(),
+            weak: false,
             stage: 0,
             scale: FIRST.max(least),
             least,
@@ -185,13 +188,13 @@ impl Governor {
     }
 
     fn last(&self) -> usize {
-        self.stages.len() - 1
+        if self.weak { self.stages.len() - 1 } else { 1 }
     }
 
     /// Je Bild: Bewegt sich nichts (`still`), geht es in Stufen auf mindestens 0,67, auch wenn
-    /// dann weniger Bilder kommen; ein stehendes Bild soll scharf sein. Nur was auch in die letzte Stufe
-    /// nicht passt, unterbleibt: Das Wasser fließt weiter und soll nicht ruckeln. Und bevor es auf die letzte ginge,
-    /// genügt `CLEAR`. Sobald sich etwas bewegt, gilt wieder die Wahl von vorher. `true` = Auflösung oder Stufe neu.
+    /// dann weniger Bilder kommen; ein stehendes Bild soll scharf sein. Nur auf einer schwachen GPU
+    /// unterbleibt, was auch in die letzte Stufe nicht passt: Das Wasser fließt weiter und soll nicht ruckeln. Und bevor
+    /// es auf die letzte ginge, genügt `CLEAR`. Sobald sich etwas bewegt, gilt wieder die Wahl von vorher. `true` = Auflösung oder Stufe neu.
     pub fn rest(&mut self, still: bool, now: f64) -> bool {
         if !still {
             let Some(Rest { before: (stage, scale), .. }) = self.rest.take() else { return false };
@@ -205,7 +208,7 @@ impl Governor {
         }
         let to = self.scale + 1;
         let clear = self.stage == 1 && self.scale >= CLEAR;
-        let stage = self.fitting(mean, to).filter(|&k| k < 2 || !clear);
+        let stage = self.fitting(mean, to).filter(|&k| k < 2 || !clear).or((!self.weak).then_some(1));
         if let Some(rest) = &mut self.rest {
             rest.last = now;
             if stage.is_none() {
@@ -217,7 +220,7 @@ impl Governor {
 
     /// Schnellste Stufe ab der jetzigen, in die diese Auflösung passt.
     fn fitting(&self, mean: f64, scale: usize) -> Option<usize> {
-        (self.stage..self.stages.len()).find(|&k| self.predict(mean, scale) <= self.room(k))
+        (self.stage..=self.last()).find(|&k| self.predict(mean, scale) <= self.room(k))
     }
 
     /// Neue Wahl ohne Folgen für die Geduld.
@@ -320,7 +323,7 @@ impl Governor {
                 return self.change(self.stage + 1, to, now, false);
             }
             // Langsamer geht es nicht: Auch in Ruhe zählt jetzt der Takt.
-            if self.stage == self.last() && self.scale > self.least && tight >= DOWN_AFTER {
+            if self.weak && self.stage == self.last() && self.scale > self.least && tight >= DOWN_AFTER {
                 if let Some(rest) = &mut self.rest {
                     rest.sharp = self.least;
                 }
@@ -545,6 +548,7 @@ impl Pace {
         let mut new = Pace::with(time, hertz, self.on, SCALES[old.least]);
         new.middles.forced = self.middles.forced;
         (new.governor.scale, new.governor.mean, new.lead) = (old.scale, old.mean, self.lead);
+        new.governor.weak = old.weak;
         *self = new;
     }
 
@@ -577,6 +581,12 @@ impl Pace {
     /// Was der Regler gerade wählt, samt Zwischenbildern.
     pub fn governor(&self) -> Choice {
         self.middles.choice(&self.governor)
+    }
+
+    /// Die GPU ist deutlich langsamer als die, für die die Stufen gemacht sind (`GpuTimer::slow`): Ab jetzt darf es auf
+    /// die letzte Stufe. Anderen fehlen zu 40 Bildern/s nur im Zeitraffer 1 bis 2 ms, da wären 30 das größere Übel.
+    pub fn weak(&mut self) {
+        self.governor.weak = true;
     }
 
     /// S. `Governor::background`.
@@ -1245,6 +1255,10 @@ mod tests {
         changes
     }
 
+    fn weak() -> Governor {
+        Governor { weak: true, ..Governor::new(HZ120, 0.5) }
+    }
+
     /// GPU-Zeit mit festem Anteil 60 %, `at` ms bei 0,67.
     fn gpu(at: f64) -> impl Fn(f64, f64) -> f64 {
         move |_, s| at * (0.6 + 0.4 * (s / 0.67).powi(2))
@@ -1293,7 +1307,7 @@ mod tests {
     #[test]
     fn a_resting_picture_is_sharp() {
         for cost in [18.0, 24.0, 31.0] {
-            let mut g = Governor::new(HZ120, 0.5);
+            let mut g = weak();
             run(&mut g, 60.0, gpu(cost));
             let before = (g.scale(), g.interval());
             let (mut t, mut last) = (100.0, g.scale());
@@ -1320,7 +1334,7 @@ mod tests {
     #[test]
     fn a_load_too_heavy_for_40_runs_at_an_even_30() {
         for cost in [32.0, 34.0, 38.0] {
-            let mut g = Governor::new(HZ120, 0.5);
+            let mut g = weak();
             let changes = run(&mut g, 60.0, gpu(cost));
             assert!((g.interval() - 4.0 * HZ120).abs() < 1e-9, "{cost}: {}", g.interval());
             assert!(gpu(cost)(0.0, g.scale() as f64) < g.interval() - 0.5, "{cost} bei {}", g.scale());
@@ -1335,11 +1349,28 @@ mod tests {
         }
     }
 
+    /// Eine GPU, der nur neben den Scheiben etwas fehlt, bleibt bei 40 Bildern/s und ruht mit 0,67, auch wenn es knapp ist.
+    #[test]
+    fn a_strong_gpu_never_drops_to_30() {
+        for cost in [24.5, 27.0, 40.0] {
+            let mut g = Governor::new(HZ120, 0.5);
+            let (mut t, mut longest) = (0.0, 0.0f64);
+            while t < 60.0 {
+                t += g.interval() * 1e-3;
+                g.background(if t < 30.0 && t % 4.0 < 1.5 { 6.4 } else { 0.0 });
+                g.rest(t > 40.0, t);
+                g.measured(gpu(cost)(t, g.scale() as f64), t);
+                longest = longest.max(g.interval());
+            }
+            assert!((longest - 3.0 * HZ120).abs() < 1e-9 && g.scale() >= 0.67, "{cost}: {longest} {}", g.scale());
+        }
+    }
+
     /// 40 Bilder/s gehen in Ruhe vor Schärfe, solange 0,625 dafür reicht, auch wenn die Ansicht davor nur 30 hergab.
     #[test]
     fn a_resting_picture_prefers_40_to_sharpness() {
         for (cost, before, ms) in [(24.0, 24.0, 25.0), (24.5, 24.5, 25.0), (24.5, 38.0, 25.0), (27.0, 27.0, 33.3)] {
-            let mut g = Governor::new(HZ120, 0.5);
+            let mut g = weak();
             run(&mut g, 60.0, gpu(before));
             (g.mean, g.raised) = (None, [f64::MIN; 2]);
             let (mut t, mut changes) = (100.0, 0);
@@ -1361,7 +1392,7 @@ mod tests {
     #[test]
     fn a_resting_picture_keeps_the_pace_of_the_last_stage() {
         for cost in [34.0, 38.0] {
-            let mut g = Governor::new(HZ120, 0.5);
+            let mut g = weak();
             run(&mut g, 60.0, gpu(cost));
             let (mut t, mut changes, mut late) = (100.0, 0, 0);
             while t < 160.0 {
@@ -1378,7 +1409,7 @@ mod tests {
     /// schnellere wieder.
     #[test]
     fn slices_do_not_flip_between_40_and_30() {
-        let mut g = Governor::new(HZ120, 0.5);
+        let mut g = weak();
         run(&mut g, 20.0, gpu(26.0));
         assert!((g.interval() - 3.0 * HZ120).abs() < 1e-9);
         let (mut t, mut rates) = (20.0, Vec::new());
