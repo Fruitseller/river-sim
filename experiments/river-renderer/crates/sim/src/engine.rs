@@ -528,7 +528,8 @@ impl<B: Backend> Engine<B> {
     }
 }
 
-/// Sonst rechnet macOS den Thread womöglich auf den sparsamen Kernen.
+/// Sonst rechnet macOS den Thread womöglich auf den sparsamen Kernen. Unter Windows bleibt er, samt den Helfern der
+/// Simulation, auf normal: Dort steht der Hauptthread eine Stufe darüber (`presence.rs` im Spiel).
 fn raise_priority() {
     #[cfg(target_os = "macos")]
     {

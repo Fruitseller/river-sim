@@ -27,7 +27,7 @@ pub fn reserve_cores(count: usize) {
 /// Stuft den eigenen Faden hinter das Bild zurück (macOS: QoS „default"), wenn nebenher
 /// gezeichnet wird. Jeder Faden einer Rechnung ruft das selbst: Die Stufe vererbt sich nicht
 /// verlässlich. „utility" ist zu tief: Das Gerinne schwankte damit zwischen 0,6 und 2,3 s,
-/// so blieb es bei 0,6 s, ohne ein langsames Bild mehr (je zwei Läufe im Wechsel).
+/// so blieb es bei 0,6 s, ohne ein langsames Bild mehr (je zwei Läufe im Wechsel). Windows: eine Stufe unter normal.
 pub fn step_back() {
     #[cfg(target_os = "macos")]
     if RESERVED.load(Relaxed) > 0 {
@@ -37,6 +37,17 @@ pub fn step_back() {
         const DEFAULT: u32 = 0x15;
         // SAFETY: betrifft nur den eigenen Faden; ein Fehler lässt ihn, wie er ist.
         unsafe { pthread_set_qos_class_self_np(DEFAULT, 0) };
+    }
+    #[cfg(windows)]
+    if RESERVED.load(Relaxed) > 0 {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetCurrentThread() -> *mut std::ffi::c_void;
+            fn SetThreadPriority(thread: *mut std::ffi::c_void, priority: i32) -> i32;
+        }
+        const BELOW_NORMAL: i32 = -1;
+        // SAFETY: betrifft nur den eigenen Faden; ein Fehler lässt ihn, wie er ist.
+        unsafe { SetThreadPriority(GetCurrentThread(), BELOW_NORMAL) };
     }
 }
 

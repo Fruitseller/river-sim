@@ -1,4 +1,4 @@
-//! Sieht jemand zu? Davon hängen drei Dinge ab, alle nur unter macOS:
+//! Sieht jemand zu? Davon hängen unter macOS drei Dinge ab:
 //!
 //! - **Zuschauen** (Fenster zu sehen, Schirm an, und die Welt bewegt sich oder vor weniger als 60 s
 //!   kam eine Eingabe vom Controller): Das Spiel meldet macOS eine Tätigkeit des Nutzers
@@ -10,53 +10,64 @@
 //!   darf einschlafen; auch beim Zuschauen verhindert das Spiel den Ruhezustand nicht.
 //! - **Spielen mit dem Controller**: Jede Eingabe schiebt den Ruhezustand auf wie eine Taste, s. [`Presence::used`].
 //!
+//! Windows macht es ebenso, mit einem Unterschied: Beim Zuschauen bleibt auch der Schirm an (`SetThreadExecutionState`),
+//! sonst ginge er mitten im Zeitraffer aus. Die Meldung schützt außerdem vor EcoQoS, dem sparsamen Takt, auf den Windows im
+//! Akkubetrieb auch das Programm im Vordergrund setzt, wenn lange keine Eingabe kam. Als unsichtbar zählt dort minimiert
+//! oder Schirm aus. Ein nur verdecktes Fenster meldet Windows nicht, das Spiel zeichnet dahinter weiter.
+//!
 //! `RR_ACTIVITY=0` lässt die Meldung weg (Vergleich).
 //!
 //! Dazu [`FullRate`]: Mit Zwischenbildern soll der Schirm auch im Fenster bei seiner vollen Rate bleiben.
 
+#[cfg(target_os = "macos")]
+use mac as system;
+#[cfg(windows)]
+use win as system;
 use winit::window::Window;
 
 pub struct Presence {
     allowed: bool,
-    #[cfg(target_os = "macos")]
-    activity: Option<objc2::rc::Retained<objc2_foundation::NSObject>>,
-    #[cfg(target_os = "macos")]
-    window: Option<objc2::rc::Retained<objc2_app_kit::NSWindow>>,
+    #[cfg(any(target_os = "macos", windows))]
+    activity: Option<system::Activity>,
+    #[cfg(any(target_os = "macos", windows))]
+    window: Option<system::Handle>,
     /// Zuletzt gemeldet, dass jemand spielt, s. `used`.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     declared: Option<(std::time::Instant, u32)>,
-    /// Außerhalb von macOS, was winit zuletzt meldete.
+    /// Was winit zuletzt meldete, zählt nur unter Linux.
     covered: bool,
 }
 
 impl Presence {
     pub fn new(window: &Window) -> Presence {
         let allowed = std::env::var_os("RR_ACTIVITY").is_none_or(|v| v != "0");
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", windows)))]
         let _ = window;
         Presence {
             allowed,
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", windows))]
             activity: None,
             #[cfg(target_os = "macos")]
             window: mac::ns_window(window).inspect(|w| mac::ask_before_quitting(w)),
-            #[cfg(target_os = "macos")]
+            #[cfg(windows)]
+            window: win::handle(window).inspect(|_| win::begin_session()),
+            #[cfg(any(target_os = "macos", windows))]
             declared: None,
             covered: false,
         }
     }
 
     /// `WindowEvent::Occluded`. Unter macOS zählt, was das Fenster selbst sagt: winit meldet nur
-    /// Wechsel, ein Fenster, das nie zu sehen war, also gar nicht.
+    /// Wechsel, ein Fenster, das nie zu sehen war, also gar nicht, und unter Windows nichts davon.
     pub fn covered(&mut self, covered: bool) {
         self.covered = covered;
     }
 
     /// Ist etwas vom Fenster zu sehen? Billig genug für jedes Bild.
     pub fn seen(&self) -> bool {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", windows))]
         if let Some(window) = &self.window {
-            return mac::seen(window);
+            return system::seen(window);
         }
         !self.covered
     }
@@ -64,34 +75,34 @@ impl Presence {
     /// Jemand spielt mit dem Controller. macOS zählt für den Ruhezustand des Schirms nur Maus und Tastatur, ohne diese
     /// Meldung ginge er mitten im Spiel aus. Sie verschiebt ihn um die eingestellte Zeit, wie eine Taste.
     pub fn used(&mut self, now: std::time::Instant) {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", windows))]
         {
             const EVERY: std::time::Duration = std::time::Duration::from_secs(10);
             let due = self.declared.is_none_or(|(at, _)| now.duration_since(at) > EVERY);
             if due && self.allowed {
                 let id = self.declared.map_or(0, |(_, id)| id);
-                self.declared = Some((now, mac::declare_user(id)));
+                self.declared = Some((now, system::declare_user(id)));
             }
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", windows)))]
         let _ = now;
     }
 
     /// Meldet die Tätigkeit an oder ab. `true`, wenn sich das geändert hat.
     pub fn watch(&mut self, watching: bool) -> bool {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", windows))]
         {
             let on = watching && self.allowed;
             if on == self.activity.is_some() {
                 return false;
             }
             match self.activity.take() {
-                Some(activity) => mac::end(&activity),
-                None => self.activity = Some(mac::begin()),
+                Some(activity) => system::end(&activity),
+                None => self.activity = Some(system::begin()),
             }
             true
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", windows)))]
         {
             let _ = (watching, self.allowed);
             false
@@ -139,6 +150,9 @@ mod mac {
     use objc2_foundation::{MainThreadMarker, NSActivityOptions, NSObject, NSProcessInfo, NSString};
     use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use winit::window::Window;
+
+    pub type Activity = Retained<NSObject>;
+    pub type Handle = Retained<NSWindow>;
 
     unsafe extern "C" {
         fn CGMainDisplayID() -> u32;
@@ -254,5 +268,162 @@ mod mac {
     pub fn end(activity: &NSObject) {
         // SAFETY: stammt aus `begin` und wird genau einmal beendet.
         unsafe { NSProcessInfo::processInfo().endActivity(activity) }
+    }
+}
+
+#[cfg(windows)]
+mod win {
+    use std::ffi::c_void;
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+
+    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use winit::window::Window;
+
+    pub struct Activity;
+    /// `HWND`
+    pub type Handle = isize;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCurrentProcess() -> *mut c_void;
+        fn GetCurrentThread() -> *mut c_void;
+        fn SetProcessInformation(process: *mut c_void, class: i32, info: *const Throttling, size: u32) -> i32;
+        fn SetThreadExecutionState(state: u32) -> u32;
+        fn SetThreadPriority(thread: *mut c_void, priority: i32) -> i32;
+    }
+
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn IsIconic(window: isize) -> i32;
+    }
+
+    #[link(name = "powrprof")]
+    unsafe extern "system" {
+        fn PowerSettingRegisterNotification(
+            setting: *const Guid,
+            flags: u32,
+            recipient: *const Recipient,
+            registration: *mut *mut c_void,
+        ) -> u32;
+    }
+
+    /// `PROCESS_POWER_THROTTLING_STATE`
+    #[repr(C)]
+    struct Throttling {
+        version: u32,
+        /// Was das Programm selbst bestimmt, und was davon gedrosselt wird.
+        control: u32,
+        state: u32,
+    }
+
+    #[repr(C)]
+    struct Guid(u32, u16, u16, [u8; 8]);
+
+    /// `DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS`
+    #[repr(C)]
+    struct Recipient {
+        call: unsafe extern "system" fn(usize, u32, *const Setting) -> u32,
+        context: usize,
+    }
+
+    /// `POWERBROADCAST_SETTING` mit einer Zahl darin.
+    #[repr(C)]
+    struct Setting {
+        which: Guid,
+        length: u32,
+        value: u32,
+    }
+
+    /// Ist der Schirm aus? Windows meldet es auf einem eigenen Faden.
+    static DARK: AtomicBool = AtomicBool::new(false);
+
+    unsafe extern "system" fn screen_changed(_: usize, kind: u32, setting: *const Setting) -> u32 {
+        const SETTING_CHANGED: u32 = 0x8013;
+        if kind == SETTING_CHANGED && !setting.is_null() {
+            // SAFETY: Windows übergibt zu dieser Meldung eine gültige Einstellung, hier die einzige angemeldete: eine Zahl.
+            // 0 = aus, 1 = an, 2 = abgedunkelt.
+            DARK.store(unsafe { (*setting).value } == 0, Relaxed);
+        }
+        0
+    }
+
+    /// Einmal auf dem Hauptfaden. Er geht der Simulation und dem Weltbau vor (`scene::step_back`), sonst stockt das Bild,
+    /// wenn beide alle Kerne belegen.
+    pub fn begin_session() {
+        const ABOVE_NORMAL: i32 = 1;
+        const CALLBACK: u32 = 2;
+        /// `GUID_CONSOLE_DISPLAY_STATE`
+        static SCREEN: Guid = Guid(0x6fe69556, 0x704a, 0x47a0, [0x8f, 0x24, 0xc2, 0x8d, 0x93, 0x6f, 0xda, 0x47]);
+        static RECIPIENT: Recipient = Recipient { call: screen_changed, context: 0 };
+        let mut registration = std::ptr::null_mut();
+        // SAFETY: Die Priorität gilt nur dem eigenen Faden. Kennung und Empfänger leben so lange wie das Programm, und so
+        // lange bleibt es angemeldet. Scheitert eines davon, läuft das Spiel wie ohne.
+        unsafe {
+            SetThreadPriority(GetCurrentThread(), ABOVE_NORMAL);
+            PowerSettingRegisterNotification(&SCREEN, CALLBACK, &RECIPIENT, &mut registration);
+        }
+    }
+
+    pub fn handle(window: &Window) -> Option<Handle> {
+        let RawWindowHandle::Win32(handle) = window.window_handle().ok()?.as_raw() else { return None };
+        Some(handle.hwnd.get())
+    }
+
+    pub fn seen(window: &Handle) -> bool {
+        // SAFETY: nimmt und gibt nur Zahlen; ein Fenster, das es nicht mehr gibt, ist nicht minimiert.
+        !DARK.load(Relaxed) && unsafe { IsIconic(*window) } == 0
+    }
+
+    const SYSTEM: u32 = 1;
+    const DISPLAY: u32 = 2;
+    const CONTINUOUS: u32 = 0x8000_0000;
+
+    /// Jemand ist da: Die Zeit, nach der Rechner und Schirm schlafen gehen, beginnt von vorn. Eine Kennung braucht Windows
+    /// dafür nicht.
+    pub fn declare_user(id: u32) -> u32 {
+        // SAFETY: nimmt und gibt nur Zahlen.
+        unsafe { SetThreadExecutionState(SYSTEM | DISPLAY) };
+        id
+    }
+
+    /// Bleiben Rechner und Schirm an, solange dieser Faden nichts anderes sagt? Liefert, was vorher galt, 0 = gescheitert.
+    fn awake(on: bool) -> u32 {
+        // SAFETY: nimmt und gibt nur Zahlen.
+        unsafe { SetThreadExecutionState(CONTINUOUS | if on { SYSTEM | DISPLAY } else { 0 }) }
+    }
+
+    /// Verbietet Windows, das Programm zu drosseln, oder überlässt es ihm wieder. `false`: Es nahm das nicht an.
+    fn full_speed(on: bool) -> bool {
+        const POWER_THROTTLING: i32 = 4;
+        const EXECUTION_SPEED: u32 = 1;
+        let wanted = Throttling { version: 1, control: if on { EXECUTION_SPEED } else { 0 }, state: 0 };
+        // SAFETY: gilt nur dem eigenen Programm; `wanted` lebt bis zum Ende des Aufrufs und hat die genannte Größe.
+        let set = unsafe {
+            SetProcessInformation(GetCurrentProcess(), POWER_THROTTLING, &wanted, size_of::<Throttling>() as u32)
+        };
+        set != 0
+    }
+
+    pub fn begin() -> Activity {
+        awake(true);
+        full_speed(true);
+        Activity
+    }
+
+    pub fn end(_: &Activity) {
+        awake(false);
+        full_speed(false);
+    }
+
+    /// Ob der Schirm wirklich an bleibt und der Takt oben, zeigt nur das Gerät.
+    #[test]
+    fn windows_accepts_what_the_game_asks_for() {
+        let activity = begin();
+        assert_eq!(awake(true), CONTINUOUS | SYSTEM | DISPLAY);
+        declare_user(0);
+        assert_eq!(awake(true), CONTINUOUS | SYSTEM | DISPLAY, "eine Eingabe hebt es auf");
+        end(&activity);
+        assert_eq!(awake(false), CONTINUOUS);
+        assert!(full_speed(true) && full_speed(false));
     }
 }
