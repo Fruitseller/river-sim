@@ -3,8 +3,9 @@
 
 use std::ffi::{CStr, CString};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, ExitStatus, Stdio};
 use std::ptr::{null, null_mut};
+use std::time::{Duration, Instant};
 
 use simbridge::{Tool, World, fields};
 
@@ -187,7 +188,8 @@ fn saving_to_bad_places_is_an_error_and_keeps_the_world() {
     }
     assert_eq!(before, w.fingerprint().unwrap());
     // Umlaute, Leerzeichen, Prozent: der Pfad ist ein Pfad, keine URL.
-    let odd = dir.join("Größe 50%20 ~ #1?.rsworld");
+    // Ein Fragezeichen verbietet Windows im Namen.
+    let odd = dir.join(if cfg!(windows) { "Größe 50%20 ~ #1.rsworld" } else { "Größe 50%20 ~ #1?.rsworld" });
     let bytes = w.save(&odd).unwrap();
     assert_eq!(std::fs::metadata(&odd).unwrap().len(), bytes as u64);
     w.load(&odd).unwrap();
@@ -270,14 +272,24 @@ fn child() {
     }
 }
 
-fn run_child(file: &Path) -> std::process::Output {
-    Command::new("timeout")
-        .arg("10")
-        .arg(std::env::current_exe().unwrap())
+/// `None`: nach zehn Sekunden nicht fertig.
+fn run_child(file: &Path) -> Option<ExitStatus> {
+    let mut child = Command::new(std::env::current_exe().unwrap())
         .args(["--ignored", "--exact", "child", "--test-threads=1"])
         .env("CHECK_CHILD", file)
-        .output()
-        .unwrap()
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(10) {
+        if let Some(status) = child.try_wait().unwrap() {
+            return Some(status);
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    child.kill().unwrap();
+    child.wait().unwrap();
+    None
 }
 
 /// Prüfsumme stimmt, Inhalt nicht (von Hand geänderte oder von einem fehlerhaften Stand
@@ -306,10 +318,10 @@ fn inconsistent_files_do_not_kill_the_process() {
     ] {
         let file = dir.join(format!("{name}-{value:?}.rsworld"));
         std::fs::write(&file, patch(&good, name, &value)).unwrap();
-        let out = run_child(&file);
-        println!("{name} = {value:?}: {:?}", out.status);
-        if !out.status.success() {
-            dead.push(format!("{name}: {:?}", out.status));
+        let status = run_child(&file);
+        println!("{name} = {value:?}: {status:?}");
+        if !status.is_some_and(|s| s.success()) {
+            dead.push(format!("{name}: {status:?}"));
         }
     }
     assert!(dead.is_empty(), "{dead:?}");
