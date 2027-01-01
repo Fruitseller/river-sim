@@ -102,7 +102,7 @@ impl Indirect {
     pub fn advance(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx) {
         let settle = ctx.uniforms.settle.x;
         self.blend.set(match self.glide.get() {
-            Some(from) => (settle - from) / (1.0 - from),
+            Some(from) => (settle - from) / (1.0 - from) * ctx.uniforms.camera.w,
             None => self.blend.get() + self.blend_step.get(),
         });
         let budget = ctx.switches.get("light_budget");

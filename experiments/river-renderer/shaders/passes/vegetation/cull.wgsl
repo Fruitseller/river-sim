@@ -98,8 +98,14 @@ fn placed(q: Plant) -> Plant {
     let sim = lift_sim(q.pos.xz);
     // Ohne V (auch mit `lift=0`) steckt in `sim` kein Übergang, den man abziehen könnte.
     let left = select(0.0, 1.0 - frame.settle.x, frame.settle.z > 0.0);
-    let dug = without_glide(sim, heights_now, heights_then, q.pos.xz, left);
-    p.scale *= standing(q, q.pos.y + v.x, sim, dug, water_level_at(q.pos.xz));
+    if (left > 0.0 && frame.camera.w > 1.0 && frame.ambient.w == 0.0) {
+        // Ohne Strich bleibt vom Übergang nichts übrig. Auf einer langsamen GPU lohnt es nicht, das mit zehn Griffen je
+        // Pflanze nachzurechnen.
+        p.scale *= standing(q, 0.0, sim, vec4<f32>(0.0), 0.0);
+    } else {
+        let dug = without_glide(sim, heights_now, heights_then, q.pos.xz, left);
+        p.scale *= standing(q, q.pos.y + v.x, sim, dug, water_level_at(q.pos.xz));
+    }
     p.pos.y += v.x;
     rise = v.x - v.y;
     if ((q.extra & (PLANT_CLUMP | PLANT_GROUND)) != 0u) {
@@ -107,6 +113,48 @@ fn placed(q: Plant) -> Plant {
         p.extra = (q.extra & 0xffff0000u) | (pack4x8snorm(vec4<f32>(lean, 0.0, 0.0)) & 0xffffu);
     }
     return p;
+}
+
+// Kommt sie sicher nicht ins Bild, wie immer sie im Übergang dasteht? `placed` liest für jede Pflanze rund zwanzig
+// Felder, und die meisten stehen außerhalb, sind zu klein oder weichen dem Kartensymbol. Abgelehnt wird nur, was auch
+// `pick` ablehnt: mit der größten Größe, und der Boden liegt irgendwo innerhalb der Schranke `frame.sun_dir.w`.
+fn hopeless(p: Plant) -> bool {
+    let slack = frame.sun_dir.w;
+    let dist = distance(frame.camera_pos.xyz, p.pos);
+    let near = max(dist - slack, 1e-2);
+    let hull = hulls[plant_mesh(p)];
+    let clump = (p.extra & PLANT_CLUMP) != 0u;
+    let ground = (p.extra & PLANT_GROUND) != 0u;
+    let role = settle_role(p.extra);
+    var size = p.scale * max(select(1.0, settle_scale(p.extra, 0.0), role > SETTLE_GONE), 1.0);
+    if (!ground) {
+        let thin = select(sw(SW_VEG_THIN), 1.7, clump);
+        size *= symbol_size(plant_rank(p), near, thin) * symbol_scale(dist + slack) / symbol_scale(near);
+    }
+    let both = PLANT_COVERED | PLANT_WAS_COVERED;
+    if (clump) {
+        if (aggregate(dist + slack, (p.extra & PLANT_SCRUB) != 0u) <= 0.02) {
+            return true;
+        }
+    } else if ((p.extra & both) == both) {
+        size *= uncovered(aggregate(near, (p.extra & PLANT_SCRUB) != 0u), plant_rank(p));
+    }
+    if (size <= 0.0) {
+        return true;
+    }
+    let width = hull.radius * plant_width(p);
+    let unit = size * veg_pixels(near);
+    if (max(2.0 * width, hull.top - 0.5 * hull.base) * unit < 1.5) {
+        return true;
+    }
+    let half = 0.5 * hull.top * size;
+    return outside(p.pos + vec3<f32>(0.0, half, 0.0), max(half, width * size) * 1.3 + half + slack);
+}
+
+// Was von einem Baum bleibt, den ein Körper vertritt. Gestaffelt nach Rang; die ersten bleiben als Überhälter über dem
+// Dach.
+fn uncovered(agg: f32, rank: f32) -> f32 {
+    return 1.0 - smoothstep(0.0, 0.3, agg - 0.12 - rank * 0.58) * smoothstep(0.05, 0.12, rank);
 }
 
 // Ein wandernder Lauf reißt mit, was an seinem Ufer steht, und gibt die Bank erst frei, wenn er
@@ -179,7 +227,7 @@ fn river_sight(p: vec3<f32>, height: f32, dist: f32) -> f32 {
         return 1.0;
     }
     var limit = vec2<f32>(1.0);     // jetziger Stand, voriger
-    let s = veg_settle(p.xz).x;
+    let s = early(veg_settle(p.xz).x);
     for (var i = 0; i < 7; i++) {
         let t = reach * (f32(i) + 0.5) / 7.0;
         let q = p.xz - eye.xz / flat_len * t;
@@ -227,8 +275,7 @@ fn pick(p: Plant) -> Pick {
     if (clump) {
         grown = agg;
     } else if (covered > 0.0) {
-        // Gestaffelt nach Rang; die ersten bleiben als Überhälter über dem Dach.
-        size *= 1.0 - covered * smoothstep(0.0, 0.3, agg - 0.12 - plant_rank(p) * 0.58) * smoothstep(0.05, 0.12, plant_rank(p));
+        size *= mix(1.0, uncovered(agg, plant_rank(p)), covered);
     }
     if (size <= 0.0 || grown <= 0.02) {
         return none;
@@ -350,6 +397,10 @@ fn cs_count(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
     sky_floor = textureLoad(height_minmax, vec2<i32>(0), i32(textureNumLevels(height_minmax)) - 1).y + frame.sun_dir.w;
+    if (hopeless(plants[id.x])) {
+        picks[id.x] = Pick(0.0, NO_STEP | (NO_STEP << 4u));
+        return;
+    }
     let p = placed(plants[id.x]);
     let c = pick(p);
     picks[id.x] = c;

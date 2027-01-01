@@ -191,11 +191,13 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
     var through = vec3<f32>(1.0);
     var t0 = 0.0;
     var hidden = false;
+    // Auf einer langsamen GPU (`frame.camera.w` über 1) genügt ein Abgriff je Scheibe.
+    let fine = select(2, 1, frame.camera.w > 1.0);
     for (var k = 0u; k < size.z; k++) {
         let t1 = air_distance(f32(k) / f32(size.z - 1u), r);
         // Der Rest der Säule behält die letzten Werte.
         hidden = hidden || buried(cam + dir * t0, spread * t0);
-        let steps = select(select(2, 10, k == 0u), 0, hidden);
+        let steps = select(select(fine, 10, k == 0u), 0, hidden);
         let dt = (t1 - t0) / f32(max(steps, 1));
         for (var j = 0; j < steps; j++) {
             let t = t0 + (f32(j) + 0.5) * dt;

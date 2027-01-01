@@ -41,6 +41,8 @@ fn cs_down(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     // x, y Führung und ihr Quadrat, z fehlendes Licht, w beider Produkt.
     var m = vec4<f32>(0.0);
+    // Auf einer langsamen GPU (`frame.camera.w` über 1) genügt dafür eine Probe statt vier, geglättet wird ohnehin.
+    var dark = 0.0;
     for (var q = 0; q < 4; q++) {
         let corner = vec2<f32>(f32(q % 2), f32(q / 2)) * 0.5;
         var l = vec2<f32>(0.0);
@@ -50,7 +52,9 @@ fn cs_down(@builtin(global_invocation_id) id: vec3<u32>) {
             let v = clamp(log2(max(dot(c, LUMA), 1e-5)), -12.0, 6.0);
             l += vec2<f32>(v, v * v) * 0.25;
         }
-        let dark = missing_light((vec2<f32>(id.xy) + corner + 0.25) / vec2<f32>(size));
+        if (q == 0 || frame.camera.w <= 1.0) {
+            dark = missing_light((vec2<f32>(id.xy) + select(corner + 0.25, vec2<f32>(0.5), frame.camera.w > 1.0)) / vec2<f32>(size));
+        }
         m += vec4<f32>(l, dark, l.x * dark) * 0.25;
     }
     textureStore(dst, id.xy, m);

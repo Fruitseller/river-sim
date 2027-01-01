@@ -34,22 +34,50 @@ fn placed(k: u32) -> vec4<f32> {
     return vec4<f32>(boulders[k].pos, boulders[k].scale);
 }
 
+// Liegt der Block sicher außerhalb des Bilds oder ist zu klein? Mit allem, was der Übergang an ihm noch verschieben kann:
+// Die Uhr und den Boden unter ihm liest `bucket` erst danach.
+fn hopeless(k: u32) -> bool {
+    let b = boulders[k];
+    var mid = b.pos;
+    var scale = b.scale;
+    var slack = frame.sun_dir.w;
+    if (gliding()) {
+        let was = boulders_was[k];
+        mid = 0.5 * (b.pos + was.pos);
+        scale = max(scale, was.scale);
+        slack += 0.5 * distance(b.pos, was.pos);
+    }
+    let reach = 1.3 * scale + slack;
+    return pixels(scale, max(distance(frame.camera_pos.xyz, mid) - 0.3 * scale - slack, 1e-2)) < LAST_PX || outside(mid, reach);
+}
+
+fn pixels(scale: f32, dist: f32) -> f32 {
+    return scale / lod_texel() / (2.0 * tan(frame.camera.y * 0.5) * dist);
+}
+
+fn outside(center: vec3<f32>, radius: f32) -> bool {
+    let m = transpose(frame.view_proj);
+    let planes = array<vec4<f32>, 5>(m[3] + m[0], m[3] - m[0], m[3] + m[1], m[3] - m[1], m[3]);
+    for (var i = 0; i < 5; i++) {
+        if (dot(planes[i], vec4<f32>(center, 1.0)) < -radius * length(planes[i].xyz)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 fn bucket(k: u32) -> u32 {
+    if (hopeless(k)) {
+        return LITHOS_BUCKETS;
+    }
     let at = placed(k);
     let scale = at.w;
     if (scale <= 0.0) {
         return LITHOS_BUCKETS;
     }
     let center = at.xyz + vec3<f32>(0.0, 0.3 * scale + lift_now(at.xz), 0.0);
-    let m = transpose(frame.view_proj);
-    let planes = array<vec4<f32>, 5>(m[3] + m[0], m[3] - m[0], m[3] + m[1], m[3] - m[1], m[3]);
-    for (var i = 0; i < 5; i++) {
-        if (dot(planes[i], vec4<f32>(center, 1.0)) < -scale * length(planes[i].xyz)) {
-            return LITHOS_BUCKETS;
-        }
-    }
-    let px = scale / lod_texel() / (2.0 * tan(frame.camera.y * 0.5) * distance(frame.camera_pos.xyz, center));
-    if (px < LAST_PX) {
+    let px = pixels(scale, distance(frame.camera_pos.xyz, center));
+    if (px < LAST_PX || outside(center, scale)) {
         return LITHOS_BUCKETS;
     }
     let mesh = boulders[k].mesh & 0xffffu;

@@ -27,6 +27,8 @@ const WIND_STEP: f32 = 0.06;
 /// schrumpfen oder der Boden unter ihnen steigt: Sie ist der teure Teil, und in dieser Zeit
 /// ändert sich ein Baum um wenige Prozent.
 const GROW_STEP: f32 = 0.15;
+/// Beides auf einer langsamen GPU: Dort kostet eine Auswahl über 10 ms, eine Karte 2 ms.
+const SLOW: [f32; 2] = [0.12, 0.5];
 /// Der Ausschnitt bleibt liegen, bis sein Mittelpunkt um diesen Teil der halben Kante
 /// gewandert ist; der Zuschlag in `need` deckt das ab.
 const HOLD: f32 = 0.08;
@@ -167,14 +169,15 @@ impl TreeShadow {
         let changed = self.dirty.check(ctx, height)
             // Die Kartensymbole wachsen mit dem Abstand der Kamera.
             || self.drawn.get().is_none_or(|d| d.view_proj != fit.view_proj || d.eye.distance(eye) > 0.02 * fit.focus);
-        let due = self.drawn.get().is_some_and(|d| (ctx.time - d.time).abs() >= WIND_STEP);
+        let [sway, step] = if ctx.timer.is_some_and(|t| t.slow()) { SLOW } else { [WIND_STEP, GROW_STEP] };
+        let due = self.drawn.get().is_some_and(|d| (ctx.time - d.time).abs() >= sway);
         // Beim Ausgleiten wachsen und schrumpfen Bäume, dann reicht Neuzeichnen nicht.
         let still = ctx.uniforms.settle.x >= 1.0;
         let growing = |d: Drawn| {
             // Steht die Bilduhr (Standbilder, Prüfläufe), holt kein späteres Bild den Boden nach.
             let waited = (ctx.time - d.picked).abs();
-            let sunk = d.lifted != ctx.lifted && (waited >= GROW_STEP || ctx.time == d.time);
-            sunk || (!d.grown && (still || waited >= GROW_STEP))
+            let sunk = d.lifted != ctx.lifted && (waited >= step || ctx.time == d.time);
+            sunk || (!d.grown && (still || waited >= step))
         };
         let changed = changed || self.drawn.get().is_some_and(growing);
         let swayed = on && due && ctx.switches.on("veg_wind");

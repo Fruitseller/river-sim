@@ -127,6 +127,10 @@ pub fn internal_size(output: [u32; 2], scale: f32) -> [u32; 2] {
     output.map(|v| ((v as f32 * s).round() as u32).max(1))
 }
 
+/// So viel Mal schneller gehen Licht, Fels, Farbe und Gischt auf einer langsamen GPU in den neuen Stand über. Solange lesen
+/// fast alle Passe die Felder beider Stände: Auf einer integrierten Radeon kostet ein Bild dann rund ein Drittel mehr.
+const HURRY: f32 = 6.0;
+
 /// Ausgabegröße zu einem Bild von `view` Pixeln: höchstens `most` Megapixel (`out_max`, 0 =
 /// unbegrenzt), Seitenverhältnis bleibt. Alles, was voll aufgelöst rechnet, wächst sonst mit
 /// dem Fenster, und auf einem 6K-Schirm sieht den Unterschied niemand.
@@ -148,8 +152,10 @@ fn jitter_phases(scale: f32) -> u32 {
 /// Schalter, die sich ändern dürfen, ohne dass der Verlauf des TAAU verfällt: Die Sonne
 /// wandert stetig (`--sun`), und das Spiel schaltet bei jedem Strich zwischen gerechneter und
 /// analytischer Strömung um, das Wasser ist ohnehin reaktiv. Den Wind stellt eine Taste, ebenso die
-/// Zwischenbilder, und die ändern am Bild selbst nichts.
-const CONTINUOUS: &[&str] = &["sun_elevation", "sun_azimuth", "water_sim", "wind_gust", "veg_wind", "between"];
+/// Zwischenbilder, und die ändern am Bild selbst nichts. Im Zeitraffer spart das Spiel auf einer langsamen GPU an
+/// Abprallern und Wolken.
+const CONTINUOUS: &[&str] =
+    &["sun_elevation", "sun_azimuth", "water_sim", "wind_gust", "veg_wind", "between", "gi_bounce", "cloud_steps"];
 
 /// GPU-Zeit je Scheibe (ms) auf einem eigenen Faden, `Renderer::fields_aside`.
 const ASIDE_MS: f32 = 4.0;
@@ -173,6 +179,8 @@ pub struct Renderer {
     pub settle_at: Option<f32>,
     /// So weit lag der Boden beim Tausch höchstens neben dem dieses Stands (Welt-Y).
     swap_most: f32,
+    /// `HURRY`, wo die GPU beim Tausch als langsam gemessen war, sonst 1.
+    hurry: f32,
     targets: Targets,
     passes: passes::Passes,
     output_format: wgpu::TextureFormat,
@@ -278,6 +286,7 @@ impl Renderer {
             live,
             settle_at: None,
             swap_most: 0.0,
+            hurry: 1.0,
             scene,
             switches,
             shaders,
@@ -574,6 +583,7 @@ impl Renderer {
             self.swap_most = self.lift.most();
             self.lift_changed = true;
             self.settle = [0.0; 2];
+            self.hurry = if self.timer.as_ref().is_some_and(timer::GpuTimer::slow) { HURRY } else { 1.0 };
         }
         if old.targets.output != self.targets.output || old.targets.view != self.targets.view || old.seen.is_none() {
             return;
@@ -856,6 +866,7 @@ impl Renderer {
         // Und wo der alte Boden noch steht, liegt er so weit daneben wie beim Tausch; davon steckt in `most` noch,
         // was V vor sich hat.
         uniforms.sun_dir.w = most + if before < 1.0 { fields::rest::MOST + now * self.swap_most } else { 0.0 };
+        uniforms.camera.w = self.hurry;
         uniforms.sun_color.w = self.lod_texel();
         uniforms.jitter.z = if taa { scale.log2() } else { 0.0 };
         // Neuer Stand (Schalter, Shader): das gesammelte Vorbild zeigt etwas anderes.

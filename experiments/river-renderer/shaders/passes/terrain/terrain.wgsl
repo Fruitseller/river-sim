@@ -82,7 +82,6 @@ fn terrain_point(q: vec2<f32>, tilts: bool) -> TerrainPoint {
     let rock = 1.0 - rock_clock(g);
     let on = drifted(xz, (1.0 - g.struck) * g.shift, 1.0 - rock.x);
     let now_rock = relief_read(world_disp, clip_disp, relief_coord(on.zw, 0.7 * spacing, false)).xyz;
-    let old_rock = relief_read(old_world_disp, old_clip_disp, relief_coord(on.xy, 0.7 * spacing, true)).xyz;
     // Bezugshöhe dieses Stands minus die des vorigen.
     let up = textureSampleLevel(old_step, samp_linear, sim_uv(at.xy), 0.0).xyz;
     var lift = v.xy + left * up.x;
@@ -96,7 +95,12 @@ fn terrain_point(q: vec2<f32>, tilts: bool) -> TerrainPoint {
         // Ebenso das des alten Bodens, wenn das Bild beim Tausch schon weiter war als sein Stand.
         marked = marked || g.edge || missing_of(at.xy) != 0.0 || abs(up.x + swap_of(at.xy)) > 0.02;
     }
-    if (tilts && marked) {
+    let tilted = tilts && marked;
+    var old_rock = now_rock;
+    if (tilted || any(rock > vec2<f32>(0.0))) {
+        old_rock = relief_read(old_world_disp, old_clip_disp, relief_coord(on.xy, 0.7 * spacing, true)).xyz;
+    }
+    if (tilted) {
         slope = settle_tilt(xz, g, now_rock.y - old_rock.y, spacing);
     }
     // Der Boden eines wandernden Laufs kam in diesem Bild ein Stück von der Seite.

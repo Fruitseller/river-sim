@@ -207,9 +207,10 @@ fn fs_main(in: FullscreenOut) -> @location(0) vec4<f32> {
         // Dach selbst reicht: der Bestand steht auf dem Boden statt davor.
         if (turf > 0.2) {
             var near_stand = textureSampleLevel(field_crown, samp_linear, sim_uv(s.world.xz), 4.5).a;
-            if (frame.settle.x < 1.0) {
+            let t = early(frame.settle.x);
+            if (t < 1.0) {
                 let then = textureSampleLevel(field_crown_then, samp_linear, sim_uv(s.world.xz), 4.5).a;
-                near_stand = mix(then, near_stand, frame.settle.x);
+                near_stand = mix(then, near_stand, t);
             }
             crowns *= 1.0 - 0.45 * smoothstep(0.2, 1.0, turf) * smoothstep(0.05, 0.70, near_stand);
         }

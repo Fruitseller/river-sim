@@ -127,12 +127,20 @@ fn sun_seen_from(xz: vec2<f32>, y: f32, lod: f32) -> f32 {
 // der alten, und alles wechselte in einem Bild. Beide Stände werden gleich abgefragt, jeder in
 // seinem Bezugsraum.
 
-// Anteil des vorigen Stands: 1 im Tausch-Bild … 0. Rechenpässe der Felder kennen nur den eigenen.
-fn then_left() -> f32 {
+// Was vom Übergang noch aussteht: 1 im Tausch-Bild … 0. Rechenpässe der Felder kennen nur den eigenen Stand.
+fn glide_left() -> f32 {
     if (light_info.shower_axes.z == 0.0 || without_lift) {
         return 0.0;
     }
     return 1.0 - frame.settle.x;
+}
+
+// Anteil des vorigen Stands am Licht, s. `early`.
+fn then_left() -> f32 {
+    if (light_info.shower_axes.z == 0.0 || without_lift) {
+        return 0.0;
+    }
+    return 1.0 - early(frame.settle.x);
 }
 
 // Ebenso hoch über dem Boden, den DIESER Stand hier hatte; `own` = die Höhe dort im Bezugsraum des eigenen Stands.
@@ -203,7 +211,7 @@ const CROWN_SIGMA: f32 = 40.0;
 // kennt sie bis zum nächsten Stand der Sim. Die frische Grube stünde sonst schwarz im Waldschatten.
 fn crown_left(xz: vec2<f32>) -> f32 {
     var v = lift_sim(xz).x;
-    let left = then_left();
+    let left = glide_left();
     if (left > 0.0 && frame.settle.z > 0.0) {
         // Der Übergang aus dem vorigen Stand ist kein Aushub.
         v += left * textureSampleLevel(then_step, samp_linear, sim_uv(xz), 0.0).r;
@@ -220,10 +228,11 @@ fn crown_left(xz: vec2<f32>) -> f32 {
 // (`settle_scale` in passes/vegetation/veg.wgsl).
 fn crown_field_transmit(s: ShadePoint) -> f32 {
     let now = crown_through(field_crown, s);
-    if (frame.settle.x >= 1.0) {
+    let t = early(frame.settle.x);
+    if (t >= 1.0) {
         return now;
     }
-    return mix(crown_through(field_crown_then, s), now, frame.settle.x);
+    return mix(crown_through(field_crown_then, s), now, t);
 }
 
 fn crown_through(field: texture_2d<f32>, s: ShadePoint) -> f32 {
@@ -393,7 +402,7 @@ fn sun_visibility(s: ShadePoint) -> f32 {
             r += wall_offset(then_normal(xz, 3.0)).xz;
         }
         let before = baked_sun(then_sun_h, r + s.normal.xz * 0.02, max(there, then_height(r, 0.0)) + s.normal.y * 0.02);
-        v = mix(v, before, left);
+        v = mix(v, before, then_left());
     }
     if (v <= 0.0) {
         return 0.0;
@@ -437,8 +446,9 @@ fn crown_sky_transmit(s: ShadePoint) -> f32 {
     }
     let y = s.world.y - lift_now(s.world.xz) - surface_height_lod(s.world.xz, 1.0);
     var stand = crown_over(field_crown, s.world.xz, y);
-    if (frame.settle.x < 1.0) {
-        stand = mix(crown_over(field_crown_then, s.world.xz, y), stand, frame.settle.x);
+    let t = early(frame.settle.x);
+    if (t < 1.0) {
+        stand = mix(crown_over(field_crown_then, s.world.xz, y), stand, t);
     }
     let least = select(0.20, 0.34, (s.flags & FLAG_FOLIAGE) != 0u);
     return mix(1.0, least, stand * crown_left(s.world.xz) * min(sw(SW_CROWN_SHADOW), 1.0));

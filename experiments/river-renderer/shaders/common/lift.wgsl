@@ -39,6 +39,13 @@ fn gliding() -> bool {
     return frame.settle.y < 1.0;
 }
 
+// Uhr für alles, was den vorigen Stand nur für Licht, Fels, Farbe und Gischt liest. Auf einer langsamen GPU
+// (`frame.camera.w` über 1) ist sie nach einem Teil des Übergangs fertig, und danach liest es nur noch einen Stand.
+// Boden, Wasser und Bewuchs behalten die Uhr aller.
+fn early(t: f32) -> f32 {
+    return min(t * frame.camera.w, 1.0);
+}
+
 // Anteil, mit dem unter dem Pinsel für Fels und Farbe sofort der eigene Stand gilt: Die des neuen Bodens backt nur
 // er. Die Höhe bleibt im Übergang, sonst spränge der Boden beim ersten Hieb.
 fn struck_at(xz: vec2<f32>) -> f32 {
@@ -140,7 +147,7 @@ fn settle_at(xz: vec2<f32>) -> vec4<f32> {
 
 // Uhr für Fels und Farbe.
 fn rock_clock(g: Glide) -> vec2<f32> {
-    return mix(g.clock, vec2<f32>(1.0), g.struck);
+    return mix(vec2<f32>(early(g.clock.x), early(g.clock.y)), vec2<f32>(1.0), g.struck);
 }
 
 // Geht der Ort im Takt aller, ohne neues Bett und wandernden Lauf?

@@ -39,7 +39,7 @@ pub struct FrameUniforms {
     pub prev_view_proj: Mat4,
     /// xyz Kameraposition, w near.
     pub camera_pos: Vec4,
-    /// x far, y fov_y (rad), z Seitenverhältnis, w frei.
+    /// x far, y fov_y (rad), z Seitenverhältnis, w Eile im Übergang (`early` in common/lift.wgsl), 1 = keine.
     pub camera: Vec4,
     /// xyz Richtung ZUR Sonne (normiert), w Schranke der Verschiebung des Geländes (`common/lift.wgsl`).
     pub sun_dir: Vec4,
@@ -128,7 +128,7 @@ impl FrameUniforms {
             inv_view_proj: view_proj.inverse(),
             prev_view_proj: input.prev_view_proj.unwrap_or(view_proj_stable),
             camera_pos: cam.position().extend(cam.near),
-            camera: Vec4::new(cam.far, cam.fov_y, aspect, 0.0),
+            camera: Vec4::new(cam.far, cam.fov_y, aspect, 1.0),
             sun_dir: sun.extend(0.0),
             sun_color: (glam::Vec3::from(l.sun_rgb()) * l.sun_energy).extend(0.0),
             viewport: Vec4::new(w as f32, h as f32, 1.0 / w as f32, 1.0 / h as f32),

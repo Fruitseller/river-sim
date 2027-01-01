@@ -71,8 +71,9 @@ fn running(e: Emitter) -> f32 {
 // beiden Ständen hat dieselbe Startzahl: ihre Teilchen liegen übereinander, zu sehen ist nichts.
 fn share_of(old: bool, xz: vec2<f32>) -> f32 {
     let g = settle_at(xz);
+    let t = early(g.x);
     // Eine Quelle in einem Bett, das zugeht, versiegt mit dessen Zufluss.
-    return select(g.x, 1.0 - select(g.x, max(g.x, cut_from_flow(g.w, g.x, g.z)), g.w > 0.0), old);
+    return select(t, 1.0 - select(t, max(t, cut_from_flow(g.w, g.x, g.z)), g.w > 0.0), old);
 }
 
 // Luftbewegung an einem Punkt der Schwade (Welt/s). In der Schlucht kanalisiert: unter
