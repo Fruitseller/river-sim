@@ -327,7 +327,11 @@ impl Synth {
         self.start();
         let mut done = false;
         while !done {
-            turns.slice(init, PASS_SYNTH, |pass, ms| done = self.record(pass, ms).0)?;
+            turns.slice(init, PASS_SYNTH, |pass, ms| {
+                let spent;
+                (done, spent) = self.record(pass, ms);
+                spent
+            })?;
         }
         Ok(())
     }

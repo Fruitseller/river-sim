@@ -1805,9 +1805,10 @@ impl Game {
                     let slices = t.take_asides();
                     let (sum, most) = (slices.iter().sum::<f64>(), slices.iter().copied().fold(0.0, f64::max));
                     self.journal.write(&format!(
-                        "Scheiben: {} gemessen, {sum:.0} ms GPU, längste {most:.1} ms; GPU gegen Schätzung: {}",
+                        "Scheiben: {} gemessen, {sum:.0} ms GPU, längste {most:.1} ms; GPU gegen Schätzung: {}; beim Bau: {}",
                         slices.len(),
-                        t.rates()
+                        t.rates(),
+                        b.rates
                     ));
                 }
                 timer

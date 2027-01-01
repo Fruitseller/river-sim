@@ -179,8 +179,11 @@ impl HeightField {
 
     /// Bringt die Höhe schon beim Bau zu Ende; die Synthese steht (`Synth::compute`).
     pub fn compute(&self, init: &PassInit, turns: &Turns) -> anyhow::Result<()> {
-        // Kopie, Mips und Schranken kosten selbst rund 2 ms: eine Scheibe für sich.
-        turns.slice(init, PASS, |pass, _| self.finish(pass, init.switches.on("surface_synth")))
+        // Kopie, Mips und Schranken: eine Scheibe für sich.
+        turns.slice(init, PASS, |pass, _| {
+            self.finish(pass, init.switches.on("surface_synth"));
+            2.0
+        })
     }
 
     /// Läuft jedes Bild. `dirty`: Eingang neu, alles am Stück. Liefert, ob `height` in diesem Bild neu wurde.

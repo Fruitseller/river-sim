@@ -374,25 +374,41 @@ pub struct Turns<'a> {
     /// Wartet, bis die nächste Scheibe dran ist, und sagt, wie viel GPU-Zeit (ms) sie haben darf. `None`: Niemand teilt
     /// ein, nach jeder `ASIDE_MS` wird gewartet. `Err` bricht den Bau ab.
     pub next: &'a dyn Fn() -> anyhow::Result<Option<f32>>,
+    /// Misst die Scheiben: Die Zeit aus `next` gilt dann für diese GPU, s. `GpuTimer::rate`. Ein eigener, denn der des
+    /// gezeigten Stands gehört dem Faden, der die Bilder zeichnet.
+    pub timer: Option<&'a GpuTimer>,
 }
 
 impl Turns<'_> {
-    /// Wartet auf die nächste Scheibe und reicht ein, was `run` in ihrer Zeit (ms) rechnet. Gruppe 0 ist gebunden.
+    /// Wartet auf die nächste Scheibe und reicht ein, was `run` in ihrer Zeit (ms) rechnet; es liefert, was das geschätzt
+    /// kostet (ms). Gruppe 0 ist gebunden.
     pub fn slice(
         &self,
         init: &PassInit,
-        label: &str,
-        run: impl FnOnce(&mut wgpu::ComputePass<'_>, f32),
+        label: &'static str,
+        run: impl FnOnce(&mut wgpu::ComputePass<'_>, f32) -> f32,
     ) -> anyhow::Result<()> {
         let ms = (self.next)()?;
+        if let Some(t) = self.timer {
+            t.collect(init.device, init.queue);
+            t.begin_aside();
+        }
         let mut encoder = init.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some(label) });
         {
-            let desc = wgpu::ComputePassDescriptor { label: Some(label), timestamp_writes: None };
-            let mut pass = encoder.begin_compute_pass(&desc);
+            let timestamp_writes = self.timer.and_then(|t| t.compute_pass(label));
+            let mut pass =
+                encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some(label), timestamp_writes });
             pass.set_bind_group(0, self.frame, &[]);
-            run(&mut pass, ms.unwrap_or(ASIDE_MS));
+            let rate = self.timer.map_or(1.0, |t| t.rate(label));
+            let spent = run(&mut pass, ms.unwrap_or(ASIDE_MS) / rate);
+            if let Some(t) = self.timer {
+                t.expect(label, spent);
+            }
         }
         let submission = init.queue.submit([encoder.finish()]);
+        if let Some(t) = self.timer {
+            t.submitted(init.queue);
+        }
         if ms.is_none() {
             crate::gpu::wait_aside(init.device, submission);
         }

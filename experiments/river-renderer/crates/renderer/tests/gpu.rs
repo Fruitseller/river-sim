@@ -4783,7 +4783,9 @@ fn advancing_in_slices_equals_the_first_frame() {
             Ok(Some(budget))
         };
         let (format, memory) = (Offscreen::FORMAT, &mut Default::default());
-        t.r = Renderer::in_turns(&t.gpu, scene, switches, &shaders, format, SIZE, None, memory, &next).unwrap();
+        let timer = renderer::timer::GpuTimer::new(&t.gpu.device, &t.gpu.queue);
+        let timer = timer.as_ref();
+        t.r = Renderer::in_turns(&t.gpu, scene, switches, &shaders, format, SIZE, None, memory, &next, timer).unwrap();
         let mut calls = 0;
         loop {
             let done = t.r.advance(&t.gpu, &camera, budget);

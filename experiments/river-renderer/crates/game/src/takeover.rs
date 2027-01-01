@@ -33,6 +33,8 @@ pub struct Built {
     /// Wann das volle Paket zum Worker ging und wie lange er rechnete.
     since: Instant,
     worker: Duration,
+    /// `GpuTimer::rates` seiner eigenen Scheiben.
+    pub rates: String,
 }
 
 enum Job {
@@ -147,6 +149,7 @@ impl Worker {
                 #[cfg(not(windows))]
                 scene::step_back();
                 let pool = renderer::pool::Pool::default();
+                let timer = renderer::timer::GpuTimer::new(&gpu.device, &gpu.queue);
                 // Was an Flüssen von Stand zu Stand wächst und vergeht; mit jeder neuen Welt leer.
                 let mut memory = scene::Memory::default();
                 let mut world = None;
@@ -184,7 +187,16 @@ impl Worker {
                                 let (scene, shaders) = (*scene, &shaders);
                                 gpu.validated(|| {
                                     Renderer::in_turns(
-                                        &gpu, scene, switches, shaders, format, size, carry, memory, &next,
+                                        &gpu,
+                                        scene,
+                                        switches,
+                                        shaders,
+                                        format,
+                                        size,
+                                        carry,
+                                        memory,
+                                        &next,
+                                        timer.as_ref(),
                                     )
                                 })
                             })?;
@@ -198,7 +210,8 @@ impl Worker {
                                 }
                                 Ok(())
                             })?;
-                            Ok(Built { stamp, renderer, ground, since, worker: started.elapsed() })
+                            let rates = timer.as_ref().map(|t| t.rates()).unwrap_or_default();
+                            Ok(Built { stamp, renderer, ground, since, worker: started.elapsed(), rates })
                         })
                     };
                     let built = guarded(stamp, build);

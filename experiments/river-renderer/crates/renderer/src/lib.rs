@@ -246,11 +246,11 @@ impl Renderer {
         memory: &mut scene::Memory,
     ) -> anyhow::Result<Renderer> {
         let at_once = || Ok(Some(f32::INFINITY));
-        Renderer::in_turns(gpu, scene, switches, shader_dir, output_format, size, carry, memory, &at_once)
+        Renderer::in_turns(gpu, scene, switches, shader_dir, output_format, size, carry, memory, &at_once, None)
     }
 
     /// Wie `following`, neben einem Renderer, der Bilder zeigt: Die Höhe rechnet schon der Bau auf der GPU, und vor
-    /// jeder Scheibe fragt er `next` (`frame::Turns`).
+    /// jeder Scheibe fragt er `next`, `timer` misst sie (`frame::Turns`).
     #[allow(clippy::too_many_arguments)]
     pub fn in_turns(
         gpu: &Gpu,
@@ -262,6 +262,7 @@ impl Renderer {
         carry: Option<Carry>,
         memory: &mut scene::Memory,
         next: &dyn Fn() -> anyhow::Result<Option<f32>>,
+        timer: Option<&timer::GpuTimer>,
     ) -> anyhow::Result<Renderer> {
         let carry = carry.filter(|c| c.fits(&scene.manifest.world));
         anyhow::ensure!(output_format.has_srgb_suffix(), "Ausgabeformat {output_format:?} ist kein sRGB-Format");
@@ -277,7 +278,7 @@ impl Renderer {
         // Die Höhe hängt an keiner Kamera.
         let camera = Camera::from_scene(&scene.manifest.camera);
         frame.update(&gpu.queue, &still_uniforms(&scene, &targets, &camera, &switches), &switches);
-        let turns = frame::Turns { frame: &frame.bind_group, next };
+        let turns = frame::Turns { frame: &frame.bind_group, next, timer };
         let shared = RefCell::new(std::mem::take(memory));
         let passes = build_passes(
             gpu,
