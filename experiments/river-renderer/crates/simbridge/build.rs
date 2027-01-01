@@ -5,10 +5,14 @@
 //! - `RS_SWIFT_BIN=<ordner>`: Toolchain an anderer Stelle, sonst `swift` aus dem
 //!   PATH, sonst Swiftly unter `~/.local/share/swiftly`.
 //!
+//! Unter Windows linkt `ffi.rs` per `raw-dylib`, der Bau braucht dort also keine Importbibliothek
+//! und im Kreuzbau nicht einmal die DLL. Die kommt nur neben das Programm.
+//!
 //! Gebaut wird immer mit `-c release`, auch für `cargo build` im dev-Profil:
 //! Debug ist bei diesen Gittern zu langsam (AGENTS.md).
 
 use std::env;
+use std::env::consts::EXE_SUFFIX;
 use std::path::{Path, PathBuf};
 use std::process::{Command, exit};
 
@@ -19,18 +23,39 @@ fn main() {
     println!("cargo:rerun-if-env-changed={LIB_DIR}");
     println!("cargo:rerun-if-env-changed={SWIFT_BIN}");
 
-    let renderer = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
+    // Nicht `canonicalize`: Dessen `\\?\`-Pfade unter Windows nähme `swift` womöglich nicht an.
+    let renderer = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
+    let os = env::var("CARGO_CFG_TARGET_OS").unwrap();
     let lib_dir = match env::var_os(LIB_DIR) {
         Some(dir) => PathBuf::from(dir),
-        None => build(&renderer, &Swift::find(&renderer).unwrap_or_else(|| fail("kein `swift` gefunden"))),
+        None if os == "windows" && !cfg!(windows) => {
+            println!(
+                "cargo:warning=Ohne {LIB_DIR} fehlt dem Programm RiverSimBridge.dll, `swift` baut sie nur unter Windows"
+            );
+            return;
+        }
+        None => build(renderer, &Swift::find(renderer).unwrap_or_else(|| fail("kein `swift` gefunden"))),
     };
-    let macos = env::var("CARGO_CFG_TARGET_OS").unwrap() == "macos";
-    let lib = lib_dir.join(if macos { "libRiverSimBridge.dylib" } else { "libRiverSimBridge.so" });
+    let lib = lib_dir.join(match os.as_str() {
+        "macos" => "libRiverSimBridge.dylib",
+        "windows" => "RiverSimBridge.dll",
+        _ => "libRiverSimBridge.so",
+    });
     if !lib.is_file() {
         fail(&format!("{} fehlt", lib.display()));
     }
     println!("cargo:rerun-if-changed={}", lib.display());
 
+    if os == "windows" {
+        // Einen rpath gibt es dort nicht. Neben dem Programm findet Windows die DLL, und `cargo test` und
+        // `cargo run` nehmen diesen Ordner in den Suchpfad auf. OUT_DIR liegt darin unter `build/`.
+        let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+        let beside = out.ancestors().find(|dir| dir.ends_with("build")).unwrap().with_file_name("RiverSimBridge.dll");
+        if let Err(e) = std::fs::copy(&lib, &beside) {
+            fail(&format!("{} lässt sich nicht schreiben: {e}", beside.display()));
+        }
+        return;
+    }
     let lib_dir = lib_dir.canonicalize().unwrap();
     println!("cargo:rustc-link-search=native={}", lib_dir.display());
     println!("cargo:rustc-link-lib=dylib=RiverSimBridge");
@@ -54,18 +79,19 @@ fn build(renderer: &Path, swift: &Swift) -> PathBuf {
 struct Swift {
     program: PathBuf,
     /// `LD_LIBRARY_PATH` samt ncurses-Shim für Debian (AGENTS.md § Befehle);
-    /// unter macOS ohne Bedeutung.
+    /// unter macOS und Windows ohne Bedeutung.
     lib_path: PathBuf,
 }
 
 impl Swift {
     fn find(renderer: &Path) -> Option<Self> {
+        let name = format!("swift{EXE_SUFFIX}");
         let program = match env::var_os(SWIFT_BIN) {
-            Some(dir) => PathBuf::from(dir).join("swift"),
+            Some(dir) => PathBuf::from(dir).join(name),
             None => {
                 let path = env::var_os("PATH").unwrap_or_default();
                 let swiftly = env::home_dir().map(|h| h.join(".local/share/swiftly/bin"));
-                env::split_paths(&path).chain(swiftly).map(|dir| dir.join("swift")).find(|p| p.is_file())?
+                env::split_paths(&path).chain(swiftly).map(|dir| dir.join(&name)).find(|p| p.is_file())?
             }
         };
         let inherited = env::var_os("LD_LIBRARY_PATH").unwrap_or_default();
@@ -94,8 +120,8 @@ fn fail(reason: &str) -> ! {
     eprintln!(
         "simbridge: {reason}\n\n\
          Die Crate `simbridge` braucht die Swift-Bibliothek RiverSimBridge. Entweder Swift 6\n\
-         installieren (macOS: Xcode; Linux: Swiftly, s. AGENTS.md § Befehle, samt ncurses-Shim\n\
-         unter .tools/swift-libs) bzw. {SWIFT_BIN}=<ordner mit swift> setzen, oder mit\n\
+         installieren (macOS: Xcode; Windows: swift.org; Linux: Swiftly, s. AGENTS.md § Befehle,\n\
+         samt ncurses-Shim unter .tools/swift-libs) bzw. {SWIFT_BIN}=<ordner mit swift> setzen, oder mit\n\
          {LIB_DIR}=<ordner> auf eine fertige Bibliothek zeigen.\n\
          Alle anderen Crates bauen ohne Swift: `cargo build` ohne `-p simbridge`."
     );

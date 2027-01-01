@@ -29,6 +29,7 @@ eine Minute). Unter Linux muss der ncurses-Shim aus `AGENTS.md` § Befehle liege
 | --- | --- |
 | `SIMBRIDGE_LIB_DIR=<ordner>` | Die Bibliothek liegt dort fertig gebaut, `build.rs` baut nicht. So ruft der Release-Job cargo auf. |
 | `RS_SWIFT_BIN=<ordner>` | `swift` an anderer Stelle als im PATH oder bei Swiftly |
+| `RS_THREADS=<zahl>` | Zur Laufzeit: höchstens so viele Fäden je Pass, sonst alle Kerne. Das Ergebnis bleibt gleich (`SimCore/Sources/SimCore/Workers.swift`) |
 
 Die Crate ist Mitglied des Workspace, aber nicht in `default-members`: so teilt sie
 Lockfile und `target/`, und `cargo build|test|clippy` ohne `-p` kommt ohne Swift aus.
@@ -77,3 +78,12 @@ Gebaut und getestet mit Swift 6.4.4 aus Xcode (2026-12-22): Installationsname
 `@rpath/libRiverSimBridge.dylib`, der rpath zum Bau-Ordner greift. `.build/release` ist dort ein
 Verweis auf `.build/out/Products/Release`. Den rpath des App-Bundles
 (`@executable_path/../Frameworks`) setzt und prüft `scripts/package-macos.sh`.
+
+## Windows
+
+Braucht Swift von swift.org samt Visual Studio Build Tools und Windows-SDK. Gelinkt wird per `raw-dylib`, also ohne
+Importbibliothek, und `build.rs` legt `RiverSimBridge.dll` neben das Programm. Die Swift-Laufzeit muss zum Starten im
+`PATH` liegen, der Installer trägt sie dort ein.
+
+Im Kreuzbau von Linux oder macOS baut `swift` keine DLL. Mit `SIMBRIDGE_LIB_DIR=<ordner mit RiverSimBridge.dll>` legt
+`build.rs` eine fertige daneben, ohne die Variable linkt das Programm trotzdem und `build.rs` warnt.

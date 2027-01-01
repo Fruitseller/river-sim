@@ -14,7 +14,8 @@ fn main() {
         println!("cargo:rustc-link-arg-bins=-Wl,-rpath,{own}");
     }
     // Arbeitsplatz: der Bau-Ordner der Bibliothek. Nur gesetzt, wenn `game`
-    // von `simbridge` abhängt (dessen Cargo.toml: `links`).
+    // von `simbridge` abhängt (dessen Cargo.toml: `links`), und nicht unter Windows: Dort liegt die DLL
+    // neben dem Programm.
     println!("cargo:rerun-if-env-changed=DEP_RIVERSIMBRIDGE_LIB_DIR");
     if let Ok(dir) = std::env::var("DEP_RIVERSIMBRIDGE_LIB_DIR") {
         println!("cargo:rustc-link-arg-bins=-Wl,-rpath,{dir}");

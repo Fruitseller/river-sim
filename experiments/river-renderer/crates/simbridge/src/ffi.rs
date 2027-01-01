@@ -12,6 +12,8 @@ pub struct RsbWorld {
 pub const RSB_OK: i32 = 0;
 pub const RSB_ABI_VERSION: i32 = 2;
 
+// Die anderen Systeme linkt `build.rs`.
+#[cfg_attr(windows, link(name = "RiverSimBridge", kind = "raw-dylib"))]
 unsafe extern "C" {
     pub fn rsb_abi_version() -> i32;
     pub fn rsb_last_error(buffer: *mut c_char, capacity: i64) -> i64;
