@@ -162,7 +162,9 @@ pub struct Ui {
     built: Open,
     changed: bool,
     asked: bool,
-    /// Die Panels des letzten Aufbaus und ihre Orte im letzten gezeichneten Bild.
+    /// Dorthin zielt der Controller, in Pixeln: Übernimmt er, wächst danach erst die Oberfläche.
+    mark: Option<Vec2>,
+    /// Die Panels des letzten Aufbaus und ihre Orte im letzten gezeichneten Bild (Pixel).
     panels: Panels,
     pictured: Vec<Rect>,
     #[cfg(not(test))]
@@ -197,6 +199,7 @@ impl Ui {
             changed: false,
             asked: false,
             panels: Panels::default(),
+            mark: None,
             pictured: Vec::new(),
             #[cfg(not(test))]
             started: std::time::Instant::now(),
@@ -219,6 +222,7 @@ impl Ui {
     pub fn run(&mut self, hud: &Hud, size: [u32; 2], scale: f32) -> Vec<Request> {
         let scale = enlarged(size, scale, self.state.pad.is_some());
         self.scale = scale;
+        self.state.mark = self.mark.map(|p| self.logical(p));
         // egui sucht den Knopf dort, wo der Zeiger am Ende des Bilds steht. Was nach einem Druck
         // oder Loslassen kommt, wartet deshalb aufs nächste: Ein schneller Zug fasste sonst den
         // Regler daneben. Steht ein Panel noch nicht, wartet auch der Knopf selbst.
@@ -292,7 +296,7 @@ impl Ui {
 
     /// Der letzte Aufbau kommt ins Bild.
     fn picture(&mut self) {
-        self.pictured.clone_from(&self.panels.places);
+        self.pictured = self.panels.places.iter().map(|r| *r * self.scale).collect();
     }
 
     pub fn frame_time(&mut self, ms: f32) {
@@ -312,17 +316,13 @@ impl Ui {
     /// Liegt dieser Ort (Bildschirm-Pixel) auf der Oberfläche?
     pub fn over(&self, at: Vec2) -> bool {
         // Eine Frage liegt über allem.
-        self.asking() || self.on(&self.panels.places, at)
+        self.asking() || self.panels.places.iter().any(|r| r.contains(self.logical(at)))
     }
 
     /// Liegt zwischen diesen Ecken (Bildschirm-Pixel, links oben und rechts unten) Oberfläche?
     pub fn touches(&self, low: Vec2, high: Vec2) -> bool {
         let area = Rect::from_min_max(self.logical(low), self.logical(high));
         self.asking() || self.panels.places.iter().any(|r| r.intersects(area))
-    }
-
-    fn on(&self, places: &[Rect], at: Vec2) -> bool {
-        places.iter().any(|r| r.contains(self.logical(at)))
     }
 
     /// Berührt der Weg des Zeigers (Bildschirm-Pixel) die Oberfläche oder den Bereich außerhalb
@@ -370,7 +370,10 @@ impl Ui {
             self.pointer(Some(at));
             self.button(self.logical(at), true);
             self.held = Held::Panel;
-        } else if self.state.menu.take().is_some() || self.on(&self.pictured, at) || self.doubles() {
+        } else if self.state.menu.take().is_some()
+            || self.pictured.iter().any(|r| r.contains(Pos2::new(at.x, at.y)))
+            || self.doubles()
+        {
             // Der Klick neben ein Menü schließt es und formt nichts. Und wer auf ein Panel zielt, das
             // nur noch im Bild steht oder eben noch stand, meint nicht das Gelände darunter.
             self.held = Held::Nothing;
@@ -439,7 +442,7 @@ impl Ui {
 
     /// Dorthin zielt der Controller (Bildschirm-Pixel).
     pub fn mark(&mut self, at: Option<Vec2>) {
-        self.state.mark = at.map(|p| self.logical(p));
+        self.mark = at;
     }
 
     pub fn surface(&self) -> Surface {

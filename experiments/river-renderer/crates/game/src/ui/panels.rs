@@ -589,7 +589,7 @@ const KEYS: [(&str, &str); 16] = [
     ("F1  F2  F3  F4", "Diorama, Tal, Nah, gemerkt"),
     ("F", "freier Flug (Q E Höhe)"),
     ("F5  F9", "speichern, laden"),
-    ("Tab", "zuschauen, ohne Oberfläche"),
+    if cfg!(target_os = "macos") { ("Tab", "zuschauen") } else { ("Tab  F11", "zuschauen, Vollbild") },
     ("L  G  B  I", "Licht, Wind, Ring, Zwischenbild"),
     ("H", "diese Hilfe"),
     ("Esc", "zurück, abbrechen, beenden"),

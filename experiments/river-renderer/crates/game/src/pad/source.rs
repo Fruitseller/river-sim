@@ -98,12 +98,14 @@ mod real {
         told: usize,
         /// `gilrs` brach ab. Bis es neu anfängt, liest niemand.
         broken: bool,
-        /// Wann es zuletzt anfing oder das versuchte.
+        /// Wann es zuletzt anfing oder das versuchte, und wie lange es danach mindestens wartet.
         opened: Instant,
+        pause: Duration,
     }
 
-    /// So lange liegt zwischen zwei Anfängen.
+    /// So lange liegt zwischen zwei Anfängen. Bricht `gilrs` immer wieder ab, verdoppelt es sich bis `RARELY`.
     const AGAIN: Duration = Duration::from_secs(1);
+    const RARELY: Duration = Duration::from_secs(60);
 
     /// Der Lesefaden von `gilrs` starb an einer Panik. Von sich aus sagt es das nicht.
     static DEAD: AtomicBool = AtomicBool::new(false);
@@ -123,8 +125,12 @@ mod real {
     }
 
     fn build() -> Result<Gilrs, String> {
-        let built = GilrsBuilder::new().with_default_filters(false).with_force_feedback(false).build();
-        built.map_err(|e| e.to_string())
+        // Verschwindet ein Gerät im falschen Moment, bricht `gilrs` dabei mit einer Panik ab.
+        let built = || {
+            let built = GilrsBuilder::new().with_default_filters(false).with_force_feedback(false).build();
+            built.map_err(|e| e.to_string())
+        };
+        catch_unwind(built).unwrap_or_else(|_| Err("gilrs brach beim Start ab".into()))
     }
 
     /// Was `gilrs` als Fehler meldet, nur über `log` und oft aus seinem Lesefaden. Verweigert macOS ihm ein Gerät, weil
@@ -166,7 +172,7 @@ mod real {
             watch_reader();
             let gilrs = build()?;
             let first = everyone(&gilrs).collect();
-            Ok(Reader { gilrs, first, told: 0, broken: false, opened: Instant::now() })
+            Ok(Reader { gilrs, first, told: 0, broken: false, opened: Instant::now(), pause: AGAIN })
         }
 
         /// Unter Windows kann die erste Eingabe eines Geräts vor der Meldung ankommen, dass es da ist. Dann greift `gilrs`
@@ -177,20 +183,26 @@ mod real {
             if !self.broken {
                 let read = catch_unwind(AssertUnwindSafe(|| self.read(&mut all)));
                 self.broken = cfg!(windows) && (read.is_err() || DEAD.load(Ordering::Relaxed));
+                if self.broken {
+                    // Bis zum neuen Anfang kommt kein Loslassen mehr: Wer noch da ist, hält ab jetzt nichts.
+                    all.extend(everyone(&self.gilrs));
+                }
             }
-            if self.broken && self.opened.elapsed() > AGAIN {
+            if self.broken && self.opened.elapsed() > self.pause {
                 self.reopen(&mut all);
             }
             all
         }
 
-        /// Wer noch da ist, fängt neu an, damit nichts gedrückt bleibt. Scheitert es, ist in `AGAIN` der nächste Versuch.
+        /// Wer noch da ist, fängt neu an, damit nichts gedrückt bleibt. Scheitert es, folgt nach `pause` der nächste Versuch.
         fn reopen(&mut self, all: &mut Vec<Signal>) {
+            self.pause = if self.opened.elapsed() > self.pause + RARELY { AGAIN } else { (self.pause * 2).min(RARELY) };
             self.opened = Instant::now();
             // Vor dem Bau: Auch der neue Faden kann sofort sterben.
             let dead = DEAD.swap(false, Ordering::Relaxed);
-            let Ok(Ok(new)) = catch_unwind(build) else {
-                return DEAD.store(dead, Ordering::Relaxed);
+            let Ok(new) = build() else {
+                DEAD.fetch_or(dead, Ordering::Relaxed);
+                return;
             };
             let old = std::mem::replace(&mut self.gilrs, new);
             let now: Vec<Signal> = everyone(&self.gilrs).collect();
@@ -198,7 +210,8 @@ mod real {
             all.extend(gone.map(|id| (id, What::Gone)));
             all.extend(now);
             self.broken = false;
-            if dead {
+            // Auch, wenn erst während des Baus einer starb: Womöglich war es der alte.
+            if dead || DEAD.load(Ordering::Relaxed) {
                 // Was Windows beim An- und Abstecken ruft, meldet nur der Faden selbst ab. Ohne Empfänger bräche es mit
                 // einer Panik ab, die das ganze Spiel beendet: Der alte Empfänger bleibt deshalb bestehen.
                 std::mem::forget(old);
