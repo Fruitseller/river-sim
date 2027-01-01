@@ -1201,9 +1201,10 @@ impl Game {
     }
 
     /// Bewegt sich gerade etwas, das jemand sehen will: Zeitraffer, Strich, Zeitsprung oder eine neue
-    /// Welt?
+    /// Welt? Nach einem endgültigen Fehler kommt keine mehr.
     pub fn active(&self) -> bool {
-        self.rolling() || self.stroke.is_some() || !self.worlds.free() || !self.settled()
+        let coming = self.failed.is_none() && !self.settled();
+        self.rolling() || self.stroke.is_some() || !self.worlds.free() || coming
     }
 
     /// Gleich nach einem Bild: Was hier abgeholt wird, geht vom Warten ab statt vom nächsten Bild. Im Strich holt erst das

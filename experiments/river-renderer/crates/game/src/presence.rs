@@ -13,7 +13,8 @@
 //! Windows macht es ebenso, mit einem Unterschied: Beim Zuschauen bleibt auch der Schirm an (`SetThreadExecutionState`),
 //! sonst ginge er mitten im Zeitraffer aus. Die Meldung schützt außerdem vor EcoQoS, dem sparsamen Takt, auf den Windows im
 //! Akkubetrieb auch das Programm im Vordergrund setzt, wenn lange keine Eingabe kam. Als unsichtbar zählt dort minimiert
-//! oder Schirm aus. Ein nur verdecktes Fenster meldet Windows nicht, das Spiel zeichnet dahinter weiter.
+//! oder Schirm aus. Ein nur verdecktes Fenster meldet Windows nicht, das Spiel zeichnet dahinter weiter, ohne Fokus aber
+//! ohne diese Meldung: Dann darf Windows drosseln und einschlafen.
 //!
 //! `RR_ACTIVITY=0` lässt die Meldung weg (Vergleich).
 //!
@@ -352,8 +353,8 @@ mod win {
     pub fn begin_session() {
         const ABOVE_NORMAL: i32 = 1;
         const CALLBACK: u32 = 2;
-        /// `GUID_CONSOLE_DISPLAY_STATE`
-        static SCREEN: Guid = Guid(0x6fe69556, 0x704a, 0x47a0, [0x8f, 0x24, 0xc2, 0x8d, 0x93, 0x6f, 0xda, 0x47]);
+        /// `GUID_SESSION_DISPLAY_STATUS`. `GUID_CONSOLE_DISPLAY_STATE` meldete bei Remotedesktop den Schirm am Gerät.
+        static SCREEN: Guid = Guid(0x2b84c20e, 0xad23, 0x4ddf, [0x93, 0xdb, 0x05, 0xff, 0xbd, 0x7e, 0xfc, 0xa5]);
         static RECIPIENT: Recipient = Recipient { call: screen_changed, context: 0 };
         let mut registration = std::ptr::null_mut();
         // SAFETY: Die Priorität gilt nur dem eigenen Faden. Kennung und Empfänger leben so lange wie das Programm, und so

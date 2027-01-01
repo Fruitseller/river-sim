@@ -330,7 +330,7 @@ pub fn open(file: &Path, scripted: bool) -> (Folder, Vec<(usize, bool)>) {
     (Folder { file: file.into(), hold }, left(file))
 }
 
-/// Wo frühere Fassungen unter Windows speicherten: in `%TEMP%`, das Windows von selbst leert. `None`: Hier kommt von dort
+/// Wo frühere Testbauten unter Windows speicherten, ohne `HOME` und `XDG_DATA_HOME`: in `%TEMP%`, das Windows von selbst leert. `None`: Hier kommt von dort
 /// nichts her.
 fn former(file: &Path) -> Option<PathBuf> {
     let ours = std::env::var_os("RR_SAVES").is_none_or(|v| v.is_empty()) && file == self::file();
@@ -388,11 +388,11 @@ fn claim(file: &Path) -> Result<Option<File>, String> {
     let name = file.parent().unwrap_or(file);
     let barred = |e| format!("In den Ordner {} lässt sich nichts schreiben: {e}", name.display());
     let lock = if cfg!(windows) {
-        let lock = File::options().write(true).create(true).truncate(false).open(file.with_file_name(LOCK));
-        Some(lock.map_err(barred)?)
+        File::options().write(true).create(true).truncate(false).open(file.with_file_name(LOCK))
     } else {
-        File::open(name).ok()
-    };
+        File::open(name)
+    }
+    .ok();
     if lock.as_ref().is_some_and(|lock| matches!(lock.try_lock(), Err(TryLockError::WouldBlock))) {
         return Err("Ein anderes RiverSim läuft schon".into());
     }

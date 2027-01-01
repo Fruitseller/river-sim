@@ -114,6 +114,9 @@ impl Worker {
             .spawn(move || {
                 // Das Bild zeichnet weiter, während hier gerechnet wird.
                 scene::reserve_cores(3);
+                // Nicht unter Windows: Dieser Faden lädt auch hoch und hält dabei Sperren von wgpu, auf die das Bild wartet.
+                // Belegt die Simulation alle Kerne, käme er nicht dazu, sie freizugeben.
+                #[cfg(not(windows))]
                 scene::step_back();
                 let pool = renderer::pool::Pool::default();
                 // Was an Flüssen von Stand zu Stand wächst und vergeht; mit jeder neuen Welt leer.

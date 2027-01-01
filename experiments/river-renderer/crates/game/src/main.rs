@@ -91,7 +91,8 @@ const USAGE: &str =
   --orbit x,z,abstand,gier,neigung   mit --still oder mit --lapse, --rate und --out: diese Kamera statt einer Ansicht
   --vsync 0         ohne Bildsynchronisation; die Prüfung misst dann nur
   --fullscreen 0|1  dieser Start im Fenster oder randlos, auch für die Prüfungen. Sonst gilt, was zuletzt mit F11
-                    gewählt war, und davor auf einem Handheld mit Windows randlos
+                    gewählt war, und davor auf einem Handheld mit Windows randlos. Unter macOS führt nur
+                    der grüne Knopf wieder heraus
   --report-memory   Speicher-Aufstellung nach dem Lauf auch auf stderr
   --demo [ordner]   Strich und Zeitraffer vorspielen; mit Ordner ohne Fenster, Bilder dorthin
 Bedienung (im Spiel: H)
@@ -877,7 +878,9 @@ impl ApplicationHandler for App {
                 s.hand(Instant::now(), false);
             }
             let plays = s.hand.used.is_some_and(|t| t.elapsed() < Hand::WATCHES);
-            if s.presence.watch(seen && (plays || s.game.active())) {
+            // Gesperrt oder hinter einem anderen Fenster hielte das Spiel unter Windows sonst den Rechner wach.
+            let front = !cfg!(windows) || s.window.has_focus();
+            if s.presence.watch(seen && front && (plays || s.game.active())) {
                 s.game.journal.event("Tätigkeit an- oder abgemeldet");
             }
             if seen {
@@ -940,9 +943,14 @@ impl State {
         let attributes = Window::default_attributes()
             .with_title("RiverSim")
             .with_maximized(true)
-            .with_fullscreen(full.first())
+            .with_fullscreen(full.first().filter(|_| cfg!(target_os = "macos")))
             .with_min_inner_size(LogicalSize::<f32>::from(ui::SMALLEST));
         let window = Arc::new(el.create_window(attributes)?);
+        // Erst jetzt: Öffnete winit es gleich im Vollbild, vergäße es unter Windows das maximierte Fenster und tippte
+        // Alt, was als Griff zur Tastatur gälte. Unter macOS versucht es winit nur so ein zweites Mal, wenn es scheitert.
+        if let Some(full) = full.first().filter(|_| !cfg!(target_os = "macos")) {
+            window.set_fullscreen(Some(full));
+        }
         let (gpu, screen) = Screen::new(window.clone(), window.inner_size().into(), options.vsync)?;
         let mut game = options.game(source, gpu, screen.format(), screen.size(), window.scale_factor() as f32);
         if options.vsync {
@@ -1144,7 +1152,13 @@ impl State {
             WindowEvent::PinchGesture { delta, .. } if delta.is_finite() => {
                 g.camera.zoom(0.0, 1.0 / (1.0 + delta as f32).max(0.1))
             }
-            WindowEvent::Focused(true) => self.front.focus(true, Instant::now()),
+            WindowEvent::Focused(true) => {
+                self.front.focus(true, Instant::now());
+                // Der Controller kann sich schon davor gemeldet haben, s. `lead`.
+                if self.hand.leads && !g.ready() {
+                    self.full.greet(&self.window);
+                }
+            }
             WindowEvent::Focused(false) => {
                 self.front.focus(false, Instant::now());
                 // Loslassen außerhalb des Fensters kommt hier nicht an.
@@ -1220,6 +1234,8 @@ impl State {
             Request::Act(action) => self.game.act(action),
             Request::Quit => self.quit = true,
             Request::Fullscreen => {
+                // Der Ort unter dem Zeiger springt, der Strich zöge eine Kerbe bis dorthin.
+                self.game.end_stroke();
                 if let Err(why) = self.full.toggle(&self.window) {
                     self.game.tell(why, true);
                 }
@@ -1471,7 +1487,7 @@ impl pad::Desk for State {
         self.window.set_cursor_visible(!on);
         if on {
             (self.hand.elsewhere, self.hand.parked) = (false, self.hand.mouse);
-            if !self.game.ready() {
+            if !self.game.ready() && self.window.has_focus() {
                 self.full.greet(&self.window);
             }
         } else {
