@@ -35,7 +35,7 @@ permissions:
 env:
   TAG: ${{ github.event.release.tag_name || inputs.tag }}
   CARGO_TERM_COLOR: always
-  # Wie in rust-sim.yml, nur zusammen und in beiden Dateien anheben.
+  # Wie in rust-sim.yml und windows.yml, nur zusammen anheben.
   RUST_VERSION: "1.100.1"
 
 jobs:

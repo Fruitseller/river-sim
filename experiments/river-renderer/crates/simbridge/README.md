@@ -29,7 +29,6 @@ eine Minute). Unter Linux muss der ncurses-Shim aus `AGENTS.md` § Befehle liege
 | --- | --- |
 | `SIMBRIDGE_LIB_DIR=<ordner>` | Die Bibliothek liegt dort fertig gebaut, `build.rs` baut nicht. So ruft der Release-Job cargo auf. |
 | `RS_SWIFT_BIN=<ordner>` | `swift` an anderer Stelle als im PATH oder bei Swiftly |
-| `RS_THREADS=<zahl>` | Zur Laufzeit: höchstens so viele Fäden je Pass, sonst alle Kerne. Das Ergebnis bleibt gleich (`SimCore/Sources/SimCore/Workers.swift`) |
 
 Die Crate ist Mitglied des Workspace, aber nicht in `default-members`: so teilt sie
 Lockfile und `target/`, und `cargo build|test|clippy` ohne `-p` kommt ohne Swift aus.

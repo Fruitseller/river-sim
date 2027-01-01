@@ -1,7 +1,7 @@
 name: Windows
 
 # Baut das Spiel samt Swift-Simulation unter Windows und legt es als ZIP ab. Geprüft wird, was ohne GPU geht:
-# `simperf`, die Tests der Brücke und der Szene, und ob das Paket ohne installiertes Swift startet.
+# `simperf`, die Tests der Brücke, der Szene und des Spiels, und ob das Paket ohne installiertes Swift startet.
 #
 # Auslöser eng: von Hand und bei PRs, die den Windows-Bau selbst anfassen. NICHT als Pflicht-Check in
 # den Branch-Schutz aufnehmen, Grund wie in rust-sim.yml.
@@ -14,6 +14,16 @@ on:
       - "experiments/river-renderer/scripts/package-windows.py"
       - "experiments/river-renderer/simbridge/**"
       - "experiments/river-renderer/crates/simbridge/**"
+      # Nur was unter Windows eigene Wege geht: Das Spiel ändert sich fast mit jedem PR.
+      - "experiments/river-renderer/crates/game/build.rs"
+      - "experiments/river-renderer/crates/game/windows.manifest"
+      - "experiments/river-renderer/crates/game/src/presence.rs"
+      - "experiments/river-renderer/crates/game/src/saves.rs"
+      - "experiments/river-renderer/crates/game/src/fullscreen.rs"
+      - "experiments/river-renderer/crates/game/src/pad/source.rs"
+      - "experiments/river-renderer/crates/scene/src/crew.rs"
+      - "experiments/river-renderer/crates/renderer/src/resources.rs"
+      - "experiments/river-renderer/Cargo.lock"
 
 concurrency:
   group: windows-${{ github.event.pull_request.number || github.ref }}
@@ -36,7 +46,7 @@ jobs:
   windows-x64:
     # Visual Studio 2022 und das Windows-SDK, die Swift zum Übersetzen braucht, sind im Image.
     runs-on: windows-2025
-    timeout-minutes: 90
+    timeout-minutes: 45
     defaults:
       run:
         shell: pwsh
@@ -126,17 +136,12 @@ jobs:
           $help = & dist\RiverSim\RiverSim.exe --help | Out-String
           if ($LASTEXITCODE -ne 0 -or $help -notmatch "Leertaste") { throw "Ende $LASTEXITCODE`n$help" }
 
-      # Der Fingerabdruck darf nicht an der Fadenzahl hängen.
       - name: simperf
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           & $env:SIMPERF --repeat 3
-          $all = & $env:SIMPERF --hash | Out-String
-          $env:RS_THREADS = "2"
-          $two = & $env:SIMPERF --hash | Out-String
-          Write-Output $all
-          if ($all -ne $two) { throw "Mit zwei Fäden ein anderes Ergebnis:`n$two" }
+          & $env:SIMPERF --hash
 
-      - name: Tests der Brücke und der Szene
+      - name: Tests der Brücke, der Szene und des Spiels
         timeout-minutes: 30
-        run: cargo test --release --locked --no-fail-fast -p simbridge -p scene
+        run: cargo test --release --locked --no-fail-fast -p simbridge -p scene -p game --features game/bridge

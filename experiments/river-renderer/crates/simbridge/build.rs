@@ -26,9 +26,15 @@ fn main() {
     // Nicht `canonicalize`: Dessen `\\?\`-Pfade unter Windows nähme `swift` womöglich nicht an.
     let renderer = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
     let os = env::var("CARGO_CFG_TARGET_OS").unwrap();
+    // Nur unter Windows, das keinen rpath kennt: Neben dem Programm findet es die DLL, und `cargo test` und `cargo run`
+    // nehmen diesen Ordner in den Suchpfad auf. OUT_DIR liegt darin unter `build/`.
+    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    let beside = out.ancestors().find(|dir| dir.ends_with("build")).unwrap().with_file_name("RiverSimBridge.dll");
     let lib_dir = match env::var_os(LIB_DIR) {
         Some(dir) => PathBuf::from(dir),
         None if os == "windows" && !cfg!(windows) => {
+            // Eine von einem früheren Bau käme sonst mit ins Paket.
+            let _ = std::fs::remove_file(&beside);
             println!(
                 "cargo:warning=Ohne {LIB_DIR} fehlt dem Programm RiverSimBridge.dll, `swift` baut sie nur unter Windows"
             );
@@ -47,10 +53,6 @@ fn main() {
     println!("cargo:rerun-if-changed={}", lib.display());
 
     if os == "windows" {
-        // Einen rpath gibt es dort nicht. Neben dem Programm findet Windows die DLL, und `cargo test` und
-        // `cargo run` nehmen diesen Ordner in den Suchpfad auf. OUT_DIR liegt darin unter `build/`.
-        let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
-        let beside = out.ancestors().find(|dir| dir.ends_with("build")).unwrap().with_file_name("RiverSimBridge.dll");
         if let Err(e) = std::fs::copy(&lib, &beside) {
             fail(&format!("{} lässt sich nicht schreiben: {e}", beside.display()));
         }

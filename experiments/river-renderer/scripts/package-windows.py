@@ -43,9 +43,10 @@ Die Tasten zeigt H im Spiel, weitere Aufrufe RiverSim.exe --help.
 
 Lizenzen: LICENSE und NOTICE (RiverSim), THIRD-PARTY-LICENSES.txt (Rust-Bibliotheken),
 SWIFT-RUNTIME-LICENSES.txt (Swift-Laufzeit und ICU), materials/MANIFEST.md (Oberflächen).
+Quelltext, auch der Teil unter MPL-2.0: https://github.com/Fruitseller/river-sim
 """
-NEEDS_VC = """Voraussetzung: Microsoft Visual C++ Redistributable (x64), meist schon vorhanden. Nennt Windows beim
-Start eine fehlende VCRUNTIME140.dll oder MSVCP140.dll, gibt es sie bei Microsoft:
+NEEDS_VC = """Voraussetzung: das aktuelle Microsoft Visual C++ Redistributable (x64), meist schon vorhanden. Nennt Windows
+beim Start eine fehlende VCRUNTIME140.dll oder MSVCP140.dll oder endet das Spiel ohne Meldung, hier holen:
 https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist
 
 """
@@ -120,6 +121,7 @@ def collect(binary, folders):
 
 def check_licenses(listed):
     """Die eingecheckte Liste muss jede Bibliothek nennen, die im Programm steckt."""
+    # gnullvm ist der Kreuzbau.
     targets = ["--target=x86_64-pc-windows-msvc", "--target=x86_64-pc-windows-gnullvm"]
     tree = subprocess.run(
         ["cargo", "tree", "-p", "game", "--features", "bridge", "-e", "normal", "--locked", *targets]
