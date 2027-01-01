@@ -54,6 +54,8 @@ fn cache_in(var: impl Fn(&str) -> Option<OsString>) -> PathBuf {
     }
     let base = if cfg!(target_os = "macos") {
         var("HOME").map(|h| Path::new(&h).join("Library/Caches"))
+    } else if cfg!(windows) {
+        var("LOCALAPPDATA").map(PathBuf::from)
     } else {
         var("XDG_CACHE_HOME").map(PathBuf::from).or_else(|| var("HOME").map(|h| Path::new(&h).join(".cache")))
     };
@@ -82,6 +84,8 @@ fn search(set: Option<OsString>, exe_dir: Option<&Path>, name: &str, source: &Pa
 mod tests {
     use super::*;
 
+    const HOME: &str = if cfg!(windows) { "LOCALAPPDATA" } else { "HOME" };
+
     #[test]
     fn variable_then_bundle_then_beside_then_source() {
         let root = std::env::temp_dir().join(format!("rr-resources-{}", std::process::id()));
@@ -100,8 +104,12 @@ mod tests {
 
     #[test]
     fn cache_lives_in_the_users_cache_folder() {
-        let home = |name: &str| (name == "HOME").then(|| "/heim".into());
-        let sub = if cfg!(target_os = "macos") { "Library/Caches" } else { ".cache" };
+        let home = |name: &str| (name == HOME).then(|| "/heim".into());
+        let sub = match std::env::consts::OS {
+            "macos" => "Library/Caches",
+            "windows" => "",
+            _ => ".cache",
+        };
         assert_eq!(cache_in(home), Path::new("/heim").join(sub).join(APP_ID));
         assert_eq!(cache_in(|_| Some("/eigener".into())), Path::new("/eigener"));
     }
@@ -109,7 +117,7 @@ mod tests {
     /// Nur Sitzungen im Fenster stehen im Protokoll des Spielers.
     #[test]
     fn a_run_without_a_window_keeps_its_own_log() {
-        let home = |name: &str| (name == "HOME").then(|| "/heim".into());
+        let home = |name: &str| (name == HOME).then(|| "/heim".into());
         let out = Some(Path::new("/bilder"));
         assert!(log_in(home, None).starts_with("/heim"));
         assert_eq!(log_in(home, out), Path::new("/bilder/frames.log"));

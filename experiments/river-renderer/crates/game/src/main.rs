@@ -116,7 +116,8 @@ Spielstand: ein Platz im Datenordner des Systems (RR_SAVES = anderer Ordner), da
             bis zu sieben Sicherungen, die das Spiel selbst schreibt (Menü Zeitsprung),
             und als weggelegt-1.rsworld (die jüngste) bis -3 Welten, die einer anderen
             wichen; `riversim <datei>` öffnet eine
-Protokoll der Bildzeiten: ~/Library/Logs/RiverSim/frames.log, ohne Fenster im Ordner der Bilder (RR_LOG = andere Datei)";
+Protokoll der Bildzeiten: ~/Library/Logs/RiverSim/frames.log, unter Windows in
+            %LOCALAPPDATA%\\io.github.fruitseller.riversim\\logs, ohne Fenster im Ordner der Bilder (RR_LOG = andere Datei)";
 
 /// Ein Prüfablauf gibt auf, wenn ihn so lange niemand sehen kann: Was macOS dann misst, ist
 /// gedrosselt.

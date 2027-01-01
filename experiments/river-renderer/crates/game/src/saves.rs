@@ -301,6 +301,9 @@ pub fn open(file: &Path, scripted: bool) -> (Folder, Vec<(usize, bool)>) {
     }
     let hold = claim(file);
     if hold.is_ok() {
+        if let Some(old) = former(file) {
+            move_in(&old, file);
+        }
         sweep(file);
         // Einer ohne Platz, nach einem Absturz oder aus einem zweiten Spiel. Ist keiner frei, bleibt er liegen.
         // `.neu` hieß er bis Dezember 2026.
@@ -327,20 +330,75 @@ pub fn open(file: &Path, scripted: bool) -> (Folder, Vec<(usize, bool)>) {
     (Folder { file: file.into(), hold }, left(file))
 }
 
+/// Wo frühere Fassungen unter Windows speicherten: in `%TEMP%`, das Windows von selbst leert. `None`: Hier kommt von dort
+/// nichts her.
+fn former(file: &Path) -> Option<PathBuf> {
+    let ours = std::env::var_os("RR_SAVES").is_none_or(|v| v.is_empty()) && file == self::file();
+    (cfg!(windows) && ours).then(|| std::env::temp_dir().join(renderer::resources::APP_ID))
+}
+
+/// Holt alle Welten aus dem Ordner `old` zu `file`. Keine ersetzt dabei eine andere: Ist ihr Name hier vergeben, wird sie
+/// ein aufgehobener Spielstand, und [`open`] gibt ihr einen Platz. Was sich nicht holen lässt, bleibt, wo es ist.
+fn move_in(old: &Path, file: &Path) {
+    if old.canonicalize().ok() == file.parent().and_then(|dir| dir.canonicalize().ok()) {
+        return;
+    }
+    let entries = old.read_dir().into_iter().flatten().flatten().map(|entry| entry.path());
+    let mut worlds: Vec<_> = entries.filter(|p| p.is_file() && p.extension().is_some_and(|e| e == "rsworld")).collect();
+    // Wird es eng, zählt der Spielstand mehr als jede Sicherung.
+    worlds.sort_by_key(|from| (from.file_name() != file.file_name(), from.clone()));
+    for from in worlds {
+        let own = from.file_name().map(|name| file.with_file_name(name));
+        let moved = match own.into_iter().chain(stashes(file)).find(|to| !lies(to)) {
+            Some(to) => std::fs::rename(&from, &to).or_else(|_| carry(&from, &to)).map_err(|e| e.to_string()),
+            None => Err("Im neuen Ordner ist kein Name frei".into()),
+        };
+        crate::journal::last_words(&match moved {
+            Ok(()) => format!("{} liegt jetzt bei den Spielständen", from.display()),
+            Err(e) => format!("FEHLER {} bleibt dort liegen: {e}", from.display()),
+        });
+    }
+}
+
+/// Verschiebt eine Welt auf ein anderes Laufwerk. Unter `to` steht sie erst, wenn sie ganz ist, und danach geht die alte.
+fn carry(from: &Path, to: &Path) -> std::io::Result<()> {
+    let part = to.with_extension("umzug");
+    let copy = || {
+        let (mut old, mut new) = (File::open(from)?, File::create(&part)?);
+        std::io::copy(&mut old, &mut new)?;
+        // Daran hängt ihr Rang ([`rank`]).
+        new.set_modified(old.metadata()?.modified()?)?;
+        new.sync_all()?;
+        drop((old, new));
+        std::fs::rename(&part, to)
+    };
+    copy().inspect_err(|_| _ = std::fs::remove_file(&part))?;
+    // Bliebe die alte daneben, käme sie bei jedem Start noch einmal.
+    std::fs::remove_file(from).inspect_err(|_| _ = std::fs::remove_file(to))
+}
+
+/// Die Sperre unter Windows, das keinen Ordner sperrt. Die leere Datei bleibt liegen.
+const LOCK: &str = ".sperre";
+
 /// Der Ordner von `file` gehört diesem Spiel, solange der Rückgabewert lebt; nach einem Absturz gibt ihn das System frei.
 /// Wo sich nichts sperren lässt, gilt er als frei (`None`: nicht einmal zu öffnen). Nur beim Start zu fragen: Wird er
 /// später frei, liegen dort Sicherungen, von denen diese Sitzung nichts weiß.
 fn claim(file: &Path) -> Result<Option<File>, String> {
     prepare(file)?;
     let name = file.parent().unwrap_or(file);
-    let dir = File::open(name).ok();
-    if dir.as_ref().is_some_and(|dir| matches!(dir.try_lock(), Err(TryLockError::WouldBlock))) {
+    let barred = |e| format!("In den Ordner {} lässt sich nichts schreiben: {e}", name.display());
+    let lock = if cfg!(windows) {
+        let lock = File::options().write(true).create(true).truncate(false).open(file.with_file_name(LOCK));
+        Some(lock.map_err(barred)?)
+    } else {
+        File::open(name).ok()
+    };
+    if lock.as_ref().is_some_and(|lock| matches!(lock.try_lock(), Err(TryLockError::WouldBlock))) {
         return Err("Ein anderes RiverSim läuft schon".into());
     }
     let probe = file.with_file_name(".schreibprobe");
-    let written = File::create(&probe).and_then(|_| std::fs::remove_file(&probe));
-    written.map_err(|e| format!("In den Ordner {} lässt sich nichts schreiben: {e}", name.display()))?;
-    Ok(dir)
+    File::create(&probe).and_then(|_| std::fs::remove_file(&probe)).map_err(barred)?;
+    Ok(lock)
 }
 
 /// Geschrieben wird neben das Ziel, erst ganz am Ende umbenannt (`WorldSnapshot.write`). Stirbt das Spiel dabei, bleibt
@@ -369,6 +427,8 @@ fn folder(var: impl Fn(&str) -> Option<OsString>) -> PathBuf {
     let home = var("HOME").map(PathBuf::from);
     let base = if cfg!(target_os = "macos") {
         home.map(|h| h.join("Library/Application Support"))
+    } else if cfg!(windows) {
+        var("APPDATA").map(PathBuf::from)
     } else {
         var("XDG_DATA_HOME").map(PathBuf::from).or_else(|| home.map(|h| h.join(".local/share")))
     };
@@ -377,6 +437,7 @@ fn folder(var: impl Fn(&str) -> Option<OsString>) -> PathBuf {
 
 #[cfg(test)]
 pub mod tests {
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
     use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -396,14 +457,15 @@ pub mod tests {
             self.0.join("welt.rsworld")
         }
 
+        #[cfg(unix)]
         fn mode(&self, bits: u32) {
             std::fs::set_permissions(&self.0, PermissionsExt::from_mode(bits)).unwrap();
         }
 
-        /// Namen und Inhalt der Dateien darin.
+        /// Namen und Inhalt der Dateien darin, ohne die Sperre.
         fn lies(&self) -> Vec<(String, String)> {
             let text = |path: PathBuf| String::from_utf8_lossy(&std::fs::read(path).unwrap_or_default()).into_owned();
-            let entries = self.0.read_dir().unwrap().map(|e| e.unwrap());
+            let entries = self.0.read_dir().unwrap().map(|e| e.unwrap()).filter(|e| e.file_name() != LOCK);
             let mut all: Vec<_> = entries.map(|e| (e.file_name().into_string().unwrap(), text(e.path()))).collect();
             all.sort();
             all
@@ -495,7 +557,11 @@ pub mod tests {
         let file = dir.file();
         prepare(&file).unwrap();
         std::fs::create_dir(back(&file, 1)).unwrap();
+        #[cfg(unix)]
         std::os::unix::fs::symlink("/nirgends", back(&file, 2)).unwrap();
+        // Unter Windows braucht ein Verweis besondere Rechte.
+        #[cfg(not(unix))]
+        std::fs::create_dir(back(&file, 2)).unwrap();
         std::fs::write(back(&file, 0), "vorher").unwrap();
         let (mut folder, found) = open(&file, false);
         assert_eq!(found, [(0, true)]);
@@ -637,10 +703,13 @@ pub mod tests {
             assert_eq!(settle(&file, &stash, Some(2)), Settled::Same, "kopiert bis „{part}“");
         }
         // Einer, der sich nicht lesen lässt, ist nicht leer. Für root gelten die Rechte nicht.
-        std::fs::write(&stash, "Welt 5").unwrap();
-        std::fs::set_permissions(&stash, PermissionsExt::from_mode(0o000)).unwrap();
-        assert_eq!(settle(&file, &stash, None), Settled::Apart);
-        assert!(stash.is_file());
+        #[cfg(unix)]
+        {
+            std::fs::write(&stash, "Welt 5").unwrap();
+            std::fs::set_permissions(&stash, PermissionsExt::from_mode(0o000)).unwrap();
+            assert_eq!(settle(&file, &stash, None), Settled::Apart);
+            assert!(stash.is_file());
+        }
         // Echte Welten erkennt es am Kopf und liest sie nicht: Der trägt die Prüfsumme.
         let swift = include_str!("../../../../../SimCore/Sources/SimCore/WorldSnapshot.swift");
         assert!(swift.contains(&format!("static let headerLength = {HEAD}\n")));
@@ -665,13 +734,16 @@ pub mod tests {
         [&first, &second].into_iter().for_each(|stash| std::fs::remove_file(stash).unwrap());
         std::fs::create_dir(&first).unwrap();
         assert_eq!(set_aside(&file), Ok(Some(second.clone())));
-        std::fs::remove_file(second).unwrap();
-        dir.mode(0o500);
-        // Für root gelten die Rechte nicht.
-        let locked = std::fs::File::create(dir.0.join("probe")).is_err();
-        let kept = set_aside(&file);
-        dir.mode(0o700);
-        assert!(!locked || kept.is_err());
+        #[cfg(unix)]
+        {
+            std::fs::remove_file(second).unwrap();
+            dir.mode(0o500);
+            // Für root gelten die Rechte nicht.
+            let locked = std::fs::File::create(dir.0.join("probe")).is_err();
+            let kept = set_aside(&file);
+            dir.mode(0o700);
+            assert!(!locked || kept.is_err());
+        }
     }
 
     /// Aufgehobene Spielstände von einem Absturz oder einem zweiten Spiel kommen beim Start auf einen Platz. Ist keiner frei,
@@ -740,6 +812,7 @@ pub mod tests {
     /// Wer den Spielstand woanders liegen hat und hier einen Verweis: Aufgehoben wird die Welt, nicht der Verweis. Der zeigte
     /// nach dem F5 auf die neue.
     #[test]
+    #[cfg(unix)]
     fn a_linked_save_is_kept_itself() {
         for written_through in [false, true] {
             let dir = Dir::new();
@@ -771,10 +844,74 @@ pub mod tests {
         std::fs::write(&file, "kein Ordner").unwrap();
         assert!(claim(&file.join("welt.rsworld")).is_err());
         // Schreiben ja, öffnen nein: Sperren lässt er sich nicht, sichern schon.
-        dir.mode(0o300);
-        let free = claim(&file);
-        dir.mode(0o700);
-        assert!(free.is_ok(), "{free:?}");
+        #[cfg(unix)]
+        {
+            dir.mode(0o300);
+            let free = claim(&file);
+            dir.mode(0o700);
+            assert!(free.is_ok(), "{free:?}");
+        }
+    }
+
+    /// Unter Windows lagen sie in `%TEMP%`. Beim Umzug geht keine verloren, auch wenn es am neuen Ort schon welche gibt.
+    #[test]
+    fn worlds_from_the_old_folder_come_along() {
+        for carried in [false, true] {
+            let (old, new) = (Dir::new(), Dir::new());
+            let file = new.file();
+            [old.file(), file.clone()].iter().for_each(|file| prepare(file).unwrap());
+            move_in(&new.0, &file);
+            move_in(&old.0.join("fehlt"), &file);
+            let names = ["welt.rsworld", "zurueck-a.rsworld", "zurueck-c.rsworld", "weggelegt-1.rsworld"];
+            for name in names.into_iter().chain(["frames.log", "welt.rsworld.sb-5f0c1a2b-Xq7"]) {
+                std::fs::write(old.0.join(name), name).unwrap();
+            }
+            rank(&old.file(), &[(2, true), (0, false)], &ALL);
+            if carried {
+                // Wie auf ein anderes Laufwerk.
+                names.iter().for_each(|name| carry(&old.0.join(name), &new.0.join(name)).unwrap());
+            } else {
+                move_in(&old.0, &file);
+            }
+            let mut all = names.map(|name| (name.to_string(), name.to_string()));
+            all.sort();
+            assert_eq!(new.lies(), all);
+            assert_eq!(left(&file), [(2, true), (0, false)], "ihr Rang kommt mit");
+            assert_eq!(old.lies().len(), 2, "nur Welten ziehen um");
+
+            // Eine ältere Fassung schrieb danach wieder dorthin.
+            std::fs::write(old.file(), "später").unwrap();
+            std::fs::write(back(&old.file(), 0), "Insel").unwrap();
+            move_in(&old.0, &file);
+            let now = new.lies();
+            assert!(all.iter().all(|world| now.contains(world)), "{now:?}");
+            let aside =
+                ["welt-davor.rsworld", "welt-davor-2.rsworld"].map(|name| std::fs::read_to_string(new.0.join(name)));
+            assert_eq!(aside.map(Result::unwrap), ["später", "Insel"]);
+            assert_eq!(old.lies().len(), 2);
+            let (_folder, found) = open(&file, false);
+            assert_eq!(found.len(), 4, "auch sie haben einen Platz");
+        }
+    }
+
+    /// Ist am neuen Ort kein Name mehr frei oder lässt sich dort nichts schreiben, bleibt die Welt am alten.
+    #[test]
+    fn a_world_that_cannot_move_stays() {
+        let (old, new) = (Dir::new(), Dir::new());
+        let file = new.file();
+        [old.file(), file.clone()].iter().for_each(|file| prepare(file).unwrap());
+        for taken in stashes(&file).skip(1).chain([file.clone(), back(&file, 0)]) {
+            std::fs::write(taken, "hier").unwrap();
+        }
+        std::fs::write(back(&old.file(), 0), "Insel").unwrap();
+        std::fs::write(old.file(), "Spielstand").unwrap();
+        move_in(&old.0, &file);
+        assert_eq!(std::fs::read_to_string(stashes(&file).next().unwrap()).unwrap(), "Spielstand", "er geht vor");
+        assert_eq!(old.lies(), [("zurueck-a.rsworld".into(), "Insel".into())]);
+        let before = new.lies();
+        assert!(carry(&back(&old.file(), 0), &new.0.join("fehlt/zurueck-a.rsworld")).is_err());
+        assert!(carry(&old.0.join("fehlt"), &new.0.join("neu.rsworld")).is_err());
+        assert_eq!((old.lies().len(), new.lies()), (1, before));
     }
 
     /// `--check` oder `--lapse` läuft, und der Mensch startet daneben sein Spiel: Das hält den Ordner, findet alles vor und
@@ -831,8 +968,12 @@ pub mod tests {
             folder(move |v| pairs.iter().find(|p| p.0 == v).map(|p| OsString::from(p.1)))
         };
         assert_eq!(set(&[("RR_SAVES", "/s"), ("HOME", "/h")]), Path::new("/s"));
-        let home = set(&[("HOME", "/h")]);
-        let base = if cfg!(target_os = "macos") { "/h/Library/Application Support" } else { "/h/.local/share" };
+        let home = set(&[("HOME", "/h"), ("APPDATA", "/a")]);
+        let base = match std::env::consts::OS {
+            "macos" => "/h/Library/Application Support",
+            "windows" => "/a",
+            _ => "/h/.local/share",
+        };
         assert_eq!(home, Path::new(base).join("io.github.fruitseller.riversim"));
     }
 }

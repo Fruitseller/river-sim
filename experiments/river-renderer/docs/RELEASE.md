@@ -148,7 +148,7 @@ Release-Lauf am Bundle (Rauchtest Vorführung).
 | Shader | `RR_SHADERS` (`rr --shaders` geht vor) | `Resources/shaders` | `shaders/` |
 | Material-Scans | `RR_MATERIALS` | `Resources/materials` | `assets/materials/` |
 | Kamerafahrten nach Namen | `RR_PATHS` | `Resources/paths` | `paths/` |
-| Schreib-Cache (flora, lithos; 56 MB) | `RR_CACHE` | nie im Bundle | `~/Library/Caches/io.github.fruitseller.riversim/`, Linux `$XDG_CACHE_HOME` bzw. `~/.cache` |
+| Schreib-Cache (flora, lithos; 56 MB) | `RR_CACHE` | nie im Bundle | `~/Library/Caches/io.github.fruitseller.riversim/`, Linux `$XDG_CACHE_HOME` bzw. `~/.cache`, Windows `%LOCALAPPDATA%` |
 
 Der Cache liegt damit je Nutzer, nicht je Checkout: Zwei Checkouts mit
 verschiedenen Quellen von `flora`, `lithos` oder `bake` rechnen ihn sich gegenseitig neu.

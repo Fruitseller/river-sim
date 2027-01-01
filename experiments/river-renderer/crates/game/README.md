@@ -145,7 +145,7 @@ die Höhen im Bild. Umgekehrt trifft ein Hieb die Simulation, die dem Bild etwas
 Oben rechts stehen Zeitsprung (+100 bis +100.000 Jahre, mit Fortschritt und Abbruch), Welt (Seed,
 speichern, laden, neue Insel, beenden), Kamera, Bild (Licht, Wind, Ring, Zwischenbilder, zuschauen) und Hilfe. Es gibt einen Spielstand:
 `~/Library/Application Support/io.github.fruitseller.riversim/welt.rsworld`, unter Linux
-`$XDG_DATA_HOME` bzw. `~/.local/share`, mit `RR_SAVES` in einem anderen Ordner.
+`$XDG_DATA_HOME` bzw. `~/.local/share`, unter Windows `%APPDATA%`, mit `RR_SAVES` in einem anderen Ordner.
 
 ![Oberfläche über der Welt mit Seed 1337](../../docs/bilder/oberflaeche.jpg)
 
@@ -172,7 +172,7 @@ und Wolken.
 | `camera.rs`, `brush.rs`, `outlook.rs` | Orbit, Ansichten, freier Flug; Rand und Zeichen des Pinsels, Profil der Spitzhacke; Ausblick auf Abtrag und Auftrag |
 | `journal.rs` | Hänger-Protokoll |
 | `age.rs` | Wann Bilder wirklich am Schirm standen (`screen_age`), siehe § Zwischenbilder |
-| `presence.rs` | Sieht jemand zu? Tätigkeit bei macOS anmelden, unbesehen anhalten |
+| `presence.rs` | Sieht jemand zu? Tätigkeit bei macOS und Windows anmelden, unbesehen anhalten |
 | `script.rs`, `events.rs` | `--check`, `--demo`, `--strokes`, `--lapse`; `--input` |
 | `still.rs` | `--still`: Standbilder F1 bis F3 eines Szenen-Ordners bei fester Zeit |
 | `twice.rs` | Ablauf mit Zwischenbildern, siehe unten |
@@ -412,9 +412,13 @@ am Netz, 23.12.2026). `RR_ACTIVITY=0` schaltet sie zum Vergleich ab. Den Ruhezus
 hält sie nicht auf. Eingaben am Controller schieben ihn und den des Schirms auf wie eine Taste, denn macOS
 zählt dafür sonst nur Maus und Tastatur.
 
+Windows bekommt dieselbe Meldung, und solange sie gilt, bleibt dort auch der Schirm an. Unbesehen heißt dort minimiert
+oder Schirm aus: Ein verdecktes Fenster meldet Windows nicht.
+
 ## Hänger-Protokoll
 
-`~/Library/Logs/RiverSim/frames.log`, ohne Fenster (`--out`, `--still`, `--between`) stattdessen im Ordner
+`~/Library/Logs/RiverSim/frames.log`, unter Windows
+`%LOCALAPPDATA%\io.github.fruitseller.riversim\logs\frames.log`, ohne Fenster (`--out`, `--still`, `--between`) stattdessen im Ordner
 der Bilder (`RR_LOG` = andere Datei). Ab 1 MiB beginnt eine neue, die vorige bleibt als `frames.1.log`. Ein
 eigener Thread schreibt es und auch alles, was das laufende Spiel nach stderr meldet. Bauen andere
 Programme nebenher, hielt eine einzige Zeile ihren Aufrufer bis zu 146 ms fest (M4 Max, 25.12.2026), im
