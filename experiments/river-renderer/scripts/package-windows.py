@@ -166,16 +166,15 @@ def main():
         shutil.copy(file, app)
     readme = README.format(version=args.version, runtime=NEEDS_VC if needs_vc else "")
     # Mit BOM und CRLF, damit jeder Editor von Windows die Umlaute zeigt.
-    (app / "LIESMICH.txt").write_text(readme, encoding="utf-8-sig", newline="\r\n")
+    (app / "LIESMICH.txt").write_bytes(readme.replace("\n", "\r\n").encode("utf-8-sig"))
 
     tag = re.sub(r"[^A-Za-z0-9._-]", "-", args.version)
     target = args.out / f"RiverSim-{tag}-windows-x64.zip"
     with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as pack:
         for file in sorted(app.rglob("*")):
             pack.write(file, file.relative_to(args.out))
-    with target.open("rb") as file:
-        digest = hashlib.file_digest(file, "sha256").hexdigest()
-    target.with_name(target.name + ".sha256").write_text(f"{digest}  {target.name}\n", newline="\n")
+    digest = hashlib.sha256(target.read_bytes()).hexdigest()
+    target.with_name(target.name + ".sha256").write_bytes(f"{digest}  {target.name}\n".encode())
 
     for file in sorted(app.glob("*.dll")) + [app / "RiverSim.exe", target]:
         print(f"{file.stat().st_size / 1e6:8.1f} MB  {file.name}")

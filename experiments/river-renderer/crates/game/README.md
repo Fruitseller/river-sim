@@ -173,6 +173,7 @@ und Wolken.
 | `camera.rs`, `brush.rs`, `outlook.rs` | Orbit, Ansichten, freier Flug; Rand und Zeichen des Pinsels, Profil der Spitzhacke; Ausblick auf Abtrag und Auftrag |
 | `journal.rs` | Hänger-Protokoll |
 | `age.rs` | Wann Bilder wirklich am Schirm standen (`screen_age`), siehe § Zwischenbilder |
+| `console.rs` | löst unter älterem Windows die Konsole, die ein Doppelklick öffnet |
 | `fullscreen.rs` | Vollbild: gemerkte Wahl, und wann das Spiel von selbst darin beginnt |
 | `presence.rs` | Sieht jemand zu? Tätigkeit bei macOS und Windows anmelden, unbesehen anhalten |
 | `script.rs`, `events.rs` | `--check`, `--demo`, `--strokes`, `--lapse`; `--input` |

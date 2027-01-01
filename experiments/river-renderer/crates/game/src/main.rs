@@ -8,6 +8,8 @@ mod age;
 mod brush;
 mod camera;
 mod clock;
+#[cfg(windows)]
+mod console;
 #[cfg(target_os = "macos")]
 mod events;
 mod fullscreen;
@@ -371,6 +373,8 @@ impl Options {
 }
 
 fn main() -> anyhow::Result<()> {
+    #[cfg(windows)]
+    console::leave();
     // Welches Protokoll gilt, steht erst in den Angaben. Eine falsche kommt in das des Spielers, ohne die Hilfe dahinter.
     journal::log_to(Some(renderer::resources::log_file(None)));
     takeover::watch_panics();

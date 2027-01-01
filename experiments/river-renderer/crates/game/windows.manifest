@@ -10,7 +10,8 @@
     <windowsSettings>
       <dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2</dpiAwareness>
       <!-- Aus dem Explorer gestartet öffnet sich keine Konsole, aus einer gestartet schreibt das Spiel dorthin, und sie
-           wartet auf sein Ende. Mit windows_subsystem = "windows" ginge beides nicht. Gilt ab Windows 11 24H2. -->
+           wartet auf sein Ende. Mit windows_subsystem = "windows" ginge beides nicht. Gilt ab Windows 11 24H2,
+           davor löst `console.rs` eine eigene Konsole. -->
       <consoleAllocationPolicy xmlns="http://schemas.microsoft.com/SMI/2024/WindowsSettings">detached</consoleAllocationPolicy>
     </windowsSettings>
   </application>
