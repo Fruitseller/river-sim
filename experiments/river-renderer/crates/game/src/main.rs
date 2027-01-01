@@ -698,6 +698,11 @@ impl Hand {
         self.parked.get_or_insert(to).distance(to) >= Hand::NUDGE * scale
     }
 
+    /// Das Fenster liegt anders, etwa im Vollbild: Dieselbe Maus steht darin jetzt woanders, ohne dass sie fuhr.
+    fn shifted(&mut self) {
+        (self.mouse, self.parked) = (None, None);
+    }
+
     /// Greift jemand mit diesem Ereignis zu Maus oder Tastatur? Der Ort, den ein Fenster meldet, wenn es unter der ruhenden
     /// Maus aufgeht, ist keiner, und der Nachlauf des Trackpads auch nicht.
     fn meant(&mut self, event: &WindowEvent, now: Instant) -> bool {
@@ -1084,6 +1089,7 @@ impl State {
                 }
                 self.screen.resize(g.gpu(), size.into());
                 g.resize(size.into());
+                self.hand.shifted();
             }
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => g.scale = scale_factor as f32,
             WindowEvent::Occluded(hidden) => self.presence.covered(hidden),
@@ -1620,6 +1626,20 @@ mod tests {
             assert!(!h.meant(&wheel(4.0), at(2000 + 16 * k)), "derselbe Wisch");
         }
         assert!(h.meant(&wheel(4.0), at(5000)));
+    }
+
+    /// Ins Vollbild rückt das Fenster unter der ruhenden Maus: Das nimmt dem Controller die Führung nicht ab, ein Stoß danach
+    /// schon.
+    #[test]
+    fn a_window_that_moves_is_not_a_hand_on_the_mouse() {
+        let now = Instant::now();
+        let device_id = winit::event::DeviceId::dummy();
+        let moved = |y: f64| WindowEvent::CursorMoved { device_id, position: PhysicalPosition::new(0.0, y) };
+        let mut h = Hand::new(Source::Nobody);
+        assert!(!h.pushed(Vec2::new(0.0, 472.0), now, 1.0));
+        h.shifted();
+        assert!(!h.meant(&moved(506.0), now) && !h.pushed(Vec2::new(0.0, 506.0), now, 1.0));
+        assert!(h.meant(&moved(520.0), now) && h.pushed(Vec2::new(0.0, 520.0), now, 1.0));
     }
 
     /// Der Klick, der das Fenster holt, formt nicht, jeder weitere schon.
