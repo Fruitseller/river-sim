@@ -66,7 +66,9 @@ pub struct TerrainPass {
     device: wgpu::Device,
     layout: wgpu::BindGroupLayout,
     /// Gruppe 3. Statt eines alten Stands steht dort noch einmal der eigene.
-    settled: wgpu::BindGroup,
+    settled: RefCell<wgpu::BindGroup>,
+    /// Was dort statt des Höhensprungs liegt.
+    flat: wgpu::TextureView,
     /// Höhensprung vom Vorgänger, bis zum Tausch. Ohne Tausch (`rr shot --after`) bleibt er liegen.
     step: RefCell<Option<Step>>,
     glide: RefCell<Option<Glide>>,
@@ -83,10 +85,12 @@ struct Step {
     most: f32,
 }
 
-/// Übergang aus dem abgelösten Stand (`frame.settle`). Seine Texturen hält nur die Gruppe:
-/// fällt sie weg, sind sie frei.
+/// Übergang aus dem abgelösten Stand (`frame.settle`). Seine Texturen hält nur er: fällt er weg,
+/// sind sie frei.
 struct Glide {
     group: wgpu::BindGroup,
+    old: Drawn,
+    step: wgpu::TextureView,
     /// So weit (Welt-Y) kann das Gezeichnete von den Höhen in `lod` abweichen.
     reach: f32,
 }
@@ -121,10 +125,11 @@ fn group(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
     relief: &Relief,
+    own: &Drawn,
     old: &Drawn,
     step: &wgpu::TextureView,
 ) -> wgpu::BindGroup {
-    let mut entries = relief.read_entries();
+    let mut entries = relief.read_entries(own);
     entries.extend(old.entries());
     entries.push(wgpu::BindGroupEntry { binding: STEP, resource: wgpu::BindingResource::TextureView(step) });
     device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("terrain"), layout, entries: &entries })
@@ -139,7 +144,8 @@ impl TerrainPass {
         entries.push(frame::tex_entry(STEP, FLOAT));
         let layout =
             device.group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("terrain"), entries: &entries });
-        let settled = group(device, &layout, relief, own, &step_texture(device, init.queue, 1, 1.0, &[0.0]));
+        let flat = step_texture(device, init.queue, 1, 1.0, &[0.0]);
+        let settled = group(device, &layout, relief, own, own, &flat);
         let corner = wgpu::vertex_attr_array![0 => Float32x2];
         let leaf = wgpu::vertex_attr_array![1 => Float32x2, 2 => Float32x2, 3 => Float32x2, 4 => Float32x2];
         let pipeline = GeometryPipeline {
@@ -176,7 +182,8 @@ impl TerrainPass {
             pipeline,
             device: device.clone(),
             layout,
-            settled,
+            settled: settled.into(),
+            flat,
             step: RefCell::new(step),
             glide: RefCell::default(),
             lod: lod::Lod::new(w, &heights),
@@ -193,13 +200,23 @@ impl TerrainPass {
 
     /// Gleitet aus dem Gelände `old` des abgelösten Stands hervor, solange `frame.settle` läuft.
     /// Er muss der Vorgänger sein, mit dem dieser gebaut ist.
-    pub fn glide_from(&self, relief: &Relief, own: &Drawn, old: &Drawn) {
-        let step = self.step.take().filter(|_| own.matches(old));
+    pub fn glide_from(&self, relief: &Relief, own: &Drawn, old: Drawn) {
+        let step = self.step.take().filter(|_| own.matches(&old));
         *self.glide.borrow_mut() = step.map(|s| Glide {
-            group: group(&self.device, &self.layout, relief, old, &s.view),
+            group: group(&self.device, &self.layout, relief, own, &old, &s.view),
+            old,
+            step: s.view,
             // Dazu das Detail: auch der alte Stand weicht um `MARGIN` von SEINEN Höhen ab.
             reach: s.most + MARGIN,
         });
+    }
+
+    /// Der eigene Stand hat andere Fenster-Texturen, s. [`Relief::grown`].
+    pub fn rebind(&self, relief: &Relief, own: &Drawn) {
+        *self.settled.borrow_mut() = group(&self.device, &self.layout, relief, own, own, &self.flat);
+        if let Some(glide) = &mut *self.glide.borrow_mut() {
+            glide.group = group(&self.device, &self.layout, relief, own, &glide.old, &glide.step);
+        }
     }
 
     pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, ctx: &FrameCtx) {
@@ -211,7 +228,8 @@ impl TerrainPass {
         if u.settle.y >= 1.0 {
             *glide = None;
         }
-        let (group, reach) = glide.as_ref().map_or((&self.settled, 0.0), |g| (&g.group, g.reach));
+        let settled = self.settled.borrow();
+        let (group, reach) = glide.as_ref().map_or((&*settled, 0.0), |g| (&g.group, g.reach));
         let px_angle = 2.0 * (u.camera.y * 0.5).tan() * u.sun_color.w;
         let px = ctx.switches.get("terrain_px").max(0.5);
         let leaves =

@@ -1738,7 +1738,7 @@ fn islands(dir: &std::path::Path, shift: usize) -> scene::Scene {
 
 /// Der Nachfolger lässt seinen Vorgänger los: Zehn Übernahmen brauchen nicht mehr Speicher als drei.
 /// Der Treiber zählt den ganzen Prozess, nebenher laufende Tests zählten mit.
-#[ignore = "braucht Metal und --test-threads=1"]
+#[ignore = "braucht --test-threads=1"]
 #[test]
 fn ten_takeovers_do_not_grow() {
     let dir = std::env::temp_dir().join(format!("rr-gpu-test-zehn-{}", std::process::id()));
@@ -1748,7 +1748,7 @@ fn ten_takeovers_do_not_grow() {
     t.frame(&camera);
     let megabytes = |t: &Rig| {
         t.gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
-        renderer::memory::driver_bytes(&t.gpu.device).expect("nur Metal zählt den Speicher") / 1_000_000
+        renderer::memory::driver_bytes(&t.gpu.device).expect("niemand zählt den Speicher") / 1_000_000
     };
     let (mut after, mut peak) = (vec![megabytes(&t)], 0);
     let mut memory = scene::Memory::default();
@@ -1766,6 +1766,101 @@ fn ten_takeovers_do_not_grow() {
     println!("Speicher nach jeder Übernahme (MB): {after:?}, Spitze beim Bau {peak}");
     assert!(after[10] <= after[3] + 20, "wächst: {after:?}");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Ist der Übergang zu Ende, hält der Nachfolger nichts mehr von seinem Vorgänger: Es lebt genau das, was vor der
+/// Übernahme lebte. Nur der Allokator von wgpu nennt je Label, was noch lebt, unter Metal gibt es ihn nicht.
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn nothing_of_the_predecessor_outlives_the_glide() {
+    if std::env::var_os("RR_GPU_TESTS").is_none() {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("rr-gpu-test-losgelassen-{}", std::process::id()));
+    scene::synth::write(&dir, 64).unwrap();
+    let mut t = small_rig(islands(&dir, 0), &["clouds=0"]);
+    let camera = t.camera;
+    let living = |t: &Rig| {
+        t.gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let mut count = std::collections::BTreeMap::<String, i32>::new();
+        // Was wgpu für sich anlegt, hat keinen Vorgänger.
+        let all = t.gpu.device.generate_allocator_report().unwrap().allocations;
+        let ours = all.into_iter().filter(|a| !a.name.starts_with("(wgpu"));
+        ours.for_each(|a| *count.entry(a.name).or_default() += 1);
+        count
+    };
+    (0..2).for_each(|_| drop(t.frame(&camera)));
+    let before = living(&t);
+    let (switches, shaders, carry) = (t.r.switches.clone(), renderer::resources::shaders(), Some(t.r.carry()));
+    let (next, memory) = (islands(&dir, 2), &mut Default::default());
+    let _ = std::fs::remove_dir_all(&dir);
+    let next = Renderer::following(&t.gpu, next, switches, &shaders, Offscreen::FORMAT, SIZE, carry, memory);
+    let mut next = next.unwrap();
+    next.continue_from(&t.r);
+    t.r = next;
+    let more = |t: &Rig| -> Vec<String> {
+        let now = living(t).into_iter().filter(|(name, n)| before.get(name).is_none_or(|b| n > b));
+        now.map(|(name, _)| name).collect()
+    };
+    t.r.settle_at = Some(0.5);
+    t.frame(&camera);
+    assert!(more(&t).iter().any(|name| name == "crown"), "der Übergang braucht beide Kronenfelder");
+    t.r.settle_at = Some(1.0);
+    (0..2).for_each(|_| drop(t.frame(&camera)));
+    assert_eq!(more(&t), Vec::<String>::new());
+}
+
+/// Passt etwas nicht mehr in den Grafikspeicher, sagt der Fehler genau das, auch wenn danach alles an der ungültigen
+/// Textur scheitert. Das Gerät rechnet danach weiter. Die Schwelle von 1 % des Budgets stellt den vollen Speicher nach,
+/// das kann nur Vulkan.
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn full_memory_is_told_as_such() {
+    if std::env::var_os("RR_GPU_TESTS").is_none() {
+        return;
+    }
+    let mut desc = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
+    (desc.backends, desc.memory_budget_thresholds.for_resource_creation) = (wgpu::Backends::VULKAN, Some(1));
+    let gpu = Gpu::with_instance(wgpu::Instance::new(desc), None).unwrap();
+    let clear = |sizes: &[u32]| {
+        gpu.validated(|| {
+            let usage = wgpu::TextureUsages::RENDER_ATTACHMENT;
+            let made: Vec<_> = (sizes.iter())
+                .map(|&size| {
+                    let desc = wgpu::TextureDescriptor {
+                        label: Some("voll"),
+                        size: wgpu::Extent3d { width: size, height: size, depth_or_array_layers: 1 },
+                        mip_level_count: 1,
+                        sample_count: 1,
+                        dimension: wgpu::TextureDimension::D2,
+                        format: wgpu::TextureFormat::Rgba16Float,
+                        usage,
+                        view_formats: &[],
+                        texture_binding_view_dimension: None,
+                    };
+                    gpu.device.create_texture(&desc).create_view(&Default::default())
+                })
+                .collect();
+            let mut encoder = gpu.device.create_command_encoder(&Default::default());
+            for view in &made {
+                let ops =
+                    wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store };
+                let target = wgpu::RenderPassColorAttachment { view, depth_slice: None, resolve_target: None, ops };
+                drop(encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    color_attachments: &[Some(target)],
+                    ..Default::default()
+                }));
+            }
+            gpu.queue.submit([encoder.finish()]);
+            Ok(())
+        })
+    };
+    // Zusammen 2 GiB.
+    let full = clear(&[4096; 16]).unwrap_err();
+    assert!(full.is::<renderer::gpu::OutOfMemory>(), "{full:#}");
+    assert_eq!(full.to_string(), "Der Grafikspeicher ist voll");
+    clear(&[64]).unwrap();
+    renderer::gpu::check_errors().unwrap();
 }
 
 /// Ausgleiten nach einem neuen Stand: am Anfang steht der alte Bestand, am Ende genau der, der
@@ -4643,7 +4738,7 @@ fn a_height_switch_applies_to_the_next_frame() {
     assert!(before != want && read(&t) == want, "die Höhe folgt dem Schalter nicht");
 }
 
-/// `advance` rechnet Höhe, Karten und Fels in Scheiben bitgleich mit dem ersten Bild am Stück,
+/// Der Bau rechnet die Höhe und `advance` Karten und Fels in Scheiben bitgleich mit einem Bild am Stück,
 /// und das erste Bild rechnet sie dann nicht noch einmal. Mit `RR_TEST_EXPORT` auch an der
 /// echten Welt.
 #[test]
@@ -4664,21 +4759,35 @@ fn advancing_in_slices_equals_the_first_frame() {
             let (_, events) = r.trace.take();
             ["Höhe fertig", "Relief"].map(|name| events.iter().any(|e| e.contains(name)))
         };
+        assert_eq!(built(&mut whole.r), [false, true], "die Höhe steht seit dem Bau");
+        whole.r.mark_fields_dirty();
+        whole.frame(&camera);
         assert_eq!(built(&mut whole.r), [true; 2], "das Bild am Stück rechnet beides");
         let Some(mut t) = new("vorab") else { continue };
         // Wie bei der Übernahme im Spiel: der alte Stand lebt, der neue rechnet voraus.
-        let (mut calls, mut slices) = (0, 0);
+        let scene = match std::env::var_os("RR_TEST_EXPORT").filter(|_| export) {
+            Some(dir) => scene::Scene::load(std::path::Path::new(&dir)).unwrap(),
+            None => synth("vorab"),
+        };
+        let (switches, shaders, slices) =
+            (t.r.switches.clone(), renderer::resources::shaders(), std::cell::Cell::new(0));
+        let next = || {
+            slices.set(slices.get() + 1);
+            Ok(Some(budget))
+        };
+        let (format, memory) = (Offscreen::FORMAT, &mut Default::default());
+        t.r = Renderer::in_turns(&t.gpu, scene, switches, &shaders, format, SIZE, None, memory, &next).unwrap();
+        let mut calls = 0;
         loop {
             let done = t.r.advance(&t.gpu, &camera, budget);
             t.gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
-            slices += t.r.trace.take().1.iter().filter(|e| *e == "Synthese-Scheibe").count();
             calls += 1;
             if done {
                 break;
             }
             assert!(calls < 5000, "wird nicht fertig");
         }
-        assert!(slices > 5, "Höhe in {slices} Scheiben");
+        assert!(slices.get() > 5, "Höhe in {} Scheiben", slices.get());
         let ahead = read(&t);
         t.frame(&camera);
         let (first, want) = (read(&t), read(&whole));
@@ -4729,7 +4838,6 @@ fn a_moving_camera_finds_its_rock_ready() {
         ..t.camera
     };
     let (from, to, asked) = (near(-30.0), near(30.0), std::cell::Cell::new(0));
-    // Die ersten Scheiben rechnen noch die Höhe.
     t.r.fields_aside(&t.gpu, || if asked.replace(asked.get() + 1) < 2 { from } else { to });
     t.frame(&to);
     let events = t.r.trace.take().1;
@@ -4739,6 +4847,25 @@ fn a_moving_camera_finds_its_rock_ready() {
     t.frame(&from);
     let events = t.r.trace.take().1;
     assert!(events.iter().any(|e| e.contains("Relief")), "an keinem Ort liegen Fenster: {events:?}");
+}
+
+/// Die Fenster um die Kamera entstehen erst, wenn sie nah genug kommt. Danach steht dasselbe Bild da, als wäre sie von
+/// Anfang an dort gewesen: auch das, was die alten Fenster schon gebacken hatten.
+#[test]
+fn a_closer_camera_gets_the_missing_windows() {
+    let new = || rig("naeher", &["vegetation=0", "boulders=0", "clouds=0", "relief_res=512"]);
+    let (Some(mut t), Some(mut want)) = (new(), new()) else { return };
+    let from = |y: f32| Camera {
+        world_from_camera: glam::camera::rh::view::look_at_mat4(Vec3::new(0.0, y, 10.0), Vec3::Y * 2.0, Vec3::Y)
+            .inverse(),
+        ..t.camera
+    };
+    let views = [300.0, 40.0, 20.0, 8.0].map(from);
+    t.frame(&views[0]);
+    let frames = views[1..].iter().map(|view| t.rest(view)).max().unwrap();
+    assert!(frames > 3, "nirgends kommen Fenster dazu");
+    let near = views.last().unwrap();
+    assert!(t.frame(near) == want.frame(near), "nach dem Wachsen steht ein anderes Bild");
 }
 
 /// Den Speicher, den `advance` nullt, nullt wgpu im ersten Bild nicht noch einmal. Der Test legt an

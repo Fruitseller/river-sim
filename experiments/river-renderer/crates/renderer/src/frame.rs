@@ -358,8 +358,22 @@ pub struct PassInit<'a> {
     pub output_format: wgpu::TextureFormat,
     /// GPU-Zustand des vorigen Stands derselben Welt; ohne ihn beginnt alles von vorn.
     pub carry: Option<&'a crate::Carry>,
+    /// Die Höhe schon beim Bau rechnen (`HeightField::compute`), `None` = im ersten Bild.
+    pub turns: Option<Turns<'a>>,
     /// Sprung der Sim-Höhe gegen dessen Boden (`GroundCarry::step`); ohne Vorgänger keiner.
     pub step: Option<Vec<f32>>,
+}
+
+/// GPU-Zeit je Scheibe (ms) auf einem eigenen Faden, der jede abwartet.
+pub const ASIDE_MS: f32 = 4.0;
+
+/// Wer beim Bau schon auf der GPU rechnet, holt sich vor jeder Scheibe die Erlaubnis.
+pub struct Turns<'a> {
+    /// Gruppe 0; ihre Uniforms gelten schon für den neuen Stand.
+    pub frame: &'a wgpu::BindGroup,
+    /// Wartet, bis die nächste Scheibe dran ist, und sagt, wie viel GPU-Zeit (ms) sie haben darf. `None`: Niemand teilt
+    /// ein, nach jeder `ASIDE_MS` wird gewartet. `Err` bricht den Bau ab.
+    pub next: &'a dyn Fn() -> anyhow::Result<Option<f32>>,
 }
 
 /// Ein Bild, das neben anderen entsteht, in Stücken: Ein Auftrag am Stück hielte die Bilder dahinter so lange auf.

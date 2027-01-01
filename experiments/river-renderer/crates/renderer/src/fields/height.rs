@@ -10,15 +10,14 @@
 
 use crate::memory::Tracked;
 use crate::programs::Reused;
-use std::cell::Cell;
 
-use crate::fields::synth::{Prepared, Synth};
+use crate::fields::synth::{Prepared, Synth, TEXELS_PER_MS};
 use crate::fields::{Field, world_rect};
-use crate::frame::{self, FLOAT, FrameCtx, PassInit, storage_entry, texture_2d};
+use crate::frame::{self, ASIDE_MS, FLOAT, FrameCtx, PassInit, Turns, storage_entry, texture_2d};
 use crate::switches::Switch;
 
 pub const PASS: &str = "fields/height";
-pub(super) const PASS_SYNTH: &str = "fields/height_synth";
+const PASS_SYNTH: &str = "fields/height_synth";
 
 pub const SWITCHES: &[Switch] =
     &[Switch {
@@ -44,17 +43,6 @@ pub struct HeightField {
     base: Dispatch,
     /// Mips und Min/Max.
     steps: Vec<Dispatch>,
-    pending: Cell<Pending>,
-}
-
-/// Was an einem neuen Stand noch fehlt.
-#[derive(Clone, Copy, PartialEq, Default)]
-enum Pending {
-    #[default]
-    Nothing,
-    Synth,
-    /// Die Synthese steht, ihr Ergebnis muss noch nach `height`.
-    Copy,
 }
 
 struct FromSynth {
@@ -80,7 +68,7 @@ impl HeightField {
         let device = init.device;
         let res = (init.switches.get("height_res").clamp(256.0, 8192.0) as u32).next_power_of_two();
         let texture = |label, size: u32, format| {
-            // Nie geteilt, s. `Renderer::advance`.
+            // Nie geteilt: Der Vorgänger zeichnet seine noch, während diese entsteht.
             let usage = wgpu::TextureUsages::TEXTURE_BINDING
                 | wgpu::TextureUsages::STORAGE_BINDING
                 | wgpu::TextureUsages::COPY_SRC
@@ -184,55 +172,81 @@ impl HeightField {
         }
         init.fields.register("height", height.clone());
         init.fields.register("height_minmax", minmax);
-        Ok(HeightField { surface, height, channel, synth, copy, base, steps, pending: Cell::default() })
+        Ok(HeightField { surface, height, channel, synth, copy, base, steps })
     }
 
     pub fn shape(&self) -> super::synth::ShapeCarry {
         self.synth.carry()
     }
 
-    /// Läuft jedes Bild. `dirty`: Eingang neu, die Synthese beginnt von vorn. Sie rechnet in
-    /// Scheiben von `texels` (`FieldStage::advance`), im Bild selbst am Stück. Liefert, ob
-    /// `height` in diesem Bild neu wurde.
-    pub fn record(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx, dirty: bool, texels: Option<u64>) -> bool {
-        if dirty {
-            self.pending.set(Pending::Synth);
-            self.synth.start();
+    /// Rechnet die Höhe schon beim Bau, Scheibe für Scheibe im Takt von `turns`. Die Zwischenstufen der Synthese
+    /// belegen bis zu 1,1 GiB: Hier liegt der Rest des Renderers noch nicht daneben.
+    pub fn compute(&self, init: &PassInit, turns: &Turns) -> anyhow::Result<()> {
+        let synth = init.switches.on("surface_synth");
+        let mut open = synth;
+        self.synth.start();
+        loop {
+            let ms = (turns.next)()?;
+            let mut encoder =
+                init.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("height") });
+            let label = Some(if open { PASS_SYNTH } else { PASS });
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label, timestamp_writes: None });
+            pass.set_bind_group(0, turns.frame, &[]);
+            // Kopie, Mips und Schranken kosten selbst rund 2 ms: eine Scheibe für sich.
+            let done = !open;
+            if open {
+                open = !self.synthesize(&mut pass, (ms.unwrap_or(ASIDE_MS) * TEXELS_PER_MS) as u64).0;
+            } else {
+                self.finish(&mut pass, synth);
+            }
+            drop(pass);
+            let submission = init.queue.submit([encoder.finish()]);
+            if ms.is_none() {
+                crate::gpu::wait_aside(init.device, submission);
+            }
+            if done {
+                return Ok(());
+            }
         }
-        let pending = self.pending.take();
-        if pending == Pending::Nothing {
+    }
+
+    /// Läuft jedes Bild. `dirty`: Eingang neu, alles am Stück. Liefert, ob `height` in diesem Bild neu wurde.
+    pub fn record(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx, dirty: bool) -> bool {
+        if !dirty {
             return false;
         }
         let synth = ctx.switches.on("surface_synth");
-        if synth && pending == Pending::Synth {
-            let mut pass = ctx.compute(encoder, PASS_SYNTH);
-            pass.set_bind_group(1, &self.channel, &[]);
-            let (done, spent) = self.synth.record(&mut pass, texels.unwrap_or(u64::MAX));
-            ctx.expect(PASS_SYNTH, spent as f32 / super::synth::TEXELS_PER_MS);
-            if texels.is_some() {
-                // Kopie, Mips und Schranken kosten selbst rund 2 ms: ein Bild für sich.
-                ctx.trace.event("Synthese-Scheibe");
-                self.pending.set(if done { Pending::Copy } else { Pending::Synth });
-                return false;
-            }
+        self.synth.start();
+        if synth {
+            let (_, spent) = self.synthesize(&mut ctx.compute(encoder, PASS_SYNTH), u64::MAX);
+            ctx.expect(PASS_SYNTH, spent as f32 / TEXELS_PER_MS);
         }
         ctx.trace.event("Höhe fertig");
+        self.finish(&mut ctx.compute(encoder, PASS), synth);
+        true
+    }
+
+    /// Gruppe 0 ist gebunden. `true`: fertig. Dazu, was es kostete.
+    fn synthesize(&self, pass: &mut wgpu::ComputePass<'_>, texels: u64) -> (bool, u64) {
+        pass.set_bind_group(1, &self.channel, &[]);
+        self.synth.record(pass, texels)
+    }
+
+    /// Stufe 0 aus der Synthese (`synth`) oder dem Sim-Raster, dann Mips und Schranken.
+    fn finish(&self, pass: &mut wgpu::ComputePass<'_>, synth: bool) {
         let copied;
         let base = if synth {
             copied = self.copy.step(&self.synth.take());
             &copied
         } else {
-            self.synth.start(); // falls ein Schalter sie mittendrin abgelöst hat
             &self.base
         };
-        let mut pass = ctx.compute(encoder, PASS);
         pass.set_bind_group(1, &self.channel, &[]);
         for (pipeline, group, size) in std::iter::once(base).chain(&self.steps) {
             pass.set_pipeline(pipeline);
             pass.set_bind_group(3, group, &[]);
             pass.dispatch_workgroups(size.div_ceil(8), size.div_ceil(8), 1);
         }
-        true
     }
 }
 

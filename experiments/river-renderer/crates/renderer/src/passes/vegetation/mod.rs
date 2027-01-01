@@ -171,6 +171,12 @@ impl VegetationPass {
         carry
     }
 
+    /// Der Übergang vom vorigen Stand ist zu Ende.
+    pub fn release_then(&mut self) {
+        self.camera.release_then();
+        self.depth_view.release_then();
+    }
+
     /// Was die Auswahl je Bild füllt, s. `crate::fresh`.
     pub fn fresh(&self) -> Vec<Fresh> {
         [&self.camera.visible, &self.scratch.picks, &self.depth_view.visible].map(|b| Fresh::Buffer(b.clone())).into()

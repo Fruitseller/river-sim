@@ -1,6 +1,7 @@
 //! Das Spiel ohne Fenster: gezeigter Stand, Kamera, Werkzeug, Zeitraffer. `frame`
 //! zeichnet ein Bild und wartet dabei nie auf Simulation oder Feldarbeit.
 
+use std::collections::VecDeque;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -9,6 +10,7 @@ use glam::{Vec2, Vec3};
 use renderer::between::{Moment, Verdict, Why};
 use renderer::fields::lift::Stroke;
 use renderer::fields::light::{mood_switches, set_mood};
+use renderer::gpu::OutOfMemory;
 use renderer::orbit::Ground;
 use renderer::pace::{Lack, Pace};
 use renderer::timer::{Done, GpuTimer, Work};
@@ -22,7 +24,7 @@ use crate::journal::Journal;
 use crate::notice::{self, About, Extra, Notice, Now, Pictures, Told};
 use crate::outlook::Cells;
 use crate::saves::{self, Folder};
-use crate::takeover::{Built, Log, Worker};
+use crate::takeover::{Abandoned, Built, Log, Worker};
 use crate::tools::{self, Setting, TOOLS};
 use crate::trail::Trail;
 use crate::worlds::{Choice, Disk, Do, Entry, Spot, View, Way, Wish, Worlds, Yield};
@@ -45,6 +47,9 @@ const AUTOSAVE_PAUSE: Duration = Duration::from_secs(2);
 const MAX_DROPPED: u32 = 2;
 /// So viele Weltstände in Folge dürfen ausfallen, bevor das Spiel aufgibt.
 const MAX_FAILED: u32 = 5;
+/// War der Grafikspeicher voll, kommt der nächste Versuch nach dieser Zeit: Bis dahin gibt vielleicht ein anderes
+/// Programm etwas frei.
+const MEMORY_PAUSE: Duration = Duration::from_secs(5);
 /// So lange (s) muss die Kamera stehen, bis das Bild als ruhend gilt.
 const STILL: f32 = 0.3;
 /// GPU-Zeit je Bild für den nächsten Stand (ms).
@@ -326,8 +331,9 @@ pub struct Game {
     water: Option<StrokeWater>,
     /// Überholte Bauten hintereinander, s. `outdated`.
     dropped: u32,
-    /// Aufträge beim Worker, dazu ein angefordertes, noch nicht eingetroffenes Paket.
-    building: usize,
+    /// Aufträge beim Worker, der älteste vorn, jeder mit dem Abtrag, den er zeigen soll.
+    builds: VecDeque<(Stamp, Vec<f32>)>,
+    /// Ein Paket ist angefordert und noch nicht da.
     requested: bool,
     /// Wann der nächste Stand bestellt wurde.
     ordered: Instant,
@@ -339,6 +345,8 @@ pub struct Game {
     /// Weltstände, deren Bau scheiterte: in Folge, und in der ganzen Sitzung.
     failed_builds: u32,
     faults: u32,
+    /// Wann zuletzt ein Stand am vollen Grafikspeicher scheiterte, bis wieder einer gelingt.
+    full: Option<Instant>,
     /// Erste Fehlermeldung.
     failed: Option<String>,
 
@@ -461,7 +469,7 @@ impl Game {
             last_stroke: None,
             water: None,
             dropped: 0,
-            building: 0,
+            builds: VecDeque::new(),
             // Das erste Paket einer Welt kommt von selbst.
             requested: true,
             ordered: Instant::now(),
@@ -470,6 +478,7 @@ impl Game {
             chosen_view: 0,
             failed_builds: 0,
             faults: 0,
+            full: None,
             failed: None,
             reach: camera.orbit.dist,
             camera,
@@ -769,11 +778,13 @@ impl Game {
 
     /// Fehlt dem Bild etwas? Immer der nächste Stand, auch in der Pause: Dort rollt das Bild
     /// bis zum Jahr der Simulation aus. Mit `pause_rollout=0` bleibt der gezeigte stehen, bis
-    /// ein Strich ihn ändert.
+    /// ein Strich ihn ändert. Steht die Welt auf einem Stand aus dem Zeitraffer, fehlt ihm die
+    /// Strömung: Dann kommt derselbe noch einmal.
     fn behind(&self) -> bool {
         self.shown.as_ref().is_some_and(|s| {
-            Some(s.stamp) != self.latest
-                && (self.running || s.clock.roll || s.clock.beyond() || self.outdated(&s.stamp) || self.replaced(s))
+            let newer = Some(s.stamp) != self.latest
+                && (self.running || s.clock.roll || s.clock.beyond() || self.outdated(&s.stamp) || self.replaced(s));
+            newer || (self.water_sim > 0.0 && !self.rolling() && s.renderer.without_flow())
         })
     }
 
@@ -783,7 +794,7 @@ impl Game {
     }
 
     fn busy(&self) -> bool {
-        self.requested || self.building > 0 || self.ready.is_some()
+        self.requested || !self.builds.is_empty() || self.ready.is_some()
     }
 
     pub fn set_running(&mut self, on: bool) {
@@ -1260,8 +1271,8 @@ impl Game {
     /// Die Welt ohne Pinselring und Oberfläche, `gap` nach dem vorigen Bild. `None`: Es gibt noch keine, zu sehen ist
     /// das Ladebild.
     pub fn picture(&mut self, gap: Duration, view: &wgpu::TextureView, ask: Ask) -> Option<Painted> {
-        self.log.frame(gap, self.building > 0);
-        self.journal.building(self.building > 0);
+        self.log.frame(gap, !self.builds.is_empty());
+        self.journal.building(!self.builds.is_empty());
         self.strike_then_receive(gap);
         self.write_log();
         let dt = gap.as_secs_f32().min(MAX_DT);
@@ -1322,7 +1333,8 @@ impl Game {
         }
         let s = self.shown.as_mut().expect("eben geprüft");
         // Scheibe, Nachzug des Lichts und Relief-Fenster teilen sich die Zeit eines Bilds.
-        let sliced = self.ready.is_some() && !self.prepared && !held;
+        let computes = (self.ready.is_some() && !self.prepared) || self.worker.asking().is_some();
+        let sliced = computes && !held;
         // Im Zeitraffer hat das Licht bis zur nächsten Scheibe Zeit, da soll es kein Bild verzögern.
         s.renderer.share = match &self.pace {
             Some(p) if sliced || !hasty => share(s.renderer.timer.as_ref(), p.governor().interval()),
@@ -1532,7 +1544,6 @@ impl Game {
                         // Ein Strich endet mit seiner Welt.
                         (self.last_stroke, self.stroke, self.waiting) = (None, None, None);
                     }
-                    self.building += 1;
                     let same = self.shown.as_ref().filter(|s| s.stamp.world == stamp.world);
                     // Ein volles Paket enthält alle Hiebe der Pakete vor ihm.
                     let cut = std::mem::take(&mut self.cut);
@@ -1543,6 +1554,12 @@ impl Game {
                         attach(&mut scene, "struck", &struck.unwrap_or_default());
                     }
                     let carry = same.map(|s| s.renderer.carry());
+                    if self.shown.is_some() {
+                        // Im Zeitraffer fließt das Wasser analytisch: So spart der Bau den Speicher der Strömung.
+                        let sim = if carry.is_some() && self.running { 0.0 } else { self.water_sim };
+                        self.worker.switches.set("water_sim", sim).expect("Schalter der Strömung");
+                    }
+                    self.builds.push_back((stamp, cut));
                     self.worker.build(stamp, scene, self.size, carry, self.shown.is_none());
                 }
                 Packet::Halted => self.halting = self.halting.saturating_sub(1),
@@ -1578,14 +1595,14 @@ impl Game {
             self.carry_out();
         }
         while let Some(built) = self.worker.try_recv() {
-            self.building = self.building.saturating_sub(1);
+            let begun = self.builds.pop_front();
             match built {
                 // Eine neue Welt ist schon unterwegs: das hier ist die alte.
                 Ok(b) if self.latest.is_some_and(|l| l.world != b.stamp.world) => self.worker.retire(b.renderer),
                 Ok(mut b) => {
                     // Die Stimmung kann seit der Bestellung gewechselt haben.
                     copy_weather(&mut b.renderer.switches, &weather(&self.base, self.mood, self.wind));
-                    self.failed_builds = 0;
+                    (self.failed_builds, self.full) = (0, None);
                     self.journal.event("Bau fertig");
                     (self.prepared, self.slices) = (false, 0);
                     if let Some(old) = self.ready.replace(b) {
@@ -1593,6 +1610,18 @@ impl Game {
                     }
                 }
                 Err(e) => {
+                    if let Some((_, cut)) =
+                        begun.filter(|(stamp, _)| self.latest.is_some_and(|l| l.world == stamp.world))
+                    {
+                        self.regain(&cut);
+                    }
+                    if e.is::<Abandoned>() {
+                        continue;
+                    }
+                    if e.is::<OutOfMemory>() && self.shown.is_some() {
+                        self.out_of_memory();
+                        continue;
+                    }
                     let e = format!("{e:#}");
                     if self.missed() || self.shown.is_none() || !self.worker.alive() {
                         self.fail(e);
@@ -1607,6 +1636,7 @@ impl Game {
         if self.worker.freed() {
             self.journal.event("alter Stand freigegeben");
         }
+        self.abandon_outdated();
         // Eine andere Welt erbt nichts, ihre Höhe, ihr Relief und ihren Bewuchs hat der Worker schon gerechnet.
         let other = |b: &mut Built| self.shown.as_ref().is_none_or(|s| s.stamp.world != b.stamp.world);
         if let Some(b) = self.ready.take_if(other) {
@@ -1618,7 +1648,8 @@ impl Game {
         let due = !self.running || self.shown.as_ref().is_none_or(|s| s.clock.due(SPEEDS[self.speed]));
         // Entsteht eine andere Welt, kommt ihr erster Stand von selbst. Bestellt käme er ein zweites Mal, ohne den ersten
         // zu kennen.
-        if self.behind() && due && resting && !self.worlds.coming() && !self.busy() && self.failed.is_none() {
+        let room = self.full.is_none_or(|t| t.elapsed() >= MEMORY_PAUSE);
+        if room && self.behind() && due && resting && !self.worlds.coming() && !self.busy() && self.failed.is_none() {
             (self.requested, self.ordered) = (true, Instant::now());
             if let Some(s) = &mut self.shown {
                 s.clock.order();
@@ -1632,16 +1663,24 @@ impl Game {
     }
 
     /// Nach dem Bild: eine Scheibe des nächsten Stands, und ist er fertig, der Tausch.
-    /// Während der Pinsel die Welt hält (`held`), zeigt `V` die Form.
+    /// Die ersten rechnet noch der Worker, sie zählen genauso. Während der Pinsel die Welt hält
+    /// (`held`), zeigt `V` die Form.
     fn advance_next(&mut self, camera: &renderer::Camera) {
         let (lit, share) = self
             .shown
             .as_ref()
             .map_or((true, 1.0), |s| (self.since_swap > light_frames(&s.renderer), s.renderer.share));
-        let work = !self.held() && lit && self.ready.is_some();
+        let free = !self.held() && lit;
+        let (work, asked) = (free && self.ready.is_some(), free && self.worker.asking().is_some());
         let slice = SLICE_MS * share;
         if let Some(p) = &mut self.pace {
-            p.background(if work && !self.prepared { slice as f64 } else { 0.0 });
+            p.background(if (work && !self.prepared) || asked { slice as f64 } else { 0.0 });
+        }
+        let behind = self.shown.as_ref().is_some_and(|s| s.renderer.catching_up());
+        let budget = if behind { slice - CATCH_UP_MS } else { slice };
+        if asked {
+            self.journal.event("Synthese-Scheibe");
+            self.worker.grant(budget);
         }
         let Some(mut b) = self.ready.take_if(|_| work) else { return };
         if self.latest.is_some_and(|l| l.world != b.stamp.world) {
@@ -1657,17 +1696,29 @@ impl Game {
         }
         if !self.prepared {
             let since = Instant::now();
-            let behind = self.shown.as_ref().is_some_and(|s| s.renderer.catching_up());
-            let budget = if behind { slice - CATCH_UP_MS } else { slice };
             // Im Zeitraffer braucht sein erstes Bild die Zellen der Strömung nicht. Beim Ausrollen schon: Bis zum
             // Tausch steht die Welt meist.
             let sim = if self.running { 0.0 } else { self.water_sim };
             let _ = b.renderer.switches.set("water_sim", sim);
             // Sie misst mit: Danach richtet sich, wie viel die nächste rechnet.
             b.renderer.timer = self.shown.as_mut().and_then(|s| s.renderer.timer.take());
-            self.prepared = b.renderer.advance(&self.gpu, camera, budget);
+            let advanced = self.gpu.validated(|| Ok(b.renderer.advance(&self.gpu, camera, budget)));
             if let Some(s) = &mut self.shown {
                 s.renderer.timer = b.renderer.timer.take();
+            }
+            match advanced {
+                Ok(done) => self.prepared = done,
+                Err(e) => {
+                    self.discard(b);
+                    if e.is::<OutOfMemory>() {
+                        self.out_of_memory();
+                    } else if self.missed() {
+                        self.fail(format!("{e:#}"));
+                    } else {
+                        self.tell(format!("{e:#}"), true);
+                    }
+                    return;
+                }
             }
             self.journal.stage("Scheibe", since.elapsed());
             self.slices += 1;
@@ -1700,10 +1751,39 @@ impl Game {
     fn discard(&mut self, b: Built) {
         self.journal.event(format!("Weltstand {}.{} überholt", b.stamp.world, b.stamp.state));
         if let Some(cut) = b.renderer.scene().buffer("cut").ok().and_then(|c| c.f32s().ok()) {
-            self.cut.resize(cut.len(), 0.0);
-            self.cut.iter_mut().zip(cut).for_each(|(sum, c)| *sum += c);
+            self.regain(&cut);
         }
         self.worker.retire(b.renderer);
+    }
+
+    /// Abtrag eines Stands, den niemand sehen wird, für den nächsten.
+    fn regain(&mut self, cut: &[f32]) {
+        self.cut.resize(cut.len().max(self.cut.len()), 0.0);
+        self.cut.iter_mut().zip(cut).for_each(|(sum, c)| *sum += c);
+    }
+
+    /// Wartet der Worker mit einem Stand, den niemand mehr braucht, bricht er ihn ab; s. `advance_next`.
+    fn abandon_outdated(&mut self) {
+        let Some(stamp) = self.worker.asking() else { return };
+        let other = self.latest.is_some_and(|l| l.world != stamp.world);
+        let outdated = !self.held() && !self.rolling() && self.outdated(&stamp) && self.dropped < MAX_DROPPED;
+        if other || outdated {
+            self.dropped += u32::from(!other);
+            self.journal.event(format!("Weltstand {}.{} überholt", stamp.world, stamp.state));
+            self.worker.abandon();
+        }
+    }
+
+    /// Der nächste Stand fand keinen Platz. Der gezeigte trägt die Welt weiter, und nach `MEMORY_PAUSE` versucht es das
+    /// Spiel wieder, so oft es sein muss. Im Bild steht es einmal je Folge.
+    fn out_of_memory(&mut self) {
+        self.faults += 1;
+        let text = format!("{OutOfMemory}: Die Welt bleibt stehen, bis wieder Platz ist");
+        self.journal.say(format!("Fehler: {text}"));
+        match self.full.replace(Instant::now()) {
+            None => self.tell(text, true),
+            Some(_) => self.journal.write(&format!("FEHLER {text}")),
+        }
     }
 
     fn install(&mut self, mut b: Built) {
@@ -2939,6 +3019,56 @@ pub(crate) mod tests {
         }
         s.game.act(Action::Leave(false));
         assert!(s.game.leave(), "das Fenster geht nicht mehr zu");
+    }
+
+    /// Reicht der Grafikspeicher nicht, bleibt der gezeigte Stand, und das Spiel bestellt den nächsten nach einer Pause
+    /// wieder, so oft es sein muss. Anders als bei anderen Fehlern gibt es nicht auf.
+    #[test]
+    fn full_memory_only_delays_the_next_state() {
+        let Some(_turn) = crate::gpu_turn() else { return };
+        let mut s = Stage::new("speicher-voll");
+        (0..=MAX_FAILED).for_each(|_| s.game.out_of_memory());
+        assert_eq!((s.game.failure(), s.game.faults()), (None, MAX_FAILED + 1));
+        assert!(s.says().starts_with("Der Grafikspeicher ist voll"), "{}", s.says());
+        let orders = |s: &Stage| {
+            let sent = std::mem::take(&mut *s.sent.lock().unwrap());
+            sent.iter().filter(|c| matches!(c, Command::RequestFull)).count()
+        };
+        s.fast(Trigger::Timelapse, 5.0);
+        assert_eq!(orders(&s), 0, "versucht es sofort wieder");
+        s.game.full = Instant::now().checked_sub(MEMORY_PAUSE);
+        s.game.receive();
+        assert_eq!(orders(&s), 1, "versucht es nicht wieder");
+    }
+
+    /// Stände aus dem Zeitraffer entstehen ohne Strömung. Bleibt die Welt auf so einem stehen, kommt derselbe noch
+    /// einmal, diesmal mit ihr, und dann keiner mehr.
+    #[test]
+    fn a_still_world_gets_its_flow_back() {
+        let Some(_turn) = crate::gpu_turn() else { return };
+        let mut s = Stage::new("stroemung");
+        let view = renderer::Offscreen::new(&s.game.gpu.device, [64, 36]);
+        let frames = |s: &mut Stage, done: &dyn Fn(&Game) -> bool| {
+            let end = Instant::now() + Duration::from_secs(60);
+            while !done(&s.game) {
+                assert!(Instant::now() < end && s.game.failed.is_none(), "kommt nicht: {:?}", s.game.failed);
+                s.game.frame(Instant::now(), Duration::ZERO, &view.view, &|_, _| false);
+            }
+        };
+        let arrives = |s: &mut Stage| {
+            let mut scene = island(s.name);
+            scene.manifest.world.year = s.stamp.year;
+            s.reply(Packet::Full { stamp: s.stamp, scene });
+            frames(s, &|game| game.builds.is_empty() && game.ready.is_none());
+            s.game.shown.as_ref().unwrap().renderer.without_flow()
+        };
+        s.game.set_running(true);
+        s.fast(Trigger::Timelapse, 5.0);
+        assert!(arrives(&mut s), "im Zeitraffer braucht niemand die Strömung");
+        s.game.set_running(false);
+        frames(&mut s, &|game| !game.rolling());
+        assert!(s.game.behind(), "der stehenden Welt fehlt die Strömung");
+        assert!(!arrives(&mut s) && !s.game.behind());
     }
 
     /// Springt mitten im Werkzeugzug die Zeit, die Welt oder der Blick, endet der Zug davor. Die Taste bleibt unten und

@@ -112,6 +112,8 @@ pub struct WaterPass {
     /// Gruppen halten.
     glide: RefCell<Option<[wgpu::BindGroup; 2]>>,
     sim: Option<sim::Sim>,
+    /// Beim Bau war `water_sim` aus, s. [`sim::Sim::new`].
+    pub analytic: bool,
     spray: Option<spray::Spray>,
     /// Was die Simulation neu einlaufen lässt.
     sim_dirty: Dirty,
@@ -233,6 +235,7 @@ impl WaterPass {
             groups,
             glide: RefCell::default(),
             sim,
+            analytic: !init.switches.on("water_sim"),
             spray,
             sim_dirty: Dirty::on(&watched),
             waves,

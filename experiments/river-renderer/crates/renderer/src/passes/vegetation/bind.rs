@@ -47,7 +47,7 @@ pub fn rebind(
     let slots: Vec<_> =
         slots.iter().map(|&(k, s)| (k, other.iter().find(|(o, _)| *o == k).map_or(s, |(_, o)| *o))).collect();
     device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("veg legacy"),
+        label: Some("veg rebound"),
         layout,
         entries: &entries(&slots),
     })

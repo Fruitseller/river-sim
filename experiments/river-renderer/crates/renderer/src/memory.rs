@@ -7,7 +7,8 @@
 //!
 //! Unter Metal hält das Register schwache Verweise auf die echten Objekte: Es kennt ihre
 //! wirkliche Größe und merkt, wann sie frei sind, auch wenn nur noch eine Ansicht oder
-//! Bind-Group sie hielt. Anderswo steht die gerechnete Größe, und nichts gilt als frei.
+//! Bind-Group sie hielt. Unter Vulkan und DirectX 12 zählt der Allokator von wgpu, was unter
+//! einem Label noch lebt; die Größen sind dort gerechnet.
 
 use std::collections::BTreeMap;
 use std::fmt::Write;
@@ -22,6 +23,7 @@ struct Entry {
     label: String,
     what: String,
     bytes: u64,
+    #[cfg_attr(not(target_os = "macos"), expect(dead_code, reason = "dort weiß es der Allokator"))]
     alive: live::Handle,
 }
 
@@ -47,6 +49,8 @@ pub trait Tracked {
     /// `data` Schicht für Schicht, darin Mip für Mip.
     fn texture_with(&self, queue: &wgpu::Queue, desc: &wgpu::TextureDescriptor, data: &[u8]) -> wgpu::Texture;
     fn buffer(&self, label: &str, size: u64, usage: wgpu::BufferUsages) -> wgpu::Buffer;
+    /// Den füllt jedes Bild, bevor es ihn liest: Renderer, die einander ablösen, teilen ihn ([`crate::pool`]).
+    fn buffer_refilled(&self, label: &str, size: u64, usage: wgpu::BufferUsages) -> wgpu::Buffer;
     fn buffer_with(&self, desc: &BufferInitDescriptor) -> wgpu::Buffer;
 }
 
@@ -54,12 +58,12 @@ impl Tracked for wgpu::Device {
     #[track_caller]
     fn texture(&self, desc: &wgpu::TextureDescriptor) -> wgpu::Texture {
         let from = Location::caller();
-        pool::texture(desc, None, || note_texture(self.create_texture(desc), desc.label, from))
+        pool::texture(desc, None, || note_texture(self, self.create_texture(desc), desc.label, from))
     }
 
     #[track_caller]
     fn texture_own(&self, desc: &wgpu::TextureDescriptor) -> wgpu::Texture {
-        note_texture(self.create_texture(desc), desc.label, Location::caller())
+        note_texture(self, self.create_texture(desc), desc.label, Location::caller())
     }
 
     #[track_caller]
@@ -71,30 +75,39 @@ impl Tracked for wgpu::Device {
     ) -> wgpu::Texture {
         let from = Location::caller();
         let make = || self.create_texture_with_data(queue, desc, TextureDataOrder::LayerMajor, data);
-        pool::texture(desc, Some(data), || note_texture(make(), desc.label, from))
+        pool::texture(desc, Some(data), || note_texture(self, make(), desc.label, from))
     }
 
     #[track_caller]
     fn buffer_shared(&self, label: &str, usage: wgpu::BufferUsages, data: &'static [u8]) -> wgpu::Buffer {
         let from = Location::caller();
         let desc = BufferInitDescriptor { label: Some(label), contents: data, usage };
-        pool::buffer(label, usage, data, || note_buffer(self.create_buffer_init(&desc), desc.label, from))
+        pool::buffer(label, usage, data.len() as u64, Some(data), || {
+            note_buffer(self, self.create_buffer_init(&desc), desc.label, from)
+        })
     }
 
     #[track_caller]
     fn texture_with(&self, queue: &wgpu::Queue, desc: &wgpu::TextureDescriptor, data: &[u8]) -> wgpu::Texture {
-        note_texture(upload(self, queue, desc, data), desc.label, Location::caller())
+        note_texture(self, upload(self, queue, desc, data), desc.label, Location::caller())
     }
 
     #[track_caller]
     fn buffer(&self, label: &str, size: u64, usage: wgpu::BufferUsages) -> wgpu::Buffer {
         let desc = wgpu::BufferDescriptor { label: Some(label), size, usage, mapped_at_creation: false };
-        note_buffer(self.create_buffer(&desc), desc.label, Location::caller())
+        note_buffer(self, self.create_buffer(&desc), desc.label, Location::caller())
+    }
+
+    #[track_caller]
+    fn buffer_refilled(&self, label: &str, size: u64, usage: wgpu::BufferUsages) -> wgpu::Buffer {
+        let from = Location::caller();
+        let desc = wgpu::BufferDescriptor { label: Some(label), size, usage, mapped_at_creation: false };
+        pool::buffer(label, usage, size, None, || note_buffer(self, self.create_buffer(&desc), desc.label, from))
     }
 
     #[track_caller]
     fn buffer_with(&self, desc: &BufferInitDescriptor) -> wgpu::Buffer {
-        note_buffer(self.create_buffer_init(desc), desc.label, Location::caller())
+        note_buffer(self, self.create_buffer_init(desc), desc.label, Location::caller())
     }
 }
 
@@ -161,28 +174,40 @@ fn upload(device: &wgpu::Device, queue: &wgpu::Queue, desc: &wgpu::TextureDescri
     texture
 }
 
-fn note_texture(t: wgpu::Texture, label: wgpu::Label, from: &Location<'static>) -> wgpu::Texture {
+fn note_texture(
+    device: &wgpu::Device,
+    t: wgpu::Texture,
+    label: wgpu::Label,
+    from: &Location<'static>,
+) -> wgpu::Texture {
     let depth = if t.depth_or_array_layers() > 1 { format!("×{}", t.depth_or_array_layers()) } else { String::new() };
     let mips = if t.mip_level_count() > 1 { format!(", {} Mips", t.mip_level_count()) } else { String::new() };
     let what = format!("{:?} {}×{}{depth}{mips}", t.format(), t.width(), t.height());
     let (alive, real) = live::texture(&t);
-    note(label, what, real.unwrap_or_else(|| texture_bytes(&t)), alive, from);
+    note(device, label, what, real.unwrap_or_else(|| texture_bytes(&t)), alive, from);
     t
 }
 
-fn note_buffer(b: wgpu::Buffer, label: wgpu::Label, from: &Location<'static>) -> wgpu::Buffer {
+fn note_buffer(device: &wgpu::Device, b: wgpu::Buffer, label: wgpu::Label, from: &Location<'static>) -> wgpu::Buffer {
     let (alive, real) = live::buffer(&b);
-    note(label, "Puffer".into(), real.unwrap_or(b.size()), alive, from);
+    note(device, label, "Puffer".into(), real.unwrap_or(b.size()), alive, from);
     b
 }
 
-fn note(label: wgpu::Label, what: String, bytes: u64, alive: live::Handle, from: &Location<'static>) {
+fn note(
+    device: &wgpu::Device,
+    label: wgpu::Label,
+    what: String,
+    bytes: u64,
+    alive: live::Handle,
+    from: &Location<'static>,
+) {
     let file = from.file();
     let owner = file.rsplit_once("src/").map_or(file, |f| f.1).trim_end_matches(".rs").trim_end_matches("/mod");
     let mut entries = ENTRIES.lock().unwrap();
     // Jeder Weltstand legt Texturen und Puffer neu an: Das Register darf nicht wachsen.
     if entries.len().is_multiple_of(1024) {
-        entries.retain(|e| e.alive.is_alive());
+        live::prune(device, &mut entries);
     }
     entries.push(Entry { owner, label: label.unwrap_or("ohne Namen").into(), what, bytes, alive });
 }
@@ -200,7 +225,7 @@ pub(crate) fn texture_bytes(t: &wgpu::Texture) -> u64 {
         .sum()
 }
 
-/// Belegter GPU-Speicher laut Treiber (nur Metal).
+/// Belegter GPU-Speicher laut Treiber (Metal) oder Allokator (Vulkan, DirectX 12), samt Verschnitt.
 pub fn driver_bytes(device: &wgpu::Device) -> Option<u64> {
     live::allocated(device)
 }
@@ -215,7 +240,7 @@ pub fn release_free_pages() {
 pub fn report(device: &wgpu::Device) -> String {
     let mib = |b: u64| b as f64 / (1 << 20) as f64;
     let mut entries = ENTRIES.lock().unwrap();
-    entries.retain(|e| e.alive.is_alive());
+    live::prune(device, &mut entries);
     /// (Label, Form) → (Anzahl, Bytes).
     type Items<'a> = BTreeMap<(&'a str, &'a str), (u32, u64)>;
     let mut owners: BTreeMap<&str, Items> = BTreeMap::new();
@@ -238,7 +263,7 @@ pub fn report(device: &wgpu::Device) -> String {
     }
     line("", total, &format!("GPU: {} Texturen und Puffer", entries.len()));
     if let Some(driver) = live::allocated(device) {
-        line("", driver, "GPU laut Treiber (samt Fensterbildern und Zwischenpuffern von wgpu)");
+        line("", driver, live::ALLOCATED);
     }
     for (owner, sum, items) in &owners {
         line("  ", *sum, owner);
@@ -300,8 +325,15 @@ mod live {
     // SAFETY: Metal-Objekte sind threadsicher; hier werden sie nur auf Leben geprüft.
     unsafe impl Send for Handle {}
 
+    pub const ALLOCATED: &str = "GPU laut Treiber (samt Fensterbildern und Zwischenpuffern von wgpu)";
+
+    /// Streicht, was frei ist.
+    pub fn prune(_: &wgpu::Device, entries: &mut Vec<super::Entry>) {
+        entries.retain(|e| e.alive.is_alive());
+    }
+
     impl Handle {
-        pub fn is_alive(&self) -> bool {
+        fn is_alive(&self) -> bool {
             match self {
                 Handle::Texture(t) => t.load().is_some(),
                 Handle::Buffer(b) => b.load().is_some(),
@@ -367,12 +399,20 @@ mod live {
 
 #[cfg(not(target_os = "macos"))]
 mod live {
+    use std::collections::HashMap;
+
+    pub const ALLOCATED: &str = "GPU laut Allokator (samt Zwischenpuffern von wgpu und Verschnitt, ohne Fensterbilder)";
+
     pub struct Handle;
 
-    impl Handle {
-        pub fn is_alive(&self) -> bool {
-            true
-        }
+    /// Streicht, was frei ist: Der Allokator nennt je Label, wie viele noch leben. Frei werden die ältesten zuerst.
+    pub fn prune(device: &wgpu::Device, entries: &mut Vec<super::Entry>) {
+        let Some(report) = device.generate_allocator_report() else { return };
+        let mut left = HashMap::<&str, usize>::new();
+        report.allocations.iter().for_each(|a| *left.entry(&a.name).or_default() += 1);
+        entries.reverse();
+        entries.retain(|e| left.get_mut(&*e.label).filter(|n| **n > 0).map(|n| *n -= 1).is_some());
+        entries.reverse();
     }
 
     pub fn texture(_: &wgpu::Texture) -> (Handle, Option<u64>) {
@@ -383,8 +423,8 @@ mod live {
         (Handle, None)
     }
 
-    pub fn allocated(_: &wgpu::Device) -> Option<u64> {
-        None
+    pub fn allocated(device: &wgpu::Device) -> Option<u64> {
+        device.generate_allocator_report().map(|r| r.total_reserved_bytes)
     }
 
     pub fn release() {}

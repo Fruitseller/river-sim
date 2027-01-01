@@ -1,12 +1,13 @@
 //! Geteilte GPU-Objekte zweier Renderer. Bei der Übernahme eines Weltstands entsteht der
 //! neue Renderer im Hintergrund, während der alte noch zeichnet; danach zeichnet der alte
-//! nie wieder. Zwei Arten von Objekten dürfen deshalb beiden gehören:
+//! nie wieder. Drei Arten von Objekten dürfen deshalb beiden gehören:
 //!
 //! - Texturen ohne Anfangsinhalt: Was die GPU selbst füllt (Bildziele, Arbeitstexturen,
 //!   abgeleitete Felder), beschreibt der neue Renderer erst in seinem ersten Bild.
+//! - Puffer, die jedes Bild füllt, bevor es sie liest.
 //! - Unveränderliche Daten des Programms (Bibliotheken, Scans, Rauschen).
 //!
-//! Eigene Kopien brauchen nur, was der Worker beim Bauen hochlädt, und Puffer. Shader, Layouts
+//! Eigene Kopien braucht, was der Worker beim Bauen hochlädt, und jeder andere Puffer. Shader, Layouts
 //! und Pipelines teilt [`crate::programs`].
 //!
 //! [`Pool::scope`] schaltet das Teilen für einen Bau ein; [`crate::memory::Tracked`] fragt
@@ -35,14 +36,17 @@ struct Key {
 struct BufferKey {
     label: String,
     usage: wgpu::BufferUsages,
+    /// Wie bei [`Key`].
     data: usize,
-    len: usize,
+    len: u64,
 }
 
 struct Slot<K, T> {
     key: K,
     object: T,
     used: bool,
+    /// Erst im laufenden Bau angelegt.
+    new: bool,
     /// Was der Nachfolger über den Inhalt wissen muss, s. [`filled`].
     filled: Arc<AtomicU32>,
     /// Gilt der Inhalt für jede Welt, s. [`timeless`]?
@@ -78,15 +82,27 @@ impl Pool {
     }
 
     /// Baut mit geteilten Objekten. Was dieser Bau nicht mehr braucht, gibt der Vorrat frei;
-    /// der alte Renderer hält es, solange er lebt.
-    pub fn scope<R>(&self, build: impl FnOnce() -> R) -> R {
+    /// der alte Renderer hält es, solange er lebt. Scheitert er, auch mit einer Panik, bleibt der Vorrat, wie er war:
+    /// Was neu dazukam, kann ungültig sein.
+    pub fn scope<R>(&self, build: impl FnOnce() -> anyhow::Result<R>) -> anyhow::Result<R> {
         ACTIVE.set(Some(self.clone()));
-        let out = build();
+        let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(build));
         ACTIVE.set(None);
-        let mut slots = self.0.lock().unwrap();
-        slots.textures.retain_mut(|s| std::mem::take(&mut s.used));
-        slots.buffers.retain_mut(|s| std::mem::take(&mut s.used));
-        out
+        let done = matches!(out, Ok(Ok(_)));
+        {
+            let mut slots = self.0.lock().unwrap();
+            slots.textures.retain_mut(|s| s.keep(done));
+            slots.buffers.retain_mut(|s| s.keep(done));
+        }
+        out.unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    }
+}
+
+impl<K, T> Slot<K, T> {
+    /// Nach einem Bau: Bleibt es im Vorrat?
+    fn keep(&mut self, done: bool) -> bool {
+        let (used, new) = (std::mem::take(&mut self.used), std::mem::take(&mut self.new));
+        if done { used } else { !new }
     }
 }
 
@@ -96,7 +112,8 @@ fn take<K: PartialEq, T: Clone>(slots: &mut Vec<Slot<K, T>>, key: K, make: impl 
         return s.object.clone();
     }
     let object = make();
-    slots.push(Slot { key, object: object.clone(), used: true, filled: Default::default(), timeless: false });
+    let filled = Default::default();
+    slots.push(Slot { key, object: object.clone(), used: true, new: true, filled, timeless: false });
     object
 }
 
@@ -140,14 +157,15 @@ fn mark(texture: &wgpu::Texture, timeless: bool) -> Arc<AtomicU32> {
     slot.filled.clone()
 }
 
-/// Unveränderlicher Puffer aus Daten des Programms.
+/// Wie [`texture`]: ein Puffer aus Daten des Programms, oder `len` Bytes, die jedes Bild neu füllt.
 pub(crate) fn buffer(
     label: &str,
     usage: wgpu::BufferUsages,
-    data: &'static [u8],
+    len: u64,
+    data: Option<&'static [u8]>,
     make: impl FnOnce() -> wgpu::Buffer,
 ) -> wgpu::Buffer {
     let Some(pool) = ACTIVE.with_borrow(Clone::clone) else { return make() };
-    let key = BufferKey { label: label.into(), usage, data: data.as_ptr() as usize, len: data.len() };
+    let key = BufferKey { label: label.into(), usage, data: data.map_or(0, |d| d.as_ptr() as usize), len };
     take(&mut pool.0.lock().unwrap().buffers, key, make)
 }

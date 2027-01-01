@@ -128,8 +128,12 @@ struct State {
 }
 
 impl Sim {
-    /// None, wenn die Szene keine Kacheln hat oder mehr, als das Gerät in einem Durchgang rechnet.
+    /// None, wenn die Szene keine Kacheln hat oder mehr, als das Gerät in einem Durchgang rechnet, und wenn
+    /// `water_sim` beim Bau aus ist: Zellen und Atlanten belegen rund 300 MiB.
     pub fn new(init: &PassInit) -> anyhow::Result<Option<Sim>> {
+        if !init.switches.on("water_sim") {
+            return Ok(None);
+        }
         let device = init.device;
         let list: Vec<SimTile> = init.fields.list("sim_tiles");
         let count = list.len() as u32;

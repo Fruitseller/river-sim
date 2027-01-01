@@ -31,7 +31,7 @@ use scene::DType;
 use wgpu::TextureFormat as F;
 
 use crate::frame::{FrameCtx, PassInit, tex_entry, texture_2d};
-use crate::switches::Switch;
+use crate::switches::{Switch, Switches};
 
 /// Schalter aller Feld-Erzeuger.
 pub const SWITCHES: &[&[Switch]] = &[
@@ -66,27 +66,37 @@ pub struct Ground {
 
 impl Ground {
     pub fn new(init: &PassInit, prepared: synth::Prepared) -> anyhow::Result<Ground> {
-        Ok(Ground { height: height::HeightField::new(init, prepared)?, relief: relief::Relief::new(init)? })
+        let height = height::HeightField::new(init, prepared)?;
+        if let Some(turns) = &init.turns {
+            height.compute(init, turns)?;
+        }
+        Ok(Ground { height, relief: relief::Relief::new(init)? })
     }
 }
 
-/// Wie weit `FieldStage::advance` ist.
+/// Was vor dem ersten Bild schon steht.
 #[derive(Clone, Copy, PartialEq)]
 enum Ahead {
-    Start,
+    Nothing,
+    /// Seit dem Bau (`HeightField::compute`).
     Height,
+    /// Dazu der Fels (`FieldStage::advance`).
     Relief,
-    Done,
 }
 
 impl FieldStage {
     pub fn new(init: &PassInit, ground: Ground) -> anyhow::Result<FieldStage> {
+        let height_dirty = Dirty::on(height::DEPENDS);
+        let ahead = if init.turns.is_some() { Ahead::Height } else { Ahead::Nothing };
+        if ahead == Ahead::Height {
+            height_dirty.note(init.switches);
+        }
         Ok(FieldStage {
             height: ground.height,
-            height_dirty: Dirty::on(height::DEPENDS),
+            height_dirty,
             relief: ground.relief,
             shelter: wind::Shelter::new(init)?,
-            ahead: Cell::new(Ahead::Start),
+            ahead: Cell::new(ahead),
             light: light::LightField::new(init)?,
         })
     }
@@ -125,40 +135,28 @@ impl FieldStage {
         self.light.resize(device, targets);
     }
 
-    /// Rechnet Höhe und Fels eines noch nicht gezeigten Stands in Scheiben von höchstens rund
-    /// `ms` Millisekunden GPU, je Aufruf eine. `true`: beides steht, `record` rechnet es nicht
+    /// Rechnet den Fels eines noch nicht gezeigten Stands in Scheiben von höchstens rund
+    /// `ms` Millisekunden GPU, je Aufruf eine. `true`: er steht, `record` rechnet ihn nicht
     /// noch einmal.
     pub fn advance(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx, ms: f32) -> bool {
-        let next = match self.ahead.get() {
-            stage @ (Ahead::Start | Ahead::Height) => {
-                self.height_dirty.check(ctx, false);
-                let texels = (ms / ctx.rate(height::PASS_SYNTH) * synth::TEXELS_PER_MS) as u64;
-                if self.height.record(encoder, ctx, stage == Ahead::Start, Some(texels)) {
-                    Ahead::Relief
-                } else {
-                    Ahead::Height
-                }
-            }
-            Ahead::Relief if self.relief.advance(encoder, ctx, ms) => Ahead::Done,
-            stage => stage,
-        };
-        self.ahead.set(next);
-        next == Ahead::Done
+        assert!(self.ahead.get() != Ahead::Nothing, "die Höhe steht seit dem Bau");
+        if self.ahead.get() == Ahead::Height && self.relief.advance(encoder, ctx, ms) {
+            self.ahead.set(Ahead::Relief);
+        }
+        self.ahead.get() == Ahead::Relief
     }
 
     /// Läuft jedes Bild; wer nur bei neuem Stand rechnet, fragt seinen `Dirty`.
     /// Liefert, ob das Gelände oder sein Fels neu ist (für `record_light`).
     pub fn record(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx) -> bool {
         self.shelter.glide_flow(encoder, ctx);
-        if ctx.world_dirty && self.ahead.replace(Ahead::Start) == Ahead::Done {
-            // Schon vorausgerechnet; nur seither geänderte Schalter und die Kamera zählen.
-            let quiet = FrameCtx { world_dirty: false, ..*ctx };
-            let height = self.height.record(encoder, &quiet, self.height_dirty.check(&quiet, false), None);
-            self.relief.record(encoder, &quiet, height);
-            return true;
-        }
-        let height = self.height.record(encoder, ctx, self.height_dirty.check(ctx, false), None);
-        self.relief.record(encoder, ctx, height)
+        let ahead = if ctx.world_dirty { self.ahead.replace(Ahead::Nothing) } else { Ahead::Nothing };
+        // Was vorausgerechnet ist, hängt nur noch an seither geänderten Schaltern und der Kamera.
+        let quiet = FrameCtx { world_dirty: false, ..*ctx };
+        let after = |known: bool| if known { &quiet } else { ctx };
+        let dirty = self.height_dirty.check(after(ahead != Ahead::Nothing), false);
+        let height = self.height.record(encoder, ctx, dirty);
+        self.relief.record(encoder, after(ahead == Ahead::Relief), height) || ahead != Ahead::Nothing
     }
 
     pub fn record_light(
@@ -185,6 +183,11 @@ pub struct Dirty {
 impl Dirty {
     pub fn on(names: &[&'static str]) -> Dirty {
         Dirty { names: names.to_vec(), seen: Default::default() }
+    }
+
+    /// Eben gerechnet, mit diesen Schaltern.
+    fn note(&self, switches: &Switches) {
+        *self.seen.borrow_mut() = Some(self.names.iter().map(|n| switches.get(n)).collect());
     }
 
     /// Neu rechnen? Ja bei neuem Weltstand, geändertem Schalter oder wenn ein

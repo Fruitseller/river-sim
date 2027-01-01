@@ -548,8 +548,8 @@ impl Synth {
     }
 }
 
-/// Nie geteilt: der gezeigte Renderer zeichnet noch, während der nächste vorausrechnet
-/// (`Renderer::advance`), und ein Vorrat hielte die Zwischenstufen für immer.
+/// Nie geteilt: der gezeigte Renderer zeichnet noch, während der nächste entsteht
+/// (`HeightField::compute`), und ein Vorrat hielte die Zwischenstufen für immer.
 fn texture(device: &wgpu::Device, label: &str, size: u32, format: F) -> wgpu::Texture {
     let usage = wgpu::TextureUsages::TEXTURE_BINDING
         | wgpu::TextureUsages::STORAGE_BINDING

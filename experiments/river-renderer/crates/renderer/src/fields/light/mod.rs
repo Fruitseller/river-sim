@@ -4,7 +4,7 @@
 //!
 //! | Feld | Größe | Format | Inhalt |
 //! | --- | --- | --- | --- |
-//! | `sun_h` | 4096² Sonnenraum, 5 Mips | Rgba16Unorm über `SUN_H` | Schattenhöhe (Welt-Y) für vier Höhen auf der Sonnenscheibe; je Stand eine eigene, die des vorigen bleibt gebunden |
+//! | `sun_h` | 4096² Sonnenraum (`sun_res`), 5 Mips | Rgba16Unorm über `SUN_H` | Schattenhöhe (Welt-Y) für vier Höhen auf der Sonnenscheibe; je Stand eine eigene, die des vorigen bleibt gebunden |
 //! | `horizon` | 2048² | Rgba32Uint | 16 Horizontwinkel à 8 Bit (unabhängig von der Sonne) |
 //! | `irr_sky_*` | 2048² | 3 × Rgba16Float | SH L1 des sichtbaren Himmels je Farbkanal |
 //! | `irr_gi_*` | 1024² | 3 × Rgba16Float | SH L1 der Abstrahlung sichtbarer Hänge |
@@ -49,7 +49,11 @@ pub const SWITCHES: &[Switch] = &[
     Switch { name: "sun_radius", default: 0.35, doc: "Winkelradius der Sonne in Grad (physikalisch 0.267)" },
     Switch { name: "sun_glow", default: 1.0, doc: "Hof um die Sonnenscheibe (Stärke), 0 = aus" },
     Switch { name: "sun_penumbra", default: 1.0, doc: "Halbschatten über die Sonnenscheibe, 0 = harte Kante" },
-    Switch { name: "sun_res", default: 4096.0, doc: "Kantenlänge der Schattenhöhen (1024…8192), gilt ab Start" },
+    Switch {
+        name: "sun_res",
+        default: 0.0,
+        doc: "Kantenlänge der Schattenhöhen (1024…8192), 0 = passend zum Gerät (`sun_res`), gilt ab Start",
+    },
     Switch { name: "air_haze", default: 0.08, doc: "Optische Dicke des Dunsts bei 550 nm (klar 0.05, dunstig 0.3)" },
     Switch {
         name: "camera_kelvin",
@@ -462,7 +466,6 @@ enum Slot {
     #[allow(dead_code)]
     Top,
     /// Kronenfeld des vorigen Stands (`FloraCarry`), kein Schritt schreibt es.
-    #[allow(dead_code)]
     CrownThen,
     /// Höhe, oberste Fläche und Bezugshöhe des vorigen Stands, s. `light_fields.wgsl`.
     ThenGround,
@@ -476,10 +479,11 @@ enum Slot {
 const AIR_PASS: &str = "air/volume";
 /// Ziele der Luft, sie liest den Rest der Gruppe 4 wie das Bild.
 const AIR: &[Slot] = &[Slot::AirScatter, Slot::AirTransmit];
-/// Was der vorige Stand liefert, für den Bergschatten.
-const THEN: &[Slot] = &[Slot::ThenSunH, Slot::ThenGround, Slot::ThenTop];
+/// Was der vorige Stand liefert, für Berg- und Kronenschatten.
+const THEN: &[Slot] = &[Slot::ThenSunH, Slot::CrownThen, Slot::ThenGround, Slot::ThenTop];
 /// Liest kein Feld-Schritt und bindet es deshalb nicht: sonst hielte er es fest.
-const FOREIGN: &[Slot] = &[Slot::AirScatter, Slot::AirTransmit, Slot::ThenSunH, Slot::ThenGround, Slot::ThenTop];
+const FOREIGN: &[Slot] =
+    &[Slot::AirScatter, Slot::AirTransmit, Slot::ThenSunH, Slot::CrownThen, Slot::ThenGround, Slot::ThenTop];
 /// Zuerst die 2D-Felder, dann die 3D-Texturen, zuletzt der kachelnde Sampler.
 const SLOTS_2D: usize = 13;
 const SLOTS_3D: usize = 5;
@@ -653,6 +657,8 @@ pub struct LightField {
     /// Sonne, für die das `sun_h` des Vorgängers gilt.
     then_sun: Option<Vec3>,
     gliding: Cell<bool>,
+    /// Bindet noch Felder des Vorgängers.
+    holds_then: bool,
     /// Stufen ohne Weltbezug und ob ihr Ziel schon gefüllt ist (vom vorigen Renderer).
     timeless: [(&'static str, Arc<AtomicU32>); 3],
 }
@@ -701,7 +707,7 @@ impl LightField {
                 )
             })
         };
-        let sun_res = (init.switches.get("sun_res").clamp(1024.0, 8192.0) as u32).next_power_of_two();
+        let sun_res = sun_res(init.switches, &device.adapter_info());
         let transmittance = tex("lut transmittance", [256, 64], 1, HALF);
         let multi = tex("lut multi", [32, 32], 1, HALF);
         let sky = tex("lut sky", [256, 256], 1, HALF);
@@ -1100,6 +1106,7 @@ impl LightField {
             sun_ahead: Cell::new(None),
             then_sun: ground.map(|g| g.sun),
             gliding: Cell::new(false),
+            holds_then: true,
         })
     }
 
@@ -1124,11 +1131,12 @@ impl LightField {
         self.trees.continue_from(&old.trees);
     }
 
-    /// Nach dem Übergang liest niemand mehr die Schattenhöhen des vorigen Stands.
+    /// Nach dem Übergang liest niemand mehr die Felder des vorigen Stands.
     pub fn release_then(&mut self) {
-        if !self.gliding.replace(false) {
+        if !std::mem::replace(&mut self.holds_then, false) {
             return;
         }
+        self.gliding.set(false);
         for slot in THEN {
             self.bank.extra[*slot as usize - Slot::FogPool as usize] = self.bank.dummy[0].clone();
         }
@@ -1348,6 +1356,18 @@ fn run(encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx, name: &'static str, s
         pass.set_bind_group(3, &s.own, &[]);
         pass.set_bind_group(4, &s.light, &[]);
         pass.dispatch_workgroups(s.groups[0], s.groups[1], s.groups[2]);
+    }
+}
+
+/// Windows gibt einem Grafikchip ohne eigenen Speicher nur einen Teil des Arbeitsspeichers (gemessen 7,6 von 24 GB).
+/// Drei Stände halten im Zeitraffer je eine Karte zu 171 MiB; die halbe Kante spart davon drei Viertel, und bei
+/// 1920×1010 ist in den drei Ansichten der Messwelt kein Unterschied zu sehen.
+fn sun_res(switches: &Switches, adapter: &wgpu::AdapterInfo) -> u32 {
+    let shared = cfg!(windows) && adapter.device_type == wgpu::DeviceType::IntegratedGpu;
+    match switches.get("sun_res") {
+        0.0 if shared => 2048,
+        0.0 => 4096,
+        set => (set.clamp(1024.0, 8192.0) as u32).next_power_of_two(),
     }
 }
 

@@ -207,8 +207,14 @@ impl Passes {
     /// Der nächste Stand löst `old` ab, Gelände. Nur mit `can_glide`: Wie weit beide Bezugshöhen
     /// auseinander liegen, steht seit dem Bau auf der GPU.
     pub fn glide_from(&mut self, old: &Passes) {
-        self.terrain.glide_from(self.fields.relief(), &self.fields.drawn(), &old.fields.drawn());
+        self.terrain.glide_from(self.fields.relief(), &self.fields.drawn(), old.fields.drawn());
         self.fields.light().glide_from();
+    }
+
+    /// Der Übergang vom vorigen Stand ist zu Ende: gibt frei, was nur er noch hielt.
+    pub fn release_then(&mut self) {
+        self.fields.release_then();
+        self.vegetation.release_then();
     }
 
     /// Übernimmt, was über Bilder hinweg sammelt, s. `Renderer::continue_from`.
@@ -259,6 +265,9 @@ impl Passes {
         let height = self.fields.record(encoder, ctx);
         self.rest.record(encoder, ctx);
         self.past_water.record(encoder, ctx);
+        if self.fields.relief().grown() {
+            self.terrain.rebind(self.fields.relief(), &self.fields.drawn());
+        }
         ctx.trace.stage("Felder");
         // Vorgerechnet: Höhe und Bewuchs stehen, nur das Licht hat sie noch nicht gesehen.
         let ahead = ctx.world_dirty && self.ahead.replace(Ahead::Fields) == Ahead::Done;

@@ -1,9 +1,11 @@
 //! Übernahme eines neuen Weltstands: Der Feld-Worker baut aus der Szene im
 //! Hintergrund einen neuen Renderer, der Hauptthread tauscht ihn nur ein. Shader und
 //! Pipelines liegen am GPU-Gerät bereit (`renderer::programs`).
-//! Seine Felder rechnet er vorher in Scheiben (`Renderer::advance`), ohne Vorgänger derselben Welt
-//! tut das schon der Worker (`Renderer::fields_aside`). Was das erste Bild danach trotzdem länger
-//! braucht, wird hier gemessen.
+//! Seine Höhe rechnet der Bau selbst auf der GPU, je Bild eine Scheibe, die der Hauptthread ihm zuteilt
+//! (`Worker::grant`): Ihre Zwischenstufen sind frei, bevor der Rest des Renderers entsteht. Die übrigen Felder
+//! rechnet danach der Hauptthread in Scheiben (`Renderer::advance`). Ohne Vorgänger derselben Welt tut der Worker
+//! beides, ohne zu fragen (`Renderer::fields_aside`). Was das erste Bild danach trotzdem länger braucht, wird hier
+//! gemessen.
 
 use std::cell::Cell;
 use std::path::PathBuf;
@@ -12,6 +14,7 @@ use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::sync::{Arc, Mutex, Once};
 use std::time::{Duration, Instant};
 
+use renderer::gpu::OutOfMemory;
 use renderer::orbit::Ground;
 use renderer::{Camera, Carry, Gpu, Renderer, Switches};
 
@@ -47,6 +50,25 @@ enum Job {
     /// Abgelöster Renderer: seine Texturen freigeben kostet auch Zeit.
     Drop(#[allow(dead_code, reason = "nur zum Freigeben")] Box<Renderer>),
 }
+
+/// Antwort des Hauptfadens auf einen Nachfolger, der weiterrechnen will.
+enum Turn {
+    /// Eine Scheibe mit so viel GPU-Zeit (ms).
+    Slice(f32),
+    Abandon,
+}
+
+/// Der Hauptfaden brauchte diesen Stand nicht mehr.
+#[derive(Debug)]
+pub struct Abandoned;
+
+impl std::fmt::Display for Abandoned {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Bau abgebrochen")
+    }
+}
+
+impl std::error::Error for Abandoned {}
 
 /// Name des Fadens, der die Weltstände baut.
 const THREAD: &str = "felder";
@@ -90,6 +112,9 @@ pub struct Worker {
     jobs: Sender<Job>,
     done: Receiver<anyhow::Result<Built>>,
     freed: Arc<AtomicBool>,
+    /// Der Stand, dessen Bau auf die nächste Scheibe wartet, und wohin die Antwort geht.
+    asking: Arc<Mutex<Option<Stamp>>>,
+    turns: Sender<Turn>,
     /// Schalter der nächsten Bauten.
     pub switches: Switches,
     /// Kamera des letzten Bilds, der Hauptfaden führt sie nach.
@@ -105,6 +130,9 @@ impl Worker {
         let (out, done) = channel();
         let freed = Arc::new(AtomicBool::new(false));
         let mark = freed.clone();
+        let asking = Arc::<Mutex<Option<Stamp>>>::default();
+        let ask = asking.clone();
+        let (turns, turn) = channel();
         let view = Arc::<Mutex<Option<Camera>>>::default();
         let seen = view.clone();
         let ours = switches;
@@ -140,21 +168,44 @@ impl Worker {
                             let carry = carry.map(|c| *c);
                             let heir = carry.is_some();
                             let memory = &mut memory;
+                            let next = || {
+                                if !heir {
+                                    return Ok(None);
+                                }
+                                *ask.lock().unwrap() = Some(stamp);
+                                match turn.recv() {
+                                    Ok(Turn::Slice(ms)) => Ok(Some(ms)),
+                                    Ok(Turn::Abandon) => Err(Abandoned.into()),
+                                    // Niemand zeichnet mehr Bilder.
+                                    Err(_) => Ok(None),
+                                }
+                            };
                             let mut renderer = pool.scope(|| {
-                                Renderer::following(&gpu, *scene, switches, &shaders, format, size, carry, memory)
+                                let (scene, shaders) = (*scene, &shaders);
+                                gpu.validated(|| {
+                                    Renderer::in_turns(
+                                        &gpu, scene, switches, shaders, format, size, carry, memory, &next,
+                                    )
+                                })
                             })?;
                             // Einen Nachfolger rechnet der Hauptfaden in Scheiben neben seinen Bildern fertig. Eine
                             // andere Welt tauscht er sofort ein, ihre Felder müssen dann stehen.
-                            if first {
-                                renderer.first_frame(&gpu, &start);
-                            } else if !heir {
-                                renderer.fields_aside(&gpu, || seen.lock().unwrap().unwrap_or(start));
-                            }
+                            gpu.validated(|| {
+                                if first {
+                                    renderer.first_frame(&gpu, &start);
+                                } else if !heir {
+                                    renderer.fields_aside(&gpu, || seen.lock().unwrap().unwrap_or(start));
+                                }
+                                Ok(())
+                            })?;
                             Ok(Built { stamp, renderer, ground, since, worker: started.elapsed() })
                         })
                     };
                     let built = guarded(stamp, build);
-                    if built.is_err() {
+                    // Diese beiden ließen das Gedächtnis und den Vorrat heil. Ohne den Vorrat rechnete der nächste Stand
+                    // sein Licht neu, mit noch mehr Speicher.
+                    let harmless = |e: &anyhow::Error| e.is::<Abandoned>() || e.is::<OutOfMemory>();
+                    if built.as_ref().is_err_and(|e| !harmless(e)) {
                         // Was halb gerechnet ist, erbt niemand.
                         memory = Default::default();
                         pool.forget();
@@ -166,7 +217,7 @@ impl Worker {
                 }
             })
             .expect("Feld-Faden");
-        Worker { jobs, done, freed, switches: ours, view, thread, lost: Cell::new(false) }
+        Worker { jobs, done, freed, asking, turns, switches: ours, view, thread, lost: Cell::new(false) }
     }
 
     /// `first`: Noch steht das Ladebild, keine Welt.
@@ -179,6 +230,28 @@ impl Worker {
 
     pub fn retire(&self, old: Renderer) {
         let _ = self.jobs.send(Job::Drop(Box::new(old)));
+    }
+
+    /// Der Stand, dessen Bau auf seine nächste Scheibe wartet.
+    pub fn asking(&self) -> Option<Stamp> {
+        *self.asking.lock().unwrap()
+    }
+
+    /// Lässt ihn eine Scheibe von höchstens rund `ms` auf der GPU rechnen.
+    pub fn grant(&self, ms: f32) {
+        self.answer(Turn::Slice(ms));
+    }
+
+    /// Bricht seinen Bau ab; er meldet sich mit [`Abandoned`].
+    pub fn abandon(&self) {
+        self.answer(Turn::Abandon);
+    }
+
+    /// Je Frage eine Antwort: Sonst gälte die überzählige dem nächsten Stand.
+    fn answer(&self, turn: Turn) {
+        if self.asking.lock().unwrap().take().is_some() {
+            let _ = self.turns.send(turn);
+        }
     }
 
     /// Hat er seit der letzten Frage einen abgelösten Renderer freigegeben?
@@ -208,8 +281,9 @@ impl Worker {
     /// Einer, dessen Faden schon abstürzte.
     pub fn crashed(switches: Switches) -> Worker {
         let (thread, freed) = (std::thread::spawn(|| {}), Arc::default());
-        let (jobs, done) = (channel().0, channel().1);
-        Worker { jobs, done, freed, switches, view: Default::default(), thread, lost: Cell::new(false) }
+        let (jobs, done, turns) = (channel().0, channel().1, channel().0);
+        let (asking, view, lost) = Default::default();
+        Worker { jobs, done, freed, asking, turns, switches, view, thread, lost }
     }
 }
 
@@ -219,7 +293,7 @@ impl Worker {
 impl Drop for Worker {
     fn drop(&mut self) {
         // Ohne Auftraggeber und Abnehmer endet er nach dem Stand, an dem er gerade baut.
-        (self.jobs, self.done) = (channel().0, channel().1);
+        (self.jobs, self.done, self.turns) = (channel().0, channel().1, channel().0);
         let end = Instant::now() + std::time::Duration::from_secs(60);
         while !self.thread.is_finished() {
             if Instant::now() > end {
@@ -500,6 +574,7 @@ mod tests {
             let mut longest = Duration::ZERO;
             let built = loop {
                 longest = longest.max(picture(&gpu));
+                worker.grant(4.0);
                 if let Some(built) = worker.try_recv() {
                     break built.unwrap().renderer;
                 }
@@ -532,6 +607,21 @@ mod tests {
         worker.build(stamp(2, 2), load(), SIZE, Some(old.carry()), false);
         let mut heir = finished("Nachfolger");
         assert!(!heir.advance(&gpu, &camera, 1.0), "der Worker rechnet auch den Nachfolger");
+        // Ein überholter Nachfolger bricht ab, der nächste entsteht trotzdem.
+        worker.build(stamp(2, 3), load(), SIZE, Some(heir.carry()), false);
+        while worker.asking().is_none() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        worker.abandon();
+        let ended = loop {
+            match worker.try_recv() {
+                Some(ended) => break ended,
+                None => std::thread::sleep(Duration::from_millis(1)),
+            }
+        };
+        assert!(ended.is_err_and(|e| e.is::<Abandoned>()), "baut den überholten Stand fertig");
+        worker.build(stamp(2, 4), load(), SIZE, Some(heir.carry()), false);
+        finished("nach dem Abbruch");
         let _ = std::fs::remove_dir_all(dir);
         renderer::gpu::check_errors().unwrap();
     }

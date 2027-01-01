@@ -157,9 +157,6 @@ fn jitter_phases(scale: f32) -> u32 {
 const CONTINUOUS: &[&str] =
     &["sun_elevation", "sun_azimuth", "water_sim", "wind_gust", "veg_wind", "between", "gi_bounce", "cloud_steps"];
 
-/// GPU-Zeit je Scheibe (ms) auf einem eigenen Faden, `Renderer::fields_aside`.
-const ASIDE_MS: f32 = 4.0;
-
 pub struct Renderer {
     scene: Arc<scene::Scene>,
     pub switches: Switches,
@@ -236,7 +233,7 @@ impl Renderer {
     /// Wie `new`, aber als Fortsetzung eines früheren Stands derselben Welt. `carry` ist dessen
     /// GPU-Zustand: der Wald wächst weiter, statt neu gesetzt zu werden. `memory` ist, was auf
     /// der CPU über Sim-Jahre wächst und vergeht (`scene::Memory`); es nimmt den neuen Stand
-    /// auf. Ohne `carry` und mit leerem Gedächtnis dasselbe wie `new`.
+    /// auf. Ohne `carry` und mit leerem Gedächtnis dasselbe wie `new`. Die Höhe steht danach schon.
     #[allow(clippy::too_many_arguments)]
     pub fn following(
         gpu: &Gpu,
@@ -247,6 +244,24 @@ impl Renderer {
         size: [u32; 2],
         carry: Option<Carry>,
         memory: &mut scene::Memory,
+    ) -> anyhow::Result<Renderer> {
+        let at_once = || Ok(Some(f32::INFINITY));
+        Renderer::in_turns(gpu, scene, switches, shader_dir, output_format, size, carry, memory, &at_once)
+    }
+
+    /// Wie `following`, neben einem Renderer, der Bilder zeigt: Die Höhe rechnet schon der Bau auf der GPU, und vor
+    /// jeder Scheibe fragt er `next` (`frame::Turns`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn in_turns(
+        gpu: &Gpu,
+        scene: scene::Scene,
+        switches: Switches,
+        shader_dir: &Path,
+        output_format: wgpu::TextureFormat,
+        size: [u32; 2],
+        carry: Option<Carry>,
+        memory: &mut scene::Memory,
+        next: &dyn Fn() -> anyhow::Result<Option<f32>>,
     ) -> anyhow::Result<Renderer> {
         let carry = carry.filter(|c| c.fits(&scene.manifest.world));
         anyhow::ensure!(output_format.has_srgb_suffix(), "Ausgabeformat {output_format:?} ist kein sRGB-Format");
@@ -259,6 +274,10 @@ impl Renderer {
         let fields = FieldStore::new(device, &gpu.queue, scene.clone());
         let output = limited_size(size, switches.get("out_max"));
         let targets = Targets::new(device, &layouts, internal_size(output, switches.get("render_scale")), output, size);
+        // Die Höhe hängt an keiner Kamera.
+        let camera = Camera::from_scene(&scene.manifest.camera);
+        frame.update(&gpu.queue, &still_uniforms(&scene, &targets, &camera, &switches), &switches);
+        let turns = frame::Turns { frame: &frame.bind_group, next };
         let shared = RefCell::new(std::mem::take(memory));
         let passes = build_passes(
             gpu,
@@ -271,6 +290,7 @@ impl Renderer {
             &shared,
             output_format,
             carry.as_ref(),
+            Some(turns),
         );
         *memory = shared.into_inner();
         let passes = passes?;
@@ -548,6 +568,11 @@ impl Renderer {
         self.passes.fresh(self.switches.on("water_sim"))
     }
 
+    /// Ohne Strömungssimulation gebaut (`water_sim=0`)? Dann hilft es nicht, sie später einzuschalten.
+    pub fn without_flow(&self) -> bool {
+        self.passes.water.analytic
+    }
+
     /// Schritte und Kacheln der Strömungssimulation im letzten Bild.
     pub fn water_sim_work(&self) -> passes::water::sim::SimWork {
         self.passes.water.sim_work()
@@ -661,6 +686,7 @@ impl Renderer {
             &Default::default(),
             self.output_format,
             None,
+            None,
         )?;
         programs.keep();
         self.mark_fields_dirty();
@@ -712,7 +738,7 @@ impl Renderer {
     pub fn fields_aside(&mut self, gpu: &Gpu, camera: impl Fn() -> Camera) {
         let mut done = false;
         while !done {
-            let slice = self.slice(gpu, &camera(), ASIDE_MS);
+            let slice = self.slice(gpu, &camera(), frame::ASIDE_MS);
             done = slice.0;
             gpu.wait_aside(slice.1);
         }
@@ -732,19 +758,7 @@ impl Renderer {
     fn slice(&mut self, gpu: &Gpu, camera: &Camera, budget_ms: f32) -> (bool, Option<wgpu::SubmissionIndex>) {
         assert!(self.frame_index == 0, "`advance` nach dem ersten Bild löschte dessen Wasser");
         self.trace.begin();
-        let input = FrameInput {
-            camera,
-            size: self.targets.size,
-            output: self.targets.view,
-            time: 0.0,
-            dt: 0.0,
-            frame_index: 0,
-            prev_view_proj: None,
-            jitter: glam::Vec2::ZERO,
-            accumulated: 0,
-        };
-        let mut uniforms = FrameUniforms::new(&self.scene.manifest, &input);
-        fields::light::apply_sun(&mut uniforms, &self.switches);
+        let mut uniforms = still_uniforms(&self.scene, &self.targets, camera, &self.switches);
         uniforms.sun_color.w = self.lod_texel();
         self.frame.update(&gpu.queue, &uniforms, &self.switches);
         if let Some(t) = &self.timer {
@@ -816,7 +830,7 @@ impl Renderer {
         self.finish(gpu);
         self.trace.begin();
         if self.settled() {
-            self.passes.fields.release_then();
+            self.passes.release_then();
         }
         self.fit_targets(gpu, self.targets.view);
         self.passes.moving.prepare(gpu, &self.shaders, &self.layouts, &self.switches);
@@ -939,6 +953,24 @@ impl Renderer {
     }
 }
 
+/// Für alles, was vor dem ersten Bild rechnet.
+fn still_uniforms(scene: &scene::Scene, targets: &Targets, camera: &Camera, switches: &Switches) -> FrameUniforms {
+    let input = FrameInput {
+        camera,
+        size: targets.size,
+        output: targets.view,
+        time: 0.0,
+        dt: 0.0,
+        frame_index: 0,
+        prev_view_proj: None,
+        jitter: glam::Vec2::ZERO,
+        accumulated: 0,
+    };
+    let mut uniforms = FrameUniforms::new(&scene.manifest, &input);
+    fields::light::apply_sun(&mut uniforms, switches);
+    uniforms
+}
+
 #[allow(clippy::too_many_arguments)]
 fn build_passes(
     gpu: &Gpu,
@@ -951,6 +983,7 @@ fn build_passes(
     memory: &RefCell<scene::Memory>,
     output_format: wgpu::TextureFormat,
     carry: Option<&Carry>,
+    turns: Option<frame::Turns>,
 ) -> anyhow::Result<passes::Passes> {
     gpu.validated(|| {
         passes::Passes::new(&PassInit {
@@ -965,6 +998,7 @@ fn build_passes(
             memory,
             output_format,
             carry,
+            turns,
             step: carry.and_then(|c| c.ground.as_ref()).map(|old| old.step(scene)).transpose()?,
         })
     })

@@ -16,7 +16,7 @@ use super::bind::{Slot, group, rebind, world_texture};
 use super::library::Library;
 use super::matching::Matching;
 use crate::fields::{Field, world_rect};
-use crate::frame::{self, FrameCtx, PassInit};
+use crate::frame::{self, FrameCtx, PassInit, texture_2d};
 
 /// Kantenlänge der Standort-Felder (~5,5 m je Texel).
 const SITE_RES: u32 = 2048;
@@ -58,8 +58,8 @@ pub struct FloraCarry {
     state: wgpu::Buffer,
     /// Waldmaske, Sim-Höhe, Standort und Boden.
     pub(super) fields: [Field; 4],
-    /// Strömung und Gerinne: welche Bäume den Blick auf einen Lauf freigeben (`river_sight`).
-    pub(super) river: [Field; 2],
+    /// Strömung: welche Bäume den Blick auf einen Lauf freigeben (`river_sight`). Die Ufer dazu stehen in `past_shore`.
+    pub(super) flow: Field,
     /// Verschiebung V und Wasserspiegel: was ein Strich schon geräumt hat.
     pub(super) dug: [Field; 2],
     /// Sim-Höhe SEINES Vorgängers (ohne: die eigene) und wie viel vom Übergang daraus noch aussteht.
@@ -111,7 +111,10 @@ impl Plants {
         let field =
             |label: &str, format, usage| Field::new(world_texture(device, label, SITE_RES, 1, format, usage), rect);
         let shore = field("veg_shore", F::Rgba16Float, T::STORAGE_BINDING);
-        let shore_tmp = field("veg shore tmp", F::Rgba16Float, T::STORAGE_BINDING);
+        // Füllt und liest `sites` in einem Zug, der Nachfolger darf dieselbe nehmen.
+        let usage = T::STORAGE_BINDING | T::TEXTURE_BINDING;
+        let shore_tmp = device.texture(&texture_2d("veg shore tmp", [SITE_RES; 2], F::Rgba16Float, usage));
+        let shore_tmp = Field::new(shore_tmp, rect);
         // Diese liest auch der nächste Stand (`FloraCarry`).
         let kept = |label: &str| field(label, F::Rgba8Unorm, T::STORAGE_BINDING | T::COPY_SRC);
         let (site, ground) = (kept("veg_site"), kept("veg_ground"));
@@ -216,7 +219,7 @@ impl Plants {
         let own = FloraCarry {
             shore: shore.clone(),
             crown: None,
-            river: [get("flow_velocity")?, get("channel")?],
+            flow: get("flow_velocity")?,
             dug: [get("lift")?, get("water_level")?],
             before: old.as_ref().map_or(&heights, |(from, _)| &from.fields[1]).clone(),
             left: Default::default(),

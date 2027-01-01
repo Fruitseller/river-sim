@@ -88,8 +88,10 @@ const DEPENDS: &[&str] = &[
 /// Dazu für die gebackene Verdeckung: mit der Sonne ändert sie sich, die Form nicht.
 const SHADE_DEPENDS: &[&str] = &["sun_elevation", "sun_azimuth"];
 
-/// Fenster-Stufen über der Weltstufe (Speicher wird für alle angelegt).
+/// Fenster-Stufen über der Weltstufe, höchstens (`Clips`).
 const LEVELS: usize = 4;
+/// So viele Bilder nach der Bestellung kommen neue Stufen dazu. Fest, damit eine Bildfolge nicht von der Uhr abhängt.
+const GROW_FRAMES: u32 = 3;
 /// Gewünschte Texel je Bildpunkt, bis zu der eine Stufe gebraucht wird.
 const TEXEL_PER_PIXEL: f32 = 0.9;
 /// GPU-Zeit je Mio. Texel (Form und Schattierung) für flaches Land und Fels. Auf dem M4 Max allein
@@ -165,18 +167,20 @@ pub struct Relief {
     rect: [f32; 4],
     form: wgpu::ComputePipeline,
     shade: wgpu::ComputePipeline,
-    /// Je Stufe (0 = Welt): Bindungen von `cs_form` und `cs_shade`.
-    groups: Vec<[wgpu::BindGroup; 2]>,
-    params: wgpu::Buffer,
+    baking: Baking,
+    clips: RefCell<Clips>,
+    growing: RefCell<Option<Growing>>,
+    /// Für mehr Stufen reichte der Grafikspeicher nicht.
+    full: Cell<bool>,
+    /// `clips` sind andere, seit das Gelände zuletzt danach fragte.
+    grown: Cell<bool>,
+    /// So viele Stufen verlangte die Kamera zuletzt.
+    wanted: Cell<usize>,
     info: wgpu::Buffer,
     mips: Vec<MipStep>,
     top: Top,
     boulders: Boulders,
     pub read_layout: Vec<wgpu::BindGroupLayoutEntry>,
-    views: Vec<wgpu::TextureView>,
-    sampler: wgpu::Sampler,
-    scans: [wgpu::TextureView; 2],
-    means: wgpu::Buffer,
     province: Field,
     bed: Field,
     /// Abfluss, Schutt, Abtrag der Synthese: wo eine Rinne die Bank durchbricht.
@@ -193,6 +197,101 @@ pub struct Relief {
     dirty: Dirty,
     shade_dirty: Dirty,
     ahead: Cell<Ahead>,
+}
+
+/// Texturen der Fenster, eine Schicht je Stufe. Eine Stufe belegt 80 MiB, deshalb gibt es nur so viele, wie die Kamera
+/// verlangt hat: aus der Ferne eine, dicht am Boden alle.
+struct Clips {
+    layers: usize,
+    textures: [wgpu::Texture; 4],
+    views: Vec<wgpu::TextureView>,
+    /// Je Stufe (0 = Welt): Bindungen von `cs_form` und `cs_shade`.
+    groups: Vec<[wgpu::BindGroup; 2]>,
+}
+
+/// Neue Texturen für mehr Stufen. Sie entstehen auf einem eigenen Faden: Hunderte MiB anzulegen hielte ein Bild auf.
+struct Growing {
+    layers: usize,
+    frames: u32,
+    /// `None`: Der Grafikspeicher reicht nicht.
+    textures: std::thread::JoinHandle<Option<[wgpu::Texture; 4]>>,
+}
+
+fn clip_textures(device: &wgpu::Device, n: u32, layers: usize) -> [wgpu::Texture; 4] {
+    // Ganz ohne Schichten geht es nicht.
+    let (size, layers) = if layers == 0 { (1, 1) } else { (n, layers as u32) };
+    READ.map(|f| texture(device, "relief clip", size, layers, 1, f))
+}
+
+/// Was `bake.wgsl` auf jeder Stufe bindet.
+struct Baking {
+    device: wgpu::Device,
+    /// Für `cs_form` und `cs_shade`.
+    layouts: [wgpu::BindGroupLayout; 2],
+    /// Sim-Felder in der Reihenfolge von `FIELDS`.
+    fields: Vec<Field>,
+    scans: [wgpu::TextureView; 2],
+    means: wgpu::Buffer,
+    sampler: wgpu::Sampler,
+    clouds: wgpu::TextureView,
+    raised: Field,
+    params: wgpu::Buffer,
+    /// Weltstufe: Versatz, Licht, Albedo, Gewichte.
+    whole: [wgpu::Texture; 4],
+    /// Die Weltstufe hat keine gröbere.
+    empty: wgpu::TextureView,
+}
+
+impl Baking {
+    /// Gemeinsam für alle Schritte in Gruppe 3.
+    fn shared(&self) -> Vec<wgpu::BindGroupEntry<'_>> {
+        let mut shared: Vec<_> = self.fields.iter().enumerate().map(|(k, f)| f.entry(k as u32)).collect();
+        shared.extend([
+            view_entry(20, &self.scans[0]),
+            view_entry(21, &self.scans[1]),
+            wgpu::BindGroupEntry { binding: 22, resource: self.means.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 23, resource: wgpu::BindingResource::Sampler(&self.sampler) },
+            view_entry(24, &self.clouds),
+            self.raised.entry(25),
+            wgpu::BindGroupEntry {
+                binding: 30,
+                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                    buffer: &self.params,
+                    offset: 0,
+                    size: wgpu::BufferSize::new(std::mem::size_of::<Params>() as u64),
+                }),
+            },
+        ]);
+        shared
+    }
+
+    fn clips(&self, textures: [wgpu::Texture; 4], layers: usize) -> Clips {
+        let at = |k: usize, level: usize| {
+            if level == 0 { slice(&self.whole[k], 0, 0) } else { slice(&textures[k], level as u32 - 1, 0) }
+        };
+        let groups = (0..=layers).map(|level| {
+            let group = |label, layout, extra: &[(u32, &wgpu::TextureView)]| {
+                let mut entries = self.shared();
+                entries.extend(extra.iter().map(|(b, v)| view_entry(*b, v)));
+                let desc = wgpu::BindGroupDescriptor { label: Some(label), layout, entries: &entries };
+                self.device.create_bind_group(&desc)
+            };
+            let [disp, light, albedo, weights] = [0, 1, 2, 3].map(|k| at(k, level));
+            let parent = |k| if level == 0 { self.empty.clone() } else { at(k, level - 1) };
+            let shade = [(33, &disp), (35, &parent(1)), (36, &parent(3)), (37, &light), (38, &albedo), (39, &weights)];
+            [
+                group("relief form", &self.layouts[0], &[(31, &disp), (32, &albedo)]),
+                group("relief shade", &self.layouts[1], &shade),
+            ]
+        });
+        let groups = groups.collect();
+        let array =
+            wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() };
+        let views = (self.whole.iter().map(|t| t.create_view(&Default::default())))
+            .chain(textures.iter().map(|t| t.create_view(&array)))
+            .collect();
+        Clips { layers, textures, views, groups }
+    }
 }
 
 /// Platz für Blöcke (32 Byte je Stück) und Raster der Kandidaten je Größenklasse
@@ -325,6 +424,8 @@ struct Boulders {
 pub struct BoulderCarry {
     instances: wgpu::Buffer,
     slots: wgpu::Buffer,
+    /// Fenster-Stufen, die die Kamera zuletzt verlangte: Mit ihnen beginnt der nächste Stand.
+    levels: usize,
 }
 
 /// `surface_top`: Zeichnen von oben, dann Mips.
@@ -351,7 +452,8 @@ fn texture(device: &wgpu::Device, label: &str, size: u32, layers: u32, mips: u32
         format,
         usage: wgpu::TextureUsages::TEXTURE_BINDING
             | wgpu::TextureUsages::STORAGE_BINDING
-            | wgpu::TextureUsages::COPY_SRC // Tests lesen zurück
+            | wgpu::TextureUsages::COPY_SRC
+            | wgpu::TextureUsages::COPY_DST // Fenster ziehen in mehr Schichten um
             // Zum Nullen, s. synth.rs; Snorm kann kein Bildziel sein.
             | if format == F::Rgba8Snorm { U::empty() } else { U::RENDER_ATTACHMENT },
         view_formats: &[],
@@ -397,10 +499,6 @@ impl Relief {
         // Weltstufe mit Mips, darüber die Fenster als Schichten.
         let mips = n.ilog2() + 1;
         let whole = READ.map(|f| texture(device, "relief world", n, 1, mips, f));
-        let clips = READ.map(|f| texture(device, "relief clip", n, LEVELS as u32, 1, f));
-        let at = |k: usize, level: usize| {
-            if level == 0 { slice(&whole[k], 0, 0) } else { slice(&clips[k], level as u32 - 1, 0) }
-        };
 
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("relief repeat"),
@@ -435,24 +533,6 @@ impl Relief {
             tex_entry(25, FLOAT),
             uniform_entry(30, true),
         ]);
-        let raised = init.fields.get("raised")?;
-        let mut shared: Vec<_> = fields.iter().enumerate().map(|(k, f)| f.entry(k as u32)).collect();
-        shared.extend([
-            view_entry(20, &scans.albedo),
-            view_entry(21, &scans.normal),
-            wgpu::BindGroupEntry { binding: 22, resource: means.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 23, resource: wgpu::BindingResource::Sampler(&sampler) },
-            view_entry(24, &clouds),
-            raised.entry(25),
-            wgpu::BindGroupEntry {
-                binding: 30,
-                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                    buffer: &params,
-                    offset: 0,
-                    size: wgpu::BufferSize::new(std::mem::size_of::<Params>() as u64),
-                }),
-            },
-        ]);
 
         let module = init.shaders.module(device, "fields/relief/bake.wgsl")?;
         let layout = |label, extra: &[wgpu::BindGroupLayoutEntry]| {
@@ -480,31 +560,23 @@ impl Relief {
         let pipeline = |layout: &wgpu::BindGroupLayout, entry| {
             frame::compute_pipeline(device, &module, &init.layouts.world(device, Some(layout)), entry)
         };
-        // Die Weltstufe hat keine gröbere: leere Texturen.
-        let empty = slice(&texture(device, "relief empty", 1, 1, 1, F::Rgba8Unorm), 0, 0);
-        let groups = (0..=LEVELS)
-            .map(|level| {
-                let group = |label, layout, extra: &[(u32, &wgpu::TextureView)]| {
-                    let mut entries = shared.clone();
-                    entries.extend(extra.iter().map(|(b, v)| view_entry(*b, v)));
-                    device.create_bind_group(&wgpu::BindGroupDescriptor {
-                        label: Some(label),
-                        layout,
-                        entries: &entries,
-                    })
-                };
-                let [disp, light, albedo, weights] = [0, 1, 2, 3].map(|k| at(k, level));
-                let parent = |k| if level == 0 { empty.clone() } else { at(k, level - 1) };
-                [
-                    group("relief form", &form_layout, &[(31, &disp), (32, &albedo)]),
-                    group(
-                        "relief shade",
-                        &shade_layout,
-                        &[(33, &disp), (35, &parent(1)), (36, &parent(3)), (37, &light), (38, &albedo), (39, &weights)],
-                    ),
-                ]
-            })
-            .collect();
+        let (form, shade) = (pipeline(&form_layout, "cs_form"), pipeline(&shade_layout, "cs_shade"));
+        let baking = Baking {
+            device: device.clone(),
+            layouts: [form_layout, shade_layout],
+            fields,
+            scans: [scans.albedo, scans.normal],
+            means,
+            sampler,
+            clouds,
+            raised: init.fields.get("raised")?,
+            params,
+            whole,
+            empty: slice(&texture(device, "relief empty", 1, 1, 1, F::Rgba8Unorm), 0, 0),
+        };
+        let levels = init.carry.and_then(|c| c.boulders.as_ref()).map_or(0, |b| b.levels);
+        let clips = baking.clips(clip_textures(device, n, levels), levels);
+        let whole = &baking.whole;
 
         let boulders = {
             use wgpu::BufferUsages as U;
@@ -536,7 +608,7 @@ impl Relief {
             );
             let disp = whole[0].create_view(&Default::default());
             let group = |old_slots: &wgpu::Buffer, old: &wgpu::Buffer, height: &wgpu::TextureView| {
-                let mut entries = shared.clone();
+                let mut entries = baking.shared();
                 entries.extend([view_entry(33, &disp), view_entry(45, height)]);
                 entries.push(wgpu::BindGroupEntry { binding: 46, resource: was.as_entire_binding() });
                 entries.extend(
@@ -553,7 +625,7 @@ impl Relief {
             };
             let after = init.carry.and_then(|c| c.boulders.as_ref().zip(c.ground.as_ref()));
             let after = after.map(|(b, ground)| group(&b.slots, &b.instances, ground.height()));
-            let group = group(&none, &none, &empty);
+            let group = group(&none, &none, &baking.empty);
             let module = init.shaders.module(device, "fields/relief/boulders.wgsl")?;
             let pipeline_layout = init.layouts.world(device, Some(&layout));
             let step = |entry, groups| (frame::compute_pipeline(device, &module, &pipeline_layout, entry), groups);
@@ -567,16 +639,6 @@ impl Relief {
         init.fields.register("relief_albedo", Field::new(whole[2].clone(), rect));
         // R Fels, G lose Steine, B nass: für den Bewuchs (Vertrag: README § Oberfläche).
         init.fields.register("relief_weights", Field::new(whole[3].clone(), rect));
-        let mut views = Vec::new();
-        for t in &whole {
-            views.push(t.create_view(&Default::default()));
-        }
-        for t in &clips {
-            views.push(t.create_view(&wgpu::TextureViewDescriptor {
-                dimension: Some(wgpu::TextureViewDimension::D2Array),
-                ..Default::default()
-            }));
-        }
         let mut read_layout = vec![uniform_entry(0, false)];
         read_layout.extend((1..5).map(|b| tex_entry(b, FLOAT)));
         read_layout.extend((5..9).map(array_entry));
@@ -599,23 +661,23 @@ impl Relief {
             n: n as i32,
             texel: rect[3] / n as f32,
             rect,
-            form: pipeline(&form_layout, "cs_form"),
-            shade: pipeline(&shade_layout, "cs_shade"),
-            groups,
-            params,
+            form,
+            shade,
             info: device.buffer(
                 "relief info",
                 std::mem::size_of::<Info>() as u64,
                 wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             ),
-            mips: mip_steps(init, &whole)?,
+            mips: mip_steps(init, whole)?,
             top: Top::new(init, &slice(&whole[0], 0, 0), n)?,
             boulders,
             read_layout,
-            views,
-            sampler,
-            scans: [scans.albedo, scans.normal],
-            means,
+            baking,
+            clips: clips.into(),
+            growing: RefCell::default(),
+            full: Cell::new(false),
+            grown: Cell::new(false),
+            wanted: Cell::new(levels),
             province,
             bed,
             maps,
@@ -632,22 +694,28 @@ impl Relief {
         })
     }
 
-    /// Einträge zum Lesen, passend zu `read_layout` (Bindungen 0–16).
-    pub fn read_entries(&self) -> Vec<wgpu::BindGroupEntry<'_>> {
-        let mut e = vec![wgpu::BindGroupEntry { binding: 0, resource: self.info.as_entire_binding() }];
-        e.extend(self.views.iter().zip(1..).map(|(v, b)| view_entry(b, v)));
-        e.push(wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::Sampler(&self.sampler) });
-        e.extend(self.scans.iter().zip(10..).map(|(v, b)| view_entry(b, v)));
-        e.push(wgpu::BindGroupEntry { binding: 12, resource: self.means.as_entire_binding() });
+    /// Einträge zum Lesen, passend zu `read_layout` (Bindungen 0–16); `own`: `drawn` dieses Stands.
+    pub fn read_entries<'a>(&'a self, own: &'a Drawn) -> Vec<wgpu::BindGroupEntry<'a>> {
+        let b = &self.baking;
+        let mut e = vec![wgpu::BindGroupEntry { binding: 0, resource: own.info.as_entire_binding() }];
+        e.extend(own.views.iter().zip(1..).map(|(v, b)| view_entry(b, v)));
+        e.push(wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::Sampler(&b.sampler) });
+        e.extend(b.scans.iter().zip(10..).map(|(v, b)| view_entry(b, v)));
+        e.push(wgpu::BindGroupEntry { binding: 12, resource: b.means.as_entire_binding() });
         e.extend([self.province.entry(13), self.bed.entry(14), view_entry(15, &self.fracture), self.maps.entry(16)]);
         e
+    }
+
+    /// Gibt es seit der letzten Frage andere Fenster-Texturen? Dann gilt ein neues `drawn`.
+    pub fn grown(&self) -> bool {
+        self.grown.take()
     }
 
     /// Griffe auf alles, woraus das Gelände dieses Stands gezeichnet wird; `height`: das Feld.
     pub fn drawn(&self, height: &Field) -> Drawn {
         Drawn {
             info: self.info.clone(),
-            views: self.views.clone(),
+            views: self.clips.borrow().views.clone(),
             fields: [height, &self.province, &self.bed, &self.maps].map(|f| f.view.clone()),
             size: [self.n as u32, height.texture.width()],
         }
@@ -657,7 +725,7 @@ impl Relief {
     pub fn fracture_entries(&self, first: u32) -> Vec<(wgpu::BindGroupLayoutEntry, wgpu::BindingResource<'_>)> {
         vec![
             (fracture::layout_entry(first), wgpu::BindingResource::TextureView(&self.fracture)),
-            (sampler_entry(first + 1), wgpu::BindingResource::Sampler(&self.sampler)),
+            (sampler_entry(first + 1), wgpu::BindingResource::Sampler(&self.baking.sampler)),
         ]
     }
 
@@ -672,7 +740,11 @@ impl Relief {
     }
 
     pub fn carry(&self) -> BoulderCarry {
-        BoulderCarry { instances: self.boulders.instances.clone(), slots: self.boulders.slots.clone() }
+        BoulderCarry {
+            instances: self.boulders.instances.clone(),
+            slots: self.boulders.slots.clone(),
+            levels: self.wanted.get(),
+        }
     }
 
     /// Kleinster Abstand der Kamera zum Gelände, aus den Sim-Zellen der Umgebung.
@@ -835,10 +907,51 @@ impl Relief {
         }
     }
 
+    /// Sorgt für `wanted` Fenster-Stufen und liefert, wie viele davon es schon gibt. Mehr kommen nach `GROW_FRAMES`
+    /// Bildern dazu, mit `now` sofort. Bis dahin zeichnet die gröbere Stufe, und reicht der Speicher nicht, dabei bleibt es.
+    fn grow(&self, encoder: &mut wgpu::CommandEncoder, wanted: usize, now: bool) -> usize {
+        self.wanted.set(wanted);
+        let mut growing = self.growing.borrow_mut();
+        loop {
+            let held = self.clips.borrow().layers;
+            if growing.is_none() && (wanted <= held || self.full.get()) {
+                return wanted.min(held);
+            }
+            let order = growing.get_or_insert_with(|| {
+                let (device, n) = (self.baking.device.clone(), self.n as u32);
+                let make = move || {
+                    let scope = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+                    let textures = clip_textures(&device, n, wanted);
+                    pollster::block_on(scope.pop()).is_none().then_some(textures)
+                };
+                Growing { layers: wanted, frames: 0, textures: std::thread::spawn(make) }
+            });
+            if !now && order.frames < GROW_FRAMES {
+                order.frames += 1;
+                return wanted.min(held);
+            }
+            let Growing { layers, textures, .. } = growing.take().expect("eben bestellt");
+            let Some(textures) = textures.join().expect("Faden der Fenster-Stufen") else {
+                self.full.set(true);
+                continue;
+            };
+            let mut clips = self.clips.borrow_mut();
+            if held > 0 {
+                for (from, to) in clips.textures.iter().zip(&textures) {
+                    let size = wgpu::Extent3d { depth_or_array_layers: held as u32, ..from.size() };
+                    encoder.copy_texture_to_texture(from.as_image_copy(), to.as_image_copy(), size);
+                }
+            }
+            *clips = self.baking.clips(textures, layers);
+            self.grown.set(true);
+        }
+    }
+
     /// Backt, was der Weltstufe und den Fenstern um die Kamera fehlt, höchstens `budget` ms GPU
     /// (`fresh`: alles verwerfen und neu). `true`: nichts fehlt mehr.
     fn bake(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx, fresh: bool, budget: f32) -> bool {
         let mut budget = budget / ctx.rate(PASS);
+        let now = budget == f32::INFINITY;
         let mut windows = self.windows.borrow_mut();
         let n = self.n;
         let mut slots: Vec<Params> = Vec::new();
@@ -898,7 +1011,8 @@ impl Relief {
         let px = 2.0 * (u.camera.y * 0.5).tan() * u.viewport.w * self.ground_distance(eye);
         // Eine Stufe mehr: Wände wollen feiner gelesen werden als der Boden davor.
         let need = ((self.texel / (px * TEXEL_PER_PIXEL)).log2().ceil() + 1.0).max(0.0) as usize;
-        let levels = need.min(ctx.switches.get("relief_levels") as usize).min(LEVELS);
+        let wanted = need.min(ctx.switches.get("relief_levels") as usize).min(LEVELS);
+        let levels = self.grow(encoder, wanted, now);
         let forward = -u.inv_view.z_axis.truncate();
         let ahead = glam::Vec2::new(forward.x, forward.z);
         // Vor die Kamera gerückt, senkrecht nach unten blickend mittig.
@@ -936,6 +1050,7 @@ impl Relief {
             }
         }
         done &= self.raised.area.get().is_empty() && self.raised.waiting.borrow().is_empty();
+        done &= levels == wanted || self.full.get();
         let stale = self.raised.stale.get();
 
         if !slots.is_empty() {
@@ -957,13 +1072,14 @@ impl Relief {
                 let at = k * STRIDE as usize;
                 bytes[at..at + std::mem::size_of::<Params>()].copy_from_slice(bytemuck::bytes_of(p));
             }
-            self.queue.write_buffer(&self.params, 0, &bytes);
+            self.queue.write_buffer(&self.baking.params, 0, &bytes);
+            let clips = self.clips.borrow();
             let mut pass = ctx.compute(encoder, PASS);
             for (level, form, shade) in runs {
                 for (pipeline, group, range) in [(&self.form, 0, form), (&self.shade, 1, shade)] {
                     pass.set_pipeline(pipeline);
                     for k in range {
-                        pass.set_bind_group(3, &self.groups[level][group], &[(k as u64 * STRIDE) as u32]);
+                        pass.set_bind_group(3, &clips.groups[level][group], &[(k as u64 * STRIDE) as u32]);
                         let [w, h] = slots[k].size;
                         pass.dispatch_workgroups(w.div_ceil(8), h.div_ceil(8), 1);
                     }

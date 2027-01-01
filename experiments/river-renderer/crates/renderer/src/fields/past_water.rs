@@ -4,7 +4,9 @@
 //!
 //! Textur Rgba32Uint, halbe Auflösung der Gerinnefelder. Ein Texel fasst die vier Spiegel darunter
 //! einzeln und GBA von `channel` gemittelt (Abstand zur Uferlinie, Seite, Riffel und Becken),
-//! gepackt nach `common/past_water.wgsl`. Ohne Vorgänger 1×1.
+//! gepackt nach `common/past_water.wgsl`. Der Abstand zur Uferlinie steht noch einmal allein und
+//! filterbar in `past_shore` (R32Float): Der Bewuchs fragt ihn je Pflanze mehrmals und hielte sonst
+//! `channel` des Vorgängers fest (128 MiB). Ohne Vorgänger beide 1×1.
 
 use std::cell::RefCell;
 
@@ -15,6 +17,7 @@ use crate::programs::Reused;
 
 const PASS: &str = "fields/past_water";
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Uint;
+const SHORE: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
 
 /// Wasserfelder des gezeigten Stands (`Carry`): `water_level`, `channel`.
 #[derive(Clone)]
@@ -26,7 +29,7 @@ impl WaterCarry {
     }
 }
 
-/// Legt die Textur an und trägt sie ein; einmal je Szene, nach den Wasserfeldern.
+/// Legt die Texturen an und trägt sie ein; einmal je Szene, nach den Wasserfeldern.
 pub fn register(init: &PassInit) -> anyhow::Result<()> {
     if init.fields.registered("past_water") {
         return Ok(());
@@ -36,13 +39,12 @@ pub fn register(init: &PassInit) -> anyhow::Result<()> {
     } else {
         1
     };
-    let texture = init.device.texture_own(&texture_2d(
-        "past_water",
-        [size; 2],
-        FORMAT,
-        wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC,
-    ));
-    init.fields.register("past_water", Field::new(texture, world_rect(&init.scene.manifest.world)));
+    let usage =
+        wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC;
+    for (name, format) in [("past_water", FORMAT), ("past_shore", SHORE)] {
+        let texture = init.device.texture_own(&texture_2d(name, [size; 2], format, usage));
+        init.fields.register(name, Field::new(texture, world_rect(&init.scene.manifest.world)));
+    }
     Ok(())
 }
 
@@ -56,11 +58,11 @@ impl PastWater {
         let Some(WaterCarry(old)) = init.carry.and_then(|c| c.water.as_ref()) else {
             return Ok(PastWater { step: None.into() });
         };
-        let past = init.fields.get("past_water")?;
+        let (past, shore) = (init.fields.get("past_water")?, init.fields.get("past_shore")?);
         let mut layout: Vec<_> = (0..2).map(|k| frame::tex_entry(k, FLOAT)).collect();
-        layout.push(storage_entry(2, FORMAT));
+        layout.extend([storage_entry(2, FORMAT), storage_entry(3, SHORE)]);
         let layout = init.device.group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(PASS), entries: &layout });
-        let entries: Vec<_> = (old.iter().chain([&past.view]).zip(0..))
+        let entries: Vec<_> = (old.iter().chain([&past.view, &shore.view]).zip(0..))
             .map(|(v, binding)| wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(v) })
             .collect();
         let group = init.device.create_bind_group(&wgpu::BindGroupDescriptor {

@@ -25,6 +25,29 @@ pub(crate) fn note_error(what: String) {
     }
 }
 
+/// Der Grafikspeicher reicht nicht. Was dabei entstehen sollte, ist unbrauchbar, alles andere gilt weiter.
+#[derive(Debug)]
+pub struct OutOfMemory;
+
+impl std::fmt::Display for OutOfMemory {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Der Grafikspeicher ist voll")
+    }
+}
+
+impl std::error::Error for OutOfMemory {}
+
+/// Wartet auf `submission`, während ein anderer Faden Bilder zeigt. Ein wartendes `Device::poll` hält die ganze Zeit
+/// die Sperre, die `Queue::present` dort für sich allein braucht (wgpu-core 31, `snatchable_lock`).
+pub(crate) fn wait_aside(device: &wgpu::Device, submission: Option<wgpu::SubmissionIndex>) {
+    // Ohne Nummer hieße es „auf alles“, und der andere Faden reicht immer weiter ein.
+    let Some(index) = submission else { return };
+    let wait = wgpu::PollType::Wait { submission_index: Some(index), timeout: Some(Duration::ZERO) };
+    while let Err(wgpu::PollError::Timeout) = device.poll(wait.clone()) {
+        std::thread::sleep(Duration::from_micros(500));
+    }
+}
+
 pub struct Gpu {
     pub instance: wgpu::Instance,
     pub adapter: wgpu::Adapter,
@@ -62,6 +85,10 @@ impl Gpu {
             label: Some("river-renderer"),
             required_features,
             required_limits: adapter.limits(),
+            // Kleine Blöcke: In großen hält ein kurzlebiges Stück neben einem langlebigen bis zu 256 MiB fest, und
+            // Grafikchips ohne eigenen Speicher haben davon wenig. Große Texturen bekommen so einen eigenen Block, der
+            // mit ihnen frei wird. Metal kennt keine Blöcke.
+            memory_hints: wgpu::MemoryHints::MemoryUsage,
             ..Default::default()
         }))
         .context("GPU-Gerät nicht anlegbar")?;
@@ -85,30 +112,29 @@ impl Gpu {
         format!("{} ({:?}, {:?})", i.name, i.backend, i.device_type)
     }
 
-    /// Wartet auf `submission`, während ein anderer Faden Bilder zeigt. Ein wartendes `Device::poll` hält die ganze Zeit
-    /// die Sperre, die `Queue::present` dort für sich allein braucht (wgpu-core 31, `snatchable_lock`).
+    /// [`wait_aside`] auf diesem Gerät.
     pub fn wait_aside(&self, submission: Option<wgpu::SubmissionIndex>) {
-        // Ohne Nummer hieße es „auf alles“, und der andere Faden reicht immer weiter ein.
-        let Some(index) = submission else { return };
-        let wait = wgpu::PollType::Wait { submission_index: Some(index), timeout: Some(Duration::ZERO) };
-        while let Err(wgpu::PollError::Timeout) = self.device.poll(wait.clone()) {
-            std::thread::sleep(Duration::from_micros(500));
-        }
+        wait_aside(&self.device, submission);
     }
 
     /// Führt `f` in Fehlerbereichen aus; ein Fehler (z. B. ungültige Pipeline
     /// nach Shader-Änderung) wird zum `Err`, statt nur gemeldet und
     /// gezählt zu werden. Lehnt der Treiber eine Pipeline ab, meldet wgpu das
-    /// als `Internal`.
+    /// als `Internal`. Fehlt Speicher, ist es immer [`OutOfMemory`]: Was danach auf der
+    /// ungültigen Textur scheitert, auch mit einer Panik, ist nur die Folge.
     pub fn validated<T>(&self, f: impl FnOnce() -> anyhow::Result<T>) -> anyhow::Result<T> {
-        let outer = self.device.push_error_scope(wgpu::ErrorFilter::Internal);
-        let inner = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let out = f();
-        let err = [inner, outer].map(|scope| pollster::block_on(scope.pop())).into_iter().flatten().next();
-        match (out, err) {
-            (Ok(v), None) => Ok(v),
-            (Err(e), _) => Err(e),
-            (Ok(_), Some(e)) => Err(anyhow::anyhow!("wgpu: {e}")),
+        let scope = |filter| self.device.push_error_scope(filter);
+        let memory = scope(wgpu::ErrorFilter::OutOfMemory);
+        let (outer, inner) = (scope(wgpu::ErrorFilter::Internal), scope(wgpu::ErrorFilter::Validation));
+        let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
+        let [invalid, internal, full] = [inner, outer, memory].map(|scope| pollster::block_on(scope.pop()));
+        if full.is_some() {
+            return Err(OutOfMemory.into());
+        }
+        let out = out.unwrap_or_else(|panic| std::panic::resume_unwind(panic))?;
+        match invalid.or(internal) {
+            None => Ok(out),
+            Some(e) => Err(anyhow::anyhow!("wgpu: {e}")),
         }
     }
 }

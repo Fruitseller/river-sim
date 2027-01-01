@@ -43,8 +43,7 @@ Bildschirmaufnahme), entstanden vor dem neuen Wasser und Licht.
 cargo build --release                  # Binärdatei target/release/rr
 cargo test --release                   # ohne GPU: Loader, Präprozessor, Kamera, alle Shader (naga)
 RR_GPU_TESTS=1 cargo test --release    # zusätzlich GPU-Rauchtest (Synth-Szene offscreen)
-# dazu die Prüfungen am echten Export (voller Pfad) und des Speichers (nur Metal, unter Linux
-# `--skip ten_takeovers` anhängen), einzeln und mit Messwerten:
+# dazu die Prüfungen am echten Export (voller Pfad) und des Speichers, einzeln und mit Messwerten:
 RR_GPU_TESTS=1 RR_TEST_EXPORT=$PWD/<ordner> cargo test --release -p renderer --test gpu -- --include-ignored --nocapture --test-threads=1
 cargo clippy --release --all-targets   # muss ohne Warnung bleiben; kein zweites target/debug (2–4 GB)
 ```
@@ -305,7 +304,7 @@ magenta. Was ein LOD-Wechsel ändert, zeigen zwei `rr shot` mit `--set veg_budge
 | Fels als räumliche Verschiebung: Wandstufen (Härtewelle der Sim), Bänke, Pfeiler, Klüfte, Bruchflächen | `common/{strata,geology}.wgsl` | `surface_rock` |
 | Felskörper aus Klötzen: ebene Bruchflächen je Kluftzelle in zwei Größen und Absätze entlang der Schichten, vor den Halden in der Höhe; Kluftrichtung, Kluftabstand und Bankstärke je Körper (rund 850 m) | `shaders/fields/synth.wgsl` (`crag`), `common/geology.wgsl` (`rock_body`) | `surface_crag` |
 | Material Makro → Meso → Mikro, Scans mit Hex-Tiling, durch ihr Mittel geteilt | `shaders/fields/relief/{material,shore,fields}.wgsl` | `surface_material`, `surface_micro`, `surface_debug` 1–7 |
-| **Relief-Clipmap:** Form, Normale, Verdeckung und Material gebacken; Weltstufe 2048² mit Mips, bis 4 Fenster um die Kamera (5,5 → 0,34 m·100 je Texel) | `fields/relief/`, `shaders/fields/relief/bake.wgsl` | `relief_res`, `relief_levels`, `relief_budget` |
+| **Relief-Clipmap:** Form, Normale, Verdeckung und Material gebacken; Weltstufe 2048² mit Mips, bis 4 Fenster um die Kamera (5,5 → 0,34 m·100 je Texel), angelegt erst, wenn die Kamera nah genug ist | `fields/relief/`, `shaders/fields/relief/bake.wgsl` | `relief_res`, `relief_levels`, `relief_budget` |
 | Je Bildpunkt nur, was das Relief in der Aufsicht nicht auflöst: feiner Bruch, Bänke an Wänden, Felswand-Scan | `passes/terrain/terrain.wgsl`, Bruch-Würfel `fields/relief/fracture.rs` | `surface_detail`: 0 aus, 1 Bruch aus dem Würfel, 2 im Raum gerechnet (Qualitätsstufe) |
 | Naher Boden: Fels-Scan in drei Größen, Wiese, Kies und Anbruch in zwei, je Bildpunkt | `terrain.wgsl` (`rock_scan`, `near_detail`) | `surface_near` |
 | Sand und Schnee: Windrippel, Korn, Spülsaum, Glitzern; Schnee nach Rinne, Absatz, Schatten und Wind verteilt, mit Dicke im Relief | `passes/terrain/loose_detail.wgsl`, `shaders/fields/relief/{fields,material,bake}.wgsl` (`snow_*`) | `surface_loose` |

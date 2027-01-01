@@ -20,9 +20,9 @@
 @group(3) @binding(6) var<storage, read_write> args: array<DrawArgs>;
 @group(3) @binding(8) var<storage, read_write> picks: array<Pick>;
 
-// Strömung und Gerinne des vorigen Stands, solange der neue ausgleitet.
+// Strömung des vorigen Stands und Abstand zu seinen Ufern (`past_shore`), solange der neue ausgleitet.
 @group(3) @binding(9) var flow_then: texture_2d<f32>;
-@group(3) @binding(10) var channel_then: texture_2d<f32>;
+@group(3) @binding(10) var shore_then: texture_2d<f32>;
 // Sim-Höhen, aus denen dieser und der vorige Stand gerechnet sind.
 @group(3) @binding(11) var heights_now: texture_2d<f32>;
 @group(3) @binding(12) var heights_then: texture_2d<f32>;
@@ -165,7 +165,7 @@ fn ashore(xz: vec2<f32>, d: vec2<f32>, s: f32) -> f32 {
     if (moves == 0.0) {
         return 1.0;
     }
-    let was = textureSampleLevel(channel_then, samp_linear, channel_uv(xz - s * d), 0.0).g;
+    let was = textureSampleLevel(shore_then, samp_linear, channel_uv(xz - s * d), 0.0).r;
     let own = textureSampleLevel(channel_field, samp_linear, channel_uv(xz + (1.0 - s) * d), 0.0).g;
     return mix(1.0, smoothstep(-0.02, 0.08, mix(was, own, s)), moves);
 }
@@ -205,12 +205,24 @@ var<private> sky_floor: f32;
 
 // Liegt hier ein breiter Lauf? Die Halbbreite steht auch weit neben ihm im Feld: erst der
 // Uferabstand sagt, ob dort Wasser ist. Sonst schrumpfte der Wald der ganzen Aue.
-fn river_at(flow: texture_2d<f32>, channel: texture_2d<f32>, uv: vec2<f32>) -> f32 {
-    let wide = smoothstep(0.14, 0.28, textureSampleLevel(flow, samp_linear, uv, 1.5).w);
+fn river_now(uv: vec2<f32>) -> f32 {
+    let wide = wide_at(flow_velocity_field, uv);
     if (wide <= 0.0) {
         return 0.0;
     }
-    return wide * smoothstep(0.03, -0.03, textureSampleLevel(channel, samp_linear, uv, 0.0).g);
+    return wide * smoothstep(0.03, -0.03, textureSampleLevel(channel_field, samp_linear, uv, 0.0).g);
+}
+
+fn river_then(uv: vec2<f32>) -> f32 {
+    let wide = wide_at(flow_then, uv);
+    if (wide <= 0.0) {
+        return 0.0;
+    }
+    return wide * smoothstep(0.03, -0.03, textureSampleLevel(shore_then, samp_linear, uv, 0.0).r);
+}
+
+fn wide_at(flow: texture_2d<f32>, uv: vec2<f32>) -> f32 {
+    return smoothstep(0.14, 0.28, textureSampleLevel(flow, samp_linear, uv, 1.5).w);
 }
 
 // Freie Sicht auf Flüsse: Aus der Ferne blickt die Kamera flach, und die Bäume sind
@@ -233,9 +245,9 @@ fn river_sight(p: vec3<f32>, height: f32, dist: f32) -> f32 {
         let q = p.xz - eye.xz / flat_len * t;
         let uv = channel_uv(q);
         let cap = clamp(t / reach, 0.25, 1.0);
-        limit.x = min(limit.x, mix(1.0, cap, river_at(flow_velocity_field, channel_field, uv)));
+        limit.x = min(limit.x, mix(1.0, cap, river_now(uv)));
         if (s < 1.0) {
-            limit.y = min(limit.y, mix(1.0, cap, river_at(flow_then, channel_then, uv)));
+            limit.y = min(limit.y, mix(1.0, cap, river_then(uv)));
         }
     }
     return mix(1.0, mix(limit.y, limit.x, s), strength);
