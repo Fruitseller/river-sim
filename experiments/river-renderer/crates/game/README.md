@@ -382,7 +382,8 @@ Vor dem Tausch rechnet er seine Felder in Scheiben, je Bild des alten Stands ein
 Bewuchs mit `Renderer::advance`. Im Zeitraffer fließt das Wasser analytisch, ein Stand entsteht dort deshalb ohne
 Strömungssimulation, auch beim Ausrollen; bleibt die Welt auf ihm stehen, kommt er noch einmal mit ihr. Seine feinen
 Relief-Fenster backt er dort erst nach dem Tausch (`Renderer::windows_later`). Reicht der Grafikspeicher trotzdem nicht,
-bleibt der gezeigte Stand, das Spiel sagt es und bestellt alle 5 s neu. Nach dem Übergang hält der Neue vom Alten nur
+bleibt der gezeigte Stand, das Spiel sagt es und bestellt alle 5 s neu. Den abgelösten Stand gibt der Worker frei, sobald
+die GPU ihn nicht mehr braucht: Im Hauptthread hielte das ein Bild auf. Nach dem Übergang hält der Neue vom Alten nur
 noch die Sim-Höhe. Das erste Bild eines Nachfolgers zeigt das Wasser des alten Stands ohne einen
 Schritt. Eine andere Welt und die erste nach dem Start rechnet der Worker selbst so und wartet jede
 Scheibe mit `Gpu::wait_aside` ab: `Device::poll(Wait)` hielte `Queue::present` an, und ein Auftrag

@@ -94,9 +94,9 @@ impl View {
     }
 
     /// Nach dem Übergang liest niemand mehr den Lauf des Vorgängers.
-    pub fn release_then(&mut self) {
+    pub fn release_then(&mut self, old: &mut Vec<wgpu::BindGroup>) {
         if let Some(own) = self.own_group.take() {
-            self.cull_group = own;
+            old.push(std::mem::replace(&mut self.cull_group, own));
         }
     }
 

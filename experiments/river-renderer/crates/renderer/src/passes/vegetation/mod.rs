@@ -172,9 +172,9 @@ impl VegetationPass {
     }
 
     /// Der Übergang vom vorigen Stand ist zu Ende.
-    pub fn release_then(&mut self) {
-        self.camera.release_then();
-        self.depth_view.release_then();
+    pub fn release_then(&mut self, old: &mut Vec<wgpu::BindGroup>) {
+        self.camera.release_then(old);
+        self.depth_view.release_then(old);
     }
 
     /// Was die Auswahl je Bild füllt, s. `crate::fresh`.

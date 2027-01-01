@@ -264,6 +264,11 @@ impl WaterPass {
         }
     }
 
+    /// Nach dem Übergang liest niemand mehr die Felder des Vorgängers.
+    pub fn release_then(&self, old: &mut Vec<wgpu::BindGroup>) {
+        old.extend(self.glide.take().into_iter().flatten());
+    }
+
     /// Atlanten der Strömungssimulation, s. `crate::fresh`.
     pub fn fresh(&self) -> Vec<Fresh> {
         self.sim.as_ref().map_or(Vec::new(), |s| s.fresh())
@@ -337,11 +342,8 @@ impl WaterPass {
         if on {
             ctx.bind_image(&mut pass, &t.read_scene);
             pass.set_pipeline(&self.pipeline);
-            let mut glide = self.glide.borrow_mut();
-            if ctx.uniforms.settle.y >= 1.0 {
-                *glide = None;
-            }
-            let groups = glide.as_ref().unwrap_or(&self.groups);
+            let glide = self.glide.borrow();
+            let groups = glide.as_ref().filter(|_| ctx.uniforms.settle.y < 1.0).unwrap_or(&self.groups);
             pass.set_bind_group(3, &groups[self.sim.as_ref().map_or(0, |s| s.carried())], &[]);
             pass.draw(0..3, 0..1);
         }

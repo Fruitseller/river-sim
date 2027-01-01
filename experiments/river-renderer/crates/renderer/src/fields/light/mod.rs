@@ -1133,7 +1133,7 @@ impl LightField {
     }
 
     /// Nach dem Übergang liest niemand mehr die Felder des vorigen Stands.
-    pub fn release_then(&mut self) {
+    pub fn release_then(&mut self, old: &mut Vec<wgpu::BindGroup>) {
         if !std::mem::replace(&mut self.holds_then, false) {
             return;
         }
@@ -1141,8 +1141,9 @@ impl LightField {
         for slot in THEN {
             self.bank.extra[*slot as usize - Slot::FogPool as usize] = self.bank.dummy[0].clone();
         }
+        old.append(&mut self.groups);
         self.groups = shown_groups(&self.bank);
-        self.air.light = self.bank.group(AIR, true, 0, 0);
+        old.push(std::mem::replace(&mut self.air.light, self.bank.group(AIR, true, 0, 0)));
     }
 
     fn run_stage(&self, encoder: &mut wgpu::CommandEncoder, ctx: &FrameCtx, name: &'static str) {

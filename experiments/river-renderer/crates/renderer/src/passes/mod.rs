@@ -211,10 +211,12 @@ impl Passes {
         self.fields.light().glide_from();
     }
 
-    /// Der Übergang vom vorigen Stand ist zu Ende: gibt frei, was nur er noch hielt.
-    pub fn release_then(&mut self) {
-        self.fields.release_then();
-        self.vegetation.release_then();
+    /// Der Übergang vom vorigen Stand ist zu Ende: gibt ab, was nur er noch hielt.
+    pub fn release_then(&mut self, old: &mut Vec<wgpu::BindGroup>) {
+        self.fields.release_then(old);
+        self.vegetation.release_then(old);
+        self.terrain.release_then(old);
+        self.water.release_then(old);
     }
 
     /// Übernimmt, was über Bilder hinweg sammelt, s. `Renderer::continue_from`.

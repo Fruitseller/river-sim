@@ -838,7 +838,12 @@ impl Renderer {
         self.trace.begin();
         // Wer sein erstes Bild schon vor dem Tausch zeichnet, braucht den Vorgänger danach noch.
         if self.settled() && self.frame_index > 0 {
-            self.passes.release_then();
+            let mut old = Vec::new();
+            self.passes.release_then(&mut old);
+            if !old.is_empty() {
+                let (device, queue) = (gpu.device.clone(), gpu.queue.clone());
+                std::thread::spawn(move || gpu::release(&device, &queue, old));
+            }
         }
         self.fit_targets(gpu, self.targets.view);
         self.passes.moving.prepare(gpu, &self.shaders, &self.layouts, &self.switches);

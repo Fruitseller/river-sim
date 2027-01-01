@@ -1810,7 +1810,14 @@ fn nothing_of_the_predecessor_outlives_the_glide() {
     assert!(more(&t).iter().any(|name| name == "crown"), "der Übergang braucht beide Kronenfelder");
     t.r.settle_at = Some(1.0);
     (0..2).for_each(|_| drop(t.frame(&camera)));
-    assert_eq!(more(&t), Vec::<String>::new());
+    // Frei gibt es ein eigener Faden.
+    for _ in 0..500 {
+        if more(&t).is_empty() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    panic!("es lebt noch {:?}", more(&t));
 }
 
 /// Passt etwas nicht mehr in den Grafikspeicher, sagt der Fehler genau das, auch wenn danach alles an der ungültigen

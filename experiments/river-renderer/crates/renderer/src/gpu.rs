@@ -48,6 +48,13 @@ pub(crate) fn wait_aside(device: &wgpu::Device, submission: Option<wgpu::Submiss
     }
 }
 
+/// Lässt `old` los, sobald die GPU es nicht mehr braucht; der Faden wartet so lange. Ginge es vorher, gäbe erst das
+/// nächste `submit` den Speicher frei, und das Bild wartete mit: bei einem ganzen Weltstand unter Windows 80 bis 150 ms.
+pub(crate) fn release(device: &wgpu::Device, queue: &wgpu::Queue, old: impl Sized) {
+    wait_aside(device, queue.submit([]));
+    drop(old);
+}
+
 /// Blockgröße des Allokators in Byte.
 const BLOCK: u64 = 4 << 20;
 
@@ -119,6 +126,11 @@ impl Gpu {
     /// [`wait_aside`] auf diesem Gerät.
     pub fn wait_aside(&self, submission: Option<wgpu::SubmissionIndex>) {
         wait_aside(&self.device, submission);
+    }
+
+    /// [`release`] auf diesem Gerät.
+    pub fn release(&self, old: impl Sized) {
+        release(&self.device, &self.queue, old);
     }
 
     /// Führt `f` in Fehlerbereichen aus; ein Fehler (z. B. ungültige Pipeline

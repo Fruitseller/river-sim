@@ -152,7 +152,7 @@ impl Worker {
                 let mut world = None;
                 for job in todo {
                     let Job::Build { stamp, scene, size, switches, carry, first, since } = job else {
-                        drop(job);
+                        gpu.release(job);
                         renderer::memory::release_free_pages();
                         mark.store(true, Ordering::Relaxed);
                         continue;

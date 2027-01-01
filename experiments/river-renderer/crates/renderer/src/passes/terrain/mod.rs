@@ -219,17 +219,20 @@ impl TerrainPass {
         }
     }
 
+    /// Nach dem Übergang liest niemand mehr den Boden des Vorgängers.
+    pub fn release_then(&self, old: &mut Vec<wgpu::BindGroup>) {
+        old.extend(self.glide.take().map(|glide| glide.group));
+    }
+
     pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, ctx: &FrameCtx) {
         if !ctx.switches.on("terrain") {
             return;
         }
         let u = ctx.uniforms;
-        let mut glide = self.glide.borrow_mut();
-        if u.settle.y >= 1.0 {
-            *glide = None;
-        }
+        let glide = self.glide.borrow();
         let settled = self.settled.borrow();
-        let (group, reach) = glide.as_ref().map_or((&*settled, 0.0), |g| (&g.group, g.reach));
+        let (group, reach) =
+            glide.as_ref().filter(|_| u.settle.y < 1.0).map_or((&*settled, 0.0), |g| (&g.group, g.reach));
         let px_angle = 2.0 * (u.camera.y * 0.5).tan() * u.sun_color.w;
         let px = ctx.switches.get("terrain_px").max(0.5);
         let leaves =
