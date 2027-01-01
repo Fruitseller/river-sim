@@ -590,7 +590,7 @@ fn recorded_views_one_after_the_other() {
 /// Auf eine Stufe festgelegt, sonst verglichen Prüfungen zwei verschiedene Takte.
 fn staying(hertz: f64, most: usize) -> Machine {
     let mut m = Machine::new(hertz, most);
-    m.pace.governor.stages = [m.pace.governor.stages[1]; 2];
+    m.pace.governor.stages = vec![m.pace.governor.stages[1]; 2];
     m
 }
 

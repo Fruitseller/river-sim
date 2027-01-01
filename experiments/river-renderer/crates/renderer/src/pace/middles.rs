@@ -18,9 +18,6 @@ const RETURN_MS: f64 = 1.0;
 const LOCK: f64 = 4.0;
 const LOCKS: u32 = 6;
 const LASTING: f64 = 30.0;
-/// So lange (s) nach der letzten Scheibe eines Weltstands rechnet niemand mehr mit einer. Im Zeitraffer kommt der
-/// nächste Stand nach zwei bis vier Sekunden: Bis er vorbei ist, bleibt es bei derselben Wahl.
-const QUIET: f64 = 6.0;
 /// So lange (s) nach der letzten Scheibe kommen noch Messungen aus ihren Runden an.
 const BESIDE: f64 = 0.1;
 /// So lange (s) gelten gemessene Kosten für den nächsten Versuch. Waren sie höher als geschätzt, begänne er sonst alle
@@ -173,7 +170,8 @@ impl Middles {
 
     /// Weshalb keine laufen, obwohl der Interpolator könnte.
     pub fn lack(&self, g: &Governor) -> Lack {
-        if self.fits(g, self.stage(g)) == 0 {
+        // Auf die letzte Stufe kommt nur, wem die Zeit fehlt: Was der Schirm hergibt, zeigen die beiden davor.
+        if self.fits(g, self.stage(g).min(1)) == 0 {
             Lack::Screen
         } else if self.now < self.locked {
             Lack::Locked
