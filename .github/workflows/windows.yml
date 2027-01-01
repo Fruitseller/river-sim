@@ -17,6 +17,7 @@ on:
       # Nur was unter Windows eigene Wege geht: Das Spiel ändert sich fast mit jedem PR.
       - "experiments/river-renderer/crates/game/build.rs"
       - "experiments/river-renderer/crates/game/windows.manifest"
+      - "experiments/river-renderer/crates/game/src/console.rs"
       - "experiments/river-renderer/crates/game/src/presence.rs"
       - "experiments/river-renderer/crates/game/src/saves.rs"
       - "experiments/river-renderer/crates/game/src/fullscreen.rs"

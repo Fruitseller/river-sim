@@ -20,7 +20,7 @@ impl Full {
     /// `given`: So verlangt es der Aufruf, nur für diesen Start. Ein Ablauf (`scripted`) misst nicht in der Größe, die der
     /// Spieler zufällig zuletzt wählte.
     pub fn open(file: PathBuf, given: Option<bool>, scripted: bool) -> Full {
-        let chosen = given.or_else(|| read(&file).filter(|_| OFFERED && !scripted));
+        let chosen = given.or_else(|| if scripted { Some(false) } else { read(&file).filter(|_| OFFERED) });
         Full { file, chosen }
     }
 
@@ -104,7 +104,7 @@ mod tests {
         for on in [true, false] {
             write(&file, on).unwrap();
             assert_eq!(start(None, false), OFFERED.then_some(on));
-            assert_eq!([start(None, true), start(Some(!on), false)], [None, Some(!on)]);
+            assert_eq!([start(None, true), start(Some(!on), false)], [Some(false), Some(!on)]);
         }
         std::fs::write(&file, "kaputt").unwrap();
         assert_eq!(start(None, false), None);
