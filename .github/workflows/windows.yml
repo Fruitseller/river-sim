@@ -8,9 +8,6 @@ name: Windows
 
 on:
   workflow_dispatch:
-  # Vorläufig, bis der Bau steht.
-  push:
-    branches: [t3/windows-build]
   pull_request:
     paths:
       - ".github/workflows/windows.yml"
