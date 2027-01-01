@@ -2,8 +2,8 @@
 //! der Bau `libudev-dev`, deshalb nur mit dem Feature `gamepad`.
 //!
 //! Von `gilrs` kommen Gerät und Belegung (die Liste von SDL, eigene Zeilen in `SDL_GAMECONTROLLERCONFIG`). Seine Filter für
-//! Ruhe und Zittern bleiben aus: Die Ruhe in der Mitte rechnet `pad.rs` selbst, zweimal wäre sie zu groß. Drei Lücken von
-//! `gilrs` 0.11.2 gleicht dieses Modul aus, s. `Reader::read`, `here` und `UPSIDE_DOWN`.
+//! Ruhe und Zittern bleiben aus: Die Ruhe in der Mitte rechnet `pad.rs` selbst, zweimal wäre sie zu groß. Vier Lücken von
+//! `gilrs` 0.11.2 gleicht dieses Modul aus, s. `Reader::read`, `Reader::reopen`, `here` und `UPSIDE_DOWN`.
 
 use winit::event::WindowEvent;
 use winit::window::Window;
@@ -80,7 +80,9 @@ pub use real::Reader;
 #[cfg(any(target_os = "macos", windows, feature = "gamepad"))]
 mod real {
     use std::panic::{AssertUnwindSafe, catch_unwind};
-    use std::sync::{Mutex, PoisonError};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Mutex, Once, PoisonError};
+    use std::time::{Duration, Instant};
 
     use gilrs::ev::filter::{Filter, axis_dpad_to_button};
     use gilrs::{Axis, EventType, Gamepad, Gilrs, GilrsBuilder, MappingSource};
@@ -94,6 +96,35 @@ mod real {
         first: Vec<Signal>,
         /// So viele aus `ERRORS` sind abgeholt.
         told: usize,
+        /// `gilrs` brach ab. Bis es neu anfängt, liest niemand.
+        broken: bool,
+        /// Wann es zuletzt anfing oder das versuchte.
+        opened: Instant,
+    }
+
+    /// So lange liegt zwischen zwei Anfängen.
+    const AGAIN: Duration = Duration::from_secs(1);
+
+    /// Der Lesefaden von `gilrs` starb an einer Panik. Von sich aus sagt es das nicht.
+    static DEAD: AtomicBool = AtomicBool::new(false);
+
+    /// Hängt vor den Haken, der Paniken ins Protokoll schreibt (`takeover::watch_panics`).
+    fn watch_reader() {
+        static ONCE: Once = Once::new();
+        ONCE.call_once(|| {
+            let before = std::panic::take_hook();
+            std::panic::set_hook(Box::new(move |info| {
+                if std::thread::current().name() == Some("gilrs") {
+                    DEAD.store(true, Ordering::Relaxed);
+                }
+                before(info);
+            }));
+        });
+    }
+
+    fn build() -> Result<Gilrs, String> {
+        let built = GilrsBuilder::new().with_default_filters(false).with_force_feedback(false).build();
+        built.map_err(|e| e.to_string())
     }
 
     /// Was `gilrs` als Fehler meldet, nur über `log` und oft aus seinem Lesefaden. Verweigert macOS ihm ein Gerät, weil
@@ -132,18 +163,46 @@ mod real {
             if log::set_logger(&Listener).is_ok() {
                 log::set_max_level(log::LevelFilter::Error);
             }
-            let built = GilrsBuilder::new().with_default_filters(false).with_force_feedback(false).build();
-            let gilrs = built.map_err(|e| e.to_string())?;
+            watch_reader();
+            let gilrs = build()?;
             let first = everyone(&gilrs).collect();
-            Ok(Reader { gilrs, first, told: 0 })
+            Ok(Reader { gilrs, first, told: 0, broken: false, opened: Instant::now() })
         }
 
         /// Unter Windows kann die erste Eingabe eines Geräts vor der Meldung ankommen, dass es da ist. Dann greift `gilrs`
-        /// ins Leere. Das Ereignis ist damit verbraucht, und das nächste Bild liest weiter.
+        /// ins Leere, und bleibt die Meldung aus, bei jeder weiteren. Oder sein Lesefaden stirbt, weil sich ein Gerät im
+        /// falschen Moment nicht lesen lässt. Nach beidem fängt es neu an.
         pub fn signals(&mut self) -> Vec<Signal> {
             let mut all = std::mem::take(&mut self.first);
-            _ = catch_unwind(AssertUnwindSafe(|| self.read(&mut all)));
+            if !self.broken {
+                let read = catch_unwind(AssertUnwindSafe(|| self.read(&mut all)));
+                self.broken = cfg!(windows) && (read.is_err() || DEAD.load(Ordering::Relaxed));
+            }
+            if self.broken && self.opened.elapsed() > AGAIN {
+                self.reopen(&mut all);
+            }
             all
+        }
+
+        /// Wer noch da ist, fängt neu an, damit nichts gedrückt bleibt. Scheitert es, ist in `AGAIN` der nächste Versuch.
+        fn reopen(&mut self, all: &mut Vec<Signal>) {
+            self.opened = Instant::now();
+            // Vor dem Bau: Auch der neue Faden kann sofort sterben.
+            let dead = DEAD.swap(false, Ordering::Relaxed);
+            let Ok(Ok(new)) = catch_unwind(build) else {
+                return DEAD.store(dead, Ordering::Relaxed);
+            };
+            let old = std::mem::replace(&mut self.gilrs, new);
+            let now: Vec<Signal> = everyone(&self.gilrs).collect();
+            let gone = old.gamepads().map(|(id, _)| id.into()).filter(|id| now.iter().all(|(on, _)| on != id));
+            all.extend(gone.map(|id| (id, What::Gone)));
+            all.extend(now);
+            self.broken = false;
+            if dead {
+                // Was Windows beim An- und Abstecken ruft, meldet nur der Faden selbst ab. Ohne Empfänger bräche es mit
+                // einer Panik ab, die das ganze Spiel beendet: Der alte Empfänger bleibt deshalb bestehen.
+                std::mem::forget(old);
+            }
         }
 
         pub fn errors(&mut self) -> Vec<(String, bool)> {
