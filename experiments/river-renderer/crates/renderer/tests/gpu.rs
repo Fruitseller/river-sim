@@ -3147,6 +3147,7 @@ fn the_rim_of_a_stroke_tilts_with_its_height() {
     let uniforms = renderer::frame::FrameUniforms {
         field_rect: rect,
         settle,
+        camera: glam::Vec4::W,
         ambient: glam::Vec4::W,
         ..bytemuck::Zeroable::zeroed()
     };
@@ -3250,6 +3251,7 @@ fn the_bank_of_a_wandering_river_tilts_with_its_height() {
             field_rect: rect.into(),
             settle: glam::Vec4::new(clock, clock, 1.0, 0.0),
             sun_dir: glam::Vec4::W,
+            camera: glam::Vec4::W,
             ..bytemuck::Zeroable::zeroed()
         };
         let seen = run_points_in(&t, probe(), &points, uniforms);

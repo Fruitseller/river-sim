@@ -182,7 +182,6 @@ enum Phase {
 }
 
 struct Slot {
-    query_set: wgpu::QuerySet,
     resolve: wgpu::Buffer,
     readback: wgpu::Buffer,
     names: RefCell<Vec<&'static str>>,
@@ -200,6 +199,8 @@ struct Slot {
 }
 
 pub struct GpuTimer {
+    /// Die Stempel aller Plätze hintereinander: Metal erlaubt je Gerät nur wenige Zählerpuffer, danach ist es verloren.
+    query_set: wgpu::QuerySet,
     slots: Vec<Slot>,
     /// Platz des Bilds, das gerade aufgezeichnet wird.
     current: Cell<Option<usize>>,
@@ -229,11 +230,6 @@ impl GpuTimer {
         let buffer = |label, usage| device.buffer(label, count as u64 * 8, usage);
         use wgpu::BufferUsages as U;
         let slot = || Slot {
-            query_set: device.create_query_set(&wgpu::QuerySetDescriptor {
-                label: Some("pass timestamps"),
-                ty: wgpu::QueryType::Timestamp,
-                count,
-            }),
             resolve: buffer("timestamp resolve", U::QUERY_RESOLVE | U::COPY_SRC),
             readback: buffer("timestamp readback", U::MAP_READ | U::COPY_DST),
             names: Default::default(),
@@ -246,6 +242,11 @@ impl GpuTimer {
             done: Default::default(),
         };
         Some(GpuTimer {
+            query_set: device.create_query_set(&wgpu::QuerySetDescriptor {
+                label: Some("pass timestamps"),
+                ty: wgpu::QueryType::Timestamp,
+                count: count * slots as u32,
+            }),
             slots: (0..slots).map(|_| slot()).collect(),
             current: Cell::new(None),
             count: Cell::new(0),
@@ -333,14 +334,15 @@ impl GpuTimer {
 
     /// Platz und Query-Index für den Anfang eines Passes.
     fn reserve(&self, name: &'static str) -> Option<(&wgpu::QuerySet, u32)> {
-        let slot = &self.slots[self.current.get()?];
+        let at = self.current.get()?;
+        let slot = &self.slots[at];
         let mut names = slot.names.borrow_mut();
         let k = names.len() as u32;
         if k >= MAX_PASSES {
             return None;
         }
         names.push(name);
-        Some((&slot.query_set, 2 * k))
+        Some((&self.query_set, 2 * (at as u32 * MAX_PASSES + k)))
     }
 
     pub fn pass(&self, name: &'static str) -> Option<wgpu::RenderPassTimestampWrites<'_>> {
@@ -384,9 +386,9 @@ impl GpuTimer {
         let _ = device.poll(wgpu::PollType::Poll);
         let mut out = Vec::new();
         // In der Reihenfolge der Bilder: jedes zählt ab dem Ende des vorigen.
-        let mut slots: Vec<&Slot> = self.slots.iter().collect();
-        slots.sort_by_key(|s| s.order.get());
-        for slot in slots {
+        let mut slots: Vec<(usize, &Slot)> = self.slots.iter().enumerate().collect();
+        slots.sort_by_key(|(_, s)| s.order.get());
+        for (at, slot) in slots {
             if slot.phase.get() == Phase::Free || !slot.done.borrow().load(Ordering::Acquire) {
                 continue;
             }
@@ -395,7 +397,8 @@ impl GpuTimer {
             if slot.phase.get() == Phase::Submitted && count > 0 {
                 let mut encoder =
                     device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("timestamps") });
-                encoder.resolve_query_set(&slot.query_set, 0..count as u32 * 2, &slot.resolve, 0);
+                let from = 2 * at as u32 * MAX_PASSES;
+                encoder.resolve_query_set(&self.query_set, from..from + count as u32 * 2, &slot.resolve, 0);
                 encoder.copy_buffer_to_buffer(&slot.resolve, 0, &slot.readback, 0, bytes);
                 queue.submit([encoder.finish()]);
                 let done = Arc::new(AtomicBool::new(false));
