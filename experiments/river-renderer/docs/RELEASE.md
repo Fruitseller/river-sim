@@ -77,7 +77,7 @@ Home-Verzeichnis dessen, der es gebaut hat, und ist nur zum eigenen Ausprobieren
 `THIRD-PARTY-LICENSES.txt` nennt die eingebundenen Rust-Crates samt Lizenztexten und ist
 eingecheckt. `scripts/package-macos.sh` vergleicht sie mit `cargo tree` und bricht ab, wenn
 eine Bibliothek fehlt; der Runner braucht dafür kein weiteres Werkzeug. Nach einer Änderung
-an den Abhängigkeiten neu erzeugen (`cargo-about` 0.9.3, Regeln in `about.toml`, Vorlage
+an den Abhängigkeiten neu erzeugen, sie gilt auch für Windows (`cargo-about` 0.9.3, Regeln in `about.toml`, Vorlage
 `about.hbs`), aus `experiments/river-renderer/`:
 
 ```sh
@@ -167,6 +167,28 @@ Verweise des Spiels darauf um und ergänzt `@executable_path/../Frameworks` als
 rpath. Es bricht ab, wenn das Spiel oder eine Bibliothek an einem Pfad außerhalb von
 System und Bundle hängt. Die Swift-Laufzeit liegt im System (Mindestversion macOS 13) und
 wird nicht mitgeliefert.
+
+## Windows
+
+Ein Paket für Windows 11 (x64) baut `.github/workflows/windows.yml`, von Hand gestartet oder bei einem PR, der den
+Windows-Bau anfasst. Es liegt 14 Tage als Artefakt `RiverSim-windows-x64` am Lauf und hängt an keinem Release.
+`scripts/package-windows.py` packt den Ordner `RiverSim/`:
+
+```
+RiverSim.exe              das Spiel
+RiverSimBridge.dll        die Simulation
+swift*.dll, Foundation*.dll, _FoundationICU.dll, dispatch.dll, BlocksRuntime.dll
+                          die Swift-Laufzeit, soweit das Spiel sie lädt (aus den Importtabellen gelesen)
+shaders/, materials/, paths/
+LICENSE, NOTICE, THIRD-PARTY-LICENSES.txt, SWIFT-RUNTIME-LICENSES.txt, LIESMICH.txt
+```
+
+- **Nicht dabei ist die Visual-C++-Laufzeit** (`vcruntime140.dll`, `msvcp140.dll`), die die Swift-Laufzeit braucht: Sie
+  steht unter einer Lizenz von Microsoft. `LIESMICH.txt` nennt das Redistributable als Voraussetzung.
+- `SWIFT-RUNTIME-LICENSES.txt` gilt für die Swift-Version aus dem Workflow. Wer sie anhebt, holt `LICENSE.txt` aus
+  `swiftlang/swift` und `NOTICE.txt` aus `swiftlang/swift-foundation` neu, dazu `LICENSE` der ICU-Version aus
+  `swiftlang/swift-foundation-icu` (`uvernum.h`).
+- Das Programm ist nicht signiert, SmartScreen warnt. Smart App Control kann es sperren.
 
 ## Lokal paketieren
 

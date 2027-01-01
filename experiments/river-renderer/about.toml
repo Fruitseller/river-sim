@@ -1,4 +1,4 @@
-# Drittlizenzen des Spiels für das App-Bundle (THIRD-PARTY-LICENSES.txt).
+# Drittlizenzen des Spiels für macOS und Windows (THIRD-PARTY-LICENSES.txt).
 # Neu erzeugen: docs/RELEASE.md § Drittlizenzen.
 accepted = [
     "MIT",
@@ -10,7 +10,7 @@ accepted = [
     "Zlib",
     "Unicode-3.0",
 ]
-targets = ["aarch64-apple-darwin"]
+targets = ["aarch64-apple-darwin", "x86_64-pc-windows-msvc", "x86_64-pc-windows-gnullvm"]
 ignore-build-dependencies = true
 ignore-dev-dependencies = true
 # Die eigenen Crates stehen unter der LICENSE des Repos.
