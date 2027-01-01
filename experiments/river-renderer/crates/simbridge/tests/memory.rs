@@ -1,6 +1,7 @@
 //! Speicher bleibt beschränkt. Vor allem für macOS: dort staut sich ohne
 //! Autorelease-Pool je ABI-Aufruf (`pooled` in Bridge.swift) auf einem Rust-Thread
-//! alles, was Foundation beim Speichern anlegt.
+//! alles, was Foundation beim Speichern anlegt. Unter Windows fehlt `ps` zum Messen.
+#![cfg(unix)]
 
 use simbridge::World;
 

@@ -381,15 +381,22 @@ private struct Entry {
     let read: (Handle) -> FieldValues?
 }
 
+private func permanent(_ name: String) -> UnsafePointer<CChar> {
+    let bytes = name.utf8CString
+    let copy = UnsafeMutableBufferPointer<CChar>.allocate(capacity: bytes.count)
+    _ = copy.initialize(from: bytes)
+    return UnsafePointer(copy.baseAddress!)
+}
+
 /// Frame-Felder, danach die Sim-Felder mit dem Vorsatz `sim_` wie im
 /// Szenen-Export. `nonisolated(unsafe)`: unveränderlich nach der (atomaren)
 /// Initialisierung, nur Zeiger und Closures sind nicht `Sendable`.
 private nonisolated(unsafe) let entries: [Entry] =
     FrameField.all.map { field in
-        Entry(name: UnsafePointer(strdup(field.name)!), element: field.element,
+        Entry(name: permanent(field.name), element: field.element,
               components: field.components, isGrid: field.isGrid) { $0.frame.map(field.values) }
     } + WorldField.all.map { field in
-        Entry(name: UnsafePointer(strdup("sim_\(field.name)")!), element: field.element,
+        Entry(name: permanent("sim_\(field.name)"), element: field.element,
               components: field.components, isGrid: field.isGrid) { $0.session.values(of: field) }
     }
 

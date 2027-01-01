@@ -173,9 +173,13 @@ fn saving_to_bad_places_is_an_error_and_keeps_the_world() {
     let before = w.fingerprint().unwrap();
     std::fs::write(dir.join("datei"), b"x").unwrap();
     let long = dir.join("a".repeat(300));
-    for path in
-        [Path::new(""), &dir, Path::new("/proc/welt.rsworld"), Path::new("/dev/full"), &dir.join("datei/welt"), &long]
-    {
+    let below_a_file = dir.join("datei/welt");
+    let mut bad = vec![Path::new(""), &dir, &below_a_file, &long];
+    if cfg!(unix) {
+        // Unter Windows wären das gewöhnliche Pfade auf dem Laufwerk.
+        bad.extend([Path::new("/proc/welt.rsworld"), Path::new("/dev/full")]);
+    }
+    for path in bad {
         match w.save(path) {
             Err(e) => assert!(e.to_string().contains(path.to_str().unwrap()), "{e}"),
             Ok(n) => panic!("{} angenommen: {n} Byte", path.display()),
