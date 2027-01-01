@@ -62,8 +62,10 @@ pub use middles::{Choice, Lack};
 /// Stufen der internen Auflösung je Achse. Grob genug, dass ein Wechsel selten ist, fein
 /// genug, dass man ihn nicht sieht (rund 15 % der Pixel je Schritt).
 pub const SCALES: [f32; 7] = [0.5, 0.54, 0.58, 0.625, 0.67, 0.71, 0.75];
-/// Auflösung am Start, wie `render_scale`. In Ruhe (`Governor::rest`) nie weniger.
+/// Auflösung am Start, wie `render_scale`. In Ruhe (`Governor::rest`) nie weniger, außer `CLEAR` erspart die letzte Stufe.
 const FIRST: usize = 4;
+/// So scharf genügt ein ruhendes Bild, wenn es dafür 40 statt 30 Bilder/s gibt: 0,625.
+const CLEAR: usize = 3;
 /// Abstand der Bilder (ms), den die schnelle Stufe mindestens hat; die langsame hat einen Schirmtakt mehr.
 const FAST_MS: f64 = 16.0;
 /// Die letzte hat mindestens diesen, für GPUs, denen auch die langsame nicht reicht: 30 gleichmäßige Bilder/s statt 40, von
@@ -176,9 +178,10 @@ impl Governor {
         }
     }
 
-    /// Kleinste Auflösung, die gerade erlaubt ist.
-    fn floor(&self) -> usize {
-        self.rest.as_ref().map_or(self.least, |r| self.least.max(r.sharp))
+    /// Kleinste Auflösung, die auf dieser Stufe gerade erlaubt ist.
+    fn floor(&self, stage: usize) -> usize {
+        let most = if stage == 1 && self.last() > 1 { CLEAR } else { SCALES.len() };
+        self.rest.as_ref().map_or(self.least, |r| self.least.max(r.sharp.min(most)))
     }
 
     fn last(&self) -> usize {
@@ -187,8 +190,8 @@ impl Governor {
 
     /// Je Bild: Bewegt sich nichts (`still`), geht es in Stufen auf mindestens 0,67, auch wenn
     /// dann weniger Bilder kommen; ein stehendes Bild soll scharf sein. Nur was auch in die letzte Stufe
-    /// nicht passt, unterbleibt: Das Wasser fließt weiter und soll nicht ruckeln. Sobald sich etwas
-    /// bewegt, gilt wieder die Wahl von vorher. `true` = Auflösung oder Stufe neu.
+    /// nicht passt, unterbleibt: Das Wasser fließt weiter und soll nicht ruckeln. Und bevor es auf die letzte ginge,
+    /// genügt `CLEAR`. Sobald sich etwas bewegt, gilt wieder die Wahl von vorher. `true` = Auflösung oder Stufe neu.
     pub fn rest(&mut self, still: bool, now: f64) -> bool {
         if !still {
             let Some(Rest { before: (stage, scale), .. }) = self.rest.take() else { return false };
@@ -196,12 +199,13 @@ impl Governor {
         }
         let Some(mean) = self.mean.filter(|_| self.background == 0.0) else { return false };
         let before = (self.stage, self.scale);
-        let last = self.rest.get_or_insert(Rest { last: now, sharp: FIRST, before }).last;
-        if self.scale >= self.floor() || now - last < REST_STEP {
+        let Rest { last, sharp, .. } = *self.rest.get_or_insert(Rest { last: now, sharp: FIRST, before });
+        if self.scale >= sharp.max(self.least) || now - last < REST_STEP {
             return false;
         }
         let to = self.scale + 1;
-        let stage = self.fitting(mean, to);
+        let clear = self.stage == 1 && self.scale >= CLEAR;
+        let stage = self.fitting(mean, to).filter(|&k| k < 2 || !clear);
         if let Some(rest) = &mut self.rest {
             rest.last = now;
             if stage.is_none() {
@@ -275,7 +279,7 @@ impl Governor {
     /// Größte Auflösung, die in die Stufe passt.
     fn best(&self, mean: f64, stage: usize) -> usize {
         let room = self.room(stage);
-        (self.floor()..SCALES.len()).rev().find(|&k| self.predict(mean, k) <= room).unwrap_or(self.floor())
+        (self.floor(stage)..SCALES.len()).rev().find(|&k| self.predict(mean, k) <= room).unwrap_or(self.floor(stage))
     }
 
     /// GPU-Zeit eines Bilds (ms), gemessen bei `now` (s). `true` = Auflösung oder Stufe neu.
@@ -305,7 +309,7 @@ impl Governor {
         let tight = since(&mut self.slow, mean > limit);
         if tight > 0.0 {
             self.roomy = None;
-            let floor = self.floor();
+            let floor = self.floor(self.stage);
             if self.scale > floor && tight >= DOWN_AFTER {
                 let to = self.best(mean, self.stage).min(self.scale - 1);
                 return self.change(self.stage, to, now, false);
@@ -336,7 +340,8 @@ impl Governor {
         // nächste Scheibe noch Platz hat.
         let (beside, at) = self.beside;
         let beside = if self.stage > 1 && now - at < QUIET { beside } else { 0.0 };
-        let faster = self.stage > 0 && self.predict(mean, self.floor()) <= self.room(self.stage - 1) - 0.3 - beside;
+        let faster = self.stage > 0
+            && self.predict(mean, self.floor(self.stage - 1)) <= self.room(self.stage - 1) - 0.3 - beside;
         let sharper = self.scale + 1 < SCALES.len() && self.predict(mean, self.scale + 1) <= self.room(self.stage);
         let roomy = since(&mut self.roomy, faster || sharper);
         if faster && roomy >= FASTER_AFTER * self.patience[1] {
@@ -1299,7 +1304,8 @@ mod tests {
                 let step = SCALES.iter().position(|s| *s == g.scale()).unwrap() as i32
                     - SCALES.iter().position(|s| *s == last).unwrap() as i32;
                 assert!((0..=1).contains(&step) || g.scale() >= 0.67, "{cost}: {last} → {}", g.scale());
-                assert!(t < 101.4 || g.scale() >= 0.67, "{cost}: {} nach {t}", g.scale());
+                let least = if g.interval() < 26.0 && cost > 20.0 { 0.625 } else { 0.67 };
+                assert!(t < 101.4 || g.scale() >= least, "{cost}: {} nach {t}", g.scale());
                 last = g.scale();
             }
             g.rest(false, t);
@@ -1326,6 +1332,28 @@ mod tests {
             let g = Governor::new(1000.0 / hertz, 0.5);
             assert_eq!(g.stages.len(), stages, "{hertz}");
             assert!(g.stages[1..].iter().all(|ms| *ms < 35.0) && g.stages.is_sorted(), "{hertz}: {:?}", g.stages);
+        }
+    }
+
+    /// 40 Bilder/s gehen in Ruhe vor Schärfe, solange 0,625 dafür reicht, auch wenn die Ansicht davor nur 30 hergab.
+    #[test]
+    fn a_resting_picture_prefers_40_to_sharpness() {
+        for (cost, before, ms) in [(24.0, 24.0, 25.0), (24.5, 24.5, 25.0), (24.5, 38.0, 25.0), (27.0, 27.0, 33.3)] {
+            let mut g = Governor::new(HZ120, 0.5);
+            run(&mut g, 60.0, gpu(before));
+            (g.mean, g.raised) = (None, [f64::MIN; 2]);
+            let (mut t, mut changes) = (100.0, 0);
+            while t < 160.0 {
+                t += g.interval() * 1e-3;
+                let changed = g.rest(true, t) | g.measured(gpu(cost)(t, g.scale() as f64), t);
+                changes += (changed && t > 120.0) as u32;
+            }
+            assert!((g.interval() - ms).abs() < 0.1, "{cost} nach {before}: {}", g.interval());
+            assert!(
+                g.scale() >= if ms < 26.0 { 0.625 } else { 0.67 } && changes == 0,
+                "{cost}: {} {changes}",
+                g.scale()
+            );
         }
     }
 
