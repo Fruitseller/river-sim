@@ -118,8 +118,8 @@ impl VegetationPass {
         let crown = crown::Crown::new(init, &plants, &library)?;
         let meadow = meadow::Meadow::new(init, &plants)?;
         let scratch = view::Scratch::new(device);
-        let camera = view::View::new(init, &plants, &library, &scratch)?;
-        let depth_view = view::View::new(init, &plants, &library, &scratch)?;
+        let camera = view::View::new(init, &plants, &library, &scratch, true)?;
+        let depth_view = view::View::new(init, &plants, &library, &scratch, false)?;
         let module = init.shaders.module(device, "passes/vegetation/tree.wgsl")?;
         let layout = init.layouts.world(device, Some(&camera.draw_layout));
         let pipeline = GeometryPipeline {

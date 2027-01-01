@@ -54,11 +54,23 @@ pub struct View {
 }
 
 impl View {
-    pub fn new(init: &PassInit, world: &Plants, library: &Library, scratch: &Scratch) -> anyhow::Result<View> {
+    /// `each`: Füllt die Auswahl jedes Bild neu? Dann teilen sich alle Stände den Puffer. Die Schattenkarte zeichnet bei
+    /// Wind auch aus der vorigen Auswahl, die darf der nächste Stand nicht leeren.
+    pub fn new(
+        init: &PassInit,
+        world: &Plants,
+        library: &Library,
+        scratch: &Scratch,
+        each: bool,
+    ) -> anyhow::Result<View> {
         let device = init.device;
         let uniform = device.buffer("veg view", size_of::<ViewUniform>() as u64, U::UNIFORM | U::COPY_DST);
-        let visible =
-            device.buffer_refilled("veg visible", MAX_VISIBLE * INSTANCE_BYTES, U::STORAGE | U::COPY_SRC | U::COPY_DST);
+        let (bytes, usage) = (MAX_VISIBLE * INSTANCE_BYTES, U::STORAGE | U::COPY_SRC | U::COPY_DST);
+        let visible = if each {
+            device.buffer_refilled("veg visible", bytes, usage)
+        } else {
+            device.buffer("veg visible", bytes, usage)
+        };
         let args =
             device.buffer("veg draw args", library::buckets() as u64 * 20, U::STORAGE | U::INDIRECT | U::COPY_SRC);
         // Ohne Vorgänger die eigenen: Dann steht die Uhr auf 1, und niemand liest sie.

@@ -756,8 +756,8 @@ impl Renderer {
         self.slice(gpu, camera, budget_ms).0
     }
 
-    /// Die feinen Relief-Fenster backt nicht `advance`, sondern erst das Bild nach dem Tausch. Im Zeitraffer genügt das:
-    /// Dort zeigt es noch lange fast nur den Fels des Vorgängers. Bis zum Tausch hält der gezeigte Stand selbst die
+    /// Die feinen Relief-Fenster backt nicht `advance`, sondern erst das Bild nach dem Tausch: für schwache GPUs im
+    /// Zeitraffer, dafür ist naher Fels dort kurz gröber. Bis zum Tausch hält der gezeigte Stand selbst die
     /// Fenster seines Vorgängers, ein dritter Satz kostete bis zu 320 MiB.
     pub fn windows_later(&self, later: bool) {
         self.passes.fields.relief().windows_later.set(later);

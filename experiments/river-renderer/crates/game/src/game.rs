@@ -321,6 +321,8 @@ pub struct Game {
     ready: Option<Built>,
     /// Seine Felder stehen; er wartet, bis der gezeigte Stand ausgeglitten ist.
     prepared: bool,
+    /// Rechnet die GPU gerade an ihm, s. `advance_next`?
+    slicing: bool,
     /// Scheiben, die er schon hatte.
     slices: u32,
     /// Bilder seit dem letzten Tausch.
@@ -463,6 +465,7 @@ impl Game {
             early: None,
             ready: None,
             prepared: false,
+            slicing: false,
             slices: 0,
             since_swap: 0,
             late: false,
@@ -786,6 +789,11 @@ impl Game {
                 && (self.running || s.clock.roll || s.clock.beyond() || self.outdated(&s.stamp) || self.replaced(s));
             newer || (self.water_sim > 0.0 && !self.rolling() && s.renderer.without_flow())
         })
+    }
+
+    /// Ist die GPU so langsam, dass im Zeitraffer weniger genügen muss?
+    fn weak(&self) -> bool {
+        self.shown.as_ref().and_then(|s| s.renderer.timer.as_ref()).is_some_and(GpuTimer::slow)
     }
 
     /// Läuft die Welt im Bild, im Zeitraffer oder beim Ausrollen nach dem Anhalten?
@@ -1313,14 +1321,15 @@ impl Game {
         // wenn die Welt steht.
         let bounces = self.base.get("gi_bounce");
         let weak = s.renderer.timer.as_ref().is_some_and(GpuTimer::slow);
-        if let Some(p) = self.pace.as_mut().filter(|_| weak) {
-            p.weak();
+        if let Some(p) = &mut self.pace {
+            p.weak(weak);
         }
         let hasty = rolling && weak;
         let _ = s.renderer.switches.set("gi_bounce", if hasty { bounces.min(1.0) } else { bounces });
         let clouds = self.base.get("cloud_steps");
         let _ = s.renderer.switches.set("cloud_steps", if hasty { clouds.min(0.5) } else { clouds });
-        scene::spare_power(hasty);
+        // Eine andere Welt soll schnell da sein.
+        scene::spare_power(hasty && self.worlds.free());
         let _ = s.renderer.switches.set("between", ask.moved.into());
         s.renderer.halves = ask.halves;
 
@@ -1560,8 +1569,9 @@ impl Game {
                     let carry = same.map(|s| s.renderer.carry());
                     if self.shown.is_some() {
                         // Im Zeitraffer und beim Ausrollen fließt das Wasser analytisch: Der gezeigte Stand hält noch
-                        // seinen Vorgänger, daneben ist für die Strömung kein Platz. Sie kommt, wenn die Welt steht.
-                        let sim = if carry.is_some() && self.rolling() { 0.0 } else { self.water_sim };
+                        // seinen Vorgänger, daneben ist auf einer schwachen GPU für die Strömung kein Platz. Sie kommt,
+                        // wenn die Welt steht.
+                        let sim = if carry.is_some() && self.rolling() && self.weak() { 0.0 } else { self.water_sim };
                         self.worker.switches.set("water_sim", sim).expect("Schalter der Strömung");
                     }
                     self.builds.push_back((stamp, cut));
@@ -1607,7 +1617,6 @@ impl Game {
                 Ok(mut b) => {
                     // Die Stimmung kann seit der Bestellung gewechselt haben.
                     copy_weather(&mut b.renderer.switches, &weather(&self.base, self.mood, self.wind));
-                    (self.failed_builds, self.full) = (0, None);
                     self.journal.event("Bau fertig");
                     (self.prepared, self.slices) = (false, 0);
                     if let Some(old) = self.ready.replace(b) {
@@ -1678,8 +1687,12 @@ impl Game {
         let free = !self.held() && lit;
         let (work, asked) = (free && self.ready.is_some(), free && self.worker.asking().is_some());
         let slice = SLICE_MS * share;
+        // Von der ersten Scheibe bis zur letzten, auch solange der Worker dazwischen baut: Sonst wechselte die Auflösung
+        // mehrmals je Stand.
+        let coming = !self.prepared && (self.ready.is_some() || !self.builds.is_empty());
+        self.slicing = coming && (self.slicing || asked || work);
         if let Some(p) = &mut self.pace {
-            p.background(if (work && !self.prepared) || asked { slice as f64 } else { 0.0 });
+            p.background(if self.slicing && free { slice as f64 } else { 0.0 });
         }
         let behind = self.shown.as_ref().is_some_and(|s| s.renderer.catching_up());
         let budget = if behind { slice - CATCH_UP_MS } else { slice };
@@ -1705,7 +1718,7 @@ impl Game {
             // Tausch steht die Welt meist.
             let sim = if self.running { 0.0 } else { self.water_sim };
             let _ = b.renderer.switches.set("water_sim", sim);
-            b.renderer.windows_later(self.rolling());
+            b.renderer.windows_later(self.rolling() && self.weak());
             // Sie misst mit: Danach richtet sich, wie viel die nächste rechnet.
             b.renderer.timer = self.shown.as_mut().and_then(|s| s.renderer.timer.take());
             let advanced = self.gpu.validated(|| Ok(b.renderer.advance(&self.gpu, camera, budget)));
@@ -1759,6 +1772,7 @@ impl Game {
         if let Some(cut) = b.renderer.scene().buffer("cut").ok().and_then(|c| c.f32s().ok()) {
             self.regain(&cut);
         }
+        self.prepared = false;
         self.worker.retire(b.renderer);
     }
 
@@ -1797,6 +1811,7 @@ impl Game {
         self.complete();
         let started = Instant::now();
         (self.dropped, self.since_swap, self.prepared) = (0, 0, false);
+        (self.failed_builds, self.full) = (0, None);
         b.renderer.resize(&self.gpu, self.size);
         self.journal.event(format!("Weltstand {}.{} übernommen", b.stamp.world, b.stamp.state));
         let first = self.shown.is_none();
@@ -3048,7 +3063,7 @@ pub(crate) mod tests {
         assert_eq!(orders(&s), 1, "versucht es nicht wieder");
     }
 
-    /// Stände aus dem Zeitraffer entstehen ohne Strömung. Bleibt die Welt auf so einem stehen, kommt derselbe noch
+    /// Auf einer langsamen GPU entstehen Stände aus dem Zeitraffer ohne Strömung. Bleibt die Welt auf so einem stehen, kommt derselbe noch
     /// einmal, diesmal mit ihr, und dann keiner mehr.
     #[test]
     fn a_still_world_gets_its_flow_back() {
@@ -3071,6 +3086,7 @@ pub(crate) mod tests {
         };
         s.game.set_running(true);
         s.fast(Trigger::Timelapse, 5.0);
+        s.game.shown.as_ref().unwrap().renderer.timer.as_ref().expect("misst").pretend_slow();
         assert!(arrives(&mut s), "im Zeitraffer braucht niemand die Strömung");
         s.game.set_running(false);
         frames(&mut s, &|game| !game.rolling());

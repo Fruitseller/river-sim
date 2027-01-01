@@ -17,7 +17,7 @@
 
 use std::cell::RefCell;
 use std::sync::atomic::AtomicU32;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 #[derive(Clone, PartialEq)]
 struct Key {
@@ -68,16 +68,21 @@ thread_local! {
 }
 
 impl Pool {
+    /// Auch nach einer Panik mitten in `take`: Dann fehlt nur der neue Platz.
+    fn slots(&self) -> MutexGuard<'_, Slots> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// Andere Welt: Der nächste Bau übernimmt nur, was für jede gilt.
     pub fn forget_world(&self) {
-        let mut slots = self.0.lock().unwrap();
+        let mut slots = self.slots();
         slots.textures.iter_mut().filter(|s| !s.timeless).for_each(|s| s.filled = Default::default());
     }
 
     /// Ein Bau ist gescheitert: Der nächste übernimmt keinen Inhalt. Eine Marke kann stehen, ohne dass die GPU die
     /// Textur je gefüllt hat.
     pub fn forget(&self) {
-        let mut slots = self.0.lock().unwrap();
+        let mut slots = self.slots();
         slots.textures.iter_mut().for_each(|s| s.filled = Default::default());
     }
 
@@ -90,7 +95,7 @@ impl Pool {
         ACTIVE.set(None);
         let done = matches!(out, Ok(Ok(_)));
         {
-            let mut slots = self.0.lock().unwrap();
+            let mut slots = self.slots();
             slots.textures.retain_mut(|s| s.keep(done));
             slots.buffers.retain_mut(|s| s.keep(done));
         }
@@ -134,7 +139,7 @@ pub(crate) fn texture(
         usage: desc.usage,
         data: data.map_or(0, |d| d.as_ptr() as usize),
     };
-    take(&mut pool.0.lock().unwrap().textures, key, make)
+    take(&mut pool.slots().textures, key, make)
 }
 
 /// Marke einer Textur, deren Inhalt der Nachfolger weiter benutzt: 0 = leer, sonst ein Wert
@@ -151,7 +156,7 @@ pub(crate) fn timeless(texture: &wgpu::Texture) -> Arc<AtomicU32> {
 
 fn mark(texture: &wgpu::Texture, timeless: bool) -> Arc<AtomicU32> {
     let Some(pool) = ACTIVE.with_borrow(Clone::clone) else { return Default::default() };
-    let mut slots = pool.0.lock().unwrap();
+    let mut slots = pool.slots();
     let Some(slot) = slots.textures.iter_mut().find(|s| s.object == *texture) else { return Default::default() };
     slot.timeless = timeless;
     slot.filled.clone()
@@ -167,5 +172,5 @@ pub(crate) fn buffer(
 ) -> wgpu::Buffer {
     let Some(pool) = ACTIVE.with_borrow(Clone::clone) else { return make() };
     let key = BufferKey { label: label.into(), usage, data: data.map_or(0, |d| d.as_ptr() as usize), len };
-    take(&mut pool.0.lock().unwrap().buffers, key, make)
+    take(&mut pool.slots().buffers, key, make)
 }

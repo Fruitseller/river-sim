@@ -132,10 +132,23 @@ impl Ledger {
 /// langsamere GPU bräuchte für ein Budget in Millisekunden sonst ein Vielfaches. Je Pass für sich: Auf einer integrierten
 /// Radeon 890M sind es beim Relief gut 2, bei den Horizonten 2,4 und beim indirekten Licht 7.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Rates(Vec<(&'static str, f32)>);
+pub struct Rates {
+    all: Vec<Rate>,
+    slow: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Rate {
+    pass: &'static str,
+    /// Die letzte Messung, und was geglättet gilt, ab der zweiten.
+    last: f32,
+    value: Option<f32>,
+}
 
 /// Darunter gilt die Schätzung: Auch der M4 Max schwankt mit seinem Takt und mit fremder Last.
 const SAME: f32 = 2.0;
+/// Erst darunter ist eine langsame GPU doch keine, sonst wechselte an der Grenze dauernd der Takt.
+const BACK: f32 = 1.6;
 /// Kürzere Arbeit (geschätzte ms) sagt nichts, da zählen Stempel und Übergänge mit.
 const TELLING: f32 = 0.5;
 /// Mehr glaubt niemand einer einzelnen Messung.
@@ -147,27 +160,37 @@ impl Rates {
             return;
         }
         let new = (ms as f32 / expected).clamp(1.0, MOST);
-        match self.0.iter_mut().find(|r| r.0 == pass) {
-            Some((_, rate)) => *rate += (new - *rate) * 0.2,
-            None => self.0.push((pass, new)),
-        }
+        let Some(r) = self.all.iter_mut().find(|r| r.pass == pass) else {
+            return self.all.push(Rate { pass, last: new, value: None });
+        };
+        // Von zweien die kleinere: Ein einzelner Ausreißer sagt nichts, auch nicht der erste.
+        let sure = new.min(std::mem::replace(&mut r.last, new));
+        r.value = Some(r.value.map_or(sure, |v| v + (sure - v) * 0.2));
+        // Zwei Passe müssen es zeigen: Einer allein kommt auch auf dem M4 Max im Zeitraffer auf das Doppelte. Auf der
+        // Radeon 890M sind es immer mindestens Relief und indirektes Licht.
+        let least = if self.slow { BACK } else { SAME };
+        self.slow = self.known().filter(|r| r.1 >= least).count() > 1;
+    }
+
+    fn known(&self) -> impl Iterator<Item = (&'static str, f32)> {
+        self.all.iter().filter_map(|r| Some((r.pass, r.value?)))
     }
 
     /// 1 = wie geschätzt. Solange ein Pass nicht gemessen ist, so langsam wie der langsamste bekannte.
     fn of(&self, pass: &str) -> f32 {
-        let known = self.0.iter().find(|r| r.0 == pass).map(|r| r.1);
-        let rate = known.unwrap_or_else(|| self.0.iter().map(|r| r.1).fold(1.0, f32::max));
+        let known = self.known().find(|r| r.0 == pass).map(|r| r.1);
+        let rate = known.unwrap_or_else(|| self.known().map(|r| r.1).fold(1.0, f32::max));
         if rate < SAME { 1.0 } else { rate }
     }
 
     fn slow(&self) -> bool {
-        self.0.iter().any(|r| r.1 >= SAME)
+        self.slow
     }
 }
 
 impl std::fmt::Display for Rates {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        let all: Vec<_> = self.0.iter().map(|(pass, rate)| format!("{pass} {rate:.1}×")).collect();
+        let all: Vec<_> = self.known().map(|(pass, rate)| format!("{pass} {rate:.1}×")).collect();
         f.write_str(&all.join(", "))
     }
 }
@@ -304,6 +327,14 @@ impl GpuTimer {
     /// Ist diese GPU deutlich langsamer als die, auf der die Kosten geschätzt sind?
     pub fn slow(&self) -> bool {
         self.rates.borrow().slow()
+    }
+
+    /// Für Prüfungen: Ab jetzt gilt die GPU als langsam, bis viele Messungen das Gegenteil sagen.
+    #[doc(hidden)]
+    pub fn pretend_slow(&self) {
+        for pass in ["fields/relief", "light/gi"] {
+            (0..30).for_each(|_| self.rates.borrow_mut().learn(pass, 1.0, MOST as f64));
+        }
     }
 
     /// Alle gemessenen Verhältnisse, fürs Protokoll.
@@ -556,6 +587,14 @@ mod tests {
             fast.learn("licht", 4.0, ms);
             assert_eq!((fast.of("licht"), fast.of("anderes"), fast.slow()), (1.0, 1.0, false));
         }
+        // Riesen gleich zu Beginn, und ein Pass, der allein aus der Reihe fällt.
+        let mut fast = Rates::default();
+        for ms in [40.0, 4.0, 90.0, 5.0] {
+            fast.learn("licht", 4.0, ms);
+            fast.learn("horizont", 4.0, ms);
+            fast.learn("relief", 1.5, 3.3);
+            assert!(!fast.slow() && fast.of("licht") == 1.0);
+        }
         let mut slow = Rates::default();
         slow.learn("licht", 0.1, 50.0);
         assert!(!slow.slow(), "zu kurz, um etwas zu sagen");
@@ -569,7 +608,14 @@ mod tests {
         slow.learn("relief", 1.5, 300.0);
         assert!(slow.of("relief") < 6.0);
         (0..30).for_each(|_| slow.learn("relief", 1.5, 1.5));
-        assert_eq!(slow.of("relief"), 1.0);
+        assert!(slow.of("relief") == 1.0 && !slow.slow());
+        // An der Grenze bleibt es dabei.
+        (0..9).for_each(|_| slow.learn("relief", 1.5, 3.3));
+        assert!(!slow.slow());
+        (0..30).for_each(|_| slow.learn("relief", 1.5, 3.3));
+        assert!(slow.slow());
+        (0..30).for_each(|_| slow.learn("relief", 1.5, 2.7));
+        assert!(slow.slow() && slow.of("relief") == 1.0);
     }
 
     #[test]

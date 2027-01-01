@@ -98,8 +98,8 @@ fn placed(q: Plant) -> Plant {
     let sim = lift_sim(q.pos.xz);
     // Ohne V (auch mit `lift=0`) steckt in `sim` kein Übergang, den man abziehen könnte.
     let left = select(0.0, 1.0 - frame.settle.x, frame.settle.z > 0.0);
-    if (left > 0.0 && frame.camera.w > 1.0 && frame.ambient.w == 0.0) {
-        // Ohne Strich bleibt vom Übergang nichts übrig. Auf einer langsamen GPU lohnt es nicht, das mit zehn Griffen je
+    if (left > 0.0 && frame.camera.w > 1.0 && frame.ambient.w == 0.0 && missing_of(q.pos.xz) == 0.0) {
+        // Ohne Strich, auch keinen, der diesem Stand noch fehlt, bleibt vom Übergang nichts übrig. Auf einer langsamen GPU lohnt es nicht, das mit zehn Griffen je
         // Pflanze nachzurechnen.
         p.scale *= standing(q, 0.0, sim, vec4<f32>(0.0), 0.0);
     } else {

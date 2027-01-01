@@ -1,7 +1,8 @@
 //! Gleichmäßiger Bildtakt: dynamische Renderauflösung und fester Abstand der Bilder.
 //!
 //! Zwei Teile, beide nötig. `Governor` regelt die interne Auflösung nach der gemessenen
-//! GPU-Zeit so, dass sie sicher unter der Stufe bleibt (16,7 ms, sonst fest 25 ms, zur Not 33,3). `Pace`
+//! GPU-Zeit so, dass sie sicher unter der Stufe bleibt (16,7 ms, sonst fest 25 ms, auf einer schwachen GPU zur Not
+//! 33,3). `Pace`
 //! hält den Abstand der Bilder darauf: Ein Schirm mit 120 Hz zeigt ein Bild, das 12 ms
 //! braucht, sonst abwechselnd 8,3 und 16,7 ms, und das ruckelt trotz schneller GPU.
 //!
@@ -70,7 +71,7 @@ const CLEAR: usize = 3;
 const FAST_MS: f64 = 16.0;
 /// Die letzte hat mindestens diesen, für GPUs, denen auch die langsame nicht reicht: 30 gleichmäßige Bilder/s statt 40, von
 /// denen jedes dritte zu spät kommt. Mit 60 Hz ist das schon die langsame.
-const LAST_MS: f64 = 30.0;
+const LAST_MS: f64 = 29.5;
 /// So weit unter der Stufe soll die GPU bleiben, und ab hier wird sie zu langsam.
 const SPARE_MS: f64 = 1.5;
 const TIGHT_MS: f64 = 0.7;
@@ -223,8 +224,15 @@ impl Governor {
         (self.stage..=self.last()).find(|&k| self.predict(mean, scale) <= self.room(k))
     }
 
+    /// Ist die GPU doch nicht schwach, gibt es die letzte Stufe nicht mehr.
+    fn weak(&mut self, weak: bool) -> bool {
+        self.weak = weak;
+        self.stage > self.last() && self.turn(self.stage, self.scale)
+    }
+
     /// Neue Wahl ohne Folgen für die Geduld.
     fn turn(&mut self, stage: usize, scale: usize) -> bool {
+        let stage = stage.min(self.last());
         self.mean = self.mean.map(|m| self.predict(m, scale));
         (self.stage, self.scale) = (stage, scale);
         (self.slow, self.roomy, self.blind) = (None, None, BLIND);
@@ -342,7 +350,12 @@ impl Governor {
         // Zurück auf die schnellere Stufe mit Luft, sonst eine Auflösung höher. Von der letzten nur, wenn dort auch die
         // nächste Scheibe noch Platz hat.
         let (beside, at) = self.beside;
-        let beside = if self.stage > 1 && now - at < QUIET { beside } else { 0.0 };
+        let beside = if self.stage > 1 && now - at < QUIET {
+            // Auf einer schwachen GPU wächst die Scheibe mit dem Abstand der Bilder.
+            beside * self.stages[self.stage - 1] / self.interval()
+        } else {
+            0.0
+        };
         let faster = self.stage > 0
             && self.predict(mean, self.floor(self.stage - 1)) <= self.room(self.stage - 1) - 0.3 - beside;
         let sharper = self.scale + 1 < SCALES.len() && self.predict(mean, self.scale + 1) <= self.room(self.stage);
@@ -370,7 +383,7 @@ impl Governor {
 }
 
 /// Bilder je gezeigter Dauer, in Takten des Schirms (Stelle 0 = ein Takt).
-pub type Shown = [u32; 6];
+pub type Shown = [u32; 8];
 
 /// Was als Nächstes dran ist.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -583,10 +596,12 @@ impl Pace {
         self.middles.choice(&self.governor)
     }
 
-    /// Die GPU ist deutlich langsamer als die, für die die Stufen gemacht sind (`GpuTimer::slow`): Ab jetzt darf es auf
-    /// die letzte Stufe. Anderen fehlen zu 40 Bildern/s nur im Zeitraffer 1 bis 2 ms, da wären 30 das größere Übel.
-    pub fn weak(&mut self) {
-        self.governor.weak = true;
+    /// Je Bild: Ist die GPU deutlich langsamer als die, für die die Stufen gemacht sind (`GpuTimer::slow`)? Nur dann darf
+    /// es auf die letzte Stufe. Anderen fehlen zu 40 Bildern/s nur im Zeitraffer 1 bis 2 ms, da wären 30 das größere Übel.
+    pub fn weak(&mut self, weak: bool) {
+        if self.governor.weak(weak) {
+            self.middles.follow(&self.governor, self.rounds.scene.1 * 1e-9);
+        }
     }
 
     /// S. `Governor::background`.
@@ -1415,7 +1430,7 @@ mod tests {
         let (mut t, mut rates) = (20.0, Vec::new());
         while t < 80.0 {
             t += g.interval() * 1e-3;
-            g.background(if t < 60.0 && t % 4.0 < 1.5 { 6.4 } else { 0.0 });
+            g.background(if t < 60.0 && t % 4.0 < 1.5 { 4.25 * g.interval() / 16.7 } else { 0.0 });
             g.measured(gpu(26.0)(t, g.scale() as f64), t);
             if rates.last().is_none_or(|(_, ms)| *ms != g.interval()) {
                 rates.push((t, g.interval()));

@@ -130,8 +130,8 @@ impl Spray {
         if ctx.switches.on("water_spray") {
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(3, &self.groups[carried], &[]);
-            // Die Quellen des vorigen Stands stehen hinten, mit der Uhr `early` (common/lift.wgsl) sind sie versiegt.
-            let old = ctx.uniforms.settle.y * ctx.uniforms.camera.w < 1.0;
+            // Die Quellen des vorigen Stands stehen hinten. Ihre örtliche Uhr kann der aller nachgehen.
+            let old = ctx.uniforms.settle.y < 1.0;
             pass.draw(0..4, 0..self.count[old as usize]);
         }
     }
