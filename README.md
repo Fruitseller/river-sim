@@ -29,8 +29,8 @@ Fertige Versionen für macOS 13 oder neuer auf Apple Silicon liegen unter
 Die App ist nicht von Apple notarisiert, macOS blockiert sie deshalb beim ersten Start.
 Nach dem Doppelklick gibst du sie unter **Systemeinstellungen → Datenschutz & Sicherheit →
 Trotzdem öffnen** frei. Die Schritte, die Prüfsumme und den Weg zu einer neuen Version
-beschreibt [RELEASE.md](experiments/river-renderer/docs/RELEASE.md). Für Linux gibt es
-kein fertiges Paket.
+beschreibt [RELEASE.md](experiments/river-renderer/docs/RELEASE.md). Für Linux und
+Windows gibt es kein fertiges Paket.
 
 ## Bedienung
 

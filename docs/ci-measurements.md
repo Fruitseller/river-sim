@@ -1,8 +1,8 @@
 # CI-Laufzeiten und Laufzeit-Budget (Issue #52)
 
 Was in CI läuft, was es kostet und was zu tun ist, wenn es zu lang wird.
-Aufbau der Jobs: `AGENTS.md` §CI, Definition: `ci.yml`, `rust-sim.yml` und
-`rust-scripts.yml` unter `.github/workflows/`.
+Aufbau der Jobs: `AGENTS.md` §CI, Definition: `ci.yml`, `rust-sim.yml`,
+`rust-scripts.yml` und `windows.yml` unter `.github/workflows/`.
 
 Laufzeit ist ein Budget: Eine Suite, deren Rücklauf man nicht mehr abwartet, wird
 umgangen. Mess- und Sweep-Läufe laufen deshalb nicht in CI (§ SimCore-Suite).
@@ -17,6 +17,7 @@ Die Messreihen hinter den Kurzfassungen zeigt `git show 9b200936:docs/ci-measure
 | Pflichtsuite, je Job `test-teil` | **10 min** | `timeout-minutes: 40` bricht ab; vorher eine Klasse verschieben |
 | Swift-Brücke und Rust-Spiel (`rust-sim`), nur bei Treffer im Pfadfilter | **15 min**, auch kalt | `timeout-minutes: 45` bricht ab, `formen` nach 20 |
 | Skripte des Renderers (`rust-scripts`), nur bei Treffer im Pfadfilter | **2 min** (gemessen 36 bis 56 s) | `timeout-minutes: 5` bricht ab |
+| Windows-Bau (`windows-x64`), von Hand oder bei Treffer im Pfadfilter | **30 min** (gemessen 15:43 min ohne Cache am 01.01.2027, noch ohne die Tests des Spiels) | `timeout-minutes: 45` bricht ab |
 
 Gemessen sind 177, 180 und 207 s Testzeit je Teil (24.12.2026, § Suite in drei Teilen). Der Runner streut
 stark: Vor den geteilten Produktionswelten lag die Summe in acht Läufen zwischen 9,4 und 13,9 min.

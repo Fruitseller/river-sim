@@ -34,6 +34,7 @@ neue Insel und kein Spielstand.
 | `F` | freier Flug, dazu `Q` `E` für die Höhe und Shift für schnell |
 | `F5` `F9`, Cmd oder Strg mit `S` und `O` | speichern, laden |
 | `Tab` | zuschauen und wieder eingreifen, siehe unten |
+| `F11` | randloses Vollbild an, aus, auch im Menü Bild (nicht unter macOS). Gilt auch beim nächsten Start; `--fullscreen 0` oder `1` nur für diesen |
 | `H` | Hilfe |
 | `L` | nächste Lichtstimmung |
 | `G` | Wind: normal, Sturm, still, leicht |
@@ -172,6 +173,7 @@ und Wolken.
 | `camera.rs`, `brush.rs`, `outlook.rs` | Orbit, Ansichten, freier Flug; Rand und Zeichen des Pinsels, Profil der Spitzhacke; Ausblick auf Abtrag und Auftrag |
 | `journal.rs` | Hänger-Protokoll |
 | `age.rs` | Wann Bilder wirklich am Schirm standen (`screen_age`), siehe § Zwischenbilder |
+| `fullscreen.rs` | Vollbild: gemerkte Wahl, und wann das Spiel von selbst darin beginnt |
 | `presence.rs` | Sieht jemand zu? Tätigkeit bei macOS und Windows anmelden, unbesehen anhalten |
 | `script.rs`, `events.rs` | `--check`, `--demo`, `--strokes`, `--lapse`; `--input` |
 | `still.rs` | `--still`: Standbilder F1 bis F3 eines Szenen-Ordners bei fester Zeit |
@@ -412,8 +414,8 @@ am Netz, 23.12.2026). `RR_ACTIVITY=0` schaltet sie zum Vergleich ab. Den Ruhezus
 hält sie nicht auf. Eingaben am Controller schieben ihn und den des Schirms auf wie eine Taste, denn macOS
 zählt dafür sonst nur Maus und Tastatur.
 
-Windows bekommt dieselbe Meldung, und solange sie gilt, bleibt dort auch der Schirm an. Unbesehen heißt dort minimiert
-oder Schirm aus: Ein verdecktes Fenster meldet Windows nicht.
+Windows bekommt dieselbe Meldung, solange das Fenster den Fokus hat, und dann bleibt dort auch der Schirm an. Unbesehen
+heißt dort minimiert oder Schirm aus: Ein verdecktes Fenster meldet Windows nicht.
 
 ## Hänger-Protokoll
 

@@ -30,7 +30,8 @@ mkdir -p .tools/swift-libs
 ln -s /usr/lib/x86_64-linux-gnu/libncursesw.so.6 .tools/swift-libs/libncurses.so.6
 ```
 
-`RS_SWIFT_BIN=<ordner mit swift>` zeigt `cargo` eine Toolchain an anderer Stelle.
+`RS_SWIFT_BIN=<ordner mit swift>` zeigt `cargo` eine Toolchain an anderer Stelle. Windows:
+`experiments/river-renderer/crates/simbridge/README.md` § Windows.
 
 ### Spiel und Renderer
 
