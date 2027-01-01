@@ -33,6 +33,8 @@ pub use panels::{radius_place, tool_place};
 pub enum Request {
     Act(Action),
     Quit,
+    /// Vollbild an, aus.
+    Fullscreen,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -104,6 +106,8 @@ struct State {
     /// Das Werkzeug im letzten Aufbau, und wann (s) der Spieler es wählte.
     tool: usize,
     picked: Option<f64>,
+    /// Vollbild an, aus, `None` = das Spiel bietet keins an.
+    full: Option<bool>,
     /// Ganz ausgeblendet (Tab); Fehler und laufende Vorgänge bleiben.
     hidden: bool,
 }
@@ -427,6 +431,10 @@ impl Ui {
     /// Führt der Controller, `Some(true)` = in seiner zweiten Ebene?
     pub fn pad(&mut self, leads: Option<bool>) {
         self.state.pad = leads;
+    }
+
+    pub fn full(&mut self, on: Option<bool>) {
+        self.state.full = on;
     }
 
     /// Dorthin zielt der Controller (Bildschirm-Pixel).

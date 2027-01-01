@@ -551,7 +551,8 @@ fn camera_menu(ctx: &Context, hud: &Hud, state: &mut State, out: &mut Vec<Reques
 }
 
 fn picture_menu(ctx: &Context, hud: &Hud, state: &mut State, out: &mut Vec<Request>) {
-    menu(ctx, "menü bild", MENU_WIDTH, "Was zu sehen ist", "", 5, |ui, place| {
+    let rows = 5 + usize::from(state.full.is_some());
+    menu(ctx, "menü bild", MENU_WIDTH, "Was zu sehen ist", "", rows, |ui, place| {
         let entries = [
             ("Anderes Licht", "L", Action::Mood, false),
             ("Anderer Wind", "G", Action::Wind, false),
@@ -563,8 +564,13 @@ fn picture_menu(ctx: &Context, hud: &Hud, state: &mut State, out: &mut Vec<Reque
                 out.push(Request::Act(action));
             }
         }
+        if let Some(on) = state.full
+            && row(ui, place(4), "Vollbild", key_name(state, "F11"), true, on)
+        {
+            out.push(Request::Fullscreen);
+        }
         let back = if state.pad.is_some() { "zurück mit B" } else { "Tab" };
-        if row(ui, place(4), "Nur zuschauen", back, true, false) {
+        if row(ui, place(rows - 1), "Nur zuschauen", back, true, false) {
             state.hide(true);
         }
     });

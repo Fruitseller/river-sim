@@ -642,6 +642,18 @@ fn every_menu_entry_is_within_reach() {
     }
 }
 
+/// Auch das Vollbild, wo es eins gibt.
+#[test]
+fn the_whole_screen_is_within_reach() {
+    use Button::*;
+    let mut p = Play::new();
+    p.table.ui.full(Some(true));
+    for button in [Menu, Rb, Rb, Up, Up, A] {
+        p.tap(button);
+    }
+    assert_eq!(p.table.asked, [Request::Fullscreen]);
+}
+
 /// Mit dem linken Stick geht es in Menüs wie mit dem Steuerkreuz: ein Ausschlag, eine Zeile, gehalten weiter. Wer mit
 /// gekipptem Stick ein Menü öffnet, springt darin nicht.
 #[test]

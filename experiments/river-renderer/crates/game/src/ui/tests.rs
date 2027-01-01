@@ -886,6 +886,7 @@ fn panels_fit_side_by_side() {
                 b.hud.jump = Some(leap(0.5, 100_000.0));
             }
             b.hud.flying = true;
+            b.ui.full(Some(true));
             (b.ui.state.menu, b.ui.state.help) = (open, open.is_none());
             b.settle();
             let screen = b.screen();
@@ -1083,6 +1084,7 @@ fn a_handheld_can_be_read() {
     assert_eq!(enlarged(size(SMALLEST, 2.0), 2.0, true), 2.0);
 
     let mut b = Bench::new(handheld, 1.5);
+    b.ui.full(Some(true));
     b.hud.extra = Some(Ok(EXTRA));
     b.ui.pad(Some(false));
     b.settle();
@@ -1115,6 +1117,20 @@ fn a_click_after_the_controller_hits_its_button() {
     assert_eq!(b.tap(at), (vec![], false));
     b.settle();
     assert_eq!(b.ui.state.menu, Some(Menu::Jump));
+}
+
+/// Den Eintrag gibt es nur, wo das Spiel Vollbild anbietet.
+#[test]
+fn the_picture_menu_offers_the_whole_screen() {
+    let mut b = Bench::usual();
+    b.click("Bild");
+    b.settle();
+    assert!(!b.texts().iter().any(|(text, _)| text == "Vollbild"));
+    b.ui.full(Some(false));
+    b.settle();
+    assert_eq!(b.click("Vollbild"), [Request::Fullscreen]);
+    assert_eq!(b.click("Nur zuschauen"), []);
+    assert!(b.ui.hidden());
 }
 
 /// Wer mit dem Controller ein Werkzeug wählt, liest eine Weile, was es tut. Mit der Maus steht das am Knopf.
@@ -1227,6 +1243,7 @@ fn every_text_can_be_read() {
             for (flying, busy) in [(false, 0), (true, 0), (true, 1), (true, 2)] {
                 let mut b = Bench::new(size, scale);
                 b.hud.flying = flying;
+                b.ui.full(Some(flying));
                 b.hud.rewind = longest_ways();
                 (b.hud.year, b.hud.settling, b.hud.until) = (1_000_000.0, true, Some(1_000_000.0));
                 b.hud.jump = (busy == 1).then(|| leap(1.0, 100_000.0));

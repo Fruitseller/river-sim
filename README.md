@@ -48,6 +48,7 @@ kein fertiges Paket.
 | `F5` `F9` | speichern, laden |
 | `L` `G` | Lichtstimmung, Wind |
 | `Tab` | Oberfläche aus- und einblenden |
+| `F11` | randloses Vollbild an, aus (nicht unter macOS) |
 | `H` | Hilfe mit allen Tasten |
 
 Oben rechts stehen Zeitsprünge von 100 bis 100.000 Jahren, Welt, Kamera und Hilfe.

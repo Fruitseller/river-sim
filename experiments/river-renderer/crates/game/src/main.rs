@@ -10,6 +10,7 @@ mod camera;
 mod clock;
 #[cfg(target_os = "macos")]
 mod events;
+mod fullscreen;
 mod game;
 mod journal;
 mod machine;
@@ -59,7 +60,7 @@ use twice::Twice;
 use ui::{Request, Ui};
 
 const USAGE: &str =
-    "riversim [<export>] [--check [sekunden] | --demo [ordner] | --input | --pad] [--vsync 0] [--seed zahl] [--set name=wert]... [--shaders ordner]
+    "riversim [<export>] [--check [sekunden] | --demo [ordner] | --input | --pad] [--vsync 0] [--fullscreen 0|1] [--seed zahl] [--set name=wert]... [--shaders ordner]
   ohne <export>     die echte Simulation, Seed 1337 (ohne Feature `bridge`: eine kleine Testszene)
   <welt.rsworld>    die echte Simulation ab diesem Spielstand (nur mit Feature `bridge`)
   <export>          Attrappe: ein Szenen-Export oder ein Ordner mit mehreren Ständen derselben Welt
@@ -89,6 +90,8 @@ const USAGE: &str =
   --quality film    Filmqualität für Standbilder und Clips: langsam, dafür volle Auflösung, alle Pflanzen, mehr Gischt
   --orbit x,z,abstand,gier,neigung   mit --still oder mit --lapse, --rate und --out: diese Kamera statt einer Ansicht
   --vsync 0         ohne Bildsynchronisation; die Prüfung misst dann nur
+  --fullscreen 0|1  dieser Start im Fenster oder randlos, auch für die Prüfungen. Sonst gilt, was zuletzt mit F11
+                    gewählt war, und davor auf einem Handheld mit Windows randlos
   --report-memory   Speicher-Aufstellung nach dem Lauf auch auf stderr
   --demo [ordner]   Strich und Zeitraffer vorspielen; mit Ordner ohne Fenster, Bilder dorthin
 Bedienung (im Spiel: H)
@@ -104,6 +107,7 @@ Bedienung (im Spiel: H)
   R                 Shader neu laden                  M          Speicher-Aufstellung
   L                 nächste Lichtstimmung             G          Wind: normal, Sturm, still, leicht
   B                 Pinselring zeigen/verbergen       I          Zwischenbilder an/aus (experimentell)
+  F11               randloses Vollbild an/aus (nicht unter macOS)
 Controller (Xbox-Namen, sonst zählt die Lage; Hinweise stehen unten im Bild)
   linker Stick      bewegen                           RT oder A  formen
   rechter Stick     drehen, neigen                    X halten   Anheben <-> Absenken, im Flug schnell
@@ -149,6 +153,8 @@ struct Options {
     input: bool,
     pad: bool,
     vsync: bool,
+    /// Nur für diesen Start, s. `fullscreen.rs`.
+    fullscreen: Option<bool>,
     memory: bool,
     /// Bilder der Vorführung hierhin, ohne Fenster.
     out: Option<PathBuf>,
@@ -180,6 +186,7 @@ impl Options {
             input: false,
             pad: false,
             vsync: true,
+            fullscreen: None,
             memory: false,
             asked: false,
             out: None,
@@ -231,6 +238,7 @@ impl Options {
                 "--timings" => timings = true,
                 "--ui" => o.ui = true,
                 "--vsync" => o.vsync = value().context("--vsync 0|1")? != "0",
+                "--fullscreen" => o.fullscreen = Some(value().context("--fullscreen 0|1")? != "0"),
                 "--report-memory" => o.memory = true,
                 "--demo" => (o.demo, o.out) = (true, value().map(PathBuf::from)),
                 "--set" => sets.push(value().context("--set name=wert")?),
@@ -604,6 +612,7 @@ impl Rest {
 
 struct State {
     window: Arc<Window>,
+    full: fullscreen::Full,
     screen: Screen,
     game: Game,
     ui: Ui,
@@ -926,9 +935,12 @@ fn display(window: &Window) -> (Option<u32>, f64) {
 impl State {
     fn new(el: &ActiveEventLoop, options: &Options) -> anyhow::Result<State> {
         let source = options.source()?;
+        let file = saves::file().with_file_name("vollbild.txt");
+        let full = fullscreen::Full::open(file, options.fullscreen, options.script().is_some());
         let attributes = Window::default_attributes()
             .with_title("RiverSim")
             .with_maximized(true)
+            .with_fullscreen(full.first())
             .with_min_inner_size(LogicalSize::<f32>::from(ui::SMALLEST));
         let window = Arc::new(el.create_window(attributes)?);
         let (gpu, screen) = Screen::new(window.clone(), window.inner_size().into(), options.vsync)?;
@@ -954,6 +966,7 @@ impl State {
             paint: ui::Paint::new(game.gpu(), screen.format()),
             ui: Ui::new(),
             window,
+            full,
             screen,
             game,
             keys: HashSet::new(),
@@ -1147,6 +1160,7 @@ impl State {
 
     /// Baut die Oberfläche und tut, was sie verlangt.
     fn build(&mut self) {
+        self.ui.full(self.full.shown(&self.window));
         for wanted in self.ui.run(&self.game.hud(), self.screen.size(), self.game.scale) {
             self.request(wanted);
         }
@@ -1205,6 +1219,11 @@ impl State {
         match what {
             Request::Act(action) => self.game.act(action),
             Request::Quit => self.quit = true,
+            Request::Fullscreen => {
+                if let Err(why) = self.full.toggle(&self.window) {
+                    self.game.tell(why, true);
+                }
+            }
         }
     }
 
@@ -1336,6 +1355,7 @@ impl State {
             KeyCode::F4 => g.act(Action::Recall),
             KeyCode::F5 => g.act(Action::Save),
             KeyCode::F9 => g.act(Action::Load),
+            KeyCode::F11 => self.request(Request::Fullscreen),
             KeyCode::KeyH => self.ui.toggle_help(),
             KeyCode::Tab if !self.modifiers.alt_key() => self.ui.toggle_hidden(),
             _ => {}
@@ -1451,6 +1471,9 @@ impl pad::Desk for State {
         self.window.set_cursor_visible(!on);
         if on {
             (self.hand.elsewhere, self.hand.parked) = (false, self.hand.mouse);
+            if !self.game.ready() {
+                self.full.greet(&self.window);
+            }
         } else {
             pad::Desk::invert(self, false);
             self.game.cursor = self.hand.mouse;
