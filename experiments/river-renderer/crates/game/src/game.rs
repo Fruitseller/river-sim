@@ -1628,12 +1628,13 @@ impl Game {
                     }
                 }
                 Err(e) => {
-                    if let Some((_, cut)) =
-                        begun.filter(|(stamp, _)| self.latest.is_some_and(|l| l.world == stamp.world))
-                    {
+                    let current = begun.filter(|(stamp, _)| self.latest.is_some_and(|l| l.world == stamp.world));
+                    // Was eine verlassene Welt an Speicher brauchte, sagt nichts über die neue.
+                    let left = current.is_none() && e.is::<OutOfMemory>();
+                    if let Some((_, cut)) = current {
                         self.regain(&cut);
                     }
-                    if e.is::<Abandoned>() {
+                    if left || e.is::<Abandoned>() {
                         continue;
                     }
                     if e.is::<OutOfMemory>() && self.shown.is_some() {
