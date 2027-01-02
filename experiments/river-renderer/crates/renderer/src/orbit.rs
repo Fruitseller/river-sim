@@ -60,8 +60,11 @@ impl Orbit {
 pub struct Ground {
     /// Sim-Höhe, auch unter dem Meer.
     y: Vec<f32>,
-    /// Wassertiefe dieses Weltstands. Sinkt oder steigt das Gelände danach, geht der Spiegel solange mit.
-    depth: Vec<f32>,
+    /// Wasserspiegel dieses Weltstands und, wenn es einen gab, der des vorigen; trocken −∞.
+    level: Vec<f32>,
+    was: Option<Vec<f32>>,
+    /// So weit (0…1) ist der Spiegel vom vorigen zu diesem Stand.
+    pub settle: f32,
     n: usize,
     origin: Vec2,
     cell: f32,
@@ -76,9 +79,20 @@ impl Ground {
         let sea = w.sea_level * w.height_scale;
         let y = scene.buffer("heights").context("Puffer heights")?.f32s()?;
         let filled = scene.buffer("filled").context("Puffer filled")?.f32s()?;
-        let depth = filled.iter().zip(&y).map(|(level, h)| (level - h).max(0.0) * w.height_scale).collect();
+        let wet = |(level, h): (&f32, &f32)| if level > h { level * w.height_scale } else { f32::NEG_INFINITY };
+        let level = filled.iter().zip(&y).map(wet).collect();
         let y = y.into_iter().map(|h| h * w.height_scale).collect();
-        Ok(Ground { y, depth, n: w.n, origin: Vec2::from(w.grid_origin), cell: w.cell, sea, local: None })
+        Ok(Ground {
+            y,
+            level,
+            was: None,
+            settle: 1.0,
+            n: w.n,
+            origin: Vec2::from(w.grid_origin),
+            cell: w.cell,
+            sea,
+            local: None,
+        })
     }
 
     /// Neue Sim-Höhen auf demselben Raster (schnelles Paket).
@@ -93,7 +107,9 @@ impl Ground {
     pub fn flat(y: f32) -> Ground {
         Ground {
             y: vec![y; 4],
-            depth: vec![0.0; 4],
+            level: vec![y; 4],
+            was: None,
+            settle: 1.0,
             n: 2,
             origin: Vec2::splat(-500.0),
             cell: 1000.0,
@@ -103,26 +119,42 @@ impl Ground {
     }
 
     pub fn at(&self, xz: Vec2) -> f32 {
-        self.surface(xz, |k| self.y[k])
+        self.dry(xz).map_or(self.sea, |y| y.max(self.sea))
     }
 
     /// Dasselbe, in Seen und Flüssen der Wasserspiegel. Von unten ist das Wasser nicht zu zeichnen.
     pub fn top(&self, xz: Vec2) -> f32 {
-        self.surface(xz, |k| self.y[k] + self.depth[k])
+        let depth = |k: usize| {
+            let y = self.y[k];
+            let now = self.level[k].max(y);
+            let was = self.was.as_ref().map_or(now, |was| was[k].max(y));
+            was + (now - was) * self.settle - y
+        };
+        self.dry(xz).zip(self.between(xz, depth)).map_or(self.sea, |(y, depth)| (y + depth).max(self.sea))
     }
 
-    fn surface(&self, xz: Vec2, y: impl Fn(usize) -> f32) -> f32 {
+    /// Dieser Stand löst `old` ab: Der Wasserspiegel geht mit `settle` von dort aus.
+    pub fn succeed(&mut self, old: Ground) {
+        self.was = Some(old.level).filter(|was| was.len() == self.level.len());
+    }
+
+    /// Gezeichneter Boden ohne das Meer, `None` = außerhalb des Rasters.
+    fn dry(&self, xz: Vec2) -> Option<f32> {
+        let y = self.between(xz, |k| self.y[k])?;
+        Some(self.local.as_ref().map_or(y, |local| local.ground(xz, y)))
+    }
+
+    fn between(&self, xz: Vec2, v: impl Fn(usize) -> f32) -> Option<f32> {
         let p = (xz - self.origin) / self.cell;
         let top = (self.n - 1) as f32;
         if p.min_element() < 0.0 || p.max_element() > top {
-            return self.sea;
+            return None;
         }
         let base = p.floor().min(Vec2::splat(top - 1.0));
         let f = p - base;
         let k = base.y as usize * self.n + base.x as usize;
-        let row = |k: usize| y(k) + (y(k + 1) - y(k)) * f.x;
-        let y = row(k) + (row(k + self.n) - row(k)) * f.y;
-        self.local.as_ref().map_or(y, |local| local.ground(xz, y)).max(self.sea)
+        let row = |k: usize| v(k) + (v(k + 1) - v(k)) * f.x;
+        Some(row(k) + (row(k + self.n) - row(k)) * f.y)
     }
 
     pub fn sea(&self) -> f32 {
@@ -158,9 +190,18 @@ impl Ground {
     /// Erster Treffer eines Strahls mit der Fläche (Schritt halbe Zelle, dann
     /// halbiert), `None` = Himmel.
     pub fn trace(&self, eye: Vec3, dir: Vec3, max: f32) -> Option<f32> {
+        self.cast(eye, dir, max, |xz| self.at(xz))
+    }
+
+    /// Dasselbe mit [`Ground::top`].
+    pub fn trace_top(&self, eye: Vec3, dir: Vec3, max: f32) -> Option<f32> {
+        self.cast(eye, dir, max, |xz| self.top(xz))
+    }
+
+    fn cast(&self, eye: Vec3, dir: Vec3, max: f32, height: impl Fn(Vec2) -> f32) -> Option<f32> {
         let gap = |t: f32| {
             let p = eye + dir * t;
-            p.y - self.at(Vec2::new(p.x, p.z))
+            p.y - height(Vec2::new(p.x, p.z))
         };
         let step = 0.5 * self.cell.min(1.0);
         let (mut a, mut t) = (0.0, 0.0);
@@ -213,7 +254,17 @@ mod tests {
     fn a_ridge_hides_the_valley_behind_it() {
         let profile = [0.0, 0.0, 6.0, 0.0, 0.0, 4.0, 8.0, 8.0];
         let y = (0..64).map(|k| profile[k % 8]).collect();
-        let g = Ground { y, depth: vec![0.0; 64], n: 8, origin: Vec2::ZERO, cell: 4.0, sea: -1.0, local: None };
+        let g = Ground {
+            y,
+            level: vec![-1.0; 64],
+            was: None,
+            settle: 1.0,
+            n: 8,
+            origin: Vec2::ZERO,
+            cell: 4.0,
+            sea: -1.0,
+            local: None,
+        };
         let sees = |eye: Vec3, x: f32| g.sees(eye, Vec2::new(x, 14.0));
         let low = Vec3::new(0.0, 7.0, 14.0);
         assert!([4.0, 8.0, 23.0].iter().all(|x| sees(low, *x)), "Vorland, Grat, Gegenhang");

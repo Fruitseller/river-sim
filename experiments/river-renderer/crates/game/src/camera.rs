@@ -277,7 +277,7 @@ impl GameCamera {
         let over = pos.with_y(pos.y.max(lowest(ground, pos.xz())));
         let edge = self.edge();
         let out = |p: f32, l: f32| (edge * l.signum() - p) / l;
-        let dist = ground.trace(over, look, self.world * 2.0).unwrap_or(self.world * 0.5);
+        let dist = ground.trace_top(over, look, self.world * 2.0).unwrap_or(self.world * 0.5);
         let dist = dist.min(out(pos.x, look.x)).min(out(pos.z, look.z)).max(0.0);
         let seen = over + look * dist;
         let xz = Vec2::new(seen.x.clamp(-edge, edge), seen.z.clamp(-edge, edge));
@@ -409,7 +409,7 @@ impl GameCamera {
         self.over = 0.0;
         self.orbit.dist = (dist_at(way(self.orbit.dist) + add) * times).clamp(DIST_MIN, self.world * DIST_MAX);
         // Nach einem Zeitraffer läge der Boden sonst weit über oder unter dem Blickpunkt, und man zoomte an ihm vorbei.
-        if self.orbit.dist < NEAR && self.glide.is_none() {
+        if self.orbit.dist < NEAR && self.glide.is_none() && self.fly.is_none() {
             self.follow = FOLLOW_ON;
         }
     }
@@ -946,12 +946,43 @@ mod tests {
             (0..8).for_each(|_| cam.notch(-8.0));
             (0..90).for_each(|_| cam.step(Drive::default(), &g, 1.0 / 60.0));
             assert!((cam.orbit.target.y - 10.0).abs() < 0.3, "Blickpunkt auf {}", cam.orbit.target.y);
+            // Kurz in den Flug und zurück ändert nichts.
+            cam.turn(Vec2::new(0.0, 100.0));
+            let dist = cam.orbit.dist;
+            (cam.toggle_fly(&g), cam.toggle_fly(&g));
+            (0..90).for_each(|_| cam.step(Drive::default(), &g, 1.0 / 60.0));
+            assert!(cam.orbit.dist < dist + 1.0, "von {dist} auf {}", cam.orbit.dist);
             for k in 0..60 {
                 cam.turn(Vec2::new(25.0, if k < 30 { 8.0 } else { -8.0 }));
                 let eye = cam.camera(&g).position().y;
                 assert!(eye > 10.0 + 0.9 * CLEARANCE, "Auge auf {eye}");
             }
         }
+    }
+
+    /// Steigt ein See von einem Weltstand zum nächsten, gleitet sein Spiegel dorthin. Der Pinsel hebt den Grund, nicht
+    /// den Spiegel.
+    #[test]
+    fn the_level_of_a_lake_glides_to_the_next_state() {
+        let (mut s, _) = synth("spiegel");
+        let (n, scale) = (s.manifest.world.n, s.manifest.world.height_scale);
+        let mut ground = |bed: f32, level: f32| {
+            for (name, y) in [("heights", bed), ("filled", level)] {
+                let v = vec![y / scale; n * n];
+                s.buffers.get_mut(name).unwrap().bytes = bytemuck::cast_slice(&v).to_vec();
+            }
+            Ground::new(&s).unwrap()
+        };
+        let (old, mut g) = (ground(6.0, 10.0), ground(6.0, 12.0));
+        g.succeed(old);
+        for (settle, want) in [(0.0, 10.0), (0.5, 11.0), (1.0, 12.0)] {
+            g.settle = settle;
+            assert!((g.top(Vec2::ZERO) - want).abs() < 1e-3, "{settle}: {}", g.top(Vec2::ZERO));
+        }
+        g.set_heights(&vec![9.0; n * n], 1.0);
+        assert!((g.top(Vec2::ZERO) - 12.0).abs() < 1e-3);
+        g.set_heights(&vec![13.0; n * n], 1.0);
+        assert!((g.top(Vec2::ZERO) - 13.0).abs() < 1e-3);
     }
 
     /// Schiebt sich beim Drehen ein Berg unter das Auge, steigt es darüber, und zwar stetig.
