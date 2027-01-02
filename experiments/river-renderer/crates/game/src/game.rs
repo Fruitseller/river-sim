@@ -259,6 +259,7 @@ impl Shown {
             self.ground.set_heights(&self.heights, scale);
         }
         self.ground.local = self.renderer.local_ground(self.clock.settle());
+        self.ground.settle = self.clock.settle();
     }
 }
 
@@ -272,8 +273,9 @@ struct StrokeWater {
 
 impl StrokeWater {
     /// `time`: dieselbe Uhr wie bei `Renderer::render`.
-    fn show(&self, renderer: &mut Renderer, time: f32, journal: &Journal) {
-        if let Err(e) = renderer.set_water(time, &self.heights, &self.filled, &self.fields) {
+    fn show(&self, s: &mut Shown, time: f32, journal: &Journal) {
+        s.ground.set_level(&self.filled, &self.heights, s.renderer.scene().manifest.world.height_scale);
+        if let Err(e) = s.renderer.set_water(time, &self.heights, &self.filled, &self.fields) {
             journal.error(format_args!("Wasser nach dem Strich: {e:#}"));
         }
     }
@@ -1498,8 +1500,7 @@ impl Game {
         while let Some(packet) = self.source.try_recv() {
             match packet {
                 Packet::Fast { stamp, trigger, heights, filled, fields } => {
-                    self.latest = Some(stamp);
-                    self.worlds.meet(stamp, Instant::now());
+                    self.meet(stamp);
                     if let Some(l) = self.last_stroke.as_mut().filter(|_| trigger == Trigger::Settled) {
                         // Kommen zwei Enden nacheinander an, hat erst das zweite beide Striche.
                         l.state = Some(stamp.state);
@@ -1539,7 +1540,7 @@ impl Game {
                         // sein Wasser gleitet mit dem Stand herein, der ihn enthält.
                         if let Some(filled) = filled.filter(|_| !s.clock.rolling(self.running)) {
                             let water = StrokeWater { stamp, heights: shape, filled, fields };
-                            water.show(&mut s.renderer, self.time, &self.journal);
+                            water.show(s, self.time, &self.journal);
                             self.water = Some(water);
                             self.strikes += 1;
                         }
@@ -1555,8 +1556,7 @@ impl Game {
                     }
                 }
                 Packet::Full { stamp, mut scene, .. } => {
-                    self.latest = Some(stamp);
-                    self.worlds.meet(stamp, Instant::now());
+                    self.meet(stamp);
                     self.requested = false;
                     if self.shown.as_ref().is_some_and(|s| s.stamp.world != stamp.world) {
                         // Ein Strich endet mit seiner Welt.
@@ -1630,12 +1630,16 @@ impl Game {
                     }
                 }
                 Err(e) => {
-                    if let Some((_, cut)) =
-                        begun.filter(|(stamp, _)| self.latest.is_some_and(|l| l.world == stamp.world))
-                    {
+                    let current = begun.filter(|(stamp, _)| self.latest.is_some_and(|l| l.world == stamp.world));
+                    // Was eine verlassene Welt an Speicher brauchte, sagt nichts über die neue.
+                    let left = current.is_none() && e.is::<OutOfMemory>();
+                    if let Some((_, cut)) = current {
                         self.regain(&cut);
                     }
-                    if e.is::<Abandoned>() {
+                    if left {
+                        self.journal.event(format!("{OutOfMemory}, in einer verlassenen Welt"));
+                    }
+                    if left || e.is::<Abandoned>() {
                         continue;
                     }
                     if e.is::<OutOfMemory>() && self.shown.is_some() {
@@ -1664,8 +1668,9 @@ impl Game {
         }
         let calm = self.last_stroke.is_none_or(|l| l.ended.elapsed() >= STROKE_PAUSE);
         let resting = self.rolling() || (self.stroke.is_none() && calm);
-        // Im Zeitraffer in gleichen Abständen, sonst sofort.
-        let due = !self.running || self.shown.as_ref().is_none_or(|s| s.clock.due(SPEEDS[self.speed]));
+        // Im Zeitraffer in gleichen Abständen, sonst sofort. Die Uhr einer verlassenen Welt sagt nichts mehr.
+        let due =
+            !self.running || self.shown.as_ref().is_none_or(|s| self.replaced(s) || s.clock.due(SPEEDS[self.speed]));
         // Entsteht eine andere Welt, kommt ihr erster Stand von selbst. Bestellt käme er ein zweites Mal, ohne den ersten
         // zu kennen.
         let room = self.full.is_none_or(|t| t.elapsed() >= MEMORY_PAUSE);
@@ -1800,6 +1805,15 @@ impl Game {
         }
     }
 
+    /// Ein Stand der Simulation ist da. Eine andere Welt versucht es wieder sofort und mit Strömung.
+    fn meet(&mut self, stamp: Stamp) {
+        if self.latest.is_some_and(|l| l.world != stamp.world) {
+            (self.dry, self.full) = (false, None);
+        }
+        self.latest = Some(stamp);
+        self.worlds.meet(stamp, Instant::now());
+    }
+
     /// Der nächste Stand fand keinen Platz. Der gezeigte trägt die Welt weiter, und nach `MEMORY_PAUSE` versucht es das
     /// Spiel wieder, so oft es sein muss. Im Bild steht es einmal je Folge. Hatte er eine Strömung, lässt das Spiel erst
     /// einmal nur sie weg: Sie braucht rund 300 MiB, und eine stehende Welt baute sonst ohne Ende an ihr.
@@ -1828,7 +1842,6 @@ impl Game {
         self.journal.event(format!("Weltstand {}.{} übernommen", b.stamp.world, b.stamp.state));
         let first = self.shown.is_none();
         let other = self.shown.as_ref().is_some_and(|s| s.stamp.world != b.stamp.world);
-        self.dry &= !other;
         // Der Timer zieht um, seine Bildnummern laufen über die Übernahmen weiter.
         b.renderer.timer = match &mut self.shown {
             Some(old) => {
@@ -1854,6 +1867,7 @@ impl Game {
             if old.stamp.world == b.stamp.world {
                 b.renderer.continue_from(&old.renderer);
                 clock = Some(old.clock);
+                b.ground.succeed(old.ground);
             }
             self.worker.retire(old.renderer);
         }
@@ -1893,7 +1907,7 @@ impl Game {
         self.water =
             self.water.take().filter(|w| w.stamp.world == shown.stamp.world && w.stamp.state > shown.stamp.state);
         if let Some(w) = &self.water {
-            w.show(&mut shown.renderer, self.time, &self.journal);
+            w.show(&mut shown, self.time, &self.journal);
         }
         self.shown = Some(shown);
         if other {
@@ -3074,6 +3088,18 @@ pub(crate) mod tests {
         s.game.full = Instant::now().checked_sub(MEMORY_PAUSE);
         s.game.receive();
         assert_eq!(orders(&s), 1, "versucht es nicht wieder");
+        // Auch im Zeitraffer, wenn es eine neue Welt trifft: Die Uhr der alten steht.
+        s.game.set_running(true);
+        s.stamp.world += 1;
+        s.game.requested = false;
+        s.fast(Trigger::Timelapse, 10.0);
+        for k in 0..3 {
+            assert_eq!(orders(&s), 1, "nach {k} Fehlschlägen kommt die neue Welt nie");
+            s.game.requested = false;
+            s.game.out_of_memory();
+            s.game.full = Instant::now().checked_sub(MEMORY_PAUSE);
+            s.game.receive();
+        }
     }
 
     /// Auf einer langsamen GPU entstehen Stände aus dem Zeitraffer ohne Strömung. Bleibt die Welt auf so einem stehen, kommt derselbe noch
@@ -3113,6 +3139,9 @@ pub(crate) mod tests {
         frames(&mut s, &|game| !game.rolling());
         assert!(s.game.behind(), "versucht es nie wieder");
         assert!(!arrives(&mut s) && !s.game.behind());
+        s.game.out_of_memory();
+        s.stamp.world += 1;
+        assert!(s.game.dry && !arrives(&mut s), "die nächste Welt kommt erst ohne Strömung");
     }
 
     /// Springt mitten im Werkzeugzug die Zeit, die Welt oder der Blick, endet der Zug davor. Die Taste bleibt unten und

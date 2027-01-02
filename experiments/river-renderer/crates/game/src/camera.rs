@@ -13,9 +13,11 @@ use renderer::Camera;
 use renderer::orbit::{Ground, Orbit};
 use scene::Scene;
 
-const DIST_MIN: f32 = 20.0;
-/// Dasselbe nach einem Flug, der dichter am Boden endet, bis man wieder weiter weg ist.
-const DIST_LAND: f32 = 5.0;
+/// Kleinster Abstand: Einzelne Bäume und Steine füllen das Bild. Bei flachem Blick hält `CLEARANCE` das Auge schon
+/// etwas vorher fest.
+const DIST_MIN: f32 = 2.5;
+/// Darunter zählt das Rad im Verhältnis zum Abstand, s. [`way`]. So nah kommt man nur selbst, keine Ansicht.
+const NEAR: f32 = 20.0;
 /// Größter Abstand in Weltbreiten.
 const DIST_MAX: f32 = 4.0;
 const PITCH: std::ops::RangeInclusive<f32> = 0.15..=1.5;
@@ -25,11 +27,12 @@ const TURN: f32 = 0.005;
 /// Schwenk je Sekunde relativ zum Abstand.
 const PAN: f32 = 0.4;
 const PRESET_SECONDS: f32 = 0.6;
-/// Der Blickpunkt folgt der Geländehöhe (s), sonst springt das Bild an Kanten. Nur beim
-/// Schwenken und so lange danach: Ändert sich die Welt unter ihm, steht die Kamera still.
+/// Der Blickpunkt folgt der Geländehöhe (s), sonst springt das Bild an Kanten. Nur beim Schwenken, beim Zoomen
+/// unter `NEAR` und so lange danach: Ändert sich die Welt unter ihm, steht die Kamera still.
 const FOLLOW: f32 = 0.25;
 const FOLLOW_ON: f32 = 1.0;
-/// Luft zwischen Auge und Gelände.
+/// Luft zwischen Auge und Gelände oder Wasserspiegel, nach unten wie zur Seite: Der gezeichnete Fels steht an steilen
+/// Wänden bis 0,8 neben der Sim-Höhe.
 const CLEARANCE: f32 = 0.6;
 /// Der Weg zu einer Ansicht, zum gemerkten Blick und zurück: So viel länger (s) dauert er über eine ganze Weltbreite
 /// und mit einer halben Drehung, so hoch steigt er im Verhältnis zur Strecke mindestens, und so viel Luft bleibt
@@ -113,10 +116,10 @@ impl Glide {
         0.5 + 0.5 * (t * PI).cos()
     }
 
-    /// So hoch steht das Auge mindestens über dem Boden. Auch der Flug, in dem sie ankommt, darf im Berg liegen.
-    fn least(&self, to: Fly, ground: &Ground) -> f32 {
+    /// So hoch steht das Auge unterwegs hier mindestens. Auch der Flug, in dem sie ankommt, darf im Berg liegen.
+    fn least(&self, to: Fly, ground: &Ground, xz: Vec2) -> f32 {
         let rest = Self::rest(self.t);
-        CLEARANCE - self.deep * rest - deep(to, ground) * (1.0 - rest)
+        lowest(ground, xz) - self.deep * rest - deep(to, ground) * (1.0 - rest)
     }
 
     /// Lage der Kamera, wenn sie bei `to` ankommt.
@@ -146,9 +149,15 @@ struct Spot {
     deep: f32,
 }
 
+/// So hoch steht das Auge hier mindestens.
+fn lowest(ground: &Ground, xz: Vec2) -> f32 {
+    let around = (0..8).map(|k| xz + CLEARANCE * Vec2::from_angle(k as f32 * TAU / 8.0));
+    around.fold(ground.top(xz), |y, p| y.max(ground.top(p))) + CLEARANCE
+}
+
 /// So viel fehlt diesem Auge zum Abstand vom Boden.
 fn deep(eye: Fly, ground: &Ground) -> f32 {
-    (ground.at(eye.pos.xz()) + CLEARANCE - eye.pos.y).max(0.0)
+    (lowest(ground, eye.pos.xz()) - eye.pos.y).max(0.0)
 }
 
 /// S. [`GROUND_REACH`].
@@ -265,16 +274,16 @@ impl GameCamera {
         let pitch = (-fly.pitch).clamp(*PITCH.start(), *PITCH.end());
         let look = Orbit { target: pos, dist: 0.0, yaw: fly.yaw, pitch }.camera(&LENS).forward();
         // Der Flug kennt keinen Boden, der Orbit steht immer darüber.
-        let over = pos.with_y(pos.y.max(ground.at(Vec2::new(pos.x, pos.z)) + CLEARANCE));
+        let over = pos.with_y(pos.y.max(lowest(ground, pos.xz())));
         let edge = self.edge();
         let out = |p: f32, l: f32| (edge * l.signum() - p) / l;
-        let dist = ground.trace(over, look, self.world * 2.0).unwrap_or(self.world * 0.5);
+        let dist = ground.trace_top(over, look, self.world * 2.0).unwrap_or(self.world * 0.5);
         let dist = dist.min(out(pos.x, look.x)).min(out(pos.z, look.z)).max(0.0);
         let seen = over + look * dist;
         let xz = Vec2::new(seen.x.clamp(-edge, edge), seen.z.clamp(-edge, edge));
         // Nie darunter: Um einen Punkt tief im Berg gedreht, liefe das Auge durch die Hänge.
-        let target = Vec3::new(xz.x, seen.y.max(ground.at(xz)), xz.y);
-        Orbit { target, dist: dist.max(DIST_LAND), yaw: fly.yaw, pitch }
+        let target = Vec3::new(xz.x, seen.y.max(ground.top(xz)), xz.y);
+        Orbit { target, dist: dist.max(DIST_MIN), yaw: fly.yaw, pitch }
     }
 
     /// Ist die Kamera zu einer Ansicht oder zum gemerkten Blick unterwegs? Ein Klick träfe irgendetwas auf dem Weg.
@@ -325,7 +334,7 @@ impl GameCamera {
                 let dist = ground.trace(f.pos, look, self.world * 2.0);
                 let at = f.pos + look * dist.unwrap_or(0.0);
                 // Dicht am Boden, erst recht darin, wäre man sonst nirgends mehr „dort“.
-                (View::Fly(f), at.xz(), dist.map_or(DIST_MIN, |d| d.max(DIST_LAND)), deep(f, ground))
+                (View::Fly(f), at.xz(), dist.map_or(NEAR, |d| d.max(DIST_MIN)), deep(f, ground))
             }
             None => {
                 let o = self.orbit;
@@ -351,7 +360,7 @@ impl GameCamera {
             View::Fly(f) => {
                 // Unter ihm kann ein Berg gewachsen sein, während der Boden, den er zeigt, blieb.
                 let pos = f.pos + rise;
-                let least = ground.at(pos.xz()) + CLEARANCE - spot.deep;
+                let least = lowest(ground, pos.xz()) - spot.deep;
                 self.fly = Some(Fly { pos: pos.with_y(pos.y.max(least)), ..f });
             }
         }
@@ -373,8 +382,8 @@ impl GameCamera {
         for k in 12..=244 {
             glide.t = k as f32 / 256.0;
             let (p, up) = (glide.at(to).pos, (glide.t * PI).sin().powi(2));
-            let least = glide.least(to, ground) + (TRAVEL_CLEARANCE - CLEARANCE) * up;
-            lift = lift.max((ground.at(p.xz()) + least - p.y) / up);
+            let least = glide.least(to, ground, p.xz()) + (TRAVEL_CLEARANCE - CLEARANCE) * up;
+            lift = lift.max((least - p.y) / up);
         }
         (glide.t, glide.lift) = (0.0, lift.clamp(1e-3, self.world));
         self.glide = Some(glide);
@@ -398,9 +407,11 @@ impl GameCamera {
     /// Abstand ändern: `add` Einheiten am Rad, dann mal `times`.
     pub fn zoom(&mut self, add: f32, times: f32) {
         self.over = 0.0;
-        let dist = self.orbit.dist;
-        let least = if dist < DIST_MIN { DIST_LAND } else { DIST_MIN };
-        self.orbit.dist = (dist_at(way(dist) + add) * times).clamp(least, self.world * DIST_MAX);
+        self.orbit.dist = (dist_at(way(self.orbit.dist) + add) * times).clamp(DIST_MIN, self.world * DIST_MAX);
+        // Nach einem Zeitraffer läge der Boden sonst weit über oder unter dem Blickpunkt, und man zoomte an ihm vorbei.
+        if self.orbit.dist < NEAR && self.glide.is_none() && self.fly.is_none() {
+            self.follow = FOLLOW_ON;
+        }
     }
 
     /// Eine Raste des Mausrads. Was eine Grenze davon schluckt, zählt zurück zuerst: Eine Raste hin und eine
@@ -438,7 +449,7 @@ impl GameCamera {
         let near = if self.follow > 0.0 { 1.0 - (-dt / FOLLOW).exp() } else { 0.0 };
         // Nach einem Flug hoch über dem Meer liegt er weit in der Luft und fiele sonst in wenigen Bildern herab.
         let most = self.world * dt;
-        let y = o.target.y + ((ground.at(xz) - o.target.y) * near).clamp(-most, most);
+        let y = o.target.y + ((ground.top(xz) - o.target.y) * near).clamp(-most, most);
         o.target = Vec3::new(xz.x, y, xz.y);
     }
 
@@ -448,7 +459,7 @@ impl GameCamera {
         match (&self.glide, self.fly) {
             (Some(g), _) => {
                 let mut now = g.at(to);
-                now.pos.y = now.pos.y.max(ground.at(now.pos.xz()) + g.least(to, ground));
+                now.pos.y = now.pos.y.max(g.least(to, ground, now.pos.xz()));
                 now.camera()
             }
             (None, Some(f)) => f.camera(),
@@ -469,7 +480,7 @@ impl GameCamera {
     fn raised(&self, ground: &Ground) -> Orbit {
         let o = self.orbit;
         let eye = o.eye();
-        let least = ground.at(Vec2::new(eye.x, eye.z)) + CLEARANCE;
+        let least = lowest(ground, eye.xz());
         if eye.y >= least {
             return o;
         }
@@ -498,7 +509,7 @@ impl GameCamera {
             Preset::Land { fill, pitch } => frame_land(scene, ground, from, fill, pitch, aspect)?,
             Preset::River { dist, pitch, upstream } => river_view(scene, ground, from, dist, pitch, upstream)?,
         };
-        to.dist = to.dist.clamp(DIST_MIN, self.world * DIST_MAX);
+        to.dist = to.dist.clamp(NEAR, self.world * DIST_MAX);
         if jump {
             (self.orbit, self.glide) = (to, None);
         } else {
@@ -512,15 +523,15 @@ impl GameCamera {
     }
 }
 
-/// Weg am Rad bis zu diesem Abstand. Unter `DIST_MIN` schrumpft er im Verhältnis zum Abstand, sonst
+/// Weg am Rad bis zu diesem Abstand. Unter `NEAR` schrumpft er im Verhältnis zum Abstand, sonst
 /// ginge es dort mit einem Schritt bis an den Boden.
 fn way(dist: f32) -> f32 {
-    if dist < DIST_MIN { DIST_MIN * (1.0 + (dist / DIST_MIN).ln()) } else { dist }
+    if dist < NEAR { NEAR * (1.0 + (dist / NEAR).ln()) } else { dist }
 }
 
 /// Umkehrung von [`way`].
 fn dist_at(way: f32) -> f32 {
-    if way < DIST_MIN { DIST_MIN * (way / DIST_MIN - 1.0).exp() } else { way }
+    if way < NEAR { NEAR * (way / NEAR - 1.0).exp() } else { way }
 }
 
 /// `Main.frame_land`: Kamera mit Gier und Neigung, die die Landzellen mittig zeigt und
@@ -837,33 +848,29 @@ mod tests {
             let before = cam.orbit.dist;
             cam.zoom(0.0, 1.1);
             assert!((cam.orbit.dist / before - 1.1).abs() < 1e-3, "von {before} auf {}", cam.orbit.dist);
-            // Und wieder heran: näher als üblich nur, wer noch nicht weiter weg war.
-            let back = if cam.orbit.dist < DIST_MIN { before } else { before.max(DIST_MIN) };
             cam.zoom(0.0, 1.0 / 1.1);
-            assert!((cam.orbit.dist / back - 1.0).abs() < 1e-3, "zurück auf {} statt {back}", cam.orbit.dist);
-            cam.zoom(0.0, 0.1);
-            assert!(cam.orbit.dist == if back < DIST_MIN { DIST_LAND } else { DIST_MIN });
+            assert!((cam.orbit.dist / before - 1.0).abs() < 1e-3, "zurück auf {} statt {before}", cam.orbit.dist);
+            cam.zoom(0.0, 1e-3);
+            assert_eq!(cam.orbit.dist, DIST_MIN);
         });
     }
 
     /// Eine Raste hin und eine zurück zeigt denselben Ausschnitt, auch an den Grenzen und wenn dazwischen
-    /// Zeit vergeht. Nur wer von ganz nah über 20 hinausgeht, kommt nicht näher als 20 zurück.
+    /// Zeit vergeht.
     #[test]
     fn a_notch_there_and_back_keeps_the_view() {
         let (_, g) = synth("raste");
         for k in 0..900 {
-            let dist = DIST_LAND + 0.5 * k as f32;
+            let dist = DIST_MIN + 0.5 * k as f32;
             for add in [-8.0, 8.0, -24.0, 24.0, -0.8] {
                 let mut cam = GameCamera::new();
                 cam.orbit.dist = dist.min(cam.world * DIST_MAX);
                 let from = cam.orbit.dist;
                 cam.notch(add);
-                let crossed = from < DIST_MIN && cam.orbit.dist >= DIST_MIN;
                 cam.step(Drive::default(), &g, 1.0 / 60.0);
                 cam.set_world(cam.world, false);
                 cam.notch(-add);
-                let back = if crossed { DIST_MIN } else { from };
-                assert!((cam.orbit.dist / back - 1.0).abs() < 1e-4, "{from} um {add}: zurück auf {}", cam.orbit.dist);
+                assert!((cam.orbit.dist / from - 1.0).abs() < 1e-4, "{from} um {add}: zurück auf {}", cam.orbit.dist);
             }
         }
     }
@@ -874,7 +881,7 @@ mod tests {
     fn a_limit_swallows_one_notch_at_most() {
         let (s, g) = synth("grenze");
         let far = GameCamera::new().world * DIST_MAX;
-        for (limit, out) in [(DIST_LAND, 1.0), (DIST_MIN, 1.0), (far, -1.0)] {
+        for (limit, out) in [(DIST_MIN, 1.0), (far, -1.0)] {
             // So weit führt `back` von der Grenze weg, nachdem `push` lange dagegen lief.
             let gone = |push: &dyn Fn(&mut GameCamera), back: &dyn Fn(&mut GameCamera)| {
                 let mut cam = GameCamera::new();
@@ -913,6 +920,72 @@ mod tests {
             let want = (way(limit * wider) - way(limit)) * out;
             is("Pinch", gone(&|cam| cam.zoom(0.0, closer), &|cam| cam.zoom(0.0, wider)), want);
         }
+    }
+
+    /// Über einem tiefen See bleibt das Auge auch ganz nah über dem Spiegel, von unten zerfällt das Bild. Und wer
+    /// heranzoomt, landet an der Oberfläche, auch wenn der Blickpunkt noch auf der Höhe von früher steht.
+    #[test]
+    fn close_up_the_eye_stays_above_a_lake() {
+        let (mut s, _) = synth("see");
+        let w = s.manifest.world.clone();
+        let middle = Vec2::from(w.grid_origin) + Vec2::splat(64.0 * w.cell);
+        // Becken, 4 tief und 12 Zellen im Halbmesser, der Spiegel steht 10 über null.
+        let out = |k: usize| Vec2::new((k % w.n) as f32 - 64.0, (k / w.n) as f32 - 64.0).length() / 12.0;
+        let bed = |k: usize| if out(k) < 1.0 { 6.0 } else { 10.5 } / w.height_scale;
+        let level = |k: usize| bed(k).max(if out(k) < 1.0 { 10.0 } else { 0.0 } / w.height_scale);
+        for (name, v) in [("heights", &bed as &dyn Fn(usize) -> f32), ("filled", &level)] {
+            let v: Vec<f32> = (0..w.n * w.n).map(v).collect();
+            s.buffers.get_mut(name).unwrap().bytes = bytemuck::cast_slice(&v).to_vec();
+        }
+        let g = Ground::new(&s).unwrap();
+        assert!((g.at(middle) - 6.0).abs() < 1e-3 && (g.top(middle) - 10.0).abs() < 1e-3);
+        for stale in [-5.0, 0.0, 15.0] {
+            let mut cam = GameCamera::new();
+            cam.orbit =
+                Orbit { target: Vec3::new(middle.x, 10.0 + stale, middle.y), dist: 30.0, yaw: 0.0, pitch: 0.15 };
+            (0..8).for_each(|_| cam.notch(-8.0));
+            (0..90).for_each(|_| cam.step(Drive::default(), &g, 1.0 / 60.0));
+            assert!((cam.orbit.target.y - 10.0).abs() < 0.3, "Blickpunkt auf {}", cam.orbit.target.y);
+            // Kurz in den Flug und zurück ändert nichts.
+            cam.turn(Vec2::new(0.0, 100.0));
+            let dist = cam.orbit.dist;
+            cam.toggle_fly(&g);
+            cam.toggle_fly(&g);
+            (0..90).for_each(|_| cam.step(Drive::default(), &g, 1.0 / 60.0));
+            assert!(cam.orbit.dist < dist + 1.0, "von {dist} auf {}", cam.orbit.dist);
+            for k in 0..60 {
+                cam.turn(Vec2::new(25.0, if k < 30 { 8.0 } else { -8.0 }));
+                let eye = cam.camera(&g).position().y;
+                assert!(eye > 10.0 + 0.9 * CLEARANCE, "Auge auf {eye}");
+            }
+        }
+    }
+
+    /// Steigt ein See von einem Weltstand zum nächsten, gleitet sein Spiegel dorthin. Der Pinsel hebt den Grund, nicht
+    /// den Spiegel.
+    #[test]
+    fn the_level_of_a_lake_glides_to_the_next_state() {
+        let (mut s, _) = synth("spiegel");
+        let (n, scale) = (s.manifest.world.n, s.manifest.world.height_scale);
+        let mut ground = |bed: f32, level: f32| {
+            for (name, y) in [("heights", bed), ("filled", level)] {
+                let v = vec![y / scale; n * n];
+                s.buffers.get_mut(name).unwrap().bytes = bytemuck::cast_slice(&v).to_vec();
+            }
+            Ground::new(&s).unwrap()
+        };
+        let (old, mut g) = (ground(6.0, 10.0), ground(6.0, 12.0));
+        g.succeed(old);
+        for (settle, want) in [(0.0, 10.0), (0.5, 11.0), (1.0, 12.0)] {
+            g.settle = settle;
+            assert!((g.top(Vec2::ZERO) - want).abs() < 1e-3, "{settle}: {}", g.top(Vec2::ZERO));
+        }
+        g.set_heights(&vec![9.0; n * n], 1.0);
+        assert!((g.top(Vec2::ZERO) - 12.0).abs() < 1e-3);
+        g.set_heights(&vec![13.0; n * n], 1.0);
+        assert!((g.top(Vec2::ZERO) - 13.0).abs() < 1e-3);
+        g.set_level(&vec![15.0; n * n], &vec![13.0; n * n], 1.0);
+        assert!((g.top(Vec2::ZERO) - 15.0).abs() < 1e-3);
     }
 
     /// Schiebt sich beim Drehen ein Berg unter das Auge, steigt es darüber, und zwar stetig.
@@ -1347,7 +1420,7 @@ mod tests {
                     let now = cam.camera(&g);
                     assert!(now.world_from_camera.is_finite(), "{}", what());
                     assert!(
-                        PITCH.contains(&cam.orbit.pitch) && (DIST_LAND..=400.0).contains(&cam.orbit.dist),
+                        PITCH.contains(&cam.orbit.pitch) && (DIST_MIN..=400.0).contains(&cam.orbit.dist),
                         "{}",
                         what()
                     );
