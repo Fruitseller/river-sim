@@ -273,8 +273,9 @@ struct StrokeWater {
 
 impl StrokeWater {
     /// `time`: dieselbe Uhr wie bei `Renderer::render`.
-    fn show(&self, renderer: &mut Renderer, time: f32, journal: &Journal) {
-        if let Err(e) = renderer.set_water(time, &self.heights, &self.filled, &self.fields) {
+    fn show(&self, s: &mut Shown, time: f32, journal: &Journal) {
+        s.ground.set_level(&self.filled, &self.heights, s.renderer.scene().manifest.world.height_scale);
+        if let Err(e) = s.renderer.set_water(time, &self.heights, &self.filled, &self.fields) {
             journal.error(format_args!("Wasser nach dem Strich: {e:#}"));
         }
     }
@@ -1539,7 +1540,7 @@ impl Game {
                         // sein Wasser gleitet mit dem Stand herein, der ihn enthält.
                         if let Some(filled) = filled.filter(|_| !s.clock.rolling(self.running)) {
                             let water = StrokeWater { stamp, heights: shape, filled, fields };
-                            water.show(&mut s.renderer, self.time, &self.journal);
+                            water.show(s, self.time, &self.journal);
                             self.water = Some(water);
                             self.strikes += 1;
                         }
@@ -1906,7 +1907,7 @@ impl Game {
         self.water =
             self.water.take().filter(|w| w.stamp.world == shown.stamp.world && w.stamp.state > shown.stamp.state);
         if let Some(w) = &self.water {
-            w.show(&mut shown.renderer, self.time, &self.journal);
+            w.show(&mut shown, self.time, &self.journal);
         }
         self.shown = Some(shown);
         if other {

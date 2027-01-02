@@ -79,8 +79,7 @@ impl Ground {
         let sea = w.sea_level * w.height_scale;
         let y = scene.buffer("heights").context("Puffer heights")?.f32s()?;
         let filled = scene.buffer("filled").context("Puffer filled")?.f32s()?;
-        let wet = |(level, h): (&f32, &f32)| if level > h { level * w.height_scale } else { f32::NEG_INFINITY };
-        let level = filled.iter().zip(&y).map(wet).collect();
+        let level = levels(&filled, &y, w.height_scale);
         let y = y.into_iter().map(|h| h * w.height_scale).collect();
         Ok(Ground {
             y,
@@ -131,6 +130,11 @@ impl Ground {
             was + (now - was) * self.settle - y
         };
         self.dry(xz).zip(self.between(xz, depth)).map_or(self.sea, |(y, depth)| (y + depth).max(self.sea))
+    }
+
+    /// Neuer Wasserspiegel nach einem Strich; `heights`: die Höhen dazu.
+    pub fn set_level(&mut self, filled: &[f32], heights: &[f32], height_scale: f32) {
+        (self.level, self.was) = (levels(filled, heights, height_scale), None);
     }
 
     /// Dieser Stand löst `old` ab: Der Wasserspiegel geht mit `settle` von dort aus.
@@ -243,6 +247,11 @@ impl Ground {
             })
             .unwrap_or(max)
     }
+}
+
+/// S. [`Ground::level`].
+fn levels(filled: &[f32], heights: &[f32], scale: f32) -> Vec<f32> {
+    filled.iter().zip(heights).map(|(level, h)| if level > h { level * scale } else { f32::NEG_INFINITY }).collect()
 }
 
 #[cfg(test)]

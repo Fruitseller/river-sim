@@ -949,7 +949,8 @@ mod tests {
             // Kurz in den Flug und zurück ändert nichts.
             cam.turn(Vec2::new(0.0, 100.0));
             let dist = cam.orbit.dist;
-            (cam.toggle_fly(&g), cam.toggle_fly(&g));
+            cam.toggle_fly(&g);
+            cam.toggle_fly(&g);
             (0..90).for_each(|_| cam.step(Drive::default(), &g, 1.0 / 60.0));
             assert!(cam.orbit.dist < dist + 1.0, "von {dist} auf {}", cam.orbit.dist);
             for k in 0..60 {
@@ -983,6 +984,8 @@ mod tests {
         assert!((g.top(Vec2::ZERO) - 12.0).abs() < 1e-3);
         g.set_heights(&vec![13.0; n * n], 1.0);
         assert!((g.top(Vec2::ZERO) - 13.0).abs() < 1e-3);
+        g.set_level(&vec![15.0; n * n], &vec![13.0; n * n], 1.0);
+        assert!((g.top(Vec2::ZERO) - 15.0).abs() < 1e-3);
     }
 
     /// Schiebt sich beim Drehen ein Berg unter das Auge, steigt es darüber, und zwar stetig.
