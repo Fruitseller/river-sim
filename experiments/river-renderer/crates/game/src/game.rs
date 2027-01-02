@@ -259,6 +259,7 @@ impl Shown {
             self.ground.set_heights(&self.heights, scale);
         }
         self.ground.local = self.renderer.local_ground(self.clock.settle());
+        self.ground.settle = self.clock.settle();
     }
 }
 
@@ -1634,6 +1635,9 @@ impl Game {
                     if let Some((_, cut)) = current {
                         self.regain(&cut);
                     }
+                    if left {
+                        self.journal.event(format!("{OutOfMemory}, in einer verlassenen Welt"));
+                    }
                     if left || e.is::<Abandoned>() {
                         continue;
                     }
@@ -1663,8 +1667,9 @@ impl Game {
         }
         let calm = self.last_stroke.is_none_or(|l| l.ended.elapsed() >= STROKE_PAUSE);
         let resting = self.rolling() || (self.stroke.is_none() && calm);
-        // Im Zeitraffer in gleichen Abständen, sonst sofort.
-        let due = !self.running || self.shown.as_ref().is_none_or(|s| s.clock.due(SPEEDS[self.speed]));
+        // Im Zeitraffer in gleichen Abständen, sonst sofort. Die Uhr einer verlassenen Welt sagt nichts mehr.
+        let due =
+            !self.running || self.shown.as_ref().is_none_or(|s| self.replaced(s) || s.clock.due(SPEEDS[self.speed]));
         // Entsteht eine andere Welt, kommt ihr erster Stand von selbst. Bestellt käme er ein zweites Mal, ohne den ersten
         // zu kennen.
         let room = self.full.is_none_or(|t| t.elapsed() >= MEMORY_PAUSE);
@@ -1799,9 +1804,11 @@ impl Game {
         }
     }
 
-    /// Ein Stand der Simulation ist da. Eine andere Welt versucht es wieder mit Strömung.
+    /// Ein Stand der Simulation ist da. Eine andere Welt versucht es wieder sofort und mit Strömung.
     fn meet(&mut self, stamp: Stamp) {
-        self.dry &= self.latest.is_none_or(|l| l.world == stamp.world);
+        if self.latest.is_some_and(|l| l.world != stamp.world) {
+            (self.dry, self.full) = (false, None);
+        }
         self.latest = Some(stamp);
         self.worlds.meet(stamp, Instant::now());
     }
@@ -1859,6 +1866,7 @@ impl Game {
             if old.stamp.world == b.stamp.world {
                 b.renderer.continue_from(&old.renderer);
                 clock = Some(old.clock);
+                b.ground.succeed(old.ground);
             }
             self.worker.retire(old.renderer);
         }
@@ -3079,6 +3087,18 @@ pub(crate) mod tests {
         s.game.full = Instant::now().checked_sub(MEMORY_PAUSE);
         s.game.receive();
         assert_eq!(orders(&s), 1, "versucht es nicht wieder");
+        // Auch im Zeitraffer, wenn es eine neue Welt trifft: Die Uhr der alten steht.
+        s.game.set_running(true);
+        s.stamp.world += 1;
+        s.game.requested = false;
+        s.fast(Trigger::Timelapse, 10.0);
+        for k in 0..3 {
+            assert_eq!(orders(&s), 1, "nach {k} Fehlschlägen kommt die neue Welt nie");
+            s.game.requested = false;
+            s.game.out_of_memory();
+            s.game.full = Instant::now().checked_sub(MEMORY_PAUSE);
+            s.game.receive();
+        }
     }
 
     /// Auf einer langsamen GPU entstehen Stände aus dem Zeitraffer ohne Strömung. Bleibt die Welt auf so einem stehen, kommt derselbe noch
