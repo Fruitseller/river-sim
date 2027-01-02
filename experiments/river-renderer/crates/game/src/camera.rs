@@ -13,9 +13,10 @@ use renderer::Camera;
 use renderer::orbit::{Ground, Orbit};
 use scene::Scene;
 
-const DIST_MIN: f32 = 20.0;
-/// Dasselbe nach einem Flug, der dichter am Boden endet, bis man wieder weiter weg ist.
-const DIST_LAND: f32 = 5.0;
+/// Kleinster Abstand: Einzelne Bäume und Steine füllen das Bild. Näher hielte `CLEARANCE` das Auge nur noch fest.
+const DIST_MIN: f32 = 2.5;
+/// Darunter zählt das Rad im Verhältnis zum Abstand, s. [`way`].
+const NEAR: f32 = 20.0;
 /// Größter Abstand in Weltbreiten.
 const DIST_MAX: f32 = 4.0;
 const PITCH: std::ops::RangeInclusive<f32> = 0.15..=1.5;
@@ -274,7 +275,7 @@ impl GameCamera {
         let xz = Vec2::new(seen.x.clamp(-edge, edge), seen.z.clamp(-edge, edge));
         // Nie darunter: Um einen Punkt tief im Berg gedreht, liefe das Auge durch die Hänge.
         let target = Vec3::new(xz.x, seen.y.max(ground.at(xz)), xz.y);
-        Orbit { target, dist: dist.max(DIST_LAND), yaw: fly.yaw, pitch }
+        Orbit { target, dist: dist.max(DIST_MIN), yaw: fly.yaw, pitch }
     }
 
     /// Ist die Kamera zu einer Ansicht oder zum gemerkten Blick unterwegs? Ein Klick träfe irgendetwas auf dem Weg.
@@ -325,7 +326,7 @@ impl GameCamera {
                 let dist = ground.trace(f.pos, look, self.world * 2.0);
                 let at = f.pos + look * dist.unwrap_or(0.0);
                 // Dicht am Boden, erst recht darin, wäre man sonst nirgends mehr „dort“.
-                (View::Fly(f), at.xz(), dist.map_or(DIST_MIN, |d| d.max(DIST_LAND)), deep(f, ground))
+                (View::Fly(f), at.xz(), dist.map_or(NEAR, |d| d.max(DIST_MIN)), deep(f, ground))
             }
             None => {
                 let o = self.orbit;
@@ -398,9 +399,7 @@ impl GameCamera {
     /// Abstand ändern: `add` Einheiten am Rad, dann mal `times`.
     pub fn zoom(&mut self, add: f32, times: f32) {
         self.over = 0.0;
-        let dist = self.orbit.dist;
-        let least = if dist < DIST_MIN { DIST_LAND } else { DIST_MIN };
-        self.orbit.dist = (dist_at(way(dist) + add) * times).clamp(least, self.world * DIST_MAX);
+        self.orbit.dist = (dist_at(way(self.orbit.dist) + add) * times).clamp(DIST_MIN, self.world * DIST_MAX);
     }
 
     /// Eine Raste des Mausrads. Was eine Grenze davon schluckt, zählt zurück zuerst: Eine Raste hin und eine
@@ -498,7 +497,7 @@ impl GameCamera {
             Preset::Land { fill, pitch } => frame_land(scene, ground, from, fill, pitch, aspect)?,
             Preset::River { dist, pitch, upstream } => river_view(scene, ground, from, dist, pitch, upstream)?,
         };
-        to.dist = to.dist.clamp(DIST_MIN, self.world * DIST_MAX);
+        to.dist = to.dist.clamp(NEAR, self.world * DIST_MAX);
         if jump {
             (self.orbit, self.glide) = (to, None);
         } else {
@@ -512,15 +511,15 @@ impl GameCamera {
     }
 }
 
-/// Weg am Rad bis zu diesem Abstand. Unter `DIST_MIN` schrumpft er im Verhältnis zum Abstand, sonst
+/// Weg am Rad bis zu diesem Abstand. Unter `NEAR` schrumpft er im Verhältnis zum Abstand, sonst
 /// ginge es dort mit einem Schritt bis an den Boden.
 fn way(dist: f32) -> f32 {
-    if dist < DIST_MIN { DIST_MIN * (1.0 + (dist / DIST_MIN).ln()) } else { dist }
+    if dist < NEAR { NEAR * (1.0 + (dist / NEAR).ln()) } else { dist }
 }
 
 /// Umkehrung von [`way`].
 fn dist_at(way: f32) -> f32 {
-    if way < DIST_MIN { DIST_MIN * (way / DIST_MIN - 1.0).exp() } else { way }
+    if way < NEAR { NEAR * (way / NEAR - 1.0).exp() } else { way }
 }
 
 /// `Main.frame_land`: Kamera mit Gier und Neigung, die die Landzellen mittig zeigt und
@@ -837,33 +836,29 @@ mod tests {
             let before = cam.orbit.dist;
             cam.zoom(0.0, 1.1);
             assert!((cam.orbit.dist / before - 1.1).abs() < 1e-3, "von {before} auf {}", cam.orbit.dist);
-            // Und wieder heran: näher als üblich nur, wer noch nicht weiter weg war.
-            let back = if cam.orbit.dist < DIST_MIN { before } else { before.max(DIST_MIN) };
             cam.zoom(0.0, 1.0 / 1.1);
-            assert!((cam.orbit.dist / back - 1.0).abs() < 1e-3, "zurück auf {} statt {back}", cam.orbit.dist);
-            cam.zoom(0.0, 0.1);
-            assert!(cam.orbit.dist == if back < DIST_MIN { DIST_LAND } else { DIST_MIN });
+            assert!((cam.orbit.dist / before - 1.0).abs() < 1e-3, "zurück auf {} statt {before}", cam.orbit.dist);
+            cam.zoom(0.0, 1e-3);
+            assert_eq!(cam.orbit.dist, DIST_MIN);
         });
     }
 
     /// Eine Raste hin und eine zurück zeigt denselben Ausschnitt, auch an den Grenzen und wenn dazwischen
-    /// Zeit vergeht. Nur wer von ganz nah über 20 hinausgeht, kommt nicht näher als 20 zurück.
+    /// Zeit vergeht.
     #[test]
     fn a_notch_there_and_back_keeps_the_view() {
         let (_, g) = synth("raste");
         for k in 0..900 {
-            let dist = DIST_LAND + 0.5 * k as f32;
+            let dist = DIST_MIN + 0.5 * k as f32;
             for add in [-8.0, 8.0, -24.0, 24.0, -0.8] {
                 let mut cam = GameCamera::new();
                 cam.orbit.dist = dist.min(cam.world * DIST_MAX);
                 let from = cam.orbit.dist;
                 cam.notch(add);
-                let crossed = from < DIST_MIN && cam.orbit.dist >= DIST_MIN;
                 cam.step(Drive::default(), &g, 1.0 / 60.0);
                 cam.set_world(cam.world, false);
                 cam.notch(-add);
-                let back = if crossed { DIST_MIN } else { from };
-                assert!((cam.orbit.dist / back - 1.0).abs() < 1e-4, "{from} um {add}: zurück auf {}", cam.orbit.dist);
+                assert!((cam.orbit.dist / from - 1.0).abs() < 1e-4, "{from} um {add}: zurück auf {}", cam.orbit.dist);
             }
         }
     }
@@ -874,7 +869,7 @@ mod tests {
     fn a_limit_swallows_one_notch_at_most() {
         let (s, g) = synth("grenze");
         let far = GameCamera::new().world * DIST_MAX;
-        for (limit, out) in [(DIST_LAND, 1.0), (DIST_MIN, 1.0), (far, -1.0)] {
+        for (limit, out) in [(DIST_MIN, 1.0), (far, -1.0)] {
             // So weit führt `back` von der Grenze weg, nachdem `push` lange dagegen lief.
             let gone = |push: &dyn Fn(&mut GameCamera), back: &dyn Fn(&mut GameCamera)| {
                 let mut cam = GameCamera::new();
@@ -1347,7 +1342,7 @@ mod tests {
                     let now = cam.camera(&g);
                     assert!(now.world_from_camera.is_finite(), "{}", what());
                     assert!(
-                        PITCH.contains(&cam.orbit.pitch) && (DIST_LAND..=400.0).contains(&cam.orbit.dist),
+                        PITCH.contains(&cam.orbit.pitch) && (DIST_MIN..=400.0).contains(&cam.orbit.dist),
                         "{}",
                         what()
                     );
