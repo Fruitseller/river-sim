@@ -13,9 +13,10 @@ use renderer::Camera;
 use renderer::orbit::{Ground, Orbit};
 use scene::Scene;
 
-/// Kleinster Abstand: Einzelne Bäume und Steine füllen das Bild. Näher hielte `CLEARANCE` das Auge nur noch fest.
+/// Kleinster Abstand: Einzelne Bäume und Steine füllen das Bild. Bei flachem Blick hält `CLEARANCE` das Auge schon
+/// etwas vorher fest.
 const DIST_MIN: f32 = 2.5;
-/// Darunter zählt das Rad im Verhältnis zum Abstand, s. [`way`].
+/// Darunter zählt das Rad im Verhältnis zum Abstand, s. [`way`]. So nah kommt man nur selbst, keine Ansicht.
 const NEAR: f32 = 20.0;
 /// Größter Abstand in Weltbreiten.
 const DIST_MAX: f32 = 4.0;
@@ -26,11 +27,12 @@ const TURN: f32 = 0.005;
 /// Schwenk je Sekunde relativ zum Abstand.
 const PAN: f32 = 0.4;
 const PRESET_SECONDS: f32 = 0.6;
-/// Der Blickpunkt folgt der Geländehöhe (s), sonst springt das Bild an Kanten. Nur beim
-/// Schwenken und so lange danach: Ändert sich die Welt unter ihm, steht die Kamera still.
+/// Der Blickpunkt folgt der Geländehöhe (s), sonst springt das Bild an Kanten. Nur beim Schwenken, beim Zoomen
+/// unter `NEAR` und so lange danach: Ändert sich die Welt unter ihm, steht die Kamera still.
 const FOLLOW: f32 = 0.25;
 const FOLLOW_ON: f32 = 1.0;
-/// Luft zwischen Auge und Gelände.
+/// Luft zwischen Auge und Gelände oder Wasserspiegel, nach unten wie zur Seite: Der gezeichnete Fels steht an steilen
+/// Wänden bis 0,8 neben der Sim-Höhe.
 const CLEARANCE: f32 = 0.6;
 /// Der Weg zu einer Ansicht, zum gemerkten Blick und zurück: So viel länger (s) dauert er über eine ganze Weltbreite
 /// und mit einer halben Drehung, so hoch steigt er im Verhältnis zur Strecke mindestens, und so viel Luft bleibt
@@ -114,10 +116,10 @@ impl Glide {
         0.5 + 0.5 * (t * PI).cos()
     }
 
-    /// So hoch steht das Auge mindestens über dem Boden. Auch der Flug, in dem sie ankommt, darf im Berg liegen.
-    fn least(&self, to: Fly, ground: &Ground) -> f32 {
+    /// So hoch steht das Auge unterwegs hier mindestens. Auch der Flug, in dem sie ankommt, darf im Berg liegen.
+    fn least(&self, to: Fly, ground: &Ground, xz: Vec2) -> f32 {
         let rest = Self::rest(self.t);
-        CLEARANCE - self.deep * rest - deep(to, ground) * (1.0 - rest)
+        lowest(ground, xz) - self.deep * rest - deep(to, ground) * (1.0 - rest)
     }
 
     /// Lage der Kamera, wenn sie bei `to` ankommt.
@@ -147,9 +149,15 @@ struct Spot {
     deep: f32,
 }
 
+/// So hoch steht das Auge hier mindestens.
+fn lowest(ground: &Ground, xz: Vec2) -> f32 {
+    let around = (0..8).map(|k| xz + CLEARANCE * Vec2::from_angle(k as f32 * TAU / 8.0));
+    around.fold(ground.top(xz), |y, p| y.max(ground.top(p))) + CLEARANCE
+}
+
 /// So viel fehlt diesem Auge zum Abstand vom Boden.
 fn deep(eye: Fly, ground: &Ground) -> f32 {
-    (ground.at(eye.pos.xz()) + CLEARANCE - eye.pos.y).max(0.0)
+    (lowest(ground, eye.pos.xz()) - eye.pos.y).max(0.0)
 }
 
 /// S. [`GROUND_REACH`].
@@ -266,7 +274,7 @@ impl GameCamera {
         let pitch = (-fly.pitch).clamp(*PITCH.start(), *PITCH.end());
         let look = Orbit { target: pos, dist: 0.0, yaw: fly.yaw, pitch }.camera(&LENS).forward();
         // Der Flug kennt keinen Boden, der Orbit steht immer darüber.
-        let over = pos.with_y(pos.y.max(ground.at(Vec2::new(pos.x, pos.z)) + CLEARANCE));
+        let over = pos.with_y(pos.y.max(lowest(ground, pos.xz())));
         let edge = self.edge();
         let out = |p: f32, l: f32| (edge * l.signum() - p) / l;
         let dist = ground.trace(over, look, self.world * 2.0).unwrap_or(self.world * 0.5);
@@ -274,7 +282,7 @@ impl GameCamera {
         let seen = over + look * dist;
         let xz = Vec2::new(seen.x.clamp(-edge, edge), seen.z.clamp(-edge, edge));
         // Nie darunter: Um einen Punkt tief im Berg gedreht, liefe das Auge durch die Hänge.
-        let target = Vec3::new(xz.x, seen.y.max(ground.at(xz)), xz.y);
+        let target = Vec3::new(xz.x, seen.y.max(ground.top(xz)), xz.y);
         Orbit { target, dist: dist.max(DIST_MIN), yaw: fly.yaw, pitch }
     }
 
@@ -352,7 +360,7 @@ impl GameCamera {
             View::Fly(f) => {
                 // Unter ihm kann ein Berg gewachsen sein, während der Boden, den er zeigt, blieb.
                 let pos = f.pos + rise;
-                let least = ground.at(pos.xz()) + CLEARANCE - spot.deep;
+                let least = lowest(ground, pos.xz()) - spot.deep;
                 self.fly = Some(Fly { pos: pos.with_y(pos.y.max(least)), ..f });
             }
         }
@@ -374,8 +382,8 @@ impl GameCamera {
         for k in 12..=244 {
             glide.t = k as f32 / 256.0;
             let (p, up) = (glide.at(to).pos, (glide.t * PI).sin().powi(2));
-            let least = glide.least(to, ground) + (TRAVEL_CLEARANCE - CLEARANCE) * up;
-            lift = lift.max((ground.at(p.xz()) + least - p.y) / up);
+            let least = glide.least(to, ground, p.xz()) + (TRAVEL_CLEARANCE - CLEARANCE) * up;
+            lift = lift.max((least - p.y) / up);
         }
         (glide.t, glide.lift) = (0.0, lift.clamp(1e-3, self.world));
         self.glide = Some(glide);
@@ -400,6 +408,10 @@ impl GameCamera {
     pub fn zoom(&mut self, add: f32, times: f32) {
         self.over = 0.0;
         self.orbit.dist = (dist_at(way(self.orbit.dist) + add) * times).clamp(DIST_MIN, self.world * DIST_MAX);
+        // Nach einem Zeitraffer läge der Boden sonst weit über oder unter dem Blickpunkt, und man zoomte an ihm vorbei.
+        if self.orbit.dist < NEAR && self.glide.is_none() {
+            self.follow = FOLLOW_ON;
+        }
     }
 
     /// Eine Raste des Mausrads. Was eine Grenze davon schluckt, zählt zurück zuerst: Eine Raste hin und eine
@@ -437,7 +449,7 @@ impl GameCamera {
         let near = if self.follow > 0.0 { 1.0 - (-dt / FOLLOW).exp() } else { 0.0 };
         // Nach einem Flug hoch über dem Meer liegt er weit in der Luft und fiele sonst in wenigen Bildern herab.
         let most = self.world * dt;
-        let y = o.target.y + ((ground.at(xz) - o.target.y) * near).clamp(-most, most);
+        let y = o.target.y + ((ground.top(xz) - o.target.y) * near).clamp(-most, most);
         o.target = Vec3::new(xz.x, y, xz.y);
     }
 
@@ -447,7 +459,7 @@ impl GameCamera {
         match (&self.glide, self.fly) {
             (Some(g), _) => {
                 let mut now = g.at(to);
-                now.pos.y = now.pos.y.max(ground.at(now.pos.xz()) + g.least(to, ground));
+                now.pos.y = now.pos.y.max(g.least(to, ground, now.pos.xz()));
                 now.camera()
             }
             (None, Some(f)) => f.camera(),
@@ -468,7 +480,7 @@ impl GameCamera {
     fn raised(&self, ground: &Ground) -> Orbit {
         let o = self.orbit;
         let eye = o.eye();
-        let least = ground.at(Vec2::new(eye.x, eye.z)) + CLEARANCE;
+        let least = lowest(ground, eye.xz());
         if eye.y >= least {
             return o;
         }
@@ -907,6 +919,38 @@ mod tests {
             let (closer, wider) = if out > 0.0 { (0.97, 1.03) } else { (1.03, 0.97) };
             let want = (way(limit * wider) - way(limit)) * out;
             is("Pinch", gone(&|cam| cam.zoom(0.0, closer), &|cam| cam.zoom(0.0, wider)), want);
+        }
+    }
+
+    /// Über einem tiefen See bleibt das Auge auch ganz nah über dem Spiegel, von unten zerfällt das Bild. Und wer
+    /// heranzoomt, landet an der Oberfläche, auch wenn der Blickpunkt noch auf der Höhe von früher steht.
+    #[test]
+    fn close_up_the_eye_stays_above_a_lake() {
+        let (mut s, _) = synth("see");
+        let w = s.manifest.world.clone();
+        let middle = Vec2::from(w.grid_origin) + Vec2::splat(64.0 * w.cell);
+        // Becken, 4 tief und 12 Zellen im Halbmesser, der Spiegel steht 10 über null.
+        let out = |k: usize| Vec2::new((k % w.n) as f32 - 64.0, (k / w.n) as f32 - 64.0).length() / 12.0;
+        let bed = |k: usize| if out(k) < 1.0 { 6.0 } else { 10.5 } / w.height_scale;
+        let level = |k: usize| bed(k).max(if out(k) < 1.0 { 10.0 } else { 0.0 } / w.height_scale);
+        for (name, v) in [("heights", &bed as &dyn Fn(usize) -> f32), ("filled", &level)] {
+            let v: Vec<f32> = (0..w.n * w.n).map(v).collect();
+            s.buffers.get_mut(name).unwrap().bytes = bytemuck::cast_slice(&v).to_vec();
+        }
+        let g = Ground::new(&s).unwrap();
+        assert!((g.at(middle) - 6.0).abs() < 1e-3 && (g.top(middle) - 10.0).abs() < 1e-3);
+        for stale in [-5.0, 0.0, 15.0] {
+            let mut cam = GameCamera::new();
+            cam.orbit =
+                Orbit { target: Vec3::new(middle.x, 10.0 + stale, middle.y), dist: 30.0, yaw: 0.0, pitch: 0.15 };
+            (0..8).for_each(|_| cam.notch(-8.0));
+            (0..90).for_each(|_| cam.step(Drive::default(), &g, 1.0 / 60.0));
+            assert!((cam.orbit.target.y - 10.0).abs() < 0.3, "Blickpunkt auf {}", cam.orbit.target.y);
+            for k in 0..60 {
+                cam.turn(Vec2::new(25.0, if k < 30 { 8.0 } else { -8.0 }));
+                let eye = cam.camera(&g).position().y;
+                assert!(eye > 10.0 + 0.9 * CLEARANCE, "Auge auf {eye}");
+            }
         }
     }
 
