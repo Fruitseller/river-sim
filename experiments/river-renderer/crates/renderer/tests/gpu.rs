@@ -1971,6 +1971,53 @@ fn the_stock_glides_into_the_next_state() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Ein Stand, den niemand sieht, setzt seinen Bestand in die Puffer, die er mit dem gezeigten teilt. Der nächste macht
+/// dort weiter und lässt den Wald für dieselben Jahre nicht noch einmal nachwachsen.
+#[test]
+fn a_discarded_state_does_not_age_the_forest_twice() {
+    if std::env::var_os("RR_GPU_TESTS").is_none() {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("rr-gpu-test-verworfen-{}", std::process::id()));
+    scene::synth::write(&dir, 64).unwrap();
+    let pool = renderer::pool::Pool::default();
+    let gpu = device();
+    // Anderer Regen, andere Bäume: Wer erneuert wird, sieht danach anders aus.
+    let build = |year: f64, rain: f32, carry| {
+        let mut scene = islands(&dir, 0);
+        scene.manifest.world.year = year;
+        scene.buffers.get_mut("sim_rain").unwrap().bytes =
+            std::iter::repeat_n(rain.to_le_bytes(), 64 * 64).flatten().collect();
+        let (mut switches, shaders) = (renderer::default_switches(), renderer::resources::shaders());
+        for set in ["clouds=0", "veg_settle=0", "height_res=256", "relief_res=128"] {
+            apply(&mut switches, set);
+        }
+        let memory = &mut Default::default();
+        let build = || Renderer::following(&gpu, scene, switches, &shaders, Offscreen::FORMAT, SIZE, carry, memory);
+        let mut r = pool.scope(build).unwrap();
+        let camera = Camera::from_scene(&r.scene().manifest.camera);
+        r.fields_aside(&gpu, || camera);
+        r
+    };
+    let trees = |r: &Renderer| -> std::collections::HashMap<[u32; 2], (usize, f32)> {
+        r.vegetation_trees(&gpu).iter().map(|t| (t.place, (t.species, t.height))).collect()
+    };
+    let apart = |a: &Renderer, b: &Renderer| {
+        let (a, b) = (trees(a), trees(b));
+        // Büsche hängen auch am Standort, und den rundet jeder Stand gewürfelt: Ihre Höhe schwankt um wenige Prozent.
+        let same = |v: &(usize, f32), w: &(usize, f32)| v.0 == w.0 && (v.1 / w.1 - 1.0).abs() < 0.05;
+        a.iter().filter(|(k, v)| !b.get(*k).is_some_and(|w| same(v, w))).count() as f32 / a.len() as f32
+    };
+    let shown = build(0.0, 0.6, None);
+    let unseen = build(500.0, 0.1, Some(shown.carry()));
+    let next = build(501.0, 0.1, Some(shown.carry()));
+    let (aged, again) = (apart(&shown, &unseen), apart(&unseen, &next));
+    println!("500 Jahre: {aged:.3} anders, ein Jahr danach {again:.3}");
+    assert!(aged > 0.02, "der Wald muss sich ändern: {aged}");
+    assert!(again < 0.1 * aged, "der verworfene Stand zählt doppelt: {again} gegen {aged}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn synth_scene_renders() {
     let Some(mut t) = rig("bild", &[]) else { return };

@@ -5,7 +5,7 @@
 use std::cell::RefCell;
 use std::ops::Range;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 use crate::memory::Tracked;
 use wgpu::BufferUsages as U;
@@ -56,6 +56,9 @@ pub struct FloraCarry {
     pub(super) counter: wgpu::Buffer,
     candidates: wgpu::Buffer,
     state: wgpu::Buffer,
+    /// Aus welchem Jahr (`f64`) der Bestand in diesen beiden ist. Teilen sich Stände die Puffer (`pool`), teilen sie auch
+    /// das: Gesetzt hat ihn womöglich ein Nachfolger, der nie zu sehen war.
+    stock: Arc<AtomicU64>,
     /// Waldmaske, Sim-Höhe, Standort und Boden.
     pub(super) fields: [Field; 4],
     /// Strömung: welche Bäume den Blick auf einen Lauf freigeben (`river_sight`). Die Ufer dazu stehen in `past_shore`.
@@ -78,6 +81,8 @@ struct Legacy {
     matching: Matching,
     /// Statt der eigenen Gruppe 3: Schritt und Gruppe mit den Feldern des Vorgängers.
     groups: Vec<(usize, wgpu::BindGroup)>,
+    /// `Memory` beim Setzen: zählt die Jahre seit `FloraCarry::stock`.
+    since: wgpu::Buffer,
 }
 
 impl Legacy {
@@ -100,6 +105,7 @@ pub struct Plants {
     pub counter: wgpu::Buffer,
     steps: Vec<Step>,
     own: FloraCarry,
+    year: f64,
     legacy: RefCell<Option<Legacy>>,
 }
 
@@ -164,11 +170,14 @@ impl Plants {
         // Der Vorgänger, und was die Schritte mit `MEMORY` von ihm binden, solange er noch steht.
         let old = init.carry.and_then(|c| {
             let from = c.flora.clone()?;
-            Some((from, memory(Memory { years: c.years(world), on: 1.0, salt: world.year as u32, left: 0.0 })))
+            let m = Memory { years: c.years(world), on: 1.0, salt: world.year as u32, left: 0.0 };
+            Some((from, [memory(m), memory(m)]))
         });
-        let then = old.as_ref().map(|(from, memory)| {
+        let then = old.as_ref().map(|(from, memories)| {
             let [forest, heights, site, ground] = from.fields.each_ref().map(Slot::Field);
-            [(17, forest), (19, heights), (MEMORY, Slot::Uniform(memory)), (21, site), (22, ground)]
+            memories
+                .each_ref()
+                .map(|memory| [(17, forest), (19, heights), (MEMORY, Slot::Uniform(memory)), (21, site), (22, ground)])
         });
 
         let mut rebound = Vec::new();
@@ -177,9 +186,10 @@ impl Plants {
             let module = init.shaders.module(device, file)?;
             let (layout, group) = group(device, entry, slots);
             let pipeline = frame::compute_pipeline(device, &module, &init.layouts.world(device, Some(&layout)), entry);
-            if let Some(then) = &then
+            if let Some([then, placing]) = &then
                 && slots.iter().any(|(k, _)| *k == MEMORY)
             {
+                let then = if entry == "cs_candidates" { placing } else { then };
                 rebound.push((steps.len(), rebind(device, &layout, slots, then)));
             }
             steps.push(Step { pipeline, group, groups, rounds });
@@ -226,6 +236,10 @@ impl Plants {
             left: Default::default(),
             plants: buffer.clone(),
             counter: counter.clone(),
+            stock: match &old {
+                Some((from, _)) if from.state == state => from.stock.clone(),
+                _ => Default::default(),
+            },
             fields: [forest.clone(), heights.clone(), site.clone(), ground.clone()],
             candidates,
             state,
@@ -234,7 +248,7 @@ impl Plants {
         for (name, f) in [("veg_shore", shore), ("veg_site", site), ("veg_ground", ground)] {
             init.fields.register(name, f);
         }
-        let legacy = old.map(|(from, memory)| {
+        let legacy = old.map(|(from, [memory, since])| {
             let changes = [
                 (16, Slot::Field(&forest)),
                 (17, Slot::Field(&from.fields[0])),
@@ -243,10 +257,10 @@ impl Plants {
                 (MEMORY, Slot::Uniform(&memory)),
             ];
             let matching = Matching::new(init, &from, &buffer, &counter, &top, &changes, memory.clone())?;
-            anyhow::Ok(Legacy { from, matching, groups: rebound })
+            anyhow::Ok(Legacy { from, matching, groups: rebound, since })
         });
         let legacy = legacy.transpose()?;
-        Ok(Plants { buffer, counter, steps, own, legacy: RefCell::new(legacy) })
+        Ok(Plants { buffer, counter, steps, own, year: world.year, legacy: RefCell::new(legacy) })
     }
 
     pub fn carry(&self) -> FloraCarry {
@@ -272,7 +286,9 @@ impl Plants {
         encoder.clear_buffer(&self.counter, 0, None);
         let legacy = self.legacy.borrow();
         let first = !self.own.placed.swap(true, Ordering::Relaxed);
-        if let Some(Legacy { from, .. }) = legacy.as_ref().filter(|old| old.stands()) {
+        if let Some(Legacy { from, since, .. }) = legacy.as_ref().filter(|old| old.stands()) {
+            let years = (self.year - f64::from_bits(from.stock.load(Ordering::Relaxed))).max(0.0) as f32;
+            ctx.queue.write_buffer(since, 0, bytemuck::bytes_of(&years));
             for (from, to) in [(&from.candidates, &self.own.candidates), (&from.state, &self.own.state)] {
                 if from != to {
                     encoder.copy_buffer_to_buffer(from, 0, to, 0, None);
@@ -283,6 +299,7 @@ impl Plants {
             encoder.clear_buffer(&self.own.candidates, 0, None);
             encoder.clear_buffer(&self.own.state, 0, None);
         }
+        self.own.stock.store(self.year.to_bits(), Ordering::Relaxed);
         self.run(encoder, ctx, SITE_STEPS..self.steps.len(), legacy.as_ref());
     }
 

@@ -92,6 +92,9 @@ const SHADE_DEPENDS: &[&str] = &["sun_elevation", "sun_azimuth"];
 const LEVELS: usize = 4;
 /// So viele Bilder nach der Bestellung kommen neue Stufen dazu. Fest, damit eine Bildfolge nicht von der Uhr abhängt.
 const GROW_FRAMES: u32 = 3;
+/// So viele Bilder nach einem vollen Speicher der nächste Versuch: Nach dem Übergang ist der Vorgänger weg und wieder
+/// Platz.
+const FULL_FRAMES: u32 = 300;
 /// Gewünschte Texel je Bildpunkt, bis zu der eine Stufe gebraucht wird.
 const TEXEL_PER_PIXEL: f32 = 0.9;
 /// GPU-Zeit je Mio. Texel (Form und Schattierung) für flaches Land und Fels. Auf dem M4 Max allein
@@ -170,8 +173,8 @@ pub struct Relief {
     baking: Baking,
     clips: RefCell<Clips>,
     growing: RefCell<Option<Growing>>,
-    /// Für mehr Stufen reichte der Grafikspeicher nicht.
-    full: Cell<bool>,
+    /// Für mehr Stufen reichte der Grafikspeicher nicht: so viele Bilder bis zum nächsten Versuch.
+    full: Cell<u32>,
     /// `clips` sind andere, seit das Gelände zuletzt danach fragte.
     grown: Cell<bool>,
     info: wgpu::Buffer,
@@ -680,7 +683,7 @@ impl Relief {
             baking,
             clips: clips.into(),
             growing: RefCell::default(),
-            full: Cell::new(false),
+            full: Cell::new(0),
             grown: Cell::new(false),
             province,
             bed,
@@ -911,14 +914,18 @@ impl Relief {
 
     /// Sorgt für `wanted` Fenster-Stufen und liefert, wie viele davon es schon gibt. Mehr kommen nach `GROW_FRAMES`
     /// Bildern dazu, mit `now` sofort. Bis dahin zeichnet die gröbere Stufe, und reicht der Speicher nicht, bleibt es
-    /// dabei. Gibt es schon welche, zieht eine Textur nach der anderen um: So liegt nie der ganze alte Satz neben dem
-    /// neuen.
+    /// für `FULL_FRAMES` dabei. Gibt es schon welche, zieht eine Textur nach der anderen um: So liegt nie der ganze alte
+    /// Satz neben dem neuen.
     fn grow(&self, encoder: &mut wgpu::CommandEncoder, wanted: usize, now: bool) -> usize {
         let mut growing = self.growing.borrow_mut();
         let mut clips = self.clips.borrow_mut();
         loop {
             let held = clips.layers;
-            if growing.is_none() && (wanted <= held || self.full.get()) {
+            if growing.is_none() && wanted <= held {
+                return wanted.min(held);
+            }
+            if growing.is_none() && self.full.get() > 0 {
+                self.full.update(|n| n - 1);
                 return wanted.min(held);
             }
             let order = growing.get_or_insert_with(|| {
@@ -938,7 +945,7 @@ impl Relief {
             }
             let Growing { kinds, textures, .. } = growing.take().expect("eben bestellt");
             let Some(new) = textures.join().expect("Faden der Fenster-Stufen") else {
-                self.full.set(true);
+                self.full.set(FULL_FRAMES);
                 continue;
             };
             let mut textures = clips.textures.clone();
@@ -1057,7 +1064,7 @@ impl Relief {
             }
         }
         done &= self.raised.area.get().is_empty() && self.raised.waiting.borrow().is_empty();
-        done &= levels == wanted || self.full.get();
+        done &= levels == wanted || self.full.get() > 0;
         let stale = self.raised.stale.get();
 
         if !slots.is_empty() {
