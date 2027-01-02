@@ -403,6 +403,9 @@ pub struct Game {
     halting: usize,
     /// Schalterwert der Strömungssimulation bei stehender Welt.
     water_sim: f32,
+    /// Ein Stand mit Strömung passte nicht in den Grafikspeicher: bis zum nächsten Start oder Halt oder zur
+    /// nächsten Welt kommen alle ohne sie.
+    dry: bool,
     /// Schalterwert `between`, s. [`Game::between`].
     between: f32,
     /// Meldungen darüber ([`Game::announce`]), `None` = still, denn niemand hat danach gefragt.
@@ -513,6 +516,7 @@ impl Game {
             sim_rate: 0.0,
             halting: 0,
             water_sim: 0.0,
+            dry: false,
             between: 0.0,
             pictures: None,
             without: Why::Building,
@@ -787,7 +791,7 @@ impl Game {
         self.shown.as_ref().is_some_and(|s| {
             let newer = Some(s.stamp) != self.latest
                 && (self.running || s.clock.roll || s.clock.beyond() || self.outdated(&s.stamp) || self.replaced(s));
-            newer || (self.water_sim > 0.0 && !self.rolling() && s.renderer.without_flow())
+            newer || (self.water_sim > 0.0 && !self.dry && !self.rolling() && s.renderer.without_flow())
         })
     }
 
@@ -811,6 +815,7 @@ impl Game {
         } else if on {
             self.paused = None;
         }
+        self.dry &= self.running == on;
         self.running = on;
         self.feed();
     }
@@ -1571,7 +1576,8 @@ impl Game {
                         // Im Zeitraffer und beim Ausrollen fließt das Wasser analytisch: Der gezeigte Stand hält noch
                         // seinen Vorgänger, daneben ist auf einer schwachen GPU für die Strömung kein Platz. Sie kommt,
                         // wenn die Welt steht.
-                        let sim = if carry.is_some() && self.rolling() && self.weak() { 0.0 } else { self.water_sim };
+                        let later = carry.is_some() && self.rolling() && self.weak();
+                        let sim = if later || self.dry { 0.0 } else { self.water_sim };
                         self.worker.switches.set("water_sim", sim).expect("Schalter der Strömung");
                     }
                     self.builds.push_back((stamp, cut));
@@ -1795,9 +1801,15 @@ impl Game {
     }
 
     /// Der nächste Stand fand keinen Platz. Der gezeigte trägt die Welt weiter, und nach `MEMORY_PAUSE` versucht es das
-    /// Spiel wieder, so oft es sein muss. Im Bild steht es einmal je Folge.
+    /// Spiel wieder, so oft es sein muss. Im Bild steht es einmal je Folge. Hatte er eine Strömung, lässt das Spiel erst
+    /// einmal nur sie weg: Sie braucht rund 300 MiB, und eine stehende Welt baute sonst ohne Ende an ihr.
     fn out_of_memory(&mut self) {
         self.faults += 1;
+        if !self.dry && self.worker.switches.get("water_sim") > 0.0 {
+            self.journal.error(format!("{OutOfMemory}: weiter ohne Strömung"));
+            self.dry = true;
+            return;
+        }
         let text = format!("{OutOfMemory}: Die Welt bleibt stehen, bis wieder Platz ist");
         self.journal.say(format!("Fehler: {text}"));
         match self.full.replace(Instant::now()) {
@@ -1816,6 +1828,7 @@ impl Game {
         self.journal.event(format!("Weltstand {}.{} übernommen", b.stamp.world, b.stamp.state));
         let first = self.shown.is_none();
         let other = self.shown.as_ref().is_some_and(|s| s.stamp.world != b.stamp.world);
+        self.dry &= !other;
         // Der Timer zieht um, seine Bildnummern laufen über die Übernahmen weiter.
         b.renderer.timer = match &mut self.shown {
             Some(old) => {
@@ -3091,6 +3104,14 @@ pub(crate) mod tests {
         s.game.set_running(false);
         frames(&mut s, &|game| !game.rolling());
         assert!(s.game.behind(), "der stehenden Welt fehlt die Strömung");
+        // Reicht der Speicher dafür nicht, bleibt es ohne, bis die Welt wieder lief.
+        s.game.worker.switches.set("water_sim", s.game.water_sim).unwrap();
+        s.game.out_of_memory();
+        assert!(!s.game.behind() && s.game.dry, "baut ohne Ende an der Strömung");
+        s.game.set_running(true);
+        s.game.set_running(false);
+        frames(&mut s, &|game| !game.rolling());
+        assert!(s.game.behind(), "versucht es nie wieder");
         assert!(!arrives(&mut s) && !s.game.behind());
     }
 
