@@ -1498,8 +1498,7 @@ impl Game {
         while let Some(packet) = self.source.try_recv() {
             match packet {
                 Packet::Fast { stamp, trigger, heights, filled, fields } => {
-                    self.latest = Some(stamp);
-                    self.worlds.meet(stamp, Instant::now());
+                    self.meet(stamp);
                     if let Some(l) = self.last_stroke.as_mut().filter(|_| trigger == Trigger::Settled) {
                         // Kommen zwei Enden nacheinander an, hat erst das zweite beide Striche.
                         l.state = Some(stamp.state);
@@ -1555,8 +1554,7 @@ impl Game {
                     }
                 }
                 Packet::Full { stamp, mut scene, .. } => {
-                    self.latest = Some(stamp);
-                    self.worlds.meet(stamp, Instant::now());
+                    self.meet(stamp);
                     self.requested = false;
                     if self.shown.as_ref().is_some_and(|s| s.stamp.world != stamp.world) {
                         // Ein Strich endet mit seiner Welt.
@@ -1800,6 +1798,13 @@ impl Game {
         }
     }
 
+    /// Ein Stand der Simulation ist da. Eine andere Welt versucht es wieder mit Strömung.
+    fn meet(&mut self, stamp: Stamp) {
+        self.dry &= self.latest.is_none_or(|l| l.world == stamp.world);
+        self.latest = Some(stamp);
+        self.worlds.meet(stamp, Instant::now());
+    }
+
     /// Der nächste Stand fand keinen Platz. Der gezeigte trägt die Welt weiter, und nach `MEMORY_PAUSE` versucht es das
     /// Spiel wieder, so oft es sein muss. Im Bild steht es einmal je Folge. Hatte er eine Strömung, lässt das Spiel erst
     /// einmal nur sie weg: Sie braucht rund 300 MiB, und eine stehende Welt baute sonst ohne Ende an ihr.
@@ -1828,7 +1833,6 @@ impl Game {
         self.journal.event(format!("Weltstand {}.{} übernommen", b.stamp.world, b.stamp.state));
         let first = self.shown.is_none();
         let other = self.shown.as_ref().is_some_and(|s| s.stamp.world != b.stamp.world);
-        self.dry &= !other;
         // Der Timer zieht um, seine Bildnummern laufen über die Übernahmen weiter.
         b.renderer.timer = match &mut self.shown {
             Some(old) => {
@@ -3113,6 +3117,9 @@ pub(crate) mod tests {
         frames(&mut s, &|game| !game.rolling());
         assert!(s.game.behind(), "versucht es nie wieder");
         assert!(!arrives(&mut s) && !s.game.behind());
+        s.game.out_of_memory();
+        s.stamp.world += 1;
+        assert!(s.game.dry && !arrives(&mut s), "die nächste Welt kommt erst ohne Strömung");
     }
 
     /// Springt mitten im Werkzeugzug die Zeit, die Welt oder der Blick, endet der Zug davor. Die Taste bleibt unten und
